@@ -45,6 +45,13 @@ fn keys_topics(side: Side, key_topics: &[String]) -> Vec<Vec<String>> {
 }
 
 
+fn key_at(side: Side) -> usize {
+    match side {
+        Side::Seller => 2,
+        Side::Buyer => 3,
+    }
+}
+
 fn asked(keys: &[String]) -> &[String] {
     keys
 }
@@ -90,7 +97,7 @@ pub fn by_keys<T: Transport>(
     if keys.is_empty() {
         return Ok(Sweep { cases: Vec::new(), foreign: 0, agreement: "agreed" });
     }
-    let book = crate::succession::logs(t, table)?;
+    let book = crate::succession::lines(t, table, keys)?;
     let mut all: Vec<String> = keys.iter().map(|k| k.to_ascii_lowercase()).collect();
     for k in keys {
         for r in eravon_galeed::book::record_keys(&book, k) {
@@ -102,7 +109,7 @@ pub fn by_keys<T: Transport>(
     }
     let keys = asked(&all);
     let topics = keys.iter().map(|k| log::address_topic(k)).collect::<R<Vec<String>>>()?;
-    let (rows, reading) = a2::read::logs_any(t, table, None, &keys_topics(side, &topics), from, to)?;
+    let (rows, reading) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(None, keys_topics(side, &topics), key_at(side), from, to))?;
     let single = reading.agreement == a2::read::Agreement::Single;
     let mut cases = Vec::new();
     let mut foreign = 0u64;
@@ -242,7 +249,7 @@ pub fn rebuild<T: Transport>(
     current: &str,
     want_case_id: &str,
 ) -> R<Rebuild> {
-    rebuild_among(t, table, tx_hash, chain_id, current, eravon_literals::constants::past_rows(), want_case_id)
+    rebuild_among(t, table, tx_hash, chain_id, current, eravon_literals::constants::past_rows(chain_id), want_case_id)
 }
 
 pub fn rebuild_among<T: Transport>(
@@ -333,7 +340,7 @@ fn inner_init<T: Transport>(
     let salt = a1::order::b32_of("案号", case_id)?;
     let code_hash = k2::derive::keccak(&k2::derive::initcode(logic));
     let instance = k2::derive::create2(eravon_literals::constants::PUBLIC_DEPLOYER, &salt, &code_hash);
-    let trial = eravon_literals::constants::generation_of_logic(logic).is_some_and(|g| g.shape() == eravon_literals::constants::Shape::Trial);
+    let trial = eravon_literals::constants::shape_of_logic(logic) == eravon_literals::constants::Shape::Trial;
     let sel = a1::order::hex_of(&if trial { a1::sol::TRIAL_INIT } else { a1::sol::INIT }.selector());
     match a2::trace::find(t, table, tx_hash, &instance, &sel)?.0 {
         a2::trace::Traced::Found { call, .. } => Ok(Inner::Found(instance, a1::order::bytes_of("内层 calldata", &call.input)?)),
@@ -429,7 +436,7 @@ pub fn logic_records<T: Transport>(t: &T, table: &Table, logic: &str, keys: &[St
     let mut out: Vec<Log> = Vec::new();
     let at = logic.to_ascii_lowercase();
     {
-        let (rows, _) = a2::read::logs_any(t, table, Some(&at), &[events.clone(), who.clone()], 0, to)?;
+        let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(Some(&at), vec![events.clone(), who.clone()], 1, 0, to))?;
         for row in &rows {
             let l = Log::read(row)?;
             if l.address.eq_ignore_ascii_case(logic) && !out.iter().any(|x| (x.block, x.log_index, &x.tx) == (l.block, l.log_index, &l.tx)) {
@@ -458,7 +465,7 @@ pub fn history<T: Transport>(
     from: u64,
     to: a2::seam::Upto,
 ) -> R<Vec<Moment>> {
-    let (rows, _) = a2::read::logs(t, table, instance, from, to)?;
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::instance(instance, from, to))?;
     let mut out = Vec::new();
     let mut opened: Option<(String, String, String, String)> = None;
     let mut settled: Option<String> = None;

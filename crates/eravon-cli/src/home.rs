@@ -17,6 +17,10 @@ pub struct Ctx {
     pub seat: Seat,
     pub sess: std::cell::RefCell<h2::session::Session>,
     pub unlock_err: std::cell::RefCell<Option<Fault>>,
+    pub chain: u64,
+    pub nodes_on: u64,
+    pub asked: Option<u64>,
+    pub chains: Vec<u64>,
 }
 
 std::thread_local! {
@@ -86,7 +90,7 @@ fn held_for_desktop() -> Option<Fault> {
 
 pub fn open_ctx(data: String, now: u64, writer: String, seat: Seat, passcode: Option<&str>) -> Ctx {
     if let Some(s) = crate::deskwire::lent_session(&data) {
-        return Ctx { _reads: None, data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(None) };
+        return Ctx { _reads: None, data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(None), chain: DEFAULT_CHAIN, nodes_on: DEFAULT_CHAIN, asked: None, chains: Vec::new() };
     }
     let reads = eravon_chain::action::open(eravon_chain::action::keeper());
     let mut s = h2::session::Session::locked(&data);
@@ -113,8 +117,10 @@ pub fn open_ctx(data: String, now: u64, writer: String, seat: Seat, passcode: Op
     {
         crate::out::emit(crate::verbwire::answer_of(&crate::answer::refuse(&f)));
     }
-    Ctx { _reads: Some(reads), data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(unlock_err) }
+    Ctx { _reads: Some(reads), data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(unlock_err), chain: DEFAULT_CHAIN, nodes_on: DEFAULT_CHAIN, asked: None, chains: Vec::new() }
 }
+
+const DEFAULT_CHAIN: u64 = eravon_literals::constants::default_network().chain_id;
 
 impl Ctx {
     pub fn read(&self) -> R<Store> {
@@ -148,7 +154,25 @@ impl Ctx {
     }
 
     pub fn endpoints(&self, addr: &str) -> R<Vec<String>> {
-        Ok(eravon_vault::store::endpoints(&self.data, addr)?)
+        Ok(eravon_vault::store::endpoints(&self.data, addr, self.nodes_on)?)
+    }
+
+    pub fn facts(&self, addr: &str) -> R<eravon_literals::constants::Facts> {
+        Ok(eravon_vault::store::reach(&self.data, addr, self.nodes_on)?.1)
+    }
+
+    pub fn settle_chain(&mut self, asked: Option<u64>, own: bool, who: Option<&str>) {
+        let set = who.and_then(|w| store::home_settings(&self.data, w).ok().flatten());
+        let home = set.as_ref().map_or(DEFAULT_CHAIN, eravon_vault::chains::home_chain);
+        self.chains = set.map(|s| s.chains.iter().map(|c| c.chain_id).collect()).unwrap_or_default();
+        self.asked = asked;
+        self.chain = asked.unwrap_or(home);
+        self.nodes_on = asked.filter(|c| !own && (self.chains.contains(c) || eravon_literals::constants::network_of(*c).is_some())).unwrap_or(home);
+    }
+
+    pub fn stand_on(&mut self, chain: u64) {
+        self.chain = chain;
+        self.nodes_on = chain;
     }
 
     pub fn session(&self, _passcode: Option<&str>) -> R<std::cell::Ref<'_, h2::session::Session>> {
@@ -238,21 +262,23 @@ pub fn read_bounded(path: &str) -> R<Vec<u8>> {
 }
 
 pub fn table(
+    chain: u64,
+    pinned: Option<u64>,
     inline: &[String],
     file: Option<&str>,
     nodes: Option<&[String]>,
 ) -> R<(Table, Source)> {
     if !inline.is_empty() {
-        return Ok((Table::new(inline.to_vec())?, Source::Inline));
+        return Ok((Table::new(chain, inline.to_vec())?, Source::Inline));
     }
     if let Some(p) = file {
-        return Ok((Table::open(&read_bounded(p)?)?, Source::File));
+        return Ok((Table::open(chain, &read_bounded(p)?)?, Source::File));
     }
     match nodes {
         Some(n) if !n.is_empty() => {
-            Ok((Table::new(n.to_vec())?, Source::Identity))
+            Ok((Table::new(chain, n.to_vec())?, Source::Identity))
         }
-        _ => Err(Fault::State(match eravon_literals::constants::run_chain() {
+        _ => Err(Fault::State(match pinned {
             Some(c) => format!("没有端点表:这一趟照 --chain {c} 跑,身份设置里没有这条网的节点;给这条网配节点(settings-endpoints --chain {c}),或用 --endpoint、--table 给"),
             None => "没有端点表:用 --endpoint 逐个给、--table 给一份档,或先把端点写进身份设置".into(),
         })),
@@ -290,33 +316,8 @@ pub fn machine_rest_keys() -> Vec<(String, String)> {
     eravon_vault::machine::rest_keys_now()
 }
 
-static KEEP_HOME_NETWORK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn keep_to_home_network() {
-    KEEP_HOME_NETWORK.store(true, std::sync::atomic::Ordering::SeqCst);
-}
-
-pub fn settle_run_network(c: &Ctx, f: &crate::shared::Flags) {
-    if !KEEP_HOME_NETWORK.swap(false, std::sync::atomic::Ordering::SeqCst) || eravon_literals::constants::run_chain().is_some() {
-        return;
-    }
-    let Ok(who) = c.who(f.one("--address")) else { return };
-    if let Ok(chain) = store::network(&c.data, &who) {
-        if eravon_literals::constants::network_of(chain).is_some() {
-            eravon_literals::constants::pin_run_chain(chain);
-            eravon_literals::constants::select_chain(chain);
-        }
-    }
-}
-
-pub fn chain_id(given: Option<u64>) -> u64 {
-    given.unwrap_or_else(|| eravon_standard::chain::standard_table().0)
-}
-
 pub fn logic(given: Option<&str>) -> String {
-    given
-        .map(str::to_string)
-        .unwrap_or_else(|| eravon_standard::chain::standard_table().1.to_string())
+    given.map(str::to_string).unwrap_or_else(|| eravon_literals::constants::STANDARD_TABLE.logic.to_string())
 }
 
 pub fn seat_of(word: &str) -> R<Seat> {
@@ -354,8 +355,8 @@ impl After {
         self.trouble.push(line);
     }
 
-    pub fn born(&mut self, s: &eravon_vault::store::Store, data: &str, addr: &str, now: u64) -> Vec<(&'static str, eravon_literals::json::Out)> {
-        let b = h2::onboard::born_added(s, data, addr, eravon_literals::constants::current_network().standard.chain_id, now);
+    pub fn born(&mut self, s: &eravon_vault::store::Store, data: &str, addr: &str, chain: u64, now: u64) -> Vec<(&'static str, eravon_literals::json::Out)> {
+        let b = h2::onboard::born_added(s, data, addr, chain, now);
         for o in b.others {
             self.note(o.map_err(down));
         }

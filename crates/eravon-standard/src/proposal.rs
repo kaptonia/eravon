@@ -515,7 +515,7 @@ pub fn consent(logic: &str, party: &str, digest: &[u8; 32], original: Original) 
 }
 
 pub fn consent_at(logic: &str, party: &str, digest: &[u8; 32], original: Original) -> R<(PCall, Vec<Original>)> {
-    match k7::generation_of_logic(logic).map_or(k7::Shape::Current, |g| g.shape()) {
+    match k7::shape_of_logic(logic) {
         k7::Shape::Current => consent(logic, party, digest, original),
         k7::Shape::Trial => {
             let call = PCall { to: order::addr_of("逻辑合约", logic)?, value: [0u8; 32], data: crate::call::with(sol::TRIAL_CONSENT, &[Val::B32(*digest)])? };

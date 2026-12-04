@@ -59,7 +59,7 @@ fn estimate_refused_at(_name: &str, address: Option<&str>, head: Option<&'static
     vault_open();
     eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
     let url = address.map(str::to_string).unwrap_or_else(|| node(head, estimate));
-    let table = match eravon_chain::endpoints::Table::new(vec![url]) {
+    let table = match eravon_chain::endpoints::Table::new(1, vec![url]) {
         Ok(t) => t,
         Err(_) => return Whose::Shape,
     };

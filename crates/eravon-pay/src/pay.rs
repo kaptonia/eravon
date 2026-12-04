@@ -100,8 +100,8 @@ pub fn pay(i: &PayIn<'_>) -> R<Paid> {
         stop,
     };
     let waits = match gate {
-        eravon_cli::buyer::Gate::DepositShort(r) => return Ok(paid(Stop::DepositShort(Fault::new(r.name, r.why)))),
-        eravon_cli::buyer::Gate::AwaitStage(_) => true,
+        eravon_cli::buyer::Gate::DepositShort(r, _) => return Ok(paid(Stop::DepositShort(Fault::new(r.name, r.why)))),
+        eravon_cli::buyer::Gate::AwaitStage(..) => true,
         _ => false,
     };
     let at_instance = k2::u256::U256::from_be(&a1::chain::erc20_balance(&c.w.t, &c.w.table, &p.token, &sd.instance)?.value);

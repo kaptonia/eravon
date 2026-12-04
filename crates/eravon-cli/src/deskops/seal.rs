@@ -15,17 +15,26 @@ pub struct Seated {
     pub frozen_version: Option<u64>,
     pub frozen_text: Option<String>,
     pub frozen_discarded: bool,
-    pub pick: Pick,
+    pub root: String,
+    pub basis: eravon_galeed::Value,
+    pub pick: Option<Pick>,
     pub unread: Option<String>,
 }
 
-pub fn read(w: &eravon_cands::wire::Wire, judge: &str, amanah: &str) -> Result<Seated, No> {
+pub fn read(w: &eravon_cands::wire::Wire, judge: &str, amanah: &str, whole: bool) -> Result<Seated, No> {
     if judge.trim_start_matches("0x").chars().all(|c| c == '0') {
         return Err(No::new(R_NO_JUDGE, vec![judge.to_string()]));
     }
     let absent = |a: eravon_cands::fault::Absent| No::new(a.name(), vec![a.detail()]);
     let logs = eravon_cands::registry::logs_of(w, &[judge.to_ascii_lowercase()]).map_err(absent)?;
     let r = eravon_cands::judge::in_case(w, &logs, judge, amanah).map_err(absent)?;
+    let fast = r.view.ledger.as_ref().err().cloned();
+    let (pick, unread) = if whole {
+        let l = eravon_cands::judge::whole(w, &r.view.root, &r.view.basis, None);
+        (Some(eravon_dispute::seal::pick_from(&l)), l.err().or(fast))
+    } else {
+        (None, fast)
+    };
     Ok(Seated {
         address: r.view.address.clone(),
         name: r.view.name.clone(),
@@ -35,8 +44,10 @@ pub fn read(w: &eravon_cands::wire::Wire, judge: &str, amanah: &str) -> Result<S
         frozen_version: r.frozen_version,
         frozen_text: r.frozen_text.clone(),
         frozen_discarded: r.frozen_discarded,
-        pick: eravon_dispute::seal::pick_from(&r.ledger),
-        unread: r.ledger.as_ref().err().cloned(),
+        root: r.view.root.clone(),
+        basis: r.view.basis.clone(),
+        pick,
+        unread,
     })
 }
 
@@ -90,10 +101,10 @@ mod tests {
     #[test]
     fn a_seal_with_no_judge_or_no_kept_manifest_is_refused_by_name() {
         let t = eravon_chain::transport::Auto::web_roots().expect("roots");
-        let table = eravon_chain::endpoints::Table::new(vec!["http://127.0.0.1:1".to_string()]).expect("table");
+        let table = eravon_chain::endpoints::Table::new(1, vec!["http://127.0.0.1:1".to_string()]).expect("table");
         let route: eravon_goods::company::Route = Ok((t, table));
         let w = eravon_cands::wire::Wire::on(&route, &["0x00000000000000000000000000000000000000cc".to_string()], 1_790_000_000).expect("a wire");
-        let none = read(&w, "0x0000000000000000000000000000000000000000", "").expect_err("no judge");
+        let none = read(&w, "0x0000000000000000000000000000000000000000", "", false).expect_err("no judge");
         assert_eq!(none.name, R_NO_JUDGE);
         let data = eravon_vault::testing::fresh();
         let me = "0x00000000000000000000000000000000000000aa".to_string();

@@ -82,7 +82,7 @@ impl eravon_send::checked::Room for Room {
 }
 
 fn table(port: u16) -> Table {
-    let t = Table::new(vec![format!("http://127.0.0.1:{port}")]).unwrap();
+    let t = Table::new(1, vec![format!("http://127.0.0.1:{port}")]).unwrap();
     let _ = t.chain.set(1);
     t
 }
@@ -102,7 +102,7 @@ fn a_log_read_asked_again_asks_only_what_is_new() {
         for head in [4_000u64, 4_100, 4_200] {
             let t = Count { head, logs: logs.clone(), asked: Default::default(), blocks: Default::default() };
             let _a = eravon_chain::action::open(keep.then(|| record.clone() as Arc<dyn eravon_chain::settled::Keep>));
-            let (rows, _) = eravon_chain::read::logs(&t, &tb, &addr(0), 0, eravon_chain::seam::Upto::Latest).expect("read");
+            let (rows, _) = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instance(&addr(0), 0, eravon_chain::seam::Upto::Latest)).expect("read");
             assert_eq!(rows.len(), 40);
             asks += t.n("eth_getLogs");
             blocks += *t.blocks.lock().unwrap();
@@ -125,7 +125,7 @@ fn an_orders_page_reads_its_instances_events_in_one_question() {
         let t = Count { head: 3_000, logs: logs.clone(), asked: Default::default(), blocks: Default::default() };
         let _a = eravon_chain::action::open(None);
         for i in 0..n {
-            let _ = eravon_chain::read::logs(&t, &tb, &addr(i), 2_000, eravon_chain::seam::Upto::Latest).expect("read");
+            let _ = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instance(&addr(i), 2_000, eravon_chain::seam::Upto::Latest)).expect("read");
         }
         t.n("eth_getLogs")
     };
@@ -133,7 +133,7 @@ fn an_orders_page_reads_its_instances_events_in_one_question() {
         let t = Count { head: 3_000, logs, asked: Default::default(), blocks: Default::default() };
         let _a = eravon_chain::action::open(None);
         let all: Vec<String> = (0..n).map(addr).collect();
-        let (rows, _) = eravon_chain::read::logs_at_any(&t, &tb, &all, 2_000, eravon_chain::seam::Upto::Latest).expect("read");
+        let (rows, _) = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instances(&all, 2_000, eravon_chain::seam::Upto::Latest)).expect("read");
         assert_eq!(rows.len(), n);
         t.n("eth_getLogs")
     };
@@ -293,7 +293,7 @@ fn records(orders: u64) -> Vec<(u64, Vec<String>)> {
 }
 
 fn table_at(host: &str) -> Table {
-    Table::new(vec![format!("http://{host}:1")]).expect("端点表")
+    Table::new(1, vec![format!("http://{host}:1")]).expect("端点表")
 }
 
 #[test]
@@ -433,7 +433,7 @@ fn a_ledger_with_class_items_asks_once_whatever_the_anchors() {
         let mut logs: Vec<(String, u64, Vec<String>)> = vec![(reg.clone(), 90, vec![anchored.clone(), sender.clone(), format!("0x{:064x}", 7)])];
         logs.extend((0..n).map(|i| (addr(1_000 * port as usize + i), 100 + i as u64, vec![anchored.clone(), sender.clone(), format!("0x{:064x}", i + 1)])));
         let t = Board { logs, posts: Default::default(), log_questions: Default::default() };
-        let tb = Table::new(vec![format!("http://127.0.0.1:{port}"), format!("http://127.0.0.1:{}", port + 1)]).unwrap();
+        let tb = Table::new(1, vec![format!("http://127.0.0.1:{port}"), format!("http://127.0.0.1:{}", port + 1)]).unwrap();
         let w = eravon_scan::ledger::Window {
             chain_id: 31_337,
             from: 0,

@@ -33,7 +33,7 @@ impl Fault {
             Fault::Label => "请填写备注名".into(),
             Fault::Address(a) => format!("{a:?} 不是有效地址"),
             Fault::Pointer(p) => format!("{p:?} 不是有效的行会地址"),
-            Fault::Chain { want, got } => format!("网络不匹配({got} ≠ {want})"),
+            Fault::Chain { got, .. } => format!("这个家没添链 {got}"),
             Fault::Exists(a) => format!("{a} 已存在"),
             Fault::Missing(a) => format!("找不到 {a}"),
             Fault::Kind(k) => format!("候选表上有一行的类是 {k:?},只有 judge 与 guild 两种;这一本表是早先按错位写下来的"),

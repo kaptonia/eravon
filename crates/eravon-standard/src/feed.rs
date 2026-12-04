@@ -142,7 +142,14 @@ fn positive(answer: &str) -> bool {
     !answer.starts_with('-') && answer.bytes().any(|b| b.is_ascii_digit() && b != b'0')
 }
 
+pub fn fresh_enough(answer: &str, updated_at: u64, now: u64, max_stale: u64) -> bool {
+    positive(answer) && now.saturating_sub(updated_at) <= max_stale
+}
+
 fn stale_gate(answer: &str, updated_at: u64, now: u64, max_stale: u64) -> R<()> {
+    if fresh_enough(answer, updated_at, now, max_stale) {
+        return Ok(());
+    }
     if !positive(answer) {
         return Err(Fault::Precheck {
             gate: GATE_PRICE,

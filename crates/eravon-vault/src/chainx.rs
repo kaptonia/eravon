@@ -3,6 +3,8 @@ use crate::key::Address;
 use eravon::json::Value;
 use eravon_chain::rpc;
 pub use eravon_send::Why;
+pub use eravon_send::behind as audit;
+pub use eravon_send::checked::{audit_file, FailSaid, Room};
 
 pub use eravon_send::node::{forget_serving, refusal_of, route_of, said, wei, Endpoint, Got, Https, Kind, Layer, NodeAddr, Refusal, Said, Wire, FEE_FACTS, MAX_HEAD_LAG, SEND_BACKOFF, TIP_FACTS, TX_FACTS};
 
@@ -101,6 +103,10 @@ pub fn keys_file_said() -> Option<String> {
 
 pub fn nodes_of(s: &crate::settings::Settings) -> Vec<Endpoint> {
     eravon_send::node::settings_nodes(&s.ground())
+}
+
+pub fn chain_nodes(g: &eravon_seal::ground::Ground, chain: u64) -> Vec<String> {
+    eravon_send::node::written_of(g, chain)
 }
 
 fn layer_key(l: Layer) -> crate::lang::Key {
@@ -339,6 +345,25 @@ pub fn head_block(eps: &[Endpoint], chain: u64) -> Result<(u64, usize), Fault> {
     eravon_send::node::head_block(eps, chain).map_err(Fault::from)
 }
 
+pub fn heads(eps: &[Endpoint], chains: &[u64], within: Option<std::time::Duration>) -> Vec<(u64, Result<(u64, usize), Fault>)> {
+    let each: Vec<eravon_chain::endpoints::Each<Vec<Endpoint>>> = chains.iter().map(|c| eravon_chain::endpoints::Each::new(*c, eps.iter().filter(|e| e.chain == *c).cloned().collect(), within)).collect();
+    eravon_chain::endpoints::each_chain(each, |c, mine: Vec<Endpoint>| head_block(&mine, c), |_, _| {})
+        .into_iter()
+        .map(|(c, got)| {
+            let r = match got {
+                eravon_chain::endpoints::Got::Read(h) => Ok(h),
+                eravon_chain::endpoints::Got::Failed(f) => Err(f),
+                eravon_chain::endpoints::Got::Late | eravon_chain::endpoints::Got::Lost => Err(late(c)),
+            };
+            (c, r)
+        })
+        .collect()
+}
+
+pub fn late(chain: u64) -> Fault {
+    Fault::known(crate::fault::Known::Unreachable, crate::lang::both_of(|| format!("chainId={chain} {}", crate::lang::t(crate::lang::Key::CandsAbsentUnreachable))))
+}
+
 pub fn head_time(eps: &[Endpoint], chain: u64) -> Result<(u64, u64, usize), Fault> {
     speak();
     eravon_send::node::head_time(eps, chain).map_err(Fault::from)
@@ -348,6 +373,8 @@ pub fn serving(eps: &[Endpoint], chain: u64) -> Result<(Vec<Endpoint>, Vec<Strin
     speak();
     eravon_send::node::serving(eps, chain).map(|(kept, left)| (kept, left.iter().map(said_of).collect())).map_err(Fault::from)
 }
+
+pub use eravon_send::fingerprint::{check as contract_check, Checked};
 
 #[cfg(test)]
 pub fn disagree_trouble(words: &str) -> SendTrouble {

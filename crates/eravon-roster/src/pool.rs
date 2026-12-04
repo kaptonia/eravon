@@ -27,6 +27,7 @@ pub enum PoolRefusal {
     PanelWord,
     PanelEmpty,
     Pace,
+    NoLane,
 }
 
 impl PoolRefusal {
@@ -46,20 +47,18 @@ impl PoolRefusal {
             PoolRefusal::PanelWord => "E_POOL_PANEL_WORD",
             PoolRefusal::PanelEmpty => "E_POOL_PANEL_EMPTY",
             PoolRefusal::Pace => "E_POOL_PACE",
+            PoolRefusal::NoLane => "E_POOL_NO_LANE",
         }
     }
 }
 
-pub fn paced_interval(chain: u64) -> Option<u64> {
-    eravon_literals::constants::NETWORKS.iter().find(|n| n.standard.chain_id == chain && n.consensus_hashes).map(|n| n.block_secs)
-}
-
 pub const SEED_BLOCKS: u64 = 256;
 
-pub fn pace(chain: u64, offer_window: u64) -> Result<(), PoolRefusal> {
-    match paced_interval(chain) {
-        Some(interval) if offer_window >= SEED_BLOCKS.saturating_mul(interval) => Ok(()),
-        _ => Err(PoolRefusal::Pace),
+pub fn pace(pace_ms: Option<u64>, offer_window: u64) -> Result<(), PoolRefusal> {
+    match pace_ms {
+        None => Err(PoolRefusal::NoLane),
+        Some(ms) if offer_window.saturating_mul(1000) >= SEED_BLOCKS.saturating_mul(ms) => Ok(()),
+        Some(_) => Err(PoolRefusal::Pace),
     }
 }
 
@@ -114,11 +113,7 @@ pub fn panel_hash(members: &[String], amanah_hashes: &[String]) -> Option<String
 }
 
 pub fn standard_code_hash() -> &'static str {
-    eravon_literals::constants::active_standard().proxy_code_hash
-}
-
-pub fn standard_chain_id() -> u64 {
-    eravon_literals::constants::active_standard().chain_id
+    eravon_literals::constants::STANDARD_TABLE.proxy_code_hash
 }
 
 pub fn candidate_set(
@@ -287,11 +282,17 @@ mod tests {
 
     #[test]
     fn the_pace_needs_a_consensus_chain_and_a_window_of_256_blocks() {
-        assert_eq!(pace(1, 256 * 12), Ok(()));
-        assert_eq!(pace(11_155_111, 256 * 12 + 1), Ok(()));
-        assert_eq!(pace(1, 256 * 12 - 1), Err(PoolRefusal::Pace));
-        assert_eq!(pace(31_337, u64::MAX), Err(PoolRefusal::Pace), "块哈希不出于共识的链不给行会道");
-        assert_eq!(pace(1, 0), Err(PoolRefusal::Pace));
+        let main = eravon_literals::constants::Facts::known(1).pace_ms;
+        assert_eq!(main, Some(12_000));
+        assert_eq!(pace(main, 256 * 12), Ok(()));
+        assert_eq!(pace(eravon_literals::constants::Facts::known(11_155_111).pace_ms, 256 * 12 + 1), Ok(()));
+        assert_eq!(pace(main, 256 * 12 - 1), Err(PoolRefusal::Pace));
+        assert_eq!(pace(None, u64::MAX), Err(PoolRefusal::NoLane), "块哈希不出于共识的链不给行会道");
+        assert_eq!(pace(eravon_literals::constants::Facts::known(31_337).pace_ms, u64::MAX), Err(PoolRefusal::NoLane), "a chain not measured has no lane");
+        assert_eq!(pace(main, 0), Err(PoolRefusal::Pace));
+        assert_eq!((pace(Some(2_000), 512), pace(Some(2_000), 511)), (Ok(()), Err(PoolRefusal::Pace)), "two-second slots: 256 of them is 512 seconds");
+        assert_eq!((pace(Some(250), 64), pace(Some(250), 63)), (Ok(()), Err(PoolRefusal::Pace)), "a sub-second pace is kept in milliseconds");
+        assert_eq!(pace(Some(u64::MAX), u64::MAX), Ok(()), "both sides saturate rather than overflow");
     }
 
     #[test]

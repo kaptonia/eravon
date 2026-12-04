@@ -21,9 +21,14 @@ pub fn keep_by(find: fn() -> Option<Arc<Room>>) {
 }
 
 fn room() -> Option<Arc<Room>> {
-    if eravon_chain::action::keeper().is_none() || eravon_chain::recall::current().is_some() {
+    if eravon_chain::recall::current().is_some() {
         return None;
     }
+    room_read()
+}
+
+fn room_read() -> Option<Arc<Room>> {
+    eravon_chain::action::keeper()?;
     let find = ROOM.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     find()
 }
@@ -67,7 +72,7 @@ pub struct Record {
 }
 
 pub fn known() -> Record {
-    room().and_then(|r| r.read(FILE)).map(|b| read(&b)).unwrap_or_default()
+    room_read().and_then(|r| r.read(FILE)).map(|b| read(&b)).unwrap_or_default()
 }
 
 pub fn add(new: &Record) {

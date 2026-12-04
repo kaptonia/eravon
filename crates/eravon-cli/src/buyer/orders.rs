@@ -12,13 +12,25 @@ pub(super) fn list(c: &Ctx, f: &Flags) -> R<Out> {
         local.extend(home::or_missing((|| Ok(c.read()?.list(owner, Box_::Packs)?))())?);
     }
     let on_chain: Vec<String> = sweep.cases.iter().map(|x| x.case_id.clone()).collect();
-    let pending: Vec<Out> = local
-        .iter()
-        .filter(|r| r.field("caseId").is_some_and(|c| !on_chain.iter().any(|x| x.eq_ignore_ascii_case(c))))
-        .map(|r| r.row())
-        .collect();
+    let pack_chain = |owner: &str, r: &eravon_store::record::Record| c.read().ok().and_then(|s| s.part(owner, Box_::Packs, &r.id, "pack.json").ok()).and_then(|b| k3::pack::pack(&b).ok()).map(|p| p.chain_id);
+    let mut pending: Vec<Out> = Vec::new();
+    for owner in &ks.owners {
+        let held = home::or_missing((|| Ok(c.read()?.list(owner, Box_::Packs)?))())?;
+        for r in held.iter().filter(|r| r.field("caseId").is_some_and(|c| !on_chain.iter().any(|x| x.eq_ignore_ascii_case(c)))) {
+            let on = pack_chain(owner, r);
+            if on.is_some_and(|x| x != w.chain_id) {
+                continue;
+            }
+            let Out::O(mut m) = r.row() else { continue };
+            m.push(("chainId", Out::N(on.unwrap_or(w.chain_id))));
+            m.sort_by(|a, b| a.0.cmp(b.0));
+            pending.push(Out::O(m));
+        }
+    }
+    let _ = &local;
     let mut rows = vec![
         ("agreement", Out::S(sweep.agreement.to_string())),
+        ("chainId", Out::N(w.chain_id)),
         (
             "cases",
             Out::A(
@@ -29,6 +41,7 @@ pub(super) fn list(c: &Ctx, f: &Flags) -> R<Out> {
                         Out::O(vec![
                             ("block", Out::N(x.block)),
                             ("caseId", Out::S(x.case_id.clone())),
+                            ("chainId", Out::N(w.chain_id)),
                             ("instance", Out::S(x.instance.clone())),
                             ("seller", Out::S(x.seller.clone())),
                             ("tx", Out::S(x.tx.clone())),

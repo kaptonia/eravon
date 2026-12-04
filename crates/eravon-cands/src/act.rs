@@ -51,7 +51,7 @@ impl From<a1::fault::Fault> for Refused {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Seat {
-    Named { judge: String, label: String, narrow: Vec<String> },
+    Named { judge: String, unadded: Vec<u64> },
     Guild { guild: String, seq: u64, panel_hash: String, pool: usize, routed: bool },
 }
 
@@ -73,20 +73,36 @@ pub fn judge_party(judge: &str, parties: &[&str]) -> bool {
 pub const E_JUDGE_PARTY: &str = "E_ACT_JUDGE_PARTY";
 
 pub fn check<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> Result<Passed, Refused> {
+    check_seated(a, o, logic).1
+}
+
+pub fn check_seated<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> (Vec<u64>, Result<Passed, Refused>) {
     crate::mark::mark(crate::mark::FEATURE);
     if !zero(&o.offer.judge) && judge_party(&o.offer.judge, &[&o.offer.seller_key, &o.buyer_key]) {
-        return Err(refuse(gate::JUDGE, E_JUDGE_PARTY, format!("判官 {} 是这一单的当事人", o.offer.judge)));
+        return (Vec::new(), Err(refuse(gate::JUDGE, E_JUDGE_PARTY, format!("判官 {} 是这一单的当事人", o.offer.judge))));
     }
-    standard(a, logic)?;
-    let (quote, seat) = seat(a, &Candidate::of(o))?;
-    let priced = precheck::priced(a.t, a.table, o, &quote)?;
-    precheck::deposit(a.t, a.table, o, logic, &priced)?;
-    precheck::not_revoked(a.t, a.table, o, logic)?;
-    if matches!(seat, Seat::Guild { .. }) {
-        let q = eravon_terms::quote::decode(&quote).map_err(|f| refuse(gate::QUOTE, "E_ACT_BAD_QUOTE", format!("{:?}", f.token)))?;
-        crate::quote::paced(a.chain_id, &q).map_err(|why| refuse(gate::PACE, eravon_roster::pool::PoolRefusal::Pace.name(), why))?;
+    if let Err(r) = standard(a, logic) {
+        return (Vec::new(), Err(r));
     }
-    Ok(Passed { quote, priced, seat })
+    let (quote, seat) = match seat(a, &Candidate::of(o)) {
+        Ok(x) => x,
+        Err(r) => return (Vec::new(), Err(r)),
+    };
+    let unadded = match &seat {
+        Seat::Named { unadded, .. } => unadded.clone(),
+        Seat::Guild { .. } => Vec::new(),
+    };
+    let rest = (|| -> Result<Passed, Refused> {
+        let priced = precheck::priced(a.t, a.table, o, &quote)?;
+        precheck::deposit(a.t, a.table, o, logic, &priced)?;
+        precheck::not_revoked(a.t, a.table, o, logic)?;
+        if matches!(seat, Seat::Guild { .. }) {
+            let q = eravon_terms::quote::decode(&quote).map_err(|f| refuse(gate::QUOTE, "E_ACT_BAD_QUOTE", format!("{:?}", f.token)))?;
+            crate::quote::paced(a.chain_id, a.table.facts.pace_ms, &q).map_err(|(name, why)| refuse(gate::PACE, name, why))?;
+        }
+        Ok(Passed { quote, priced, seat })
+    })();
+    (unadded, rest)
 }
 
 pub fn priced<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> Result<Priced, Refused> {
@@ -97,7 +113,7 @@ pub fn priced<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> Result<Pr
 }
 
 fn standard<T: Transport>(a: &Act<'_, T>, logic: &str) -> Result<(), Refused> {
-    let row = eravon_literals::constants::active_standard();
+    let row = eravon_literals::constants::STANDARD_TABLE;
     if !logic.eq_ignore_ascii_case(row.logic) {
         return Err(refuse(gate::STANDARD, "E_ACT_STANDARD_LOGIC", format!("逻辑地址 {logic} 不是标准表那一枚 {}", row.logic)));
     }
@@ -161,22 +177,12 @@ fn named<T: Transport>(a: &Act<'_, T>, c: &Candidate) -> Result<(Vec<u8>, Seat),
         JudgeReading::Mismatch => return Err(refuse(gate::JUDGE, "E_ACT_JUDGE_MISMATCH", "判官资料写的是别的地址")),
     };
     let want = offered(&doc.entry_id, r.active, &a1::order::hex_of(&c.amanah_hash))?;
-    let l = eravon_scan::ledger::read(a.t, a.table, a.ev, a.chain_id, &doc.root, &doc.basis, a.head).map_err(|e| refuse(gate::LEDGER, &e.name(), e.detail()))?;
-    if !crate::judge::in_lineage(&l, &doc.judge) {
-        return Err(refuse(gate::LEDGER, "E_ACT_JUDGE_LINEAGE", format!("账本世系里没有 {}:这张资料不是此账本主人的", doc.judge)));
-    }
-    let entry = l
-        .entry(&want)
-        .filter(|e| e.value.get("entryType").and_then(Value::as_str) == Some(eravon_galeed::body::AMANAH))
-        .ok_or_else(|| {
-            if let Some(d) = l.discarded_entry(&want) {
-                return refuse(gate::LEDGER, E_ACT_AMANAH_DISCARDED, format!("判法条目 {want} {}(交易 {},块 {})", eravon_scan::ledger::DISCARDED_SAYS, d.tx, d.block));
-            }
-            let unchecked = if l.unchecked.is_empty() { String::new() } else { format!(";另有 {} 条锚{}", l.unchecked.len(), eravon_scan::ledger::UNCHECKED) };
-            refuse(gate::LEDGER, "E_ACT_AMANAH_UNANCHORED", format!("判法条目 {want} 不在审计出的账本里(标签 {}){unchecked}", l.label()))
-        })?;
+    let f = eravon_scan::fast::read(a.t, a.table, a.ev, a.head, &doc.root, &doc.basis, &eravon_scan::fast::wants_entry(&want)).map_err(|e| refuse(gate::LEDGER, &e.name(), e.detail()))?;
+    let state = crate::judge::LedgerState::of(&f, &doc.judge, &want);
+    state.gate(&doc.judge, &want).map_err(|(n, why)| refuse(gate::LEDGER, n, why))?;
+    let entry = f.ledger().entry(&want).ok_or_else(|| refuse(gate::LEDGER, crate::judge::E_LEDGER_UNDECIDED, format!("判法条目 {want} 未能判定")))?;
     let quote = quote_under(entry.value.get("body").and_then(|b| b.get("quotes")), a.chain_id, &c.token)?;
-    Ok((quote, Seat::Named { judge: r.final_addr.clone(), label: l.label(), narrow: l.narrow.clone() }))
+    Ok((quote, Seat::Named { judge: r.final_addr.clone(), unadded: state.unadded }))
 }
 
 fn offered(offers: &str, active: bool, want: &str) -> Result<String, Refused> {

@@ -71,7 +71,7 @@ fn write_sample(data: &str, address: &str, chain: u64, then: impl FnOnce(&mut se
     then(&mut ident);
     crate::store::write_identity(data, address, &ident).map_err(Fault::from)?;
     if !crate::store::write_factory_endpoints(data, address, chain).map_err(Fault::from)? {
-        return Ok((crate::store::endpoints(data, address).map_err(Fault::from)?.len(), FROM_KEPT));
+        return Ok((crate::store::endpoints(data, address, crate::store::network(data, address).map_err(Fault::from)?).map_err(Fault::from)?.len(), FROM_KEPT));
     }
     Ok((sample.len(), from))
 }
@@ -84,7 +84,7 @@ pub fn born(s: &store::Store, data: &str, address: &str, chain: u64, now: u64) -
         Err(e) => return Err(Fault::from(e)),
     }
     if on_disk {
-        let n = crate::store::endpoints(data, address).map_err(Fault::from)?.len();
+        let n = crate::store::endpoints(data, address, crate::store::network(data, address).map_err(Fault::from)?).map_err(Fault::from)?.len();
         return Ok(Born { endpoints: n, from: FROM_KEPT });
     }
     let (endpoints, from) = write_sample(data, address, chain, |_| {})?;
@@ -204,7 +204,7 @@ pub fn land(
     s.init_identity(&address, now).map_err(Fault::from)?;
     accounts::switch(data, seat, &address)?;
 
-    let (endpoints, from) = write_sample(data, &address, eravon_literals::constants::default_network().standard.chain_id, |ident| {
+    let (endpoints, from) = write_sample(data, &address, eravon_literals::constants::default_network().chain_id, |ident| {
         if let Some(p) = &payout_ok {
             ident.payout = p.clone();
         }
@@ -303,7 +303,7 @@ pub fn self_check(data: &str, seat: Seat) -> R<String> {
         }
     }
     let ident = crate::store::read_identity(data, &who).map_err(Fault::from)?;
-    let nodes = crate::store::endpoints(data, &who).map_err(Fault::from)?;
+    let nodes = crate::store::endpoints(data, &who, crate::store::network(data, &who).map_err(Fault::from)?).map_err(Fault::from)?;
     Ok(format!(
         "自检过:密钥库 {} 枚身份 · 当前钥 {} · 四收纳处齐 · 端点 {} 个 · 收款地址 {}",
         v.identities.len(),
@@ -343,11 +343,11 @@ mod tests {
         let sample = eravon_literals::constants::endpoint_table_factory_sample().get().map_or(0, |v| v.len());
         let added = crate::add::made(&open, Seat::Buyer, "后加的钥", false).unwrap();
         let st = store::open_write(&d, WRITER, 900).unwrap();
-        assert_eq!(born(&st, &d, &added, eravon_literals::constants::default_network().standard.chain_id, 900).unwrap(), Born { endpoints: sample, from: FROM_SAMPLE });
-        assert_eq!(crate::store::endpoints(&d, &added).unwrap().len(), sample);
+        assert_eq!(born(&st, &d, &added, eravon_literals::constants::default_network().chain_id, 900).unwrap(), Born { endpoints: sample, from: FROM_SAMPLE });
+        assert_eq!(crate::store::endpoints(&d, &added, crate::store::network(&d, &added).unwrap()).unwrap().len(), sample);
         crate::store::write_endpoints(&d, &added, &[]).unwrap();
-        assert_eq!(born(&st, &d, &added, eravon_literals::constants::default_network().standard.chain_id, 900).unwrap(), Born { endpoints: 0, from: FROM_KEPT });
-        assert!(crate::store::endpoints(&d, &added).unwrap().is_empty());
+        assert_eq!(born(&st, &d, &added, eravon_literals::constants::default_network().chain_id, 900).unwrap(), Born { endpoints: 0, from: FROM_KEPT });
+        assert!(crate::store::endpoints(&d, &added, crate::store::network(&d, &added).unwrap()).unwrap().is_empty());
     }
 
     #[test]
@@ -360,14 +360,14 @@ mod tests {
         let buyer = row.address(crate::vault::role_of(Seat::Buyer)).unwrap().hex();
         let own = vec!["http://127.0.0.1:9".to_string()];
         crate::store::write_endpoints(&d, &buyer, &own).unwrap();
-        let written = crate::store::home_settings(&d, &buyer).unwrap().expect("the buyer seat's home").endpoints;
+        let written = crate::store::home_settings(&d, &buyer).unwrap().expect("the buyer seat's home").chains;
         assert!(!crate::records::single_path(&buyer, crate::local::Doc::IdentitySettings).unwrap().exists(), "no identity settings yet");
-        let b = seat(&d, Seat::Buyer, &buyer, eravon_literals::constants::default_network().standard.chain_id, 901).unwrap();
+        let b = seat(&d, Seat::Buyer, &buyer, eravon_literals::constants::default_network().chain_id, 901).unwrap();
         assert_eq!(b, Born { endpoints: 1, from: FROM_KEPT });
-        assert_eq!(crate::store::home_settings(&d, &buyer).unwrap().expect("home").endpoints, written, "the table as written, byte for byte");
-        assert_eq!(crate::store::endpoints(&d, &buyer).unwrap(), own);
-        assert!(!crate::store::write_factory_endpoints(&d, &buyer, eravon_literals::constants::default_network().standard.chain_id).unwrap());
-        assert_eq!(crate::store::home_settings(&d, &buyer).unwrap().expect("home").endpoints, written);
+        assert_eq!(crate::store::home_settings(&d, &buyer).unwrap().expect("home").chains, written, "the table as written, byte for byte");
+        assert_eq!(crate::store::endpoints(&d, &buyer, crate::store::network(&d, &buyer).unwrap()).unwrap(), own);
+        assert!(!crate::store::write_factory_endpoints(&d, &buyer, eravon_literals::constants::default_network().chain_id).unwrap());
+        assert_eq!(crate::store::home_settings(&d, &buyer).unwrap().expect("home").chains, written);
     }
 
     #[test]
@@ -379,39 +379,39 @@ mod tests {
         let sample = eravon_literals::constants::endpoint_table_factory_sample().get().map_or(0, |v| v.len());
         let (first, _) = crate::accounts::new_words(&open, Seat::Seller, "后加一", 900).unwrap();
         let st = store::open_write(&d, WRITER, 900).unwrap();
-        let b = born_added(&st, &d, &first, eravon_literals::constants::default_network().standard.chain_id, 900);
+        let b = born_added(&st, &d, &first, eravon_literals::constants::default_network().chain_id, 900);
         assert_eq!(b.own.unwrap(), Born { endpoints: sample, from: FROM_SAMPLE });
         assert!(b.others.is_empty(), "the buyer seat is not laid out: nothing born there");
         drop(st);
         let (row, _) = crate::records::seat_of(SELLER).unwrap();
         let buyer_primary = row.address(crate::vault::role_of(Seat::Buyer)).unwrap().hex();
-        seat(&d, Seat::Buyer, &buyer_primary, eravon_literals::constants::default_network().standard.chain_id, 900).unwrap();
+        seat(&d, Seat::Buyer, &buyer_primary, eravon_literals::constants::default_network().chain_id, 900).unwrap();
         let (second, _) = crate::accounts::new_words(&open, Seat::Seller, "后加二", 900).unwrap();
         let st = store::open_write(&d, WRITER, 900).unwrap();
-        let b = born_added(&st, &d, &second, eravon_literals::constants::default_network().standard.chain_id, 900);
+        let b = born_added(&st, &d, &second, eravon_literals::constants::default_network().chain_id, 900);
         assert!(b.own.is_ok());
         let others: Vec<(Seat, String)> = b.others.into_iter().map(|o| o.map(|(s, a, _)| (s, a)).unwrap()).collect();
         assert_eq!(others.len(), 1, "the identity's buyer key, on the laid-out buyer seat");
         assert_eq!(others[0].0, Seat::Buyer);
-        assert_eq!(crate::store::endpoints(&d, &others[0].1).unwrap().len(), sample, "born with the factory table");
+        assert_eq!(crate::store::endpoints(&d, &others[0].1, crate::store::network(&d, &others[0].1).unwrap()).unwrap().len(), sample, "born with the factory table");
     }
 
     #[test]
     fn a_key_is_born_on_the_row_chosen_with_that_rows_factory_nodes() {
-        for n in eravon_literals::constants::NETWORKS {
-            let chain = n.standard.chain_id;
+        for n in eravon_literals::constants::PRESETS {
+            let chain = n.chain_id;
             let d = home(&format!("net-{}", n.name));
             let got = land(&d, Mode::First, Seat::Seller, "主钥", false, Source::Words(PHRASE), PIN, None, None, 900).unwrap();
             let head = eravon_literals::constants::default_network();
             assert_eq!(got.endpoints, head.factory.len(), "a first run: the head row's factory sample");
             let mut open = Session::locked(&d);
             open.unlock(PIN).unwrap();
-            assert_eq!(crate::store::network(&d, SELLER).unwrap(), head.standard.chain_id);
+            assert_eq!(crate::store::network(&d, SELLER).unwrap(), head.chain_id);
             let added = crate::add::made(&open, Seat::Buyer, "后加", false).unwrap();
             let st = store::open_write(&d, WRITER, 900).unwrap();
             born(&st, &d, &added, chain, 900).unwrap();
             assert_eq!(crate::store::network(&d, &added).unwrap(), chain, "{}: the row chosen", n.name);
-            let nodes = crate::store::endpoints(&d, &added).unwrap();
+            let nodes = crate::store::endpoints(&d, &added, crate::store::network(&d, &added).unwrap()).unwrap();
             assert_eq!(nodes, eravon_literals::constants::factory_of(&n).iter().map(|u| u.to_string()).collect::<Vec<_>>(), "{}: that row's factory nodes", n.name);
             let _ = std::fs::remove_dir_all(&d);
         }

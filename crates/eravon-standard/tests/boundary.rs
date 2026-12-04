@@ -87,7 +87,7 @@ fn init_and_cancel_refuse_a_member_past_its_width() {
 
 #[test]
 fn revoke_accept_funding_and_post_take_their_edges() {
-    let logic = eravon_literals::constants::active_standard().logic;
+    let logic = eravon_literals::constants::STANDARD_TABLE.logic;
     let seller = format!("0x{}", "1".repeat(40));
     for th in [[0u8; 32], [0xff; 32]] {
         let c = call::revoke(logic, &seller, &th).expect("写得出");
@@ -173,10 +173,10 @@ fn the_renewed_events_carry_the_source_rows() {
 fn a_merged_call_never_carries_init() {
     let o = order_with(|_| {});
     let init = init_of(&o).expect("写得出");
-    let other = call::revoke(eravon_literals::constants::active_standard().logic, &format!("0x{}", "1".repeat(40)), &[1; 32]).expect("写得出");
+    let other = call::revoke(eravon_literals::constants::STANDARD_TABLE.logic, &format!("0x{}", "1".repeat(40)), &[1; 32]).expect("写得出");
     let e = call::merged(&[&other, &init]).expect_err("合并里有 init 该拒");
     assert_eq!(e.precheck_gate(), Some(eravon_standard::precheck::GATE_CALLER));
-    let dep = call::deploy_instance(&[7; 32], eravon_literals::constants::active_standard().logic).expect("写得出");
+    let dep = call::deploy_instance(&[7; 32], eravon_literals::constants::STANDARD_TABLE.logic).expect("写得出");
     let permit_like = call::erc20_transfer(&format!("0x{}", "5".repeat(40)), &format!("0x{}", "9".repeat(40)), &[0; 32]).expect("写得出");
     let by = call::BySig::Dispute { sig: vec![1; 65] }.call(&format!("0x{}", "9".repeat(40))).expect("写得出");
     assert!(call::merged(&[&dep, &permit_like]).is_ok(), "部署与无门的币调用可合");

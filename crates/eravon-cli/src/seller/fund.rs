@@ -40,6 +40,22 @@ pub(super) fn fund_check(c: &Ctx, f: &Flags) -> R<Out> {
     let st = eravon_goods::fund::state(&w.t, &w.table, &w.logic, &who, &fund, &token).map_err(s1)?;
     let mut rows = state_rows(&st);
     rows.push(("logic", Out::S(w.logic.clone())));
+    let own = f.opt("--company").is_none() && f.opt("--fund").is_none() && eravon_payways::ways::read(&c.data, &me).is_ok_and(|x| x.own);
+    if own {
+        let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+        let t = eravon_orders::table::table(&c.data, &me, eravon_scan::scan::Side::Seller, &sw).and_then(eravon_orders::table::Table::complete).map_err(|(n, d)| Fault::Down { layer: "S2", token: n, why: d })?;
+        let held = eravon_orders::table::in_flight(&t.rows, &fund).into_iter().find(|(x, _)| *x == token).map(|(_, a)| a.to_dec()).unwrap_or_else(|| "0".into());
+        rows.push(("inFlight", Out::S(held)));
+    }
+    if f.flag("--usd") {
+        let d = shared::decimals_for(&c.data, w.chain_id, Some(&w), &token).map(u64::from);
+        let worth = eravon_standard::worth::on(&w.t, &w.table, &token, &st.available.to_dec(), d, c.now);
+        match (worth.usd(), worth.why()) {
+            (Some(u), _) => rows.push(("availableUsd", Out::S(u))),
+            (None, Some(why)) => rows.push(("availableUnpriced", Out::S(why.to_string()))),
+            _ => {}
+        }
+    }
     rows.push(("token", Out::S(token)));
     let mut hints: Vec<Out> = Vec::new();
     if f.opt("--id").is_some() {

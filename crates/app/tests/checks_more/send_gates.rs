@@ -139,7 +139,7 @@ fn signed(form: &str) -> String {
 fn send(raw: &str, nodes: &[&Node]) -> Result<eravon_chain::sending::Sent, Fault> {
     eravon_chain::patience::set_waits(Some(Duration::ZERO));
     let t = eravon_chain::transport::Http::with_timeout(Duration::from_secs(10));
-    let table = eravon_chain::table::Table::new(nodes.iter().map(|n| n.url.clone()).collect()).expect("a table");
+    let table = eravon_chain::table::Table::new(1, nodes.iter().map(|n| n.url.clone()).collect()).expect("a table");
     let bytes = eravon::hexfmt::decode(raw).expect("raw hex");
     eravon_chain::sending::send_everywhere(&t, &table, &bytes, &hash_of(raw))
 }
@@ -160,7 +160,7 @@ fn direct(nodes: &[&Node]) -> eravon_cli::fault::R<eravon_cli::send::Delivered> 
     eravon_store::writer::machine_at(Some(homes().join("machine")));
     let w = eravon_cli::shared::Wire {
         t: eravon_chain::transport::Auto::web_roots().expect("a transport"),
-        table: eravon_chain::table::Table::new(nodes.iter().map(|n| n.url.clone()).collect()).expect("a table"),
+        table: eravon_chain::table::Table::new(1, nodes.iter().map(|n| n.url.clone()).collect()).expect("a table"),
         source: eravon_cli::home::Source::Inline,
         chain_id: 31337,
         logic: String::new(),

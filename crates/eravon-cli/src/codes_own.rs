@@ -162,7 +162,7 @@ impl Reason {
     }
 }
 
-pub const DESK: [(&str, &str); 297] = [
+pub const DESK: [(&str, &str); 301] = [
     ("FONT_MISSING", "E_FONT_MISSING"),
     ("E_APP_FILE_MISSING", "E_APP_FILE_MISSING"),
     ("E_APP_DENIED", "E_APP_DENIED"),
@@ -456,6 +456,10 @@ pub const DESK: [(&str, &str); 297] = [
     ("CREDENTIAL_FULL", "E_CREDENTIAL_FULL"),
     ("CREDENTIAL_ROW_GONE", "E_CREDENTIAL_ROW_GONE"),
     ("CREDENTIAL_RECLAIMED", "E_CREDENTIAL_RECLAIMED"),
+    ("CHAIN_NOT_ADDED", "E_CHAIN_NOT_ADDED"),
+    ("TEST_MODE_FIXED", "E_TEST_MODE_FIXED"),
+    ("CHAIN_KEPT", "E_CHAIN_KEPT"),
+    ("CONTRACT_CHECK", "E_CONTRACT_CHECK"),
     ("LOCKED", "E_LOCKED"),
     ("NO_HOME", "E_NO_HOME"),
     ("DOOR_SHUT", "E_DOOR_SHUT"),

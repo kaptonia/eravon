@@ -29,8 +29,8 @@ impl Win {
         let said = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.said.clone());
         let Some(c) = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.card.clone()) else { return };
         let order = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.order.clone());
-        let m = |x: &str| crate::house::orders::money_as(lang, order.as_ref(), x, crate::house::coin::Form::Short);
-        let full = |x: &str| format!("{} · {x}", crate::house::orders::money(lang, order.as_ref(), x));
+        let m = |x: &str| crate::house::orders::money_tip(crate::house::coin::home(&self.shell.settings), lang, order.as_ref(), x);
+        let full = |x: &str| format!("{} · {x}", crate::house::orders::money(crate::house::coin::home(&self.shell.settings), lang, order.as_ref(), x));
         let lf_back = !c.lf_back.trim_start_matches('0').is_empty();
         let (_, send, close) = Self::sheet_with(ctx, "orders-refund", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, &t(crate::house::i18n::Key::OrdersCardTitle), "");
@@ -38,23 +38,18 @@ impl Win {
             let (co, co_err) = self.order_route();
             if let Some(e) = &co_err {
                 said_note(ui, "order_cards-said-3", lang, &e.name, &e.detail);
-            } else if co {
-                states::note_box(ui, &t(crate::house::i18n::Key::OrdersCompanyDeliver));
             }
             let mut rows = vec![
-                (t(crate::house::i18n::Key::ExPrice), kv::Val::Mono(m(&c.amount))),
-                (t(crate::house::i18n::Key::OrdersCardFee), kv::Val::Mono(m(&c.judge_fee))),
-                (t(crate::house::i18n::Key::OrdersCardBuyer), kv::Val::Mono(m(&c.to_buyer))),
-                (t(crate::house::i18n::Key::OrdersCardBond), kv::Val::Mono(m(&c.bond_back))),
+                (t(crate::house::i18n::Key::ExPrice), kv::Val::Amount(m(&c.amount))),
+                (t(crate::house::i18n::Key::OrdersCardFee), kv::Val::Amount(m(&c.judge_fee))),
+                (t(crate::house::i18n::Key::OrdersCardBuyer), kv::Val::Amount(m(&c.to_buyer))),
+                (t(crate::house::i18n::Key::OrdersCardBond), kv::Val::Amount(m(&c.bond_back))),
             ];
             if lf_back {
-                rows.push((t(crate::house::i18n::Key::OrdersCardLf), kv::Val::Mono(m(&c.lf_back))));
+                rows.push((t(crate::house::i18n::Key::OrdersCardLf), kv::Val::Amount(m(&c.lf_back))));
             }
             let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
             kv::kv(ui, &refs);
-            if lf_back {
-                states::note_box(ui, &t(crate::house::i18n::Key::OrdersCardDisputeNote));
-            }
             if let Some(o) = &order {
                 eravon_ui::fold::fold(ui, "orders-refund-det", &t(crate::house::i18n::Key::ToastDetail), |ui| {
                     let mut det = vec![
@@ -93,8 +88,6 @@ impl Win {
             Self::sheet_said(ui, "evidence_card-said", said.as_ref());
             if let Some(e) = &co_err {
                 said_note(ui, "order_cards-said-4", lang, &e.name, &e.detail);
-            } else if co {
-                states::note_box(ui, &t(crate::house::i18n::Key::OrdersCompanyDeliver));
             }
             card::group_title(ui, &t(crate::house::i18n::Key::OrdersKits));
             match &m.kits {
@@ -118,7 +111,6 @@ impl Win {
                 },
             }
             chosen_row(ui, &m.path, lang);
-            states::hint(ui, &t(crate::house::i18n::Key::OrdersDeliverOffline));
             if m.reading {
                 eravon_ui::states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO);
             }
@@ -134,7 +126,7 @@ impl Win {
                 Some(Err(s)) => states::err_box(ui, "orders-evidence-err", &crate::house::refusal::line(lang, &s.name, &s.detail), &t(crate::house::i18n::Key::SaidNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
                 None => {}
             }
-            field(ui, &t(crate::house::i18n::Key::OrdersEvidenceNote), None, |ui| {
+            field(ui, &t(crate::house::i18n::Key::OrdersNote), None, |ui| {
                 input::line(ui, &mut note, "");
             });
             let go = if co { t(crate::house::i18n::Key::OrdersCompanyExportKey) } else { t(crate::house::i18n::Key::OrdersEvidenceKey) };
@@ -178,8 +170,6 @@ impl Win {
             let (co, co_err) = self.order_route();
             if let Some(e) = &co_err {
                 said_note(ui, "order_cards-said-6", lang, &e.name, &e.detail);
-            } else if co {
-                states::note_box(ui, &t(crate::house::i18n::Key::OrdersCompanySettle));
             }
             match &m.offer {
                 Some(Ok(v)) => {
@@ -260,11 +250,8 @@ impl Win {
 
             if let Some(e) = &co_err {
                 said_note(ui, "order_cards-said-8", lang, &e.name, &e.detail);
-            } else if co {
-                states::note_box(ui, &t(crate::house::i18n::Key::OrdersCompanyDeliver));
             }
             chosen_row(ui, &m.path, lang);
-            states::hint(ui, &t(crate::house::i18n::Key::OrdersDeliverOffline));
             if m.reading {
                 eravon_ui::states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO);
             }
@@ -272,9 +259,6 @@ impl Win {
                 Some(Ok((h, files))) => {
                     for (i, (n, b)) in files.iter().enumerate() {
                         eravon_ui::drop::file_row(ui, &format!("f{i}"), &eravon_ui::width::file_name(n), &size_say(*b as u64), false, "");
-                    }
-                    if !files.is_empty() {
-                        states::hint(ui, &crate::house::i18n::filln(crate::house::i18n::Key::OrdersDeliverNow, &[&files.len().to_string()]));
                     }
                     details_list(ui, "orders-deliver-det", &[(&t(crate::house::i18n::Key::OrdersManifest), kv::Val::Mono(h.clone()))]);
                 }

@@ -15,14 +15,46 @@ pub struct Table {
     pub list: Vec<String>,
     pub trace: Vec<(String, String)>,
     pub chain: std::sync::OnceLock<u64>,
+    pub on: u64,
+    pub facts: eravon_literals::constants::Facts,
+    pub kin: Kin,
 }
+
+type Find = dyn Fn(u64) -> Option<Table> + Send + Sync;
+
+#[derive(Clone, Default)]
+pub struct Kin(Option<std::sync::Arc<Find>>);
+
+impl Kin {
+    pub fn of(find: impl Fn(u64) -> Option<Table> + Send + Sync + 'static) -> Kin {
+        Kin(Some(std::sync::Arc::new(find)))
+    }
+
+    pub fn on(&self, chain: u64) -> Option<Table> {
+        self.0.as_ref().and_then(|f| f(chain))
+    }
+}
+
+impl std::fmt::Debug for Kin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "Kin(home)" } else { "Kin(none)" })
+    }
+}
+
+impl PartialEq for Kin {
+    fn eq(&self, _other: &Kin) -> bool {
+        true
+    }
+}
+
+impl Eq for Kin {}
 
 fn fresh(seen: &[String], key: &str) -> bool {
     !seen.iter().any(|x| x == key)
 }
 
 impl Table {
-    pub fn new(list: Vec<String>) -> R<Table> {
+    pub fn new(on: u64, list: Vec<String>) -> R<Table> {
         if list.is_empty() {
             return Err(Fault::Usage(
                 "端点表是空的:本 crate 不带出厂端点(契约 11),端点由你给".into(),
@@ -38,10 +70,22 @@ impl Table {
                 kept.push(e);
             }
         }
-        Ok(Table { list: kept, trace: Vec::new(), chain: std::sync::OnceLock::new() })
+        Ok(Table { list: kept, trace: Vec::new(), chain: std::sync::OnceLock::new(), on, facts: eravon_literals::constants::Facts::known(on), kin: Kin::default() })
     }
 
-    pub fn open(bytes: &[u8]) -> R<Table> {
+    pub fn with_facts(self, facts: eravon_literals::constants::Facts) -> Table {
+        Table { facts, ..self }
+    }
+
+    pub fn with_kin(self, kin: Kin) -> Table {
+        Table { kin, ..self }
+    }
+
+    pub fn on_chain(&self, chain: u64) -> Option<Table> {
+        if chain == self.on { Some(self.clone()) } else { self.kin.on(chain) }
+    }
+
+    pub fn open(on: u64, bytes: &[u8]) -> R<Table> {
         let v = eravon_literals::json::read(bytes)
             .map_err(|e| Fault::Usage(format!("端点表读不成 JSON:{e}")))?;
         match v.get("v").and_then(|x| x.as_str()) {
@@ -63,7 +107,7 @@ impl Table {
                 other => return Err(Fault::Usage(format!("端点要是字符串:{other:?}"))),
             }
         }
-        let mut t = Table::new(list)?;
+        let mut t = Table::new(on, list)?;
         if let Some(rec) = v.get("trace") {
             let In::Obj(m) = rec else {
                 return Err(Fault::Usage(format!("trace 要是一张「端点 → 支持」的表:{rec:?}")));
@@ -93,27 +137,27 @@ mod dedupe_tests {
 
     #[test]
     fn same_endpoint_twice_is_one() {
-        let t = Table::new(vec!["http://127.0.0.1:8545".into(), "http://127.0.0.1:8545".into()]).unwrap();
+        let t = Table::new(1, vec!["http://127.0.0.1:8545".into(), "http://127.0.0.1:8545".into()]).unwrap();
         assert_eq!(t.list, vec!["http://127.0.0.1:8545".to_string()]);
-        let t = Table::new(vec!["http://Node.example".into(), "http://node.example:80/".into()]).unwrap();
+        let t = Table::new(1, vec!["http://Node.example".into(), "http://node.example:80/".into()]).unwrap();
         assert_eq!(t.list.len(), 1);
-        let t = Table::new(vec!["http://127.0.0.1:8545".into(), "http://localhost:8545".into()]).unwrap();
+        let t = Table::new(1, vec!["http://127.0.0.1:8545".into(), "http://localhost:8545".into()]).unwrap();
         assert_eq!(t.list.len(), 2);
-        let t = Table::new(vec!["http://[::1]:8545/rpc".into(), "HTTP://[0:0:0:0:0:0:0:1]:8545/rpc".into()]).unwrap();
+        let t = Table::new(1, vec!["http://[::1]:8545/rpc".into(), "HTTP://[0:0:0:0:0:0:0:1]:8545/rpc".into()]).unwrap();
         assert_eq!(t.list, vec!["http://[::1]:8545/rpc".to_string()], "an IPv6 literal in two spellings is one node");
-        let t = Table::new(vec!["http://n.example/a".into(), "http://n.example/b".into()]).unwrap();
+        let t = Table::new(1, vec!["http://n.example/a".into(), "http://n.example/b".into()]).unwrap();
         assert_eq!(t.list.len(), 2, "another path is another node");
     }
 
     #[test]
     fn a_rest_row_is_a_node_and_one_service_is_one_row() {
         let lane = |b: &str| crate::rest::lane(b, 1);
-        let t = Table::new(vec!["http://127.0.0.1:8545".into(), lane("https://api.etherscan.io/v2/api"), lane("https://API.etherscan.io/api")]).unwrap();
+        let t = Table::new(1, vec!["http://127.0.0.1:8545".into(), lane("https://api.etherscan.io/v2/api"), lane("https://API.etherscan.io/api")]).unwrap();
         assert_eq!(t.list, vec!["http://127.0.0.1:8545".to_string(), lane("https://api.etherscan.io/v2/api")], "one service, one row");
-        let t = Table::new(vec![lane("https://api.etherscan.io/v2/api"), lane("https://eth.blockscout.com/api")]).unwrap();
+        let t = Table::new(1, vec![lane("https://api.etherscan.io/v2/api"), lane("https://eth.blockscout.com/api")]).unwrap();
         assert_eq!(t.list.len(), 2, "another service is another row");
         for (bad, word) in [("http://api.etherscan.io/v2/api", "scheme"), ("https://api.etherscan.io/v2/api?apikey=K3Y", "shape")] {
-            let f = Table::new(vec![lane(bad)]).expect_err("a Base URL that does not read");
+            let f = Table::new(1, vec![lane(bad)]).expect_err("a Base URL that does not read");
             assert_eq!((f.name(), f.detail().split(' ').next().unwrap_or("")), ("E_CHAIN_USAGE", word), "{bad}");
             assert!(!f.detail().contains("K3Y") && !f.detail().contains("/v2/api"), "{}", f.detail());
         }

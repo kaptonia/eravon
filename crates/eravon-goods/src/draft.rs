@@ -245,7 +245,7 @@ impl Draft {
         ]))
     }
 
-    pub fn open(b: &[u8]) -> Option<Draft> {
+    pub fn open(b: &[u8], chain: u64) -> Option<Draft> {
         let v = eravon_literals::json::read(b).ok()?;
         if v.get("v").and_then(|x| x.as_str()) != Some(V_DRAFT) {
             return None;
@@ -268,7 +268,7 @@ impl Draft {
             name: st("name")?,
             description: st("description")?,
             price: st("price")?,
-            token: fold_token(&st("token")?),
+            token: fold_token(chain, &st("token")?),
             t1: st("t1")?,
             t1h: more("t1h"),
             t1m: more("t1m"),
@@ -287,21 +287,21 @@ impl Draft {
     }
 }
 
-pub fn token_address(cell: &str) -> Option<String> {
+pub fn token_address(chain: u64, cell: &str) -> Option<String> {
     let t = cell.trim();
     if t.len() == 42 && t.starts_with("0x") && t[2..].bytes().all(|c| c.is_ascii_hexdigit()) {
         return Some(t.to_ascii_lowercase());
     }
-    symbol(t)
+    symbol(chain, t)
 }
 
-fn symbol(t: &str) -> Option<String> {
-    eravon_vault::tokens::on_chain(&eravon_vault::tokens::factory(), eravon_vault::tokens::chain()).into_iter().find(|r| r.label == t).map(|r| r.address)
+fn symbol(chain: u64, t: &str) -> Option<String> {
+    eravon_vault::tokens::on_chain(&eravon_vault::tokens::factory(), chain).into_iter().find(|r| r.label == t).map(|r| r.address)
 }
 
 
-pub fn fold_token(cell: &str) -> String {
-    if cell.trim().is_empty() { String::new() } else { token_address(cell).unwrap_or_else(|| cell.to_string()) }
+pub fn fold_token(chain: u64, cell: &str) -> String {
+    if cell.trim().is_empty() { String::new() } else { token_address(chain, cell).unwrap_or_else(|| cell.to_string()) }
 }
 
 #[cfg(test)]
@@ -320,7 +320,7 @@ mod tests {
         d.set("name", "海报");
         assert!(d.set("goodsPrivate", "true") && !d.set("deliveryPrivate", "yes"), "开关只收 true 与 false");
         d.toggle("0xAB");
-        assert_eq!(Draft::open(&d.seal()), Some(d));
+        assert_eq!(Draft::open(&d.seal(), 1), Some(d));
         assert_eq!(pct_of(1250), "12.5");
         assert_eq!(pct_of(1), "0.01");
     }

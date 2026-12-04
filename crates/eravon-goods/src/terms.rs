@@ -3,6 +3,7 @@ use eravon_galeed::Value;
 use crate::resolve::{GuildEl, JudgeEl};
 
 pub struct Parts<'a> {
+    pub chain_id: u64,
     pub name: &'a str,
     pub description: &'a str,
     pub delivery_note: &'a str,
@@ -75,7 +76,7 @@ fn obj(mut m: Vec<(&str, Value)>) -> Value {
 }
 
 fn block(p: &Parts<'_>) -> (Value, Option<String>, Option<String>) {
-    let std = eravon_literals::constants::active_standard();
+    let std = eravon_literals::constants::STANDARD_TABLE;
     let ladder = p
         .ladder
         .iter()
@@ -113,7 +114,7 @@ fn block(p: &Parts<'_>) -> (Value, Option<String>, Option<String>) {
     let mut m = vec![
         ("amount", s(p.amount)),
         ("buyerMayOpen", Value::Bool(p.buyer_may_open)),
-        ("chainId", Value::Int(std.chain_id)),
+        ("chainId", Value::Int(p.chain_id)),
         ("confirmWindow", Value::Int(p.t2_secs)),
         ("deliveryWindow", Value::Int(p.t1_secs)),
         ("expiry", Value::Int(p.expiry)),
@@ -180,6 +181,7 @@ mod tests {
 
     fn parts<'a>(ladder: &'a [(String, u64)], judges: &'a [JudgeEl], private: bool) -> Parts<'a> {
         Parts {
+            chain_id: 11_155_111,
             name: "海报",
             description: "一张 A2 海报",
             delivery_note: "PNG 一份",
@@ -200,6 +202,18 @@ mod tests {
             nonce: 1,
             expiry: 2_000_000_000,
             series: None,
+        }
+    }
+
+    #[test]
+    fn the_terms_name_the_items_chain_and_the_one_standard_contract() {
+        let ladder = vec![("驳回".to_string(), 0), ("全额退款".to_string(), 10_000)];
+        let judges = vec![JudgeEl { judge: "0x00000000000000000000000000000000000000b1".into(), amanah_hash: format!("0x{}", "11".repeat(32)), quote: "0x0102".into(), source: None }];
+        for chain in [1, 11_155_111] {
+            let p = Parts { chain_id: chain, ..parts(&ladder, &judges, false) };
+            let t = eravon_terms::doc::terms(&generate(&p).bytes).expect("条款读得回");
+            assert_eq!(t.chain_id, chain, "the terms carry the item's chain");
+            assert!(t.logic.eq_ignore_ascii_case(eravon_literals::constants::STANDARD_TABLE.logic), "one standard contract on every chain");
         }
     }
 

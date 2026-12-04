@@ -1,38 +1,163 @@
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Kind {
-    SelfCheck,
-    Archive,
-    Keystore,
-    Vault,
-    Backup,
-    Path,
-    CliPath,
-    Sync,
-    Orders,
-    Goods,
-    Cands,
-    Home,
-    Remind,
-    PayLink,
-    Bo,
-    History,
-    BHome,
-    Wallet,
-    Settings,
-    Export,
-    First,
-    Door,
-    Seat,
-    Keep,
-    OrdersRead,
-    CandsRead,
-    BoRead,
-    WalletRead,
-    SettingsRead,
-    ExportRead,
-    GoodsRead,
-    CandsLocal,
+macro_rules! kinds {
+    ([$($base:ident),* $(,)?] [$($act:ident = $page:ident: $($step:ident)|+ => $name:literal),* $(,)?]) => {
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+        pub enum Kind {
+            $($base,)*
+            $($act,)*
+        }
+
+        impl Kind {
+            pub const ALL: [Kind; <[&str]>::len(&[$(stringify!($base),)* $(stringify!($act),)*])] = [$(Kind::$base,)* $(Kind::$act,)*];
+
+            pub fn act_page(self) -> Option<Kind> {
+                match self {
+                    $(Kind::$act => Some(Kind::$page),)*
+                    _ => None,
+                }
+            }
+
+            pub fn of_act(page: Kind, step: crate::house::action::Action) -> Kind {
+                use crate::house::action::Action as Step;
+                match (page, step) {
+                    $($((Kind::$page, Step::$step))|+ => Kind::$act,)*
+                    _ => page,
+                }
+            }
+
+            fn act_name(self) -> Option<&'static str> {
+                match self {
+                    $(Kind::$act => Some($name),)*
+                    _ => None,
+                }
+            }
+        }
+    };
 }
+
+kinds!(
+    [
+        SelfCheck,
+        Archive,
+        Keystore,
+        Vault,
+        Backup,
+        Path,
+        CliPath,
+        Sync,
+        Orders,
+        Goods,
+        Cands,
+        Home,
+        Remind,
+        PayLink,
+        Bo,
+        History,
+        BHome,
+        Wallet,
+        Settings,
+        Export,
+        First,
+        Door,
+        Seat,
+        Keep,
+        OrdersRead,
+        CandsRead,
+        BoRead,
+        WalletRead,
+        SettingsRead,
+        ExportRead,
+        GoodsRead,
+        CandsLocal,
+        ChainCheck,
+    ]
+    [
+        GoodsSave = Goods: PeSave | PeAsk => "goods-save",
+        GoodsPublish = Goods: PePublish | PePublishNow => "goods-publish",
+        GoodsFees = Goods: PdFeesConfirm => "goods-fees",
+        GoodsPost = Goods: PdPost => "goods-post",
+        GoodsRevoke = Goods: PdRevoke => "goods-revoke",
+        GoodsCompany = Goods: PdCompanyCheck => "goods-company",
+        GoodsAsk = Goods: TimeAsk => "goods-ask",
+        OrdersPaste = Orders: OrderPaste => "orders-paste",
+        OrdersOpen = Orders: OrderOpen | HomeOrder => "orders-open",
+        OrdersRow = Orders: OrderRow => "orders-row",
+        OrdersLabel = Orders: OrderLabel => "orders-label",
+        OrdersPoll = Orders: OrderPoll => "orders-poll",
+        OrdersScan = Orders: OrderScan => "orders-scan",
+        OrdersBump = Orders: PendingBump => "orders-bump",
+        OrdersVoid = Orders: PendingVoid => "orders-void",
+        OrdersDeliverOpen = Orders: DeliverOpen => "orders-deliver-open",
+        OrdersRefundOpen = Orders: RefundOpen => "orders-refund-open",
+        OrdersEvidenceOpen = Orders: EvidenceOpen => "orders-evidence-open",
+        OrdersJudge = Orders: EvidenceJudge => "orders-judge",
+        OrdersCaseJudge = Orders: CaseJudge => "orders-case-judge",
+        OrdersCaseDocs = Orders: CaseDocs => "orders-case-docs",
+        OrdersSeal = Orders: EvidenceSeal => "orders-seal",
+        OrdersDeliverSave = Orders: DeliverSave => "orders-deliver-save",
+        OrdersDeliverPick = Orders: DeliverPick => "orders-deliver-pick",
+        OrdersKit = Orders: EvidenceKit => "orders-kit",
+        OrdersEvidencePick = Orders: EvidencePick => "orders-evidence-pick",
+        OrdersDeliverSend = Orders: DeliverSend => "orders-deliver-send",
+        OrdersRefundSend = Orders: RefundSend => "orders-refund-send",
+        OrdersEvidenceSend = Orders: EvidenceSend => "orders-evidence-send",
+        OrdersSettle = Orders: SettleMake => "orders-settle",
+        OrdersSigConfirm = Orders: SigConfirm => "orders-sig-confirm",
+        OrdersSigSettle = Orders: SigSettle => "orders-sig-settle",
+        OrdersCompanyOpen = Orders: OrderCompanyOpen => "orders-company-open",
+        OrdersDeploy = Orders: OrderDeploy => "orders-deploy",
+        OrdersAdvance = Orders: OrderAdvance => "orders-advance",
+        OrdersAsk = Orders: TimeAsk => "orders-ask",
+        OrdersComplaintOpen = Orders: ComplaintOpen => "orders-complaint-open",
+        OrdersComplaint = Orders: ComplaintWrite => "orders-complaint",
+        BoOpen = Bo: BoOpen | HomeOrder => "bo-open",
+        BoLink = Bo: Url => "bo-link",
+        BoJudge = Bo: BoEvidenceJudge => "bo-judge",
+        BoCaseJudge = Bo: CaseJudge => "bo-case-judge",
+        BoSeal = Bo: BoEvidenceSeal => "bo-seal",
+        BoConfirmOpen = Bo: BoConfirmOpen => "bo-confirm-open",
+        BoConfirm = Bo: BoConfirm => "bo-confirm",
+        BoConfirmHand = Bo: BoConfirmHand => "bo-confirm-hand",
+        BoRefundOpen = Bo: BoRefundOpen => "bo-refund-open",
+        BoDispute = Bo: BoDispute => "bo-dispute",
+        BoCommit = Bo: BoCommit => "bo-commit",
+        BoOffer = Bo: BoOffer => "bo-offer",
+        BoOffersScan = Bo: BoOffersScan => "bo-offers-scan",
+        BoSettle = Bo: BoSettle => "bo-settle",
+        BoAdvance = Bo: BoAdvance => "bo-advance",
+        BoExpire = Bo: BoExpire => "bo-expire",
+        BoCancel = Bo: BoCancel => "bo-cancel",
+        BoOpenCase = Bo: BoOpenCase => "bo-open-case",
+        BoOwed = Bo: BoOwed => "bo-owed",
+        BoSweep = Bo: BoSweep => "bo-sweep",
+        BoEvidenceOpen = Bo: BoEvidenceOpen => "bo-evidence-open",
+        BoAsk = Bo: TimeAsk => "bo-ask",
+        BoComplaintOpen = Bo: ComplaintOpen => "bo-complaint-open",
+        BoComplaint = Bo: ComplaintWrite => "bo-complaint",
+        WalletAll = Wallet: WlAll => "wallet-all",
+        WalletVault = Wallet: WlVaultSetup => "wallet-vault",
+        WalletFormer = Wallet: WlFormerMove => "wallet-former",
+        WalletSend = Wallet: WlSend => "wallet-send",
+        WalletDirect = Wallet: QueueDirectCheck | QueueDirectGiveUp => "wallet-direct",
+        SettingsGas = Settings: SetGas => "settings-gas",
+        SettingsCompanyCheck = Settings: SetCompanyCheck => "settings-company-check",
+        SettingsCompany = Settings: SetCompany => "settings-company",
+        SettingsTokenAdd = Settings: SetTokenAdd => "settings-token-add",
+        SettingsRotate = Settings: SetRotate => "settings-rotate",
+        SettingsRotateGo = Settings: SetRotateGo => "settings-rotate-go",
+        CandsOpen = Cands: CandOpen => "cands-open",
+        CandsAdd = Cands: CandAdd => "cands-add",
+        CandsRename = Cands: CandRename => "cands-rename",
+        CandsRemove = Cands: CandRemove => "cands-remove",
+        ExportRun = Export: ExRun => "export-run",
+        PayLinkOpen = PayLink: PlOpen => "paylink-open",
+        PayLinkPay = PayLink: PlPay => "paylink-pay",
+        PayLinkCompany = PayLink: PlCompanyOpen => "paylink-company",
+        PayLinkImport = PayLink: PlImport => "paylink-import",
+        PayLinkAsk = PayLink: TimeAsk => "paylink-ask",
+        FirstSeat = First: Role => "first-seat",
+        FirstPayout = First: Payout => "first-payout",
+    ]
+);
 
 impl Kind {
     pub fn waited_at_quit(self) -> bool {
@@ -41,59 +166,28 @@ impl Kind {
             Kind::SelfCheck | Kind::Archive | Kind::Sync | Kind::Orders | Kind::Home | Kind::Remind | Kind::PayLink | Kind::Bo | Kind::History | Kind::BHome | Kind::Wallet
             | Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead | Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal
             | Kind::Path
-            | Kind::CliPath => false,
+            | Kind::CliPath
+            | Kind::ChainCheck => false,
+            k => k.page_of().waited_at_quit(),
         }
     }
 
     pub fn writes_local(self) -> bool {
         match self {
-            Kind::Keystore | Kind::Goods | Kind::Cands | Kind::Orders | Kind::PayLink | Kind::Bo | Kind::Wallet | Kind::Settings | Kind::Door | Kind::Seat | Kind::Keep => true,
+            Kind::Keystore | Kind::Goods | Kind::Cands | Kind::Orders | Kind::PayLink | Kind::Bo | Kind::Wallet | Kind::Settings | Kind::Door | Kind::Seat | Kind::Keep | Kind::ChainCheck => true,
             Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead => true,
             Kind::SelfCheck | Kind::Archive | Kind::Vault | Kind::Backup | Kind::Sync | Kind::Home | Kind::Remind | Kind::History | Kind::BHome | Kind::Export | Kind::First | Kind::Path | Kind::CliPath => false,
             Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal => false,
+            k => k.page_of().writes_local(),
         }
     }
 
-    pub const ALL: [Kind; 32] = [
-        Kind::SelfCheck,
-        Kind::Archive,
-        Kind::Keystore,
-        Kind::Vault,
-        Kind::Backup,
-        Kind::Path,
-        Kind::CliPath,
-        Kind::Sync,
-        Kind::Orders,
-        Kind::Goods,
-        Kind::Cands,
-        Kind::Home,
-        Kind::Remind,
-        Kind::PayLink,
-        Kind::Bo,
-        Kind::History,
-        Kind::BHome,
-        Kind::Wallet,
-        Kind::Settings,
-        Kind::Export,
-        Kind::First,
-        Kind::Door,
-        Kind::Seat,
-        Kind::Keep,
-        Kind::OrdersRead,
-        Kind::CandsRead,
-        Kind::BoRead,
-        Kind::WalletRead,
-        Kind::SettingsRead,
-        Kind::ExportRead,
-        Kind::GoodsRead,
-        Kind::CandsLocal,
-    ];
-
     pub fn follows_source(self) -> bool {
         match self {
-            Kind::SelfCheck | Kind::Keystore | Kind::Vault | Kind::Backup | Kind::Path | Kind::CliPath | Kind::First | Kind::Door | Kind::Seat | Kind::Keep => false,
+            Kind::SelfCheck | Kind::Keystore | Kind::Vault | Kind::Backup | Kind::Path | Kind::CliPath | Kind::First | Kind::Door | Kind::Seat | Kind::Keep | Kind::ChainCheck => false,
             Kind::Archive | Kind::Sync | Kind::Orders | Kind::Goods | Kind::Cands | Kind::Home | Kind::Remind | Kind::PayLink | Kind::Bo | Kind::History | Kind::BHome | Kind::Wallet | Kind::Settings | Kind::Export => true,
             Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead | Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal => true,
+            k => k.page_of().follows_source(),
         }
     }
 
@@ -131,6 +225,8 @@ impl Kind {
             Kind::ExportRead => "export-read",
             Kind::GoodsRead => "goods-read",
             Kind::CandsLocal => "cands-local",
+            Kind::ChainCheck => "chain-check",
+            k => k.act_name().unwrap_or("act"),
         }
     }
 }
@@ -140,7 +236,8 @@ impl Kind {
         match self {
             Kind::Orders | Kind::Goods | Kind::Cands | Kind::Home | Kind::PayLink | Kind::Bo | Kind::History | Kind::BHome | Kind::Wallet | Kind::Settings | Kind::Export | Kind::First | Kind::Door => true,
             Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead | Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal => true,
-            Kind::Sync | Kind::SelfCheck | Kind::Archive | Kind::Keystore | Kind::Vault | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Remind | Kind::Seat | Kind::Keep => false,
+            Kind::Sync | Kind::SelfCheck | Kind::Archive | Kind::Keystore | Kind::Vault | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Remind | Kind::Seat | Kind::Keep | Kind::ChainCheck => false,
+            k => k.page_of().keeps_reads(),
         }
     }
 
@@ -173,6 +270,10 @@ impl Kind {
         }
     }
 
+    pub fn shown(self) -> Kind {
+        self.act_page().unwrap_or(self)
+    }
+
     pub fn page_of(self) -> Kind {
         match self {
             Kind::OrdersRead => Kind::Orders,
@@ -183,7 +284,36 @@ impl Kind {
             Kind::ExportRead => Kind::Export,
             Kind::GoodsRead => Kind::Goods,
             Kind::CandsLocal => Kind::Cands,
-            k => k,
+            k => k.act_page().unwrap_or(k),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Kind;
+    use crate::house::action::Action as Step;
+
+    #[test]
+    fn each_action_that_runs_behind_has_its_own_kind_on_its_own_page_and_its_own_name() {
+        let acts: Vec<Kind> = Kind::ALL.iter().copied().filter(|k| k.act_page().is_some()).collect();
+        assert!(acts.len() > 80, "{}", acts.len());
+        for k in &acts {
+            let page = k.page_of();
+            assert!(page.act_page().is_none() && page.read_of().is_some() || matches!(page, Kind::PayLink | Kind::First), "{k:?} sits on a page: {page:?}");
+            assert_eq!(k.read_of(), None, "{k:?}");
+            assert_eq!((k.writes_local(), k.waited_at_quit(), k.follows_source(), k.keeps_reads()), (page.writes_local(), page.waited_at_quit(), page.follows_source(), page.keeps_reads()), "{k:?} keeps its page's ways");
+        }
+        let mut names: Vec<&str> = Kind::ALL.iter().map(|k| k.as_str()).collect();
+        names.sort_unstable();
+        let n = names.len();
+        names.dedup();
+        assert_eq!(names.len(), n, "every kind is named once");
+        let asked: Vec<Kind> = [Kind::Goods, Kind::Orders, Kind::Bo, Kind::PayLink].iter().map(|p| Kind::of_act(*p, Step::TimeAsk)).collect();
+        assert_eq!(asked, vec![Kind::GoodsAsk, Kind::OrdersAsk, Kind::BoAsk, Kind::PayLinkAsk], "one step on four pages is four kinds");
+        assert_eq!(Kind::of_act(Kind::Wallet, Step::WlSend), Kind::WalletSend);
+        assert_ne!(Kind::of_act(Kind::Wallet, Step::WlSend), Kind::of_act(Kind::Wallet, Step::WlFormerMove));
+        assert_eq!(Kind::of_act(Kind::Goods, Step::WlSend), Kind::Goods, "a step that is not this page's runs as the page");
+        assert!(Kind::ALL.iter().all(|k| k.shown().act_page().is_none() && (k.act_page().is_some() || k.shown() == *k)), "the door lists an action's run under its page's name, every other kind under its own");
     }
 }

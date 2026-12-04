@@ -2,6 +2,70 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.1
+
+From this release a home can use several chains at once: beside Ethereum mainnet, the preset OP Mainnet or any custom chain can be added, every chain read side by side through its own nodes, and one product can be on sale on several chains. The wallet gives amounts in dollars, and the command line gains verbs for chains and networks.
+
+### Networks
+
+- **Several chains in one home**: "Settings > Network" lists each chain added and how many are online; "Add network" offers the preset OP Mainnet, or a custom chain by name, chain ID, start block, nodes and settlement token. Before a chain is added, the nine contracts it needs are checked one by one; if one does not pass, the app names it and adds nothing. Each chain has its own nodes and REST rows, and a chain that cannot be read touches only its own orders and actions.
+- **Removing a chain**: Ethereum mainnet and a home's only chain cannot be removed, nor a chain that still has an unfinished order, a product on sale, money not claimed back or an unfinished key rotation, or that cannot be read; its group says why.
+- **Test mode**: the first-run wizard's network step offers "Ethereum mainnet" or "Custom", with a "Test mode" switch under them. A home in test mode stays on Sepolia and adds no chain; filling in a custom chain in the wizard makes the home on that chain.
+- **Factory nodes**: each preset chain has three, PublicNode now among them.
+
+### Seller
+
+- **One product, several chains**: the editor has a "Chains" section, with "Add a chain" and "List on every chain". A change is made on every chain at once, signed and sent chain by chain, each landing or not on its own: a chain not sent keeps its earlier version, whose link still takes orders until it lapses, and its row on the product page says why with "Send again"; a chain added after the switch was turned on shows "To publish", and you publish after seeing its fees.
+- **Publishing**: a complete form can be published from any of the five tabs, with no save first; going to several chains, the key reads "Publish to N chain(s)". Where the vault's deposit allowance or balance falls short of the least deposit, "Deposit short" comes first, to cancel or "Confirm and publish". Before the post, each chain's "Gas estimate" and the seller key's gas balance are listed, with an address and QR code to top up a chain short of gas, and the reason where no estimate can be made.
+- **Order numbers**: on chains other than mainnet, an order number starts with the chain's short name (`SEP-` for Sepolia, `OP-` for OP Mainnet).
+- **Payout address**: "Use the seller key as the payout address", in the wizard and the seller wallet, pays to the seller key in office.
+- **Judge ledgers**: only the entries that decide an order are judged as a rule, and one that cannot be is said so; the whole ledger is read, in the background, only when "Audit" is pressed, with the block reached shown as it reads and the count of each kind of entry when done. Where the judge's first chain is not added here, a key adds it.
+- **Complaints**: the guild taking a judge is looked for among the guilds already known, and the app says so when there is none.
+- **Stages are now called installments**; the rules are the same.
+
+### Buyer
+
+- **A payment link on another chain**: where the link's chain is not added to the home, the link is refused by name with "Add this chain"; a home in test mode takes only its own chain.
+- **Read chain by chain**: the home page and orders are read on each chain, and a chain that cannot be read is named.
+
+### Wallet
+
+- **Dollars**: each chain's tokens, the deposits available and the deposits in flight are given in dollars, priced by on-chain price feeds; a token with no feed says "Not priced".
+- **The vault table** lists only the tokens held, largest worth first, and chains go by their vault balance. A transfer goes from the row pressed, and "All" leaves ETH its own fee.
+
+### Identity, keys and security
+
+- **Key rotation chain by chain**: a rotation walks every chain the home has added, each chain landing or stopping on its own, the step it stopped at said, and going on does only what is left; money on former keys is listed one row per key and chain.
+
+### Command line and AI apps
+
+- **Chain and network verbs**: each seat gains `chain-list`, `chain-check`, `chain-add` (`--preset op-mainnet` among them) and `chain-remove`, and the per-chain `settings-rest-add`, `settings-rest-remove`, `settings-rest-mode` and `settings-log-asks`. A `--chain` the home has not added answers `E_CHAIN_NOT_ADDED`, naming `chain-add`; once a home has more than one chain, some verbs need `--chain` to say which (`E_CHAIN_PICK`).
+- **New verbs**: `face-consent` (signs, with the seat's key in office, a consent to join a Zikaron identity), `home-measure`, `home-change` and `self-check`.
+- **Payout address**: `seller-payout-set --own true` makes the seller key in office the payout address.
+- **On Windows the command line program is `eravon-cli.exe`**; with "Enable the eravon command" on, type `eravon-cli` in a terminal.
+
+### Interface
+
+- The product name is written Eravon.
+- One deadline gives one system notification.
+- A listing or revocation sent and not read back keeps its transaction hash, and "Send again" asks about that one first instead of sending a second.
+
+### Upgrading from 0.1.0
+
+- Install over the old version; the data is kept and there is no step to take by hand. A 0.1.0 home becomes a home with its one chain, its nodes and REST rows kept; a home 0.1.0 made on Sepolia is an ordinary home, not in test mode, and can add chains too. A 0.1.0 product reads as a group on one chain, and its orders as on the product's chain.
+- The first time a home is opened writable, its settings are written once in the new form; a read-only opening leaves them as they are. 0.1.0 does not read the new form right: **once upgraded, do not open the same data with the old version**.
+- Command line: `<seat>-settings-network` is gone and answers misuse naming `<seat>-chain-add`; on Windows `eravon.exe` is now `eravon-cli.exe`, so scripts change with it.
+
+### Known limits
+
+- The desktop app has no judge seat.
+- A home in test mode is on Sepolia only and adds no chain.
+- Company mode is not yet listed in the desktop's settings; the command line's `seller-settings-company` and `buyer-settings-company` turn it on and off.
+- The app carries no file for anyone: delivered content, original evidence, sealed packages and complaint files all go through the parties' own channels.
+- An installment series takes one candidate only, and later stages cannot be opened by the buyer; later stages posted after a key change can take no payment, so post the whole series before changing keys.
+- Cases on a past contract lack settlement by call, cancelling, the refund at expiry, the draw and opening, and a past contract's listings take no payment for a new case.
+- The command line does not change the four settings only the window needs (auto-lock, refresh period, language and appearance), nor the switches and program keys in "Settings > Command line and AI control".
+
 ## 0.1.0
 
 The first public release of ERAVON. A seller publishes products and gives out payment links from the desktop app; a buyer opens a link in the same app, checks it step by step and pays. Every order's payment is held by its own instance of the ERAVON standard contract until the order ends, and the judge or guild named in the terms rules a dispute. The contract has no owner, and no server or account sits between the parties. This release supports Ethereum mainnet and the Sepolia testnet, with packages for macOS, Linux and Windows.

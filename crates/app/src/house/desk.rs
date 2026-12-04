@@ -43,6 +43,13 @@ pub struct Flying {
     pub act: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WlForm {
+    pub on: Option<(u64, Option<String>)>,
+    pub amount: String,
+    pub to: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Remind {
     pub owner: String,
@@ -68,13 +75,13 @@ pub struct Desk {
     pub wizard_up: Option<&'static str>,
     pub owed: Vec<Duty>,
     pub pending_export: Option<String>,
-    pub wl_form: (usize, String, String),
+    pub wl_form: WlForm,
     pub wl_again: String,
     pub wl_again_focus: bool,
     pub wl_all_fill: bool,
     pub open_cells: Option<(String, String, String)>,
     pub vault_fund: Option<String>,
-    pub vault_adjust: Option<(String, String)>,
+    pub vault_adjust: Option<(u64, String, String)>,
     pub wl_receive: bool,
     pub bo_kit: Option<String>,
     pub bo_first: String,
@@ -82,10 +89,21 @@ pub struct Desk {
     pub wiz_role: Option<Seat>,
     pub wiz_chain: Option<u64>,
     pub wiz_chain_done: bool,
+    pub wiz_test: bool,
+    pub chain_check: Option<crate::chainpages::Judged<eravon_standard::present::Verdict>>,
+    pub chain_saved: Option<Result<u64, crate::house::seller::Said>>,
+    pub reading: std::sync::Arc<std::sync::Mutex<Vec<(String, u64)>>>,
+    pub chain_last: Option<(u64, eravon_standard::present::Presence)>,
+    pub door_local: Option<(std::sync::mpsc::Sender<eravon_cli::door::Reply>, eravon_cli::deskport::Asked, Kind)>,
+    pub nodes_touched: Vec<u64>,
     pub new_chain: Option<u64>,
+    pub new_test: bool,
+    pub wiz_custom: bool,
     pub pending_url: VecDeque<String>,
     pub pay_cancel: Option<Arc<AtomicBool>>,
     pub remind: Vec<Remind>,
+    pub reminding: Vec<Remind>,
+    pub reminded: Vec<(String, String)>,
     pub queue_query: String,
     pub order_label: Option<String>,
     pub complaint: Option<crate::house::complaint::Form>,
@@ -125,6 +143,8 @@ pub struct Desk {
     pub retry: Vec<(Kind, crate::house::act::Act)>,
     pub retry_next: Option<(Kind, crate::house::act::Act)>,
     pub not_started: Option<String>,
+    pub acting: Option<crate::house::action::Action>,
+    pub busy_on: Option<Kind>,
 }
 
 impl Default for Desk {
@@ -146,7 +166,7 @@ impl Default for Desk {
             wizard_up: None,
             owed: Vec::new(),
             pending_export: None,
-            wl_form: (0, String::new(), String::new()),
+            wl_form: WlForm::default(),
             wl_again: String::new(),
             wl_again_focus: false,
             wl_all_fill: false,
@@ -160,10 +180,21 @@ impl Default for Desk {
             wiz_role: None,
             wiz_chain: None,
             wiz_chain_done: false,
+            wiz_test: false,
+            chain_check: None,
+            chain_saved: None,
+            reading: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            chain_last: None,
+            door_local: None,
+            nodes_touched: Vec::new(),
             new_chain: None,
+            new_test: false,
+            wiz_custom: false,
             pending_url: VecDeque::new(),
             pay_cancel: None,
             remind: Vec::new(),
+            reminding: Vec::new(),
+            reminded: Vec::new(),
             queue_query: String::new(),
             order_label: None,
             complaint: None,
@@ -204,6 +235,8 @@ impl Default for Desk {
             retry: Vec::new(),
             retry_next: None,
             not_started: None,
+            acting: None,
+            busy_on: None,
         };
         desk.sh.seller.field.home = crate::house::seam::user_home("");
         desk
@@ -225,13 +258,25 @@ impl Desk {
         }
     }
 
-    pub fn shown(&mut self) -> Arc<eravon_chain::recall::Recall> {
-        let r = crate::house::refresh::shown_on(&self.sh, &self.addr);
+    pub fn shown(&mut self) -> Vec<Arc<eravon_chain::recall::Recall>> {
+        crate::house::seller::goods::chains_of(&self.data, &self.addr).into_iter().map(|chain| self.shown_on(chain)).collect()
+    }
+
+    pub fn shown_on(&mut self, chain: u64) -> Arc<eravon_chain::recall::Recall> {
+        let r = crate::house::refresh::shown_on(&self.sh, &self.addr, chain);
         self.probes.push(r.clone());
         if self.probes.len() > 16 {
             self.probes.remove(0);
         }
         r
+    }
+
+    pub fn now_on(&self, chain: u64) -> u64 {
+        if let Some(c) = self.clock {
+            return c;
+        }
+        let wall = wall_now();
+        self.sh.book_on(chain).filter(|b| b.key.eq_ignore_ascii_case(&self.addr)).and_then(|b| b.chain_now(wall)).unwrap_or(wall)
     }
 
     pub fn pace_now(&self) -> u64 {
@@ -243,7 +288,7 @@ impl Desk {
             return c;
         }
         let wall = wall_now();
-        self.sh.book.as_ref().filter(|b| b.key.eq_ignore_ascii_case(&self.addr)).and_then(|b| b.chain_now(wall)).unwrap_or(wall)
+        self.sh.book().filter(|b| b.key.eq_ignore_ascii_case(&self.addr)).and_then(|b| b.chain_now(wall)).unwrap_or(wall)
     }
 
     pub fn seat_reads(&self) -> bool {
@@ -266,7 +311,8 @@ impl Desk {
     }
 
     pub fn busy_said(&mut self) {
-        self.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: crate::house::i18n::t(crate::house::i18n::Key::ErrBusy), next: String::new(), detail: None });
+        let detail = self.busy_on.map(|k| crate::house::sync::task_word(crate::lang::lang(), k));
+        self.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: crate::house::i18n::t(crate::house::i18n::Key::ErrBusy), next: String::new(), detail });
     }
 
     pub fn retry_on(&mut self, kind: Kind, a: crate::house::act::Act) {
@@ -276,18 +322,34 @@ impl Desk {
     pub fn launched(&mut self, kind: Kind) {
         self.retry.retain(|(k, _)| *k != kind);
         if let Some((k, a)) = self.retry_next.take() {
-            if k == kind {
-                self.retry.push((k, a));
+            if k == kind || kind.act_page() == Some(k) {
+                self.retry.push((kind, a));
             }
         }
     }
 
     pub fn queue_remind(&mut self, owner: &str, system: &[eravon_home::notes::Note]) {
         for n in system {
-            if !self.remind.iter().any(|r| r.key == n.key) {
+            let out = |r: &Remind| r.owner == owner && r.key == n.key;
+            if !self.remind.iter().chain(&self.reminding).any(out) && !self.reminded.iter().any(|(o, k)| o == owner && *k == n.key) {
                 self.remind.push(Remind { owner: owner.to_string(), key: n.key.clone(), say: crate::house::i18n::library(crate::lang::lang(), &n.say) });
             }
         }
+    }
+
+    pub fn take_remind(&mut self) -> Vec<Remind> {
+        self.reminding = std::mem::take(&mut self.remind);
+        self.reminding.clone()
+    }
+
+    pub fn remind_unsent(&mut self) {
+        let back = std::mem::take(&mut self.reminding);
+        self.remind.splice(0..0, back);
+    }
+
+    pub fn remind_landed(&mut self, sent: &[(Remind, Option<String>)]) {
+        self.reminding.clear();
+        self.reminded.extend(sent.iter().filter(|(_, e)| e.is_none()).map(|(r, _)| (r.owner.clone(), r.key.clone())));
     }
 }
 
@@ -302,4 +364,51 @@ pub struct Consent {
     pub pin: crate::secret::Secret,
     pub text: Option<String>,
     pub trouble: Option<crate::fault::Fault>,
+}
+
+#[cfg(test)]
+mod remind_tests {
+    use super::Remind;
+
+    fn note(key: &str) -> eravon_home::notes::Note {
+        eravon_home::notes::Note { kind: eravon_home::notes::Kind::Deliver, chain: 1, key: key.to_string(), subject: String::new(), instance: String::new(), say: key.to_string(), deadline: 1, items: Vec::new() }
+    }
+
+    fn keys(v: &[Remind]) -> Vec<String> {
+        v.iter().map(|r| r.key.clone()).collect()
+    }
+
+    #[test]
+    fn a_deadline_read_again_while_its_notice_is_out_or_after_it_went_is_not_sent_twice() {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let d = &mut sh.desk;
+        d.queue_remind("0xa1", &[note("due")]);
+        let out = d.take_remind();
+        assert_eq!(keys(&out), ["due"]);
+        d.queue_remind("0xa1", &[note("due")]);
+        assert!(d.remind.is_empty(), "victim: a seller or buyer shown the same deadline twice when a home read started before the send was recorded lands while it is out");
+        d.remind_landed(&[(out[0].clone(), None)]);
+        d.queue_remind("0xa1", &[note("due")]);
+        assert!(d.remind.is_empty(), "a read started before the sent mark was written lands after the send");
+        d.queue_remind("0xb2", &[note("due")]);
+        assert_eq!(keys(&d.remind), ["due"], "the same deadline of another owner is its own notice");
+    }
+
+    #[test]
+    fn a_notice_that_did_not_go_out_is_queued_again_by_the_next_read() {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let d = &mut sh.desk;
+        d.queue_remind("0xa1", &[note("due")]);
+        let out = d.take_remind();
+        d.remind_landed(&[(out[0].clone(), Some("no notifier".to_string()))]);
+        d.queue_remind("0xa1", &[note("due")]);
+        assert_eq!(keys(&d.remind), ["due"], "victim: a seller whose notice failed and never comes again");
+        let _ = d.take_remind();
+        d.remind_unsent();
+        assert_eq!(keys(&d.remind), ["due"], "a send that never started gives its notices back");
+        let _ = d.take_remind();
+        sh.house_failed(crate::task::Kind::Remind, &crate::fault::Fault::known(crate::fault::Known::DialogUnavailable, String::new()));
+        sh.desk.queue_remind("0xa1", &[note("due")]);
+        assert_eq!(keys(&sh.desk.remind), ["due"], "a send task that failed frees its notices for the next read");
+    }
 }

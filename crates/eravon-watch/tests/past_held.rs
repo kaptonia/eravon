@@ -30,6 +30,10 @@ fn word(c: &str) -> Value {
 }
 
 fn listing(logic: &str) -> Vec<u8> {
+    listing_on(k7::TRIAL_SEPOLIA.chain_id, logic)
+}
+
+fn listing_on(on: u64, logic: &str) -> Vec<u8> {
     let logic = logic.to_ascii_lowercase();
     let rung = |buyer: u64, seller: u64| obj(&[("buyerBps", Value::Int(buyer)), ("sellerBps", Value::Int(seller)), ("feeBearer", Value::Int(0))]);
     let ladder = Value::Arr(vec![rung(0, 10000), rung(10000, 0)]);
@@ -47,7 +51,7 @@ fn listing(logic: &str) -> Vec<u8> {
         ("nonce", Value::Int(1)),
         ("expiry", Value::Int(NOW + 600)),
     ];
-    let chain = Value::Int(k7::TRIAL_SEPOLIA.chain_id);
+    let chain = Value::Int(on);
     let mut block = vec![
         ("v", text("eravon.terms/1")),
         ("chainId", chain.clone()),
@@ -118,14 +122,14 @@ fn the_round_holds_a_past_order_by_the_one_gate() {
     session.unlock(PIN).expect("unlocks");
     let me = SELLER.to_string();
 
-    assert!(k7::select_chain(k7::TRIAL_SEPOLIA.chain_id), "Sepolia carries the trial row");
+    assert!(!k7::past_rows(k7::TRIAL_SEPOLIA.chain_id).is_empty(), "Sepolia carries the trial row");
     let keep = |id: &str, parts: &[(String, Vec<u8>)]| {
         let o = order_named(id);
         order::save(&data, "eravon-test", NOW, &me, &o, parts).expect("kept");
         o
     };
     let past = keep("past", &[(order::part_listing(), listing(k7::TRIAL_SEPOLIA.logic))]);
-    let current = keep("current", &[(order::part_listing(), listing(k7::active_standard().logic))]);
+    let current = keep("current", &[(order::part_listing(), listing(k7::STANDARD_TABLE.logic))]);
     let unread = keep("unread", &[(order::part_listing(), b"not a listing".to_vec())]);
 
     k7::set_past_switch(false);
@@ -137,8 +141,9 @@ fn the_round_holds_a_past_order_by_the_one_gate() {
     assert!(!past_held(&data, &me, &current), "on: a current order is not held");
     k7::set_past_switch(false);
 
-    assert!(k7::select_chain(1), "mainnet");
-    assert!(k7::past_rows().is_empty(), "mainnet carries no past row");
-    assert!(!past_held(&data, &me, &past), "no past row: nothing is a past order");
+    assert!(k7::past_rows(1).is_empty(), "mainnet carries no past row");
+    let on_main = keep("on-main", &[(order::part_listing(), listing_on(1, k7::TRIAL_SEPOLIA.logic))]);
+    k7::set_past_switch(false);
+    assert!(!past_held(&data, &me, &on_main), "no past row on the order's chain: nothing is a past order");
     std::fs::remove_dir_all(&dir).ok();
 }

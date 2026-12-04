@@ -88,7 +88,7 @@ impl eravon_chain::settled::Keep for Keeper {
 }
 
 fn table() -> Table {
-    let t = Table::new(vec!["http://127.0.0.1:31601".to_string(), "http://127.0.0.1:31602".to_string()]).unwrap();
+    let t = Table::new(1, vec!["http://127.0.0.1:31601".to_string(), "http://127.0.0.1:31602".to_string()]).unwrap();
     let _ = t.chain.set(1);
     t
 }

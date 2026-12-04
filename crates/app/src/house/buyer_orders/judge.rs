@@ -100,7 +100,7 @@ impl BOrders {
 
 fn same_reading(data: &str, me: &str, r: &BRow, now: u64) -> Result<crate::house::judge_card::Card, Said> {
     let judge = r.row.chain.as_ref().map(|v| v.judge.clone()).unwrap_or_default();
-    frozen_of(r).and_then(|amanah| crate::house::judge_card::read(data, me, &judge, &amanah, now))
+    frozen_of(r).and_then(|amanah| crate::house::judge_card::read(data, me, r.row.chain_id, &judge, &amanah, now))
 }
 
 
@@ -111,17 +111,17 @@ fn frozen_of(r: &BRow) -> Result<String, Said> {
 }
 
 impl BOrders {
-    fn complaint_case(&self) -> Result<(BRow, String, Result<Option<String>, Said>, u64), Said> {
+    fn complaint_case(&self) -> Result<(BRow, String, crate::house::complaint::Pool, u64), Said> {
         let r = self.open.as_ref().and_then(|o| self.find(&o.instance)).cloned().ok_or_else(|| Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::BoOpenThatFirst)))?;
         let a = eravon_cli::deskops::complaint::buyer_about(&r)?;
-        Ok((r, a.judge, a.pool, a.chain_id))
+        Ok((r, a.judge, (a.pool, a.listed), a.chain_id))
     }
 
     pub fn complaint_open(&mut self, data: &str, me: &str, now: u64) {
         match self.complaint_case() {
             Err(s) => self.said = Some(s),
             Ok((r, judge, guild, _)) => {
-                let c = crate::house::complaint::read(data, me, &r.row.instance, &r.row.case_id, &judge, guild, now);
+                let c = crate::house::complaint::read(data, me, r.row.chain_id, &r.row.instance, &r.row.case_id, &judge, guild, now);
                 self.said = None;
                 if let Some(o) = self.open.as_mut() {
                     o.complaint = Some(c);
@@ -139,7 +139,7 @@ impl BOrders {
             }
         };
         let kept = self.open.as_mut().and_then(|o| o.complaint.take()).filter(|c| c.instance.eq_ignore_ascii_case(&r.row.instance) && c.guild.is_ok());
-        let mut c = kept.unwrap_or_else(|| crate::house::complaint::read(data, me, &r.row.instance, &r.row.case_id, &judge, guild, now));
+        let mut c = kept.unwrap_or_else(|| crate::house::complaint::read(data, me, r.row.chain_id, &r.row.instance, &r.row.case_id, &judge, guild, now));
         let got = if !self.ticket.live() {
             Err(crate::house::stale())
         } else {

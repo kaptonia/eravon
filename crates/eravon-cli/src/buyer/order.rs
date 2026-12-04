@@ -27,9 +27,6 @@ pub const E_LINK_UNPOSTED: &str = "E_LINK_UNPOSTED";
 pub fn posted(w: &shared::Wire, link: &[u8]) -> R<Vec<u8>> {
     let l = k3::link::link(link).map_err(Fault::from)?;
     let refuse = |why: String| Fault::Down { layer: "V2", token: E_LINK_UNPOSTED.into(), why };
-    if let Some(why) = k3::link::other_chain(&l, w.chain_id) {
-        return Err(Fault::Down { layer: "V2", token: k3::link::E_LINK_OTHER_CHAIN.into(), why });
-    }
     let hash = a1::order::b32_of("链接的 hash", &l.hash)?;
     let posts = eravon_scan::board::by_tx(&w.t, &w.table, &l.tx, &hash).map_err(Fault::from)?;
     for p in &posts {
@@ -87,7 +84,7 @@ pub fn series_prev(data: &str, owner: &str, buyer: &str, p: &k3::listing::Listin
     if let Some(instance) = held {
         return Err(Fault::Down { layer: "P3", token: E_SERIES_SAME.into(), why: format!("这个系列的第 {} 段已有订单 {instance}:接着办那一单,不另付一单", sr.stage) });
     }
-    if sr.stage <= 1 {
+    if sr.first() {
         return Ok(a1::order::NO_PREV.to_string());
     }
     match before {
@@ -135,13 +132,13 @@ fn series_orders(data: &str, owner: &str, p: &k3::listing::Listing, live: &Live<
             && l.chain_id == p.chain_id
             && l.logic.eq_ignore_ascii_case(&p.logic)
             && l.order.seller_key.eq_ignore_ascii_case(&p.order.seller_key);
-        if !same || (held.stage + 1 >= sr.stage && !live(&pk)) {
+        if !same || (held.past_lead_of(sr) && !live(&pk)) {
             continue;
         }
         if held.stage == sr.stage {
             return Ok((Some(pk.instance.to_ascii_lowercase()), before));
         }
-        if held.stage + 1 == sr.stage && before.is_none() {
+        if held.leads_into(sr) && before.is_none() {
             before = Some((rc.buyer_key.clone(), pk.instance.to_ascii_lowercase()));
         }
     }
@@ -203,7 +200,7 @@ pub(super) fn open(c: &Ctx, f: &Flags) -> R<Out> {
         pool.push(Out::O(vec![
             ("amanahHash", Out::S(g.amanah_hash.clone())),
             ("bookCodeHash", Out::S(eravon_roster::pool::standard_code_hash().to_string())),
-            ("bookChainId", Out::N(eravon_roster::pool::standard_chain_id())),
+            ("bookChainId", Out::N(p.chain_id)),
             ("guild", Out::S(g.address.clone())),
         ]));
     }
@@ -362,7 +359,7 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     current.fill(0);
     let l = linked(c, f)?;
     let p = &l.s;
-    new_order_under(&p.logic)?;
+    new_order_under(p.chain_id, &p.logic)?;
     let candidate = f.int("--candidate").map_err(|_| Fault::Arg("要 --candidate".into()))?;
     let payout = shared::payout_flag(f, &who)?;
     let w = shared::wire(f, c, Some(&who))?;
@@ -377,6 +374,7 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     let o = shared::order_of(p.terms_text.as_bytes(), candidate, &pick.address, &payout, open_by, &prev)?;
     let gate = super::pay_gate(&sw, &o);
     let note = gate.refusal().map(|r| (r.name.clone(), format!("{}:{}", r.gate, r.why), format!("{}:{}", r.name, r.why)));
+    let unadded = gate.unadded().to_vec();
     let deposit_short = match (gate.signs(), note) {
         (true, n) => n.map(|(_, _, say)| say),
         (false, Some((token, why, _))) => return Err(Fault::Down { layer: "V2", token, why }),
@@ -390,7 +388,7 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     key.fill(0);
     let _ = std::hint::black_box(&key);
     let sd = signed?;
-    let id = f.opt("--id").unwrap_or_else(|| sd.case_id[2..18].to_string());
+    let id = f.opt("--id").unwrap_or_else(|| super::case::pack_record_id(c, &who, &sd.case_id, l.s.chain_id));
     let decimals = shared::wire(f, c, Some(&who)).ok().and_then(|w| a1::chain::erc20_decimals(&w.t, &w.table, &p.token));
     crate::write::free(&[("--out-receipt", sd.receipt.as_slice()), ("--out-pack", sd.pack.as_slice())].iter().filter_map(|(k, b)| f.one(k).map(|p| (p, *b))).collect::<Vec<_>>())?;
     keep_order(&c.write()?, &who, &id, &sd, decimals, c.now)?;
@@ -402,7 +400,7 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
             crate::write::land(path, p2)?;
         }
     }
-    Ok(ok(vec![
+    let mut answer = vec![
         ("budget", Out::S(d_instance.clone())),
         ("caseId", Out::S(case_id)),
         ("depositShort", Out::S(deposit_short.unwrap_or_default())),
@@ -414,7 +412,11 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
         ("receiptText", Out::S(k3::transport::encode_receipt(&receipt_bytes))),
         ("segmentsMissing", strs(&missing)),
         ("sig", Out::S(sig)),
-    ]))
+    ];
+    if !unadded.is_empty() {
+        answer.push(("unadded", Out::A(unadded.into_iter().map(eravon_cands::judge::unadded_out).collect())));
+    }
+    Ok(ok(answer))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -455,19 +457,7 @@ pub fn key_pick(_s: &h2::session::Session, me: &str, w: &shared::Wire, p: &k3::l
 }
 
 fn resign(open_by: u64, second: Option<u64>, next: &dyn Fn(u64) -> Option<u64>, at: &dyn Fn(u64) -> R<(String, bool)>) -> R<(u64, String, bool, bool)> {
-    let (mut ob, mut sec) = (open_by, second);
-    for tries in 0..=RESIGN_SECONDS {
-        let (instance, taken) = at(ob)?;
-        if !taken {
-            return Ok((ob, instance, tries > 0, false));
-        }
-        let later = sec.and_then(|s| s.checked_add(1)).and_then(|s| next(s).map(|o| (s, o)));
-        match later {
-            Some((s, o)) if o != ob && tries < RESIGN_SECONDS => (ob, sec) = (o, Some(s)),
-            _ => return Ok((ob, instance, tries > 0, true)),
-        }
-    }
-    unreachable!("the loop answers on its last turn")
+    a1::order::bump(open_by, second, RESIGN_SECONDS, next, at)
 }
 
 
@@ -504,7 +494,7 @@ pub struct Signed {
 
 pub fn sign_order(i: &SignIn<'_>) -> R<Signed> {
     let p = i.p;
-    new_order_under(&p.logic)?;
+    new_order_under(p.chain_id, &p.logic)?;
     let o = shared::order_of(p.terms_text.as_bytes(), i.candidate, i.buyer, i.payout, i.open_by, i.prev)?;
     let d = o.derive(p.chain_id, &p.logic)?;
     let sig = shared::sign(i.key, &d.order_digest)?;
@@ -514,14 +504,14 @@ pub fn sign_order(i: &SignIn<'_>) -> R<Signed> {
     Ok(Signed { instance: d.instance.clone(), case_id, order_digest: hex(&d.order_digest), sig, receipt, pack })
 }
 
-pub fn new_order_under(logic: &str) -> R<()> {
-    Ok(a1::chain::listing_payable(logic)?)
+pub fn new_order_under(chain: u64, logic: &str) -> R<()> {
+    Ok(a1::chain::listing_payable(chain, logic)?)
 }
 
 
 pub fn new_order_held(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str) -> R<seller::Held> {
     let h = seller::held(c, f, w, who)?;
-    new_order_under(&h.logic)?;
+    new_order_under(h.chain, &h.logic)?;
     Ok(h)
 }
 
@@ -538,7 +528,7 @@ pub(super) fn pay(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let to = f.opt("--to").ok_or_else(|| Fault::Arg("要 --to(预算地址)".into()))?;
     let token = f.opt("--token").ok_or_else(|| Fault::Arg("要 --token".into()))?;
-    let amount = shared::amount_flag(f, "--amount", "--amount-text", || shared::decimals_for(&c.data, shared::wire(f, c, Some(&who)).ok().as_ref(), &token))?
+    let amount = shared::amount_flag(f, "--amount", "--amount-text", || shared::decimals_for(&c.data, c.chain, shared::wire(f, c, Some(&who)).ok().as_ref(), &token))?
         .ok_or_else(|| Fault::Arg("要 --amount 或 --amount-text".into()))?;
     if let Some(path) = exporting(f) {
         let word = k2::u256::U256::from_dec(&amount).ok_or_else(|| Fault::Arg(format!("--amount 要是十进制整数:{amount}")))?;
@@ -553,7 +543,7 @@ pub(super) fn pay(c: &Ctx, f: &Flags) -> R<Out> {
     let have = a1::chain::erc20_balance(&w.t, &w.table, &token, &who)?;
     let call = erc20_transfer(&token, &to, &amount)?;
     let balance = k2::u256::U256::from_be(&have.value).to_dec();
-    let d = if shared::units_asked(f) { shared::decimals_for(&c.data, Some(&w), &token) } else { None };
+    let d = if shared::units_asked(f) { shared::decimals_for(&c.data, c.chain, Some(&w), &token) } else { None };
     let mut rows = shared::units_rows(f, "amount", &amount, d);
     rows.extend(shared::units_rows(f, "balance", &balance, d));
     rows.extend(vec![("balance", Out::S(balance)), ("amount", Out::S(amount)), ("to", Out::S(to)), ("token", Out::S(token))]);
@@ -639,7 +629,7 @@ pub(super) fn import(c: &Ctx, f: &Flags) -> R<Out> {
             ],
         };
     }
-    let id = f.opt("--id").unwrap_or_else(|| pk.case_id[2..18].to_string());
+    let id = f.opt("--id").unwrap_or_else(|| super::case::pack_record_id(c, &who, &pk.case_id, pk.chain_id));
     c.write()?
         .put(
             &who,

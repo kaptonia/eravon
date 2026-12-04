@@ -15,7 +15,8 @@ pub fn arm_links() -> Result<(), String> {
     let dir = base.join("applications");
     let name = format!("{scheme}-url.desktop");
     let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=ERAVON\nExec=\"{}\" {} --url %u\nNoDisplay=true\nTerminal=false\nMimeType=x-scheme-handler/{scheme};\n",
+        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\" {} --url %u\nNoDisplay=true\nTerminal=false\nMimeType=x-scheme-handler/{scheme};\n",
+        crate::app_name::APP_NAME,
         exe.display().to_string().replace('\\', "\\\\").replace('"', "\\\""),
         crate::house::seam::V_WINDOW
     );

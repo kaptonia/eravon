@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+eravon-os = { path = "../eravon-os" }
 
 [[bin]]
 name = "eravon-pack"

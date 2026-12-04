@@ -719,9 +719,11 @@ fn whether_the_gate_covers_the_window_is_one_closed_table_over_the_four_vault_st
 fn the_shipped_binary_cannot_move_where_the_anchor_key_lives() {
     for (name, text) in shipped() {
         let code = code_only(&text);
-        assert!(
-            !code.contains("places::set"),
-            "{name} calls places::set: only test code may set the landing places"
+        let allowed = if name == "cli_port.rs" { 1 } else { 0 };
+        assert_eq!(
+            code.matches("places::set").count(),
+            allowed,
+            "{name} calls places::set: only test code and the command line's --data may set the landing places"
         );
         for gone in ["ZIKARON_KEY_ACCOUNT", "ZIKARON_MACHINE_DIR"] {
             assert!(!text.contains(gone), "{name} 里还留着环境变量 {gone}");
@@ -1028,10 +1030,10 @@ fn a_homes_settings_are_read_wide() {
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("建家");
     let room = home.dir(app::home::Slot::Settings);
-    let later = b"{\"capBytes\":0,\"endpoints\":[\"1=https://a.example\",5],\"role\":\"Grantee\"}";
+    let later = b"{\"capBytes\":0,\"chainId\":1,\"endpoints\":[\"1=https://a.example\",5],\"registry\":\"0x1111111111111111111111111111111111111111\",\"role\":\"Grantee\"}";
     app::local::put(&room, app::settings::FILE, app::local::Doc::Settings, later).expect("落一份设置");
     let s = app::settings::Settings::read(&home).expect("读");
-    assert_eq!((s.role, s.cap_bytes, s.endpoints.clone()), (app::roles::Role::Author, app::settings::CAP_DEFAULT, vec!["1=https://a.example".to_string()]));
+    assert_eq!((s.role, s.cap_bytes, s.endpoints()), (app::roles::Role::Author, app::settings::CAP_DEFAULT, vec!["1=https://a.example".to_string()]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1435,6 +1437,7 @@ fn one_key_sits_on_one_seat_and_the_old_shape_cannot_be_built() {
         created: app::identity::NO_CREATED.to_string(),
         network: None,
         unread_network: None,
+        last_seat: None,
     };
     assert_eq!(one.address(Role::Author), None);
     assert_eq!(one.address(Role::Grantee), Some(a));
@@ -2566,6 +2569,10 @@ fn child_lines(bytes: &[u8]) -> String {
 
 #[path = "checks_more/gaps.rs"]
 mod gaps;
+#[path = "checks_more/chain_set.rs"]
+mod chain_set;
+#[path = "checks_more/old_form.rs"]
+mod old_form;
 #[path = "checks_more/motion_in_place.rs"]
 mod motion_in_place;
 #[path = "checks_more/keystore_sync.rs"]
@@ -2630,6 +2637,8 @@ mod settled_kept;
 mod wiring_points;
 #[path = "checks_more/network_page.rs"]
 mod network_page;
+#[path = "checks_more/chain_pages.rs"]
+mod chain_pages;
 #[path = "checks_more/wizard_way_out.rs"]
 mod wizard_way_out;
 #[path = "checks_more/bilingual_evidence.rs"]
@@ -2727,3 +2736,5 @@ fn a_rest_rows_own_refusal_is_said_as_its_own() {
     assert_eq!(scan(Asked::Declined { method: "eth_getLogs".into(), said: "{\"code\":-32000,\"message\":\"internal error\"}".into(), width: None }), Key::TokScanUnanswered);
     assert_eq!(scan(Asked::NotLogs), Key::TokScanUnanswered);
 }
+
+

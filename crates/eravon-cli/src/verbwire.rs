@@ -32,20 +32,12 @@ pub fn run(a: &Args) -> Answer {
     };
     eravon_literals::trace::entry("eravon", feature, a.verb());
     eravon_scan::evidence::keep_blocks_on_machine();
-    let f = Flags::read(argv.get(1..).unwrap_or_default()).unwrap_or_else(|m| misused(m, &argv));
+    let mut f = Flags::read(argv.get(1..).unwrap_or_default()).unwrap_or_else(|m| misused(m, &argv));
+    f.own_chain = crate::schema::chain_is_own(verb);
+    f.pick = crate::schema::pick_of(seat, verb);
     unsaid_secrets(&f);
     judge(seat, verb, &f).unwrap_or_else(|m| misused(m, &argv));
     crate::home::run_signs(crate::schema::signs(seat, verb, f.pairs()));
-    if let Ok(Some(c)) = f.opt_int("--chain") {
-        if eravon_literals::constants::network_of(c).is_some() {
-            if !crate::schema::chain_is_own(verb) {
-                eravon_literals::constants::pin_run_chain(c);
-            }
-            eravon_literals::constants::select_chain(c);
-        }
-    } else if !crate::schema::chain_is_own(verb) {
-        crate::home::keep_to_home_network();
-    }
     let v = match seat {
         seam::SEAT_SELLER => crate::seller::run(verb, &f),
         _ => crate::buyer::run(verb, &f),

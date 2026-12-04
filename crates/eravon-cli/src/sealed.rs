@@ -6,12 +6,27 @@ struct Unlocked {
     account: String,
 }
 
-fn unlock(now: u64) -> Result<Unlocked, Trouble> {
+fn unlock(now: u64, open: &mut dyn FnMut(u64, Option<&str>)) {
+    let pass = std::env::var_os(eravon_seal::credential::PASS_ENV).map(|v| v.into_string().unwrap_or_else(|_| String::from("\u{0}")));
+    open(now, pass.as_deref());
+    drop(pass);
+}
+
+pub fn by_credential<T>(now: u64, open: impl FnOnce(u64, Option<&str>) -> Result<T, Trouble>) -> Result<T, Trouble> {
+    let mut open = Some(open);
+    let mut got = None;
+    unlock(now, &mut |now, pass| {
+        if let Some(o) = open.take() {
+            got = Some(o(now, pass));
+        }
+    });
+    got.unwrap_or_else(|| Err(Trouble::new(Code::CredentialPassMissing, String::new())))
+}
+
+fn unlocked(now: u64) -> Result<Unlocked, Trouble> {
     let machine = eravon_os::machine::here().map(|(m, _)| m).map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
     let account = eravon_seal::credential::find(&machine)?;
-    let pass = std::env::var_os(eravon_seal::credential::PASS_ENV).map(|v| v.into_string().unwrap_or_else(|_| String::from("\u{0}")));
-    let mk = eravon_seal::credential::open(&machine, &account, now, pass.as_deref())?;
-    drop(pass);
+    let mk = by_credential(now, |now, pass| eravon_seal::credential::open(&machine, &account, now, pass))?;
     let mk: [u8; 32] = mk.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.clone()))?;
     keybox::hold_master(&mk);
     let vault = Vault::new(machine.clone(), eravon_seal::places::keybox_file_for(&account), eravon_seal::places::keybox_lock_file_for(&account));
@@ -25,7 +40,7 @@ fn unlock(now: u64) -> Result<Unlocked, Trouble> {
 
 pub fn open(s: &mut eravon_vault::session::Session, now: u64) -> Result<(), crate::fault::Fault> {
     let refused = |t: Trouble| crate::named::credential(&t).unwrap_or_else(|| crate::home::down(eravon_vault::vfault::Fault::from(eravon_vault::fault::Fault::from(t))));
-    let u = unlock(now).map_err(refused)?;
+    let u = unlocked(now).map_err(refused)?;
     if u.account != eravon_vault::places::key_account() {
         let at: PathBuf = eravon_os::machine::here().map(|(m, _)| m).unwrap_or_default();
         return Err(refused(Trouble::new(Code::CredentialShape, eravon_seal::credential::path(&at, &u.account).display().to_string())));

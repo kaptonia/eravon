@@ -89,7 +89,7 @@ impl Transport for Node {
 }
 
 fn table(port: u16) -> Table {
-    let t = Table::new(vec![format!("http://127.0.0.1:{port}"), format!("http://127.0.0.1:{}", port + 1)]).unwrap();
+    let t = Table::new(1, vec![format!("http://127.0.0.1:{port}"), format!("http://127.0.0.1:{}", port + 1)]).unwrap();
     let _ = t.chain.set(1);
     t
 }
@@ -281,7 +281,7 @@ impl Transport for OneTracer {
 fn traced(port: u16, warm: bool) -> Vec<String> {
     quiet();
     let t = OneTracer { in_flight: Default::default() };
-    let tb = Table::new(vec![format!("http://127.0.0.1:{port}")]).unwrap();
+    let tb = Table::new(1, vec![format!("http://127.0.0.1:{port}")]).unwrap();
     let _ = tb.chain.set(1);
     let _a = eravon_chain::action::open(None);
     let txs: Vec<String> = (0..6).map(|i| format!("0x{}{i:04x}", "f".repeat(60))).collect();

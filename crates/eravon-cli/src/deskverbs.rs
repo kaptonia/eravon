@@ -14,7 +14,7 @@ pub fn run(verb: &str, c: &Ctx, f: &Flags) -> Option<R<Out>> {
         "backup-export" => backup_export(c, f),
         "backup-restore" => backup_restore(c, f),
         "settings-endpoints" => endpoints(c, f),
-        "settings-network" => network(c, f),
+        "chain-list" | "chain-check" | "chain-add" | "chain-remove" | "settings-rest-add" | "settings-rest-remove" | "settings-rest-mode" | "settings-log-asks" | "face-consent" | "home-measure" | "home-change" | "self-check" => crate::deskport::run(verb, c, f),
         "settings-zikaron" => zikaron(c, f),
         "settings-zikaron-link" => zikaron_link(c, f),
         "settings-zone" => zone(c, f),
@@ -41,7 +41,18 @@ pub const VERBS: &[&str] = &[
     "backup-export",
     "backup-restore",
     "settings-endpoints",
-    "settings-network",
+    "chain-list",
+    "chain-check",
+    "chain-add",
+    "chain-remove",
+    "settings-rest-add",
+    "settings-rest-remove",
+    "settings-rest-mode",
+    "settings-log-asks",
+    "face-consent",
+    "home-measure",
+    "home-change",
+    "self-check",
     "settings-zikaron",
     "settings-zikaron-link",
     "settings-zone",
@@ -130,15 +141,6 @@ fn endpoints(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(vec![("address", Out::S(who)), ("endpointCount", Out::N(n as u64))]))
 }
 
-fn network(c: &Ctx, f: &Flags) -> R<Out> {
-    let who = c.who(f.one("--address"))?;
-    let _open = c.session(None)?;
-    deskops::network::choose_by(&need(f, "--chain")?, |chain| h2::store::choose_network(&c.data, &who, chain).map_err(No::store)).map_err(no)?;
-    let chain = h2::store::network(&c.data, &who)?;
-    let n = h2::store::rpc_endpoints(&c.data, &who)?.len();
-    Ok(ok(vec![("address", Out::S(who)), ("chainId", Out::N(chain)), ("endpointCount", Out::N(n as u64))]))
-}
-
 fn zikaron(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let dir = f.opt("--zikaron-dir").unwrap_or_default();
@@ -179,9 +181,9 @@ fn token_add(c: &Ctx, f: &Flags) -> R<Out> {
         Ok(w) => eravon_standard::chain::token_probe(&w.t, &w.table, at),
         Err(e) => eravon_standard::chain::TokenProbe::Unreachable(format!("{}:{}", e.name(), e.detail())),
     };
-    let added = match deskops::tokens::add(&c.data, &c.writer, c.now, &token, &label, None, &probe).map_err(no)? {
+    let added = match deskops::tokens::add(&c.data, &c.writer, c.now, c.chain, &token, &label, None, &probe).map_err(no)? {
         deskops::tokens::Added::Manual(at) => match f.opt("--decimals") {
-            Some(d) => deskops::tokens::add(&c.data, &c.writer, c.now, &at, &label, Some(&d), &probe).map_err(no)?,
+            Some(d) => deskops::tokens::add(&c.data, &c.writer, c.now, c.chain, &at, &label, Some(&d), &probe).map_err(no)?,
             None => return Err(No::new("token-decimals-manual", vec![at]).fault()),
         },
         x => x,
@@ -191,13 +193,13 @@ fn token_add(c: &Ctx, f: &Flags) -> R<Out> {
 }
 
 fn token_remove(c: &Ctx, f: &Flags) -> R<Out> {
-    let row = deskops::tokens::remove(&c.data, &c.writer, c.now, &need(f, "--token")?).map_err(no)?;
+    let row = deskops::tokens::remove(&c.data, &c.writer, c.now, c.chain, &need(f, "--token")?).map_err(no)?;
     Ok(ok(vec![("label", Out::S(row.label)), ("token", Out::S(row.address))]))
 }
 
 fn token_decimals(c: &Ctx, f: &Flags) -> R<Out> {
     let token = need(f, "--token")?;
-    let d = deskops::tokens::decimals(&c.data, &c.writer, c.now, &token, &need(f, "--decimals")?).map_err(no)?;
+    let d = deskops::tokens::decimals(&c.data, &c.writer, c.now, c.chain, &token, &need(f, "--decimals")?).map_err(no)?;
     Ok(ok(vec![("decimals", Out::N(u64::from(d))), ("token", Out::S(token.to_ascii_lowercase()))]))
 }
 
@@ -251,6 +253,7 @@ pub(crate) fn export(c: &Ctx, f: &Flags, kind: Option<deskops::export::Kind>) ->
     let job = deskops::export::Job { kind, data: c.data.clone(), writer: c.writer.clone(), me: who.to_ascii_lowercase(), buyer, owners, record, dir, registries, now: c.now };
     let o = deskops::export::run(&job, &w, &|| true).map_err(no)?;
     let Out::O(mut m) = o.out() else { unreachable!("the result block is an object") };
+    m.push(("chainId", Out::N(w.chain_id)));
     m.push(("instance", Out::S(instance.to_ascii_lowercase())));
     Ok(ok(m))
 }
@@ -274,30 +277,39 @@ fn seal(c: &Ctx, f: &Flags) -> R<Out> {
         }
     };
     let cw = eravon_cands::wire::Wire::on(&shared::route(f, c, Some(&who)), &w.registries, c.now).map_err(|a| Fault::Down { layer: "S3", token: a.name().to_string(), why: a.detail() })?;
-    let seated = deskops::seal::read(&cw, &view.judge, "").map_err(no)?;
-    if let (Some(u), false) = (&seated.unread, matches!(seated.pick, deskops::seal::Pick::One(_))) {
+    let seated = deskops::seal::read(&cw, &view.judge, "", true).map_err(no)?;
+    let pick = seated.pick.clone().unwrap_or(deskops::seal::Pick::Unread);
+    if let (Some(u), false) = (&seated.unread, matches!(pick, deskops::seal::Pick::One(_))) {
         return Err(s6((eravon_dispute::seal::E_SEAL_RECIPIENT.to_string(), format!("判官 {} 的账本读不出({u}):挑不出收件钥,不导出,也不发明文", seated.address))));
     }
     let kit = f.opt("--kit");
     let (home, machine) = shared::evidence_places(c, f, &who, kit.is_some())?;
     let drop = f.opt("--manifest-dir").map(|p| shared::whole_place(&p));
     let origins = eravon_dispute::seal::origins(&home, machine.as_deref(), kit.as_deref(), drop.as_deref()).map_err(s6)?;
-    let sealed = eravon_dispute::seal::export(&origins, &manifest, std::slice::from_ref(&seated.pick), &shared::whole_place(&dir)).map_err(s6)?;
+    let sealed = eravon_dispute::seal::export(&origins, &manifest, std::slice::from_ref(&pick), &shared::whole_place(&dir)).map_err(s6)?;
     Ok(ok(vec![
         ("dir", Out::S(sealed.dir)),
         ("files", Out::A(sealed.files.into_iter().map(Out::S).collect())),
         ("instance", Out::S(instance.to_ascii_lowercase())),
-        ("judge", Out::O(vec![("address", Out::S(seated.address.clone())), ("name", Out::S(seated.name.clone().unwrap_or_default())), ("pick", deskops::seal::pick_out(&seated.pick))])),
+        ("judge", Out::O(vec![("address", Out::S(seated.address.clone())), ("name", Out::S(seated.name.clone().unwrap_or_default())), ("pick", deskops::seal::pick_out(&pick))])),
         ("manifest", Out::S(eravon_standard::order::hex_of(&hash))),
     ]))
+}
+
+fn direct_wire(c: &Ctx, f: &Flags, who: &str, d: &deskops::direct::Direct) -> R<shared::Wire> {
+    match (d.chain, c.asked) {
+        (Some(ch), Some(a)) if a != ch => Err(Fault::Down { layer: "desk", token: shared::E_CHAIN_PICK.into(), why: format!("这一笔发在链 {ch},--chain 给的是 {a}") }),
+        (Some(ch), _) => shared::wire_on(f, c, Some(who), ch),
+        (None, _) => shared::wire(f, c, Some(who)),
+    }
 }
 
 fn direct_check(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let key = c.key(&who, f.one("--passcode"))?;
     let d = deskops::direct::find(&who, &key, &need(f, "--tx")?).map_err(no)?;
-    let w = shared::wire(f, c, Some(&who))?;
-    Ok(ok(match deskops::direct::check(&w, &d, &key).map_err(no)? {
+    let w = direct_wire(c, f, &who, &d)?;
+    Ok(ok(match deskops::direct::check(&w, &d, &key, c.chains.len() < 2).map_err(no)? {
         deskops::direct::Checked::Done { tx, block, status } => vec![("block", Out::N(block)), ("state", Out::S(if status == 1 { "included" } else { "reverted" }.into())), ("tx", Out::S(tx))],
         deskops::direct::Checked::Void(tx) => vec![("state", Out::S("void".into())), ("tx", Out::S(tx))],
         deskops::direct::Checked::Pending(tx) => vec![("state", Out::S("submitted".into())), ("tx", Out::S(tx))],
@@ -308,7 +320,7 @@ fn direct_give_up(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let key = c.key(&who, f.one("--passcode"))?;
     let d = deskops::direct::find(&who, &key, &need(f, "--tx")?).map_err(no)?;
-    let w = shared::wire(f, c, Some(&who))?;
-    deskops::direct::give_up(&w, &d, &key).map_err(no)?;
+    let w = direct_wire(c, f, &who, &d)?;
+    deskops::direct::give_up(&w, &d, &key, c.chains.len() < 2).map_err(no)?;
     Ok(ok(vec![("state", Out::S("void".into())), ("tx", Out::S(d.last().to_string()))]))
 }

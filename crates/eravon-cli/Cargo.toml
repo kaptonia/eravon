@@ -39,7 +39,3 @@ eravon-galeed = { path = "../eravon-galeed" }
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }
-
-[[bin]]
-name = "eravon"
-path = "src/bin/eravon.rs"

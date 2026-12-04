@@ -42,6 +42,8 @@ cargo zigbuild --release --locked --target "$TRIPLE.2.31" --features "$FEATURES"
 BIN="$TARGET_DIR/$TRIPLE/release"
 # The built binaries carry no path of this machine (`eravon-pack no-paths`); no package is made if they do.
 "$PACK" no-paths "$BIN/eravon-app" "$BIN/eravon"
+# Each binary needs only the libraries its closed table names (`eravon-pack elf-needed`); no package is made if one needs another.
+"$PACK" elf-needed "$BIN/eravon-app" "$BIN/eravon"
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"

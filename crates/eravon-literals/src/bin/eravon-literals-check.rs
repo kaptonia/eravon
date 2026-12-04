@@ -169,9 +169,9 @@ fn network() -> Out {
     let n = k7::constants::default_network();
     let list = |v: &[&str]| Out::A(v.iter().map(|x| Out::S((*x).to_string())).collect());
     Out::O(vec![
-        ("chainId", Out::N(n.standard.chain_id)),
+        ("chainId", Out::N(n.chain_id)),
         ("factory", list(n.factory)),
-        ("firstBlock", Out::N(n.standard.first_block)),
+        ("firstBlock", Out::N(k7::constants::STANDARD_TABLE.first_block)),
         ("name", Out::S(n.name.to_string())),
         ("registries", list(&n.registries.get().copied().unwrap_or(&[]).iter().map(|r| r.address).collect::<Vec<_>>())),
         ("sample", list(k7::constants::endpoint_table_factory_sample().get().copied().unwrap_or(&[]))),

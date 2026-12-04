@@ -61,7 +61,7 @@ fn member(f: &Fault) -> String {
 fn refused(urls: &[String]) -> Fault {
     eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
     let t = Http::with_timeout(std::time::Duration::from_secs(5));
-    let table = match Table::new(urls.to_vec()) {
+    let table = match Table::new(1, urls.to_vec()) {
         Ok(t) => t,
         Err(f) => return f,
     };
@@ -187,7 +187,7 @@ fn places_that_answer_differently_are_not_the_calls() {
     let a = node("200 OK", "{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":\"0x5208\"}".into());
     let b = node("200 OK", "{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":\"0x5209\"}".into());
     let t = Http::with_timeout(std::time::Duration::from_secs(5));
-    let table = Table::new(vec![a, b]).expect("a table");
+    let table = Table::new(1, vec![a, b]).expect("a table");
     let (n, r) = eravon_chain::gas::estimate(&t, &table, None, TO, None, None).map_err(|f| (member(&f), f.detail())).expect("differing estimates are read");
     assert_eq!((n, r.endpoints, r.agreement == Agreement::Single), (0x5209, 2, false));
 }

@@ -1,7 +1,7 @@
 use eravon_watch::order::Order;
 use eravon_watch::send::Post;
 
-use crate::entries::{self, EntryView};
+use crate::entries::{self, Entries};
 use crate::seat::{self, Face};
 use crate::sweep::{self, Swept};
 use crate::{Why, Wire, why};
@@ -10,10 +10,12 @@ use crate::{Why, Wire, why};
 pub struct Tick {
     pub face: Face,
     pub redraw: Option<Result<String, Why>>,
-    pub entries: Result<Vec<EntryView>, Why>,
+    pub entries: Result<Entries, Why>,
     pub sweep: Option<Result<Swept, Why>>,
     pub proposal: Option<eravon_standard::proposal::Plan>,
 }
+
+pub const PHASE_RULED: u64 = 7;
 
 fn locked(what: &str) -> Why {
     why("E_DISPUTE_LOCKED", format!("已锁定,未发送 {what};解锁后刷新"))
@@ -37,7 +39,12 @@ pub fn tick(
         None => Err(locked("redraw")),
         Some(p) => seat::redraw(w, o, p),
     });
-    let entries = entries::read(data, writer, now, me, w, o, 0);
+    let entries = entries::read(data, writer, now, me, w, o, 0).map(|mut e| {
+        if face == Face::Closed(PHASE_RULED) && e.undecided.is_none() && entries::ruled_unfound(&e) {
+            e.undecided = Some(entries::unfound_why(&e));
+        }
+        e
+    });
     let mut proposal = None;
     let sweep = (!past && matches!(face, Face::Closed(_))).then(|| {
         let fresh = eravon_watch::order::load(data, me, &o.id)?;

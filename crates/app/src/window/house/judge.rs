@@ -16,7 +16,8 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let (mut ask_read, mut ask_dir) = (false, false);
-        let one = matches!(judge, Some(Ok(c)) if matches!(c.pick, Pick::One(_)));
+        let mut audit_go: Option<String> = None;
+        let one = matches!(judge, Some(Ok(c)) if matches!(c.pick(), Some(Pick::One(_))));
         let who = match judge {
             Some(Ok(c)) => c.name.clone().unwrap_or_else(|| eravon_orders::table::short(&c.address)),
             _ => t(crate::house::i18n::Key::PlCands),
@@ -31,17 +32,32 @@ impl Win {
                 Some(Err(e)) => {
                     let _ = f.line(ui, None, &who, &crate::house::refusal::line(lang, &e.name, &e.detail), false, false, c(C::Ink), |_| ());
                 }
-                Some(Ok(card)) => {
-                    let sub = format!("{} · {}", t(crate::house::i18n::Key::JudgeRecipient), crate::house::judge_card::pick_said(card));
-                    if sealable {
-                        if f.act(ui, &who, &sub, key::Key::new(&t(crate::house::i18n::Key::SealExportKey), Role::Primary).enabled(one)).clicked() {
-                            ask_dir = true;
+                Some(Ok(card)) => match crate::house::judge_card::pick_said(card) {
+                    Some(said) => {
+                        let sub = format!("{} · {said}", t(crate::house::i18n::Key::JudgeRecipient));
+                        if sealable {
+                            if f.act(ui, &who, &sub, key::Key::new(&t(crate::house::i18n::Key::SealExportKey), Role::Primary).enabled(one)).clicked() {
+                                ask_dir = true;
+                            }
+                        } else {
+                            let _ = f.line(ui, None, &who, &sub, false, false, c(C::Ink), |_| ());
+                            f.note(ui, &t(crate::house::i18n::Key::SealNothing));
                         }
-                    } else {
-                        let _ = f.line(ui, None, &who, &sub, false, false, c(C::Ink), |_| ());
-                        f.note(ui, &t(crate::house::i18n::Key::SealNothing));
                     }
-                }
+                    None => {
+                        let now = card.audit();
+                        let running = matches!(now, crate::chainx::audit::State::Auditing | crate::chainx::audit::State::Partial(_));
+                        let sub = super::cands::audit_state_word(lang, &card.key, &now).unwrap_or_default();
+                        if sealable {
+                            if f.act(ui, &who, &sub, key::Key::new(&t(crate::house::i18n::Key::SealExportKey), Role::Primary).enabled(!running)).clicked() {
+                                audit_go = Some(card.address.clone());
+                            }
+                        } else {
+                            let _ = f.line(ui, None, &who, &sub, false, false, c(C::Ink), |_| ());
+                            f.note(ui, &t(crate::house::i18n::Key::SealNothing));
+                        }
+                    }
+                },
             });
         });
         match sealed {
@@ -51,6 +67,9 @@ impl Win {
         }
         if ask_read {
             self.step(read, &[("sheet", "false")]);
+        }
+        if let Some(who) = audit_go {
+            self.step(Step::CandAudit, &[("a", &who)]);
         }
         let id: &'static str = if seal == Step::EvidenceSeal { "seal-export" } else { "bo-seal-export" };
         if ask_dir {

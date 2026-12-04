@@ -23,6 +23,7 @@ impl Transport for Chain {
             "eth_getBlockByNumber" => block.to_string(),
             "eth_getLogs" => "[]".to_string(),
             "eth_getCode" => "\"0x\"".to_string(),
+            "eth_call" => format!("\"0x{}\"", "0".repeat(64)),
             "eth_getTransactionByHash" if b.contains(&self.tx) => {
                 format!(r#"{{"hash":"{}","from":"0x00000000000000000000000000000000000000f1","to":"0x4e59b44847b379578588920ca78fbf26c0b4956c","input":"0x{}","blockNumber":"0x5"}}"#, self.tx, "ab".repeat(8))
             }
@@ -51,7 +52,7 @@ fn kinds(traces: bool, tx: &str) -> Vec<String> {
     let c = case();
     let initcode = eravon_standard::order::hex_of(&eravon_terms::derive::initcode(&c.logic));
     let t = Chain { tx: tx.to_string(), instance: c.instance.clone(), initcode, traces };
-    let table = Table::new(vec!["http://127.0.0.1:1".into()]).expect("端点表");
+    let table = Table::new(1, vec!["http://127.0.0.1:1".into()]).expect("端点表");
     let rows = eravon_recheck::check::rows_of(&t, &table, &c, &[tx.to_string()], 0).expect("行读得成");
     rows.iter().filter(|r| r.tx == tx).map(|r| r.kind.clone()).collect()
 }
@@ -116,7 +117,7 @@ fn the_re_check_asked_as_one_action_never_asks_more() {
     let initcode = eravon_standard::order::hex_of(&eravon_terms::derive::initcode(&c.logic));
     let count = |port: u16, action: bool| -> (usize, usize) {
         let t = Batching { inner: Chain { tx: format!("0x{}", "ea".repeat(32)), instance: c.instance.clone(), initcode: initcode.clone(), traces: true }, chain: c.chain_id, posts: Default::default(), questions: Default::default() };
-        let table = Table::new(vec![format!("http://127.0.0.1:{port}"), format!("http://127.0.0.1:{}", port + 1)]).expect("端点表");
+        let table = Table::new(1, vec![format!("http://127.0.0.1:{port}"), format!("http://127.0.0.1:{}", port + 1)]).expect("端点表");
         let _a = action.then(|| eravon_chain::action::open(None));
         let got = eravon_recheck::check::run(&t, &table, &c, &eravon_recheck::check::Opts::default());
         assert!(got.is_ok(), "复核走得完全程:{:?}", got.err().map(|e| e.detail()));

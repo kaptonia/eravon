@@ -161,6 +161,36 @@ impl U256 {
 }
 
 impl U512 {
+    pub fn checked_mul(&self, o: &U256) -> Option<U512> {
+        let mut r = [0u64; 12];
+        for i in 0..8 {
+            let mut carry = 0u128;
+            for j in 0..4 {
+                let cur = r[i + j] as u128 + (self.0[i] as u128) * (o.0[j] as u128) + carry;
+                r[i + j] = cur as u64;
+                carry = cur >> 64;
+            }
+            let mut k = i + 4;
+            while carry != 0 {
+                let cur = r[k] as u128 + carry;
+                r[k] = cur as u64;
+                carry = cur >> 64;
+                k += 1;
+            }
+        }
+        if r[8..].iter().any(|x| *x != 0) {
+            return None;
+        }
+        Some(U512([r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]]))
+    }
+
+    pub fn narrow(&self) -> Option<U256> {
+        if self.0[4..].iter().any(|x| *x != 0) {
+            return None;
+        }
+        Some(U256([self.0[0], self.0[1], self.0[2], self.0[3]]))
+    }
+
     pub fn div_small(&self, d: u64) -> U512 {
         let mut q = [0u64; 8];
         let mut rem = 0u128;
@@ -190,6 +220,15 @@ mod tests {
         assert!(U256::from_dec("").is_none());
         assert!(U256::from_dec("-1").is_none());
         assert!(U256::from_dec("1e3").is_none());
+    }
+
+    #[test]
+    fn a_wide_product_is_exact_or_refused_and_narrows_only_when_it_fits() {
+        let w = U256::MAX.mul_wide(&U256::from_u64(3));
+        let again = w.checked_mul(&U256::from_u64(5)).expect("fits in 512 bits");
+        assert_eq!(again.div_small(15).narrow(), Some(U256::MAX), "max × 3 × 5 ÷ 15 back to max");
+        assert!(U256::MAX.mul_wide(&U256::MAX).checked_mul(&U256::from_u64(2)).is_none(), "past 512 bits is refused, not wrapped");
+        assert!(U256::MAX.mul_wide(&U256::from_u64(2)).narrow().is_none());
     }
 
     #[test]

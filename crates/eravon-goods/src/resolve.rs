@@ -155,10 +155,7 @@ fn seat_for(v: &JudgeView, token: &str) -> Result<String, (&'static str, String)
     }
     match &v.ledger {
         Err(why) => return Err(("E_GOODS_LEDGER_UNREAD", format!("{} 的判官账本读不出:{why}", v.address))),
-        Ok(l) if !l.in_lineage => return Err(("E_ACT_JUDGE_LINEAGE", format!("账本世系里没有 {}:这张资料不是此账本主人的", v.address))),
-        Ok(l) if !l.amanah_found && l.amanah_discarded => return Err((eravon_cands::act::E_ACT_AMANAH_DISCARDED, format!("{} 所供的判法条目{}", v.address, eravon_scan::ledger::DISCARDED_SAYS))),
-        Ok(l) if !l.amanah_found => return Err(("E_ACT_AMANAH_UNANCHORED", format!("{} 所供的判法条目不在审计出的账本里", v.address))),
-        Ok(_) => {}
+        Ok(l) => l.gate(&v.address, &v.amanah)?,
     }
     quote_for(v, token)
 }
@@ -202,7 +199,7 @@ pub fn resolve(w: &Wire, logs: &Logs, me: &str, table: &[Candidate], picks: &[St
     }
     if !sets.is_empty() {
         let pointers: Vec<String> = sets.iter().map(|(p, _)| p.clone()).collect();
-        let chain = eravon_roster::pool::standard_chain_id();
+        let chain = w.table.on;
         let set = eravon_roster::pool::candidate_set(logs, chain, &pointers, &[], &[me.to_ascii_lowercase()]);
         let left: Vec<String> = set.list.into_iter().filter(|a| !named.contains(a) && !r.judges.iter().any(|j| j.judge == *a)).collect();
         let held = std::sync::Arc::new((w.clone(), logs.clone()));
@@ -220,7 +217,7 @@ pub fn resolve(w: &Wire, logs: &Logs, me: &str, table: &[Candidate], picks: &[St
 
 fn pool_one(w: &Wire, logs: &Logs, me: &str, g: &eravon_cands::guild::GuildView, token: &str) -> Result<GuildEl, (&'static str, String)> {
     if let Some(Ok(q)) = g.quotes.iter().find(|q| q.token.eq_ignore_ascii_case(token)).map(|q| &q.quote) {
-        eravon_cands::quote::paced(eravon_roster::pool::standard_chain_id(), q).map_err(|why| (eravon_roster::pool::PoolRefusal::Pace.name(), why))?;
+        eravon_cands::quote::paced(w.table.on, w.table.facts.pace_ms, q)?;
     }
     let text = match g.terms.as_ref().map(|t| &t.text) {
         Some(Ok(t)) => t.clone(),
@@ -228,7 +225,7 @@ fn pool_one(w: &Wire, logs: &Logs, me: &str, g: &eravon_cands::guild::GuildView,
         None => return Err(("E_POOL_NO_GUILDTERMS", "行会未提供规则".into())),
     };
     let book = crate::pool::LiveBook { w };
-    let chain = eravon_roster::pool::standard_chain_id();
+    let chain = w.table.on;
     match eravon_roster::pool::pool_candidate(logs, &book, chain, &g.pointer, &text, token, &[me.to_ascii_lowercase()], w.now, u64::MAX) {
         Ok(pc) => {
             eravon_cands::gas::fits(pc.panel_len as u64, !pc.router.trim_start_matches("0x").bytes().all(|b| b == b'0')).map_err(|w| ("E_POOL_GAS", w))?;
@@ -280,5 +277,72 @@ mod fee_tests {
         assert!(!same_fees(&a, &[fee("0xa1", "0xq9", 1200, Ok(q(24, 60, None)))]));
         assert!(!same_fees(&a, &[fee("0xa1", "0xq1", 1300, Ok(q(13, 65, None)))]));
         assert!(!same_fees(&a, &[]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: &str = "0x4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e";
+
+    fn quote() -> eravon_terms::quote::Quote {
+        eravon_terms::quote::Quote {
+            token: TOKEN.into(),
+            premium_bps: 100,
+            fee_unit: format!("0x{}", "00".repeat(20)),
+            feed_token: format!("0x{}", "00".repeat(20)),
+            feed_unit: format!("0x{}", "00".repeat(20)),
+            max_stale: 0,
+            fee_fixed: eravon_terms::u256::U256::ZERO,
+            fee_bps: 500,
+            fee_min: eravon_terms::u256::U256::ZERO,
+            fee_max: eravon_terms::u256::U256::ZERO,
+            amount_cap: eravon_terms::u256::U256::ZERO,
+            ruling_window: 14 * 86_400,
+            offer_window: u64::MAX / 2,
+            lapse_default: 0,
+            auto_accept: false,
+            bytes: Vec::new(),
+        }
+    }
+
+    fn pool_guild(chain: u64) -> guild::GuildView {
+        guild::GuildView {
+            pointer: format!("0x{}", "9a".repeat(20)),
+            address: format!("0x{}", "9a".repeat(20)),
+            word: String::new(),
+            bound: String::new(),
+            published: None,
+            name: None,
+            home: None,
+            words: None,
+            card: "",
+            beyond: Vec::new(),
+            pool: true,
+            members: Vec::new(),
+            issued: 0,
+            terms: None,
+            quotes: vec![eravon_cands::quote::Row { token: TOKEN.into(), spelling: String::new(), quote: Ok(quote()), usable: true, paced: true, laned: true, chain }],
+            decimals: Vec::new(),
+            needs_resign: false,
+            resign_items: Vec::new(),
+        }
+    }
+
+    fn wire(chain: u64) -> Wire {
+        Wire { t: eravon_chain::transport::Auto::web_roots().expect("a transport"), table: eravon_chain::endpoints::Table::new(chain, vec!["http://127.0.0.1:9".into()]).expect("a table"), registries: Vec::new(), now: 0 }
+    }
+
+    #[test]
+    fn a_pool_guild_on_a_chain_with_no_lane_is_left_out_by_that_name_and_the_same_guild_on_a_laned_chain_is_not() {
+        let me = format!("0x{}", "01".repeat(20));
+        let unlaned = 31_337;
+        assert!(eravon_literals::constants::Facts::known(unlaned).pace_ms.is_none(), "the local chain has no lane");
+        let left = pool_one(&wire(unlaned), &Logs::default(), &me, &pool_guild(unlaned), TOKEN).expect_err("a pool guild on a chain with no lane is not a candidate there");
+        assert_eq!(left.0, "E_POOL_NO_LANE", "victim: a seller publishing on every chain whose piece on a chain with no lane names the wrong reason: {}", left.1);
+        let laned = 1;
+        let past = pool_one(&wire(laned), &Logs::default(), &me, &pool_guild(laned), TOKEN).expect_err("this guild offers no terms");
+        assert_ne!(past.0, "E_POOL_NO_LANE", "on a chain with a lane the same guild passes the lane check: {}", past.1);
     }
 }

@@ -7,12 +7,14 @@ use crate::terms;
 use crate::verdict::{self, Verdict};
 
 
+mod group;
+pub use group::{coin, fold, group_of, Coin, groups, lead_of, piece_token, pieces_of, piece_state, pick_token, plan, save_group, token_set, Act, Done, Group, Piece, PieceState, Plan, E_GOODS_TOKEN_FOLLOWS, E_GOODS_TOKEN_NOT_ON_CHAIN};
 mod judge;
-pub use judge::{judge, judge_with, local, secs_of, span, terms_fees, DAYS_MAX, E_GOODS_QUOTE_MOVED, E_GOODS_FUND, E_GOODS_FUND_UNSET, E_GOODS_PAYOUT_KEY, HOURS_MAX, MINUTES_MAX};
+pub use judge::{judge, judge_with, local, secs_of, span, terms_fees, DAYS_MAX, E_GOODS_QUOTE_MOVED, E_GOODS_FUND, E_GOODS_FUND_UNSET, HOURS_MAX, MINUTES_MAX};
 mod save;
-pub use save::{confirm_fees, delete, note_fund, note_payout, post, publish, publish_recorded, publish_seen, revoke, revoke_proposal, revoked_recorded, save, set_listed, sweep, Posted, Sender, POST, PRESIGN, E_GOODS_COMPANY_PROPOSES, E_GOODS_KEY_HANDED_ON, E_GOODS_POST_UNSEEN, E_GOODS_REVOKE_UNSEEN};
+pub use save::{confirm_fees, delete, note_fund, note_payout, post, publish, publish_recorded, publish_seen, revoke, revoke_proposal, revoked_recorded, save, set_listed, sweep, sweep_read, sweep_with, Posted, Sender, HELD, POST, PRESIGN, E_GOODS_COMPANY_PROPOSES, E_GOODS_KEY_HANDED_ON, E_GOODS_POST_UNSEEN, E_GOODS_REVOKE_UNSEEN};
 mod view;
-pub use view::{Kept, LinkRow, Row, View, chain_here, chain_of, company_check, company_version, kept, dirty, export_proposal, list, list_every_chain, live_bytes, load, load_edit, name_of, names, proposal_dir, proposal_time, record, records, records_here, revoke_dir, signed_words, stored, terms_hashes, terms_of, using, view, REVOKED_BY_COMPANY};
+pub use view::{Kept, LinkRow, Row, View, chain_here, chain_of, item_chain, piece_chain, company_check, company_version, kept, dirty, export_proposal, list, listed_order, live_bytes, load, load_edit, name_of, names, proposal_dir, proposal_time, record, records, revoke_dir, selling_on, signed_words, stored, stamp_chain, terms_hashes, terms_of, using, view, SendFault, Sent, REVOKED_BY_COMPANY};
 use view::*;
 pub const FEES_SHOWN: &str = field::FEES_SHOWN;
 pub const TERMS_ID: &str = field::TERMS_ID;
@@ -44,6 +46,11 @@ mod field {
     pub const FEES_SIGNED: &str = "feesSigned";
     pub const FEES_NEW: &str = "feesNew";
     pub const CHAIN: &str = "chainId";
+    pub const GROUP: &str = "group";
+    pub const EVERY: &str = "everyChain";
+    pub const TOKEN_SET: &str = "tokenSet";
+    pub const FAULT: &str = "sendFault";
+    pub const SENT: &str = "sentTx";
 }
 
 pub const PART_DRAFT: &str = "draft.json";
@@ -74,10 +81,7 @@ pub enum Fault {
     Unseen(String),
     Proposes(String),
     HandedOn(String),
-    OtherChain { id: String, chain: u64, here: u64 },
 }
-
-pub const E_GOODS_OTHER_CHAIN: &str = "E_GOODS_OTHER_CHAIN";
 
 pub const FEES_DUE: &str = "fees";
 pub const E_GOODS_FEES_CHANGED: &str = "E_GOODS_FEES_CHANGED";
@@ -100,7 +104,6 @@ impl Fault {
             Fault::Unseen(_) => E_GOODS_FEES_UNSEEN,
             Fault::Proposes(_) => E_GOODS_COMPANY_PROPOSES,
             Fault::HandedOn(_) => E_GOODS_KEY_HANDED_ON,
-            Fault::OtherChain { .. } => E_GOODS_OTHER_CHAIN,
         }
     }
     pub fn said(&self) -> (String, String) {
@@ -121,7 +124,6 @@ impl Fault {
             Fault::Nothing(d) => d.clone(),
             Fault::NotDraft(id) => format!("{id} 已上架,只能下架,不能删除"),
             Fault::Company(d) | Fault::Export(d) | Fault::Unseen(d) | Fault::Proposes(d) | Fault::HandedOn(d) => d.clone(),
-            Fault::OtherChain { id, chain, here } => format!("商品 {id} 在链 {chain} 上,家现在在链 {here}:切到链 {chain} 再动它"),
         }
     }
 }
@@ -138,6 +140,7 @@ impl From<eravon_store::fault::Fault> for Fault {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
     pub id: String,
+    pub chain: u64,
     pub draft: bool,
     pub version: u64,
     pub terms_hash: Option<String>,
@@ -157,6 +160,15 @@ pub struct Ctx<'a> {
     pub registries: &'a [String],
     pub signer: &'a crate::sign::Signer,
     pub route: crate::company::Route,
+    pub chain: u64,
+    pub mark: Option<Mark>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub group: String,
+    pub every: bool,
+    pub token: Option<String>,
 }
 
 #[cfg(test)]

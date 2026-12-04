@@ -5,6 +5,7 @@ use crate::{Why, Wire};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Income {
+    pub chain: u64,
     pub token: String,
     pub decimals: Option<u64>,
     pub total: String,
@@ -63,12 +64,12 @@ fn income(w: &Wire<'_>, data: &str, me: &str, rows: &[Row], month: &str) -> Resu
             return Err(crate::why("E_HOME_SHARE_UNTOLD", format!("实例 {} 已分账,本机没有它的条款,裁决或逾期那一档的卖家份额算不出", r.instance)));
         };
         let tok = r.token.to_ascii_lowercase();
-        match income.iter_mut().find(|x| x.token == tok) {
+        match income.iter_mut().find(|x| x.chain == w.chain_id && x.token == tok) {
             Some(x) => {
                 x.total = add(&x.total, &seller);
                 x.count += 1;
             }
-            None => income.push(Income { token: tok, decimals: r.decimals, total: seller, count: 1 }),
+            None => income.push(Income { chain: w.chain_id, token: tok, decimals: r.decimals, total: seller, count: 1 }),
         }
     }
     Ok(income)

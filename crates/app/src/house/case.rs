@@ -224,7 +224,7 @@ fn frozen_quote(_data: &str, _me: &str, w: &eravon_cli::shared::Wire, instance: 
 
 fn opening_init(w: &eravon_cli::shared::Wire, instance: &str, case_id: &str) -> Result<eravon_standard::order::Init, Said> {
     let bad = |n: &str, d: String| Said::bad(n, d);
-    let (rows, _) = eravon_chain::read::logs(&w.t, &w.table, instance, 0, eravon_chain::seam::Upto::Latest).map_err(|e| bad(&e.name(), e.detail()))?;
+    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(instance, 0, eravon_chain::seam::Upto::Latest)).map_err(|e| bad(&e.name(), e.detail()))?;
     let t0 = eravon_standard::sol::OPENED.topic0();
     let opened = rows
         .iter()
@@ -238,7 +238,7 @@ fn opening_init(w: &eravon_cli::shared::Wire, instance: &str, case_id: &str) -> 
 }
 
 pub fn bench(data: &str, me: &str, o: &eravon_watch::order::Order, card: Option<&crate::house::judge_card::Card>, now: u64) -> Result<Bench, Said> {
-    let w = crate::house::orders::wire(data, me)?;
+    let w = crate::house::orders::wire_on(data, me, eravon_watch::poll::order_chain(data, me, o))?;
     let d = eravon_watch::poll::deal(data, me, o, &crate::house::orders::sw(&w)).map_err(|(n, x)| Said::bad(&n, x))?;
     let word = eravon_standard::order::hex_of(&d.o.offer.amanah_hash);
     let track = if d.guild { Track::Guild(d.guild_addr.clone()) } else { Track::Named(d.o.offer.judge.clone()) };
@@ -247,7 +247,7 @@ pub fn bench(data: &str, me: &str, o: &eravon_watch::order::Order, card: Option<
 
 pub fn buyer_bench(data: &str, me: &str, pack: &[u8], instance: &str, case_id: &str, card: Option<&crate::house::judge_card::Card>, now: u64) -> Result<Bench, Said> {
     let pk = eravon_link::pack::pack(pack).map_err(|e| Said::bad(e.token.name(), crate::house::i18n::t(crate::house::i18n::Key::OrdersNotInTable)))?;
-    let w = crate::house::orders::wire(data, me)?;
+    let w = crate::house::orders::wire_on(data, me, pk.chain_id)?;
     let o = eravon_cli::shared::order_of(pk.listing.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev).map_err(|f| Said::bad(&f.name(), f.detail()))?;
     let word = eravon_standard::order::hex_of(&o.offer.amanah_hash);
     let c = pk.receipt.candidate as usize;
@@ -264,7 +264,7 @@ fn bench_at(data: &str, me: &str, w: &eravon_cli::shared::Wire, track: Track, wo
     let covenant = match &track {
         Track::Named(j) => match card.and_then(from_card) {
             Some(c) => Ok(c),
-            None => crate::house::judge_card::read(data, me, j, &word, now).and_then(|c| {
+            None => crate::house::judge_card::read(data, me, w.chain_id, j, &word, now).and_then(|c| {
                 from_card(&c).ok_or_else(|| {
                     if c.frozen_discarded {
                         Said::bad(eravon_cands::act::E_ACT_AMANAH_DISCARDED, crate::house::i18n::t(crate::house::i18n::Key::ErrEACTAMANAHDISCARDED))
@@ -276,7 +276,7 @@ fn bench_at(data: &str, me: &str, w: &eravon_cli::shared::Wire, track: Track, wo
         },
         Track::Guild(g) => {
             let absent = |a: eravon_cands::fault::Absent| Said::bad(a.name(), a.detail());
-            let read = eravon_cands::wire::Wire::of(data, me, &crate::house::orders::injected(), now)
+            let read = eravon_cands::wire::Wire::of_chain(data, me, w.chain_id, &crate::house::orders::injected(), now)
                 .map_err(absent)
                 .and_then(|cw| eravon_cands::registry::logs_of(&cw, &[g.to_ascii_lowercase()]).map_err(absent))
                 .map(|logs| eravon_cands::guild::covenant_by_word(&logs, g, &word));

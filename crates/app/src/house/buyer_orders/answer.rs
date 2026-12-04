@@ -31,6 +31,7 @@ mod budget_acts_tests {
 
     fn row(word: eravon_orders::status::Word, access: Access) -> BRow {
         let row = eravon_orders::table::Row {
+            chain_id: 1,
             instance: String::new(),
             case_id: String::new(),
             record: "kept".into(),

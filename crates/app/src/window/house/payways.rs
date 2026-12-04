@@ -14,14 +14,13 @@ impl Win {
             let word = if pay.payout.is_empty() { crate::house::i18n::Key::PaySetPayout } else { crate::house::i18n::Key::ExChange };
             let mut copied = None;
             let _ = f.line(ui, None, &t(crate::house::i18n::Key::SetPayout), "", false, false, c(C::Ink), |ui| {
-                change = key::key(ui, &t(word), Role::Secondary, true).clicked();
+                change = key::key(ui, &t(word), Role::Secondary, !pay.payout_own).clicked();
                 if pay.payout.is_empty() {
                     ui.label(egui::RichText::new(t(crate::house::i18n::Key::SetNone)).font(Type::Note.font()).color(c(C::Ink3)));
                 } else {
                     copied = super::casepages::copy_mono(ui, &pay.payout);
                 }
             });
-            f.note(ui, &t(crate::house::i18n::Key::SetPayoutHint));
             copied
         });
         tell_copied(ui.ctx(), copied);

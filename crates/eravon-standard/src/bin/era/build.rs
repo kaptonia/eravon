@@ -7,10 +7,7 @@ pub(super) fn read_order(path: &str) -> a1::fault::R<Order> {
 }
 
 pub(super) fn chain_and_logic(f: &Flags) -> Result<(u64, String), Misuse> {
-    if let Some(c) = f.one("--chain").and_then(|s| s.parse::<u64>().ok()).filter(|c| eravon_literals::constants::network_of(*c).is_some()) {
-        eravon_literals::constants::select_chain(c);
-    }
-    let (chain, logic, _) = a1::chain::standard_table();
+    let (chain, logic, _) = super::read::standard_of(f);
     let c = match f.one("--chain") {
         None => chain,
         Some(s) => s.parse().map_err(|_| Misuse::not_int("--chain", s))?,
@@ -311,7 +308,7 @@ pub(super) fn amount_arg(f: &Flags, raw: &'static str, text: &'static str, decim
 
 pub(super) fn chain_decimals(f: &Flags, token: Option<&str>) -> Option<u8> {
     let token = token?;
-    let t = Table::new(f.many("--endpoint").iter().map(|x| (*x).to_string()).collect()).ok()?;
+    let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect()).ok()?;
     let w = super::read::wire(f).ok()?;
     a1::chain::erc20_decimals(&w, &t, token).map(|d| d as u8)
 }

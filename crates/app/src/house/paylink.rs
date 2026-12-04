@@ -105,6 +105,7 @@ pub struct PayLink {
     pub held: Vec<(&'static str, String)>,
     pub inner: Option<PlInner>,
     pub checked: Option<Result<String, Said>>,
+    pub chain: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -235,6 +236,7 @@ mod cand_why {
             joined: false,
             covenant: None,
             name: String::new(),
+            unadded: Vec::new(),
         }
     }
 
@@ -298,6 +300,20 @@ pub struct CoView {
     pub time_short: bool,
 }
 
+pub fn link_chain(text: &str) -> Option<u64> {
+    let (b, _) = k3::transport::decode_link(text.trim().as_bytes()).ok()?;
+    k3::link::link(&b).ok().map(|l| l.chain_id)
+}
+
+pub fn link_open(data: &str, buyer: &str, chain: u64) -> Result<(), Said> {
+    let Some(home) = eravon_vault::store::home_settings(data, buyer).ok().flatten() else { return Ok(()) };
+    let name = crate::house::coin::chain_name(chain, None);
+    eravon_vault::chains::open_on(&home, chain).map_err(|x| match x {
+        eravon_vault::chains::Closed::NotAdded(_) => Said::bad(eravon_cli::deskops::chain::E_CHAIN_NOT_ADDED, crate::fill!(crate::house::i18n::Key::PlChainNotAdded; name.clone(), chain.to_string())),
+        eravon_vault::chains::Closed::TestMode(_) => Said::bad(eravon_cli::deskops::chain::E_TEST_MODE_FIXED, crate::fill!(crate::house::i18n::Key::PlChainTestMode; name.clone(), chain.to_string())),
+    })
+}
+
 impl PayLink {
     pub fn open(home: &str, data: &str, owner: &str) -> PayLink {
         let mut p = PayLink { owner: owner.to_string(), ..PayLink::default() };
@@ -328,10 +344,14 @@ impl PayLink {
         self.payout = buyer.to_ascii_lowercase();
         self.payout_said = None;
         self.payout_tried.clear();
-        let chain = if buyer.is_empty() {
-            Err(eravon_pay::fault::Fault::new("E_P3_NO_KEY", crate::house::i18n::t(crate::house::i18n::Key::PlNoKey)))
-        } else {
-            eravon_pay::check::Chain::of(data, buyer, registries, now)
+        self.chain = link_chain(&self.link);
+        let chain = match (buyer.is_empty(), self.chain) {
+            (true, _) => Err(eravon_pay::fault::Fault::new("E_P3_NO_KEY", crate::house::i18n::t(crate::house::i18n::Key::PlNoKey))),
+            (false, Some(on)) => match link_open(data, buyer, on) {
+                Ok(()) => eravon_pay::check::Chain::of(data, buyer, on, registries, now),
+                Err(s) => Err(eravon_pay::fault::Fault::new(s.name, s.detail)),
+            },
+            (false, None) => Err(eravon_pay::fault::Fault::new("E_P3_NOT_LINK", crate::house::i18n::t(crate::house::i18n::Key::PlNotPayLink))),
         };
         self.opened = Some(verify(&self.link, buyer, chain.as_ref()));
         self.opened_for = self.link.clone();
@@ -418,7 +438,7 @@ impl PayLink {
             let Some(Ok(o)) = &self.verified() else { return Err(Said::bad("E_APP_SCRIPT", crate::house::seam::PL_KEY_UNOPENED)) };
             let n = self.pick.ok_or_else(|| Said::bad("E_APP_SCRIPT", crate::house::seam::PL_KEY_NO_PICK))?;
             let p = k3::listing::listing(&o.listing).map_err(|e| Said::bad(e.token.name(), crate::house::i18n::t(crate::house::i18n::Key::PlLinkBroken)))?;
-            let c = eravon_pay::check::Chain::of(s.data(), buyer, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
+            let c = eravon_pay::check::Chain::of(s.data(), buyer, o.chain_id, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
             let attachments: Vec<String> = self.held.iter().map(|(_, t)| t.clone()).collect();
             let r = eravon_pay::pay::pay(&eravon_pay::pay::PayIn {
                 c: &c,
@@ -618,7 +638,7 @@ mod refused_refund {
 
 crate::house::merge::lands!(PayLink {
     whole: [owner],
-    data: [ticket, opened, opened_for, key_for, paid, form, company, company_on, co_open, ask, export_why, held, checked, payout_said, import],
+    data: [ticket, opened, opened_for, key_for, paid, form, company, company_on, co_open, ask, export_why, held, checked, payout_said, import, chain],
     page: [tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history],
     keyed(|_: &PayLink| ()): [],
     nested: [],

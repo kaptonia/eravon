@@ -2,7 +2,7 @@ use super::*;
 use crate::house::action::Action as Step;
 use eravon_ui::sheetparts as parts;
 
-fn choice_row(ui: &mut egui::Ui, f: &mut card::Form, salt: &str, title: &str, sub: &str, on: bool) -> bool {
+pub(in crate::window) fn choice_row(ui: &mut egui::Ui, f: &mut card::Form, salt: &str, title: &str, sub: &str, on: bool) -> bool {
     let (resp, _) = f.line(ui, None, title, sub, false, false, c(C::Ink), |ui| parts::radio(ui, salt, on));
     let hit = ui.interact(resp.rect, egui::Id::new(("eravon-wiz-choice", salt)), egui::Sense::click());
     let pressed = hit.clicked();
@@ -10,37 +10,133 @@ fn choice_row(ui: &mut egui::Ui, f: &mut card::Form, salt: &str, title: &str, su
     pressed
 }
 
-pub(in crate::window) fn chain_rows(ui: &mut egui::Ui, f: &mut card::Form, salt: &str, on: u64) -> Option<u64> {
-    let mut chose = None;
-    for n in eravon_literals::constants::NETWORKS {
-        let chain = n.standard.chain_id;
-        let title = crate::house::i18n::get_named(crate::lang::lang(), n.word).0;
-        if choice_row(ui, f, &format!("{salt}-{}", n.name), &title, "", on == chain) {
-            chose = Some(chain);
-        }
-    }
-    chose
-}
 
-pub(in crate::window) fn chain_on(chosen: Option<u64>, home: Option<&eravon_vault::settings::Settings>) -> u64 {
-    crate::house::first::chain_on(chosen, home)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::window) enum Pick {
+    Main,
+    Custom,
+    Test,
 }
 
 impl Win {
+    fn wiz_held(&self) -> Pick {
+        let s = &self.shell.settings;
+        if self.shell.home.is_none() {
+            return Pick::Main;
+        }
+        if s.test_mode() {
+            Pick::Test
+        } else if crate::house::coin::home(s) == eravon_literals::constants::NETWORK_MAINNET.chain_id {
+            Pick::Main
+        } else {
+            Pick::Custom
+        }
+    }
+
+    pub(in crate::window) fn wiz_pick(&self) -> Pick {
+        let d = &self.shell.desk;
+        if d.wiz_test {
+            Pick::Test
+        } else if d.wiz_custom {
+            Pick::Custom
+        } else if d.wiz_chain == Some(eravon_literals::constants::NETWORK_MAINNET.chain_id) {
+            Pick::Main
+        } else if d.wiz_chain.is_some() {
+            Pick::Custom
+        } else {
+            self.wiz_held()
+        }
+    }
+
+    fn wiz_custom_open(&mut self) {
+        self.ux.wiz_own_page = true;
+        self.ux.wiz_asked = false;
+        self.ux.wiz_trouble = None;
+        self.ux.wiz_empty.clear();
+        self.ux.wiz_tab = 0;
+        let s = &self.shell.settings;
+        let own = s.chains.first().filter(|c| eravon_literals::constants::network_of(c.chain_id).is_none() && !s.test_mode());
+        self.typed.wiz_cells = match own {
+            Some(c) => {
+                let mut cells = eravon_vault::chains::blank_cells();
+                cells[eravon_vault::chains::CELL_NAME] = c.name.clone().unwrap_or_default();
+                cells[eravon_vault::chains::CELL_CHAIN] = c.chain_id.to_string();
+                cells[eravon_vault::chains::CELL_FROM] = c.from_block.to_string();
+                cells[eravon_vault::chains::CELL_NODES] = c.nodes.join("\n");
+                cells[eravon_vault::chains::CELL_TOKEN] = eravon_vault::tokens::on_chain(&eravon_vault::tokens::list(&self.shell.desk.data), c.chain_id).first().map(|r| r.address.clone()).unwrap_or_default();
+                cells
+            }
+            None => eravon_vault::chains::blank_cells(),
+        };
+    }
+
     pub(in crate::window) fn house_wiz_network(&mut self, ui: &mut egui::Ui) {
-        let on = chain_on(self.shell.desk.wiz_chain, self.shell.home.as_ref().map(|_| &self.shell.settings));
-        let mut chose = None;
-        eravon_ui::fields::rows(ui, |ui, f| chose = chain_rows(ui, f, "wiz-network", on));
-        if chose.is_some() {
-            self.shell.desk.wiz_chain = chose;
+        if self.ux.wiz_own_page {
+            let tabs = vec![t(Key::SetTokensCustom).to_string()];
+            let checking = self.own_chain_checking();
+            let trouble = self.ux.wiz_trouble.clone();
+            let o = self.chain_cells(ui, super::super::chainpages::CellsAt::Wizard, &tabs, 0, checking, trouble.as_ref());
+            if o.changed {
+                self.ux.wiz_trouble = None;
+                self.ux.wiz_empty.clear();
+            }
+            self.first_said(ui);
+            return;
+        }
+        let pick = self.wiz_pick();
+        let rows = [t(Key::DeployMainnet).to_string(), t(Key::SetTokensCustom).to_string()];
+        let at = usize::from(pick == Pick::Custom);
+        match self.chain_pick(ui, &rows, at, pick == Pick::Test) {
+            Some(super::super::chainpages::PickHit::Row(i)) => {
+                self.shell.desk.wiz_test = false;
+                self.shell.desk.wiz_custom = i == 1;
+                if i == 0 {
+                    self.shell.desk.wiz_chain = Some(eravon_literals::constants::NETWORK_MAINNET.chain_id);
+                }
+            }
+            Some(super::super::chainpages::PickHit::Test(on)) => {
+                self.shell.desk.wiz_test = on;
+                self.shell.desk.wiz_custom = false;
+                if !on {
+                    self.shell.desk.wiz_chain = Some(eravon_literals::constants::NETWORK_MAINNET.chain_id);
+                }
+            }
+            None => {}
         }
         self.first_said(ui);
     }
 
+    fn wiz_network_go(&mut self) {
+        let landed = match self.wiz_pick() {
+            Pick::Custom => return self.wiz_custom_open(),
+            Pick::Test => self.stepped(Step::Network, &[("test", "on")]),
+            Pick::Main => self.stepped(Step::Network, &[("chain", &eravon_literals::constants::NETWORK_MAINNET.chain_id.to_string())]),
+        };
+        self.ux.wiz_asked = landed;
+    }
+
     pub(in crate::window) fn house_wiz_network_keys(&mut self, ui: &mut egui::Ui) {
-        let chain = chain_on(self.shell.desk.wiz_chain, self.shell.home.as_ref().map(|_| &self.shell.settings));
-        if page::Page::new().primary_with(ui, &crate::house::i18n::t(crate::house::i18n::Key::WizardNext), !self.first_busy()).1.clicked() {
-            self.step(Step::Network, &[("chain", &chain.to_string())]);
+        if self.ux.wiz_own_page {
+            let checking = self.own_chain_checking();
+            let failed = self.chain_marks(super::super::chainpages::CellsAt::Wizard).is_some_and(|m| m.iter().any(Option::is_some));
+            let phase = if checking { Phase::Busy { frac: None } } else { Phase::Idle };
+            if key::show(ui, key::Key::new(t(Key::WizardNext), Role::Primary).enabled(crate::chainpages::may_next(failed, checking)).phase(phase)).clicked() {
+                let empty = self.own_chain_wanted(&self.typed.wiz_cells);
+                if !empty.is_empty() {
+                    self.ux.wiz_empty = empty;
+                    return;
+                }
+                let a = Action::ChooseChain { cells: self.typed.wiz_cells.clone() };
+                match self.act(a, self.ux.now) {
+                    Applied::Started(_) => self.ux.wiz_asked = true,
+                    Applied::Trouble(f) => self.ux.wiz_trouble = Some(f),
+                    _ => {}
+                }
+            }
+            return;
+        }
+        if page::Page::new().primary_with(ui, &crate::house::i18n::t(crate::house::i18n::Key::WizardNext), !self.shell.tasks.in_flight(crate::task::Kind::First)).1.clicked() {
+            self.wiz_network_go();
         }
     }
 
@@ -49,13 +145,10 @@ impl Win {
         let waiting = !self.shell.desk.pending_url.is_empty();
         let now = self.shell.desk.wiz_role.unwrap_or(if waiting { crate::house::shell::Seat::Buyer } else { self.shell.desk.seat() });
         let word = |k: Key| crate::house::i18n::get(crate::lang::lang(), k).0;
-        if waiting {
-            states::note_box(ui, &word(Key::WizLinkWaiting));
-        }
         let mut chose = None;
         eravon_ui::fields::rows(ui, |ui, f| {
-            for (key, sub, seat) in [(Key::IdSeatAuthor, Key::IdSeatAuthorSub, crate::house::shell::Seat::Seller), (Key::IdSeatGrantee, Key::IdSeatGranteeSub, crate::house::shell::Seat::Buyer)] {
-                if choice_row(ui, f, &format!("wiz-role-{}", seat.name()), &word(key), &word(sub), now == seat) {
+            for (key, seat) in [(Key::IdSeatAuthor, crate::house::shell::Seat::Seller), (Key::IdSeatGrantee, crate::house::shell::Seat::Buyer)] {
+                if choice_row(ui, f, &format!("wiz-role-{}", seat.name()), &word(key), "", now == seat) {
                     chose = Some(seat);
                 }
             }
@@ -86,21 +179,27 @@ impl Win {
         (None, false)
     }
 
-    pub(in crate::window) fn own_wiz_next(&self, o: crate::own::OwnStep) -> Option<Action> {
-        let _ = o;
-        None
+    pub(in crate::window) fn own_wiz_next(&mut self, o: crate::own::OwnStep) -> (Option<Action>, bool) {
+        if o != crate::nav::SeatStep::Network {
+            return (None, true);
+        }
+        if self.wiz_landed() {
+            return (None, true);
+        }
+        self.wiz_network_go();
+        (None, false)
+    }
+
+    fn wiz_landed(&self) -> bool {
+        let shown = self.wiz_pick();
+        shown == self.wiz_held() && !(shown == Pick::Custom && self.shell.desk.wiz_custom)
     }
 
     pub(in crate::window) fn own_wiz_readable(&self, o: crate::own::OwnStep) -> bool {
-        let _ = o;
-        false
+        o == crate::nav::SeatStep::Network
     }
 
     pub(in crate::window) fn own_wiz_made(&self, o: crate::own::OwnStep) -> Option<(Key, String)> {
-        if o == crate::nav::SeatStep::Network {
-            let on = eravon_literals::constants::network_of(eravon_vault::store::chain_of(&self.shell.settings)).unwrap_or_else(eravon_literals::constants::default_network);
-            return Some((crate::house::i18n::Key::SetNetwork, crate::house::i18n::get_named(crate::lang::lang(), on.word).0));
-        }
         if o != crate::nav::SeatStep::Tail || self.shell.settings.role == crate::roles::Role::Grantee {
             return None;
         }
@@ -109,7 +208,22 @@ impl Win {
     }
 
     pub(in crate::window) fn own_wiz_turn(&mut self, ctx: &egui::Context, step: crate::nav::Step, done: bool, now: f64) -> bool {
-        let _ = (ctx, step, done, now);
+        let _ = (ctx, done, now);
+        if step != crate::nav::Step::Own(crate::nav::SeatStep::Network) || !self.ux.wiz_asked || self.own_chain_checking() {
+            return false;
+        }
+        self.ux.wiz_asked = false;
+        if !self.ux.wiz_own_page {
+            return self.wiz_landed();
+        }
+        let chain = self.typed.wiz_cells.get(crate::chainpages::CHAIN).and_then(|c| c.trim().parse::<u64>().ok());
+        let passed = self.own_chain_judged(&self.typed.wiz_cells).is_some_and(|v| v.iter().all(Option::is_none));
+        if passed && chain.is_some() && chain == self.shell.settings.chains.first().map(|c| c.chain_id) {
+            self.ux.wiz_own_page = false;
+            self.shell.desk.wiz_custom = false;
+            self.shell.desk.wiz_chain_done = true;
+            return true;
+        }
         false
     }
 
@@ -124,7 +238,7 @@ impl Win {
     pub(in crate::window) fn house_wiz_role_keys(&mut self, ui: &mut egui::Ui) {
         let waiting = !self.shell.desk.pending_url.is_empty();
         let seat = self.shell.desk.wiz_role.unwrap_or(if waiting { crate::house::shell::Seat::Buyer } else { self.shell.desk.seat() });
-        if page::Page::new().primary_with(ui, &crate::house::i18n::t(crate::house::i18n::Key::WizardNext), !self.first_busy()).1.clicked() {
+        if page::Page::new().primary_with(ui, &crate::house::i18n::t(crate::house::i18n::Key::WizardNext), !self.shell.key_busy(crate::task::Kind::First, Step::Role)).1.clicked() {
             self.step(Step::Role, &[("to", seat.name())]);
         }
     }
@@ -132,9 +246,15 @@ impl Win {
     pub(in crate::window) fn house_wiz_tail(&mut self, ui: &mut egui::Ui, st: &mut eravon_ui::fields::Stack, _role: crate::roles::Role) {
         let data = self.shell.desk.data.clone();
         let f = self.shell.desk.first.get_or_insert_with(|| crate::house::first::First::new(&data));
-        let (mut v, mut again) = (f.payout.clone(), f.again.clone());
-        st.field(ui, &crate::house::i18n::t(crate::house::i18n::Key::SetPayout), None, None, |ui, w| eravon_ui::fields::line(ui, &mut v, crate::house::seam::PAYOUT_PLACEHOLDER, w, eravon_ui::fields::Look::default()));
-        st.field(ui, &crate::house::i18n::t(crate::house::i18n::Key::SetAgain), None, None, |ui, w| eravon_ui::fields::line(ui, &mut again, crate::house::seam::PAYOUT_PLACEHOLDER, w, eravon_ui::fields::Look::default()));
+        let (mut v, mut again, mut own) = (f.payout.clone(), f.again.clone(), f.own);
+        let look = eravon_ui::fields::Look { read_only: own, ..eravon_ui::fields::Look::default() };
+        ui.add_enabled_ui(!own, |ui| {
+            st.field(ui, &crate::house::i18n::t(crate::house::i18n::Key::SetPayout), None, None, |ui, w| eravon_ui::fields::line(ui, &mut v, crate::house::seam::PAYOUT_PLACEHOLDER, w, look));
+            st.field(ui, &crate::house::i18n::t(crate::house::i18n::Key::SetAgain), None, None, |ui, w| eravon_ui::fields::line(ui, &mut again, crate::house::seam::PAYOUT_PLACEHOLDER, w, look));
+        });
+        if eravon_ui::toggle::toggle(ui, &mut own, &crate::house::i18n::t(crate::house::i18n::Key::WlPayoutOwn), "", true) {
+            f.set_own(own);
+        }
         if v != f.payout {
             f.set_payout(&v);
         }
@@ -145,8 +265,8 @@ impl Win {
     }
 
     pub(in crate::window) fn house_wiz_tail_keys(&mut self, ui: &mut egui::Ui, _role: crate::roles::Role) {
-        let busy = self.first_busy();
-        let filled = self.shell.desk.first.as_ref().is_some_and(|f| !f.payout.trim().is_empty() && !f.again.trim().is_empty());
+        let busy = self.shell.key_busy(crate::task::Kind::First, Step::Payout);
+        let filled = self.shell.desk.first.as_ref().is_some_and(crate::house::first::First::ready);
         if page::Page::new().primary_with(ui, &crate::house::i18n::t(crate::house::i18n::Key::WizardNext), filled && !busy).1.clicked() {
             self.step(Step::Payout, &[]);
         }

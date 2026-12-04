@@ -125,7 +125,7 @@ fn read(t: &Chain, net: u8) -> eravon_scan::ledger::Ledger {
     let log = t.f.get("log").expect("log");
     let emitter = log.get("address").and_then(In::as_str).expect("address").to_ascii_lowercase();
     let sender = format!("0x{}", &log.get("topics").and_then(In::as_arr).expect("topics")[1].as_str().expect("topic")[26..]);
-    let table = Table::new((1..=2).map(|i| format!("http://127.0.{net}.{i}:1")).collect()).expect("端点表");
+    let table = Table::new(1, (1..=2).map(|i| format!("http://127.0.{net}.{i}:1")).collect()).expect("端点表");
     let basis = eravon_scan::ledger::basis_of(&[eravon_scan::ledger::Window { chain_id: 31_337, from: 0, to: 16, registries: vec![eravon_scan::ledger::Emitter::Address(emitter)], senders: vec![sender.clone()] }]);
     let ev = eravon_scan::evidence::OnChain { t, table: &table };
     let _a = eravon_chain::action::open(Some(Arc::new(Keeper::default())));

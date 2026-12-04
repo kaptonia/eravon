@@ -44,7 +44,7 @@ impl Orders {
         };
         let mut m = DeliverModal::default();
         let company = matches!(order_company(data, addr, &o), Ok(Some(_)));
-        match wire(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| deliver::phase(&sw(&w), &o.instance)).and_then(deliver::gate) {
+        match self.wire_sel(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| deliver::phase(&sw(&w), &o.instance)).and_then(deliver::gate) {
             Ok(()) if key_for(company) => m.key_on = true,
             Ok(()) => {
                 m.key_note = "E_DELIVER_COMPANY:公司那一单".to_string();
@@ -83,6 +83,7 @@ impl Orders {
     }
 
     pub(super) fn deliver_resheet(&mut self, addr: &str) {
+        let chain_here = self.chain();
         let Some(o) = self.order.clone() else { return };
         let Some(m) = self.deliver.as_mut() else { return };
         let items = match m.items.clone() {
@@ -93,7 +94,7 @@ impl Orders {
             }
             None => Ok(Vec::new()),
         };
-        let (chain_id, logic) = eravon_watch::standard();
+        let (chain_id, logic) = (chain_here, eravon_literals::constants::STANDARD_TABLE.logic);
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
         m.sheet = Some(
             items
@@ -118,7 +119,7 @@ impl Orders {
                 return;
             }
         };
-        let made = wire(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| eravon_watch::company::open(&sw(&w), data, addr, &o, &co, now));
+        let made = self.wire_sel(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| eravon_watch::company::open(&sw(&w), data, addr, &o, &co, now));
         match made {
             Ok((plan, buyer)) => {
                 self.company_export(data, addr, now, &o.id, Ok(plan), crate::house::ask::Post::Open { buyer });
@@ -149,7 +150,7 @@ impl Orders {
         if let Some(co) = co {
             let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
             let mut claimed: Option<Vec<u8>> = None;
-            let plan = wire(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| {
+            let plan = self.wire_sel(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| {
                 eravon_standard::company::open(&w.t, &w.table, &co).map_err(|f| (f.name(), f.detail()))?.map_err(|sh| ("E_ORDERS_COMPANY_SHUT".to_string(), sh.why))?;
                 let s = deliver::sheet(&m.path, &co, &o, w.chain_id, &w.logic, note)?;
                 claimed = Some(s.bytes.clone());
@@ -165,7 +166,7 @@ impl Orders {
             self.said = Some(Said::bad("E_VAULT_LOCKED", crate::house::i18n::t(crate::house::i18n::Key::OrdersLockedFirst)));
             return;
         };
-        let w = match wire(data, addr) {
+        let w = match self.wire_sel(data, addr) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);

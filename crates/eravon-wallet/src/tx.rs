@@ -224,13 +224,18 @@ fn open_write_waiting(k: &Keep<'_>, now: u64) -> R<eravon_vault::store::Store> {
 
 pub fn list(data: &str, owner: &str) -> R<Vec<Tx>> {
     crate::mark::mark(crate::mark::FEATURE);
-    eravon_cli::deskops::receipts::list(data, owner).map_err(|s| Fault::new(s.name, s.detail))
+    eravon_cli::deskops::receipts::list_on(data, owner, None).map_err(|s| Fault::new(s.name, s.detail))
+}
+
+pub fn list_on(data: &str, owner: &str, chain: u64) -> R<Vec<Tx>> {
+    crate::mark::mark(crate::mark::FEATURE);
+    eravon_cli::deskops::receipts::list_on(data, owner, Some(chain)).map_err(|s| Fault::new(s.name, s.detail))
 }
 
 pub fn fill(k: &Keep<'_>, w: &Wire) -> R<(usize, Option<Fault>)> {
     let mut n = 0;
     let mut refused: Option<Fault> = None;
-    let open: Vec<Tx> = list(k.data, k.owner)?.into_iter().filter(|t| !t.settled()).collect();
+    let open: Vec<Tx> = list_on(k.data, k.owner, w.chain_id)?.into_iter().filter(|t| !t.settled()).collect();
     ahead_facts(w, &open.iter().map(|t| t.hash.clone()).collect::<Vec<_>>());
     for t in open {
         match facts(w, &t.hash) {
@@ -290,10 +295,12 @@ mod tests {
         row(&st, Some("1"), &main);
         drop(st);
         for (chain, want) in [(11_155_111u64, &sep), (1, &main)] {
-            assert!(eravon_literals::constants::select_chain(chain));
-            let got: Vec<String> = list(&data, &me).expect("列得出").into_iter().map(|t| t.hash).collect();
+            let got: Vec<String> = list_on(&data, &me, chain).expect("列得出").into_iter().map(|t| t.hash).collect();
             assert_eq!(got, vec![want.clone()], "链 {chain} 只见本网的那一条");
         }
+        let mut every: Vec<(u64, String)> = list(&data, &me).expect("列得出").into_iter().map(|t| (t.chain, t.hash)).collect();
+        every.sort();
+        assert_eq!(every, vec![(1, main.clone()), (11_155_111, sep.clone())], "the wallet lists every chain, each receipt with its own");
         let st = eravon_vault::store::open_write(&data, "eravon-test", now).expect("可写");
         assert_eq!(Kind::of("gas"), None);
         let gas = format!("0x{}", "d4".repeat(32));
@@ -325,6 +332,7 @@ mod tests {
             gas_price: String::new(),
             fee: fee.into(),
             at: 0,
+            chain: 1,
         };
         let v = vec![t("0xaa", "100"), t("0xaa", "23"), t("0xaa", ""), t("0xbb", "7")];
         assert_eq!(fee_total(&v, "0xAA"), Some(("123".into(), 2)));

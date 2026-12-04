@@ -1,6 +1,6 @@
-# ERAVON peer binaries · for programs
+# Eravon peer binaries · for programs
 
-What a program needs to call each binary ERAVON ships besides `eravon`: verbs, inputs, exits, refusals and answer keys, one item a line.
+What a program needs to call each binary Eravon ships besides `eravon`: verbs, inputs, exits, refusals and answer keys, one item a line.
 `<binary> schema` answers that binary's verbs, flags, exit codes and refusal names as one JSON value; where this page and that answer differ, the answer holds.
 `eravon` itself is in `CLI-SCHEMA.md`.
 
@@ -31,7 +31,7 @@ What a program needs to call each binary ERAVON ships besides `eravon`: verbs, i
 5. A flag given twice is misuse unless its book type is `array`; verbs whose answer depends on time take it from `--now`.
 6. Each secret flag (`--passcode`, `--new-passcode`, `--file-passcode`, `--again`, `--phrase`, `--key`) has a file form `--<flag>-file <path>`: owner-only, at most 4096 bytes of UTF-8, one trailing line end dropped; both forms together is misuse.
 7. Exit codes of `eravon-app`, `era`, `erk`, `erq`, `erx`, `erc`, `ers`, `erz`, `eravon-literals-check`: `0` affirmed, `1` denied, `2` misuse, `3` partial, `4` unanswered.
-8. A refusal exits by the class of `downToken`, else `token`: names in the book's `exitPartial` (`E_V_UNCONFIRMED`, `E_QUEUED`) exit 3, names in `exitUnanswered` (chain, store, vault, app, ZIKARON and network names) exit 4, all others 1; a non-empty `txs` makes a 1 a 3.
+8. A refusal exits by the class of `downToken`, else `token`: names in the book's `exitPartial` (`E_V_UNCONFIRMED`, `E_QUEUED`) exit 3, names in `exitUnanswered` (chain, store, vault, app, ZIKARON and network names, and `E_ACT_LEDGER_UNDECIDED`) exit 4, all others 1; a non-empty `txs` makes a 1 a 3.
 9. `ert`, `erl`, `erd`, `erj`, `erv`, `eravon-galeed-leg` (legs of frozen criteria) have two codes: every answer, a refusal included, exits 0 and its `ok` says which; misuse exits 2.
 10. `ert`, `erl`, `erd`, `erj`, `erv` take positional arguments in the book's `args` order (a wrong count is `E_ARGS` naming the program); their refusals carry `ok: false`, `token` and, where known, `index`, `field`, `inner` (the carried lower refusal), no `detail`.
 11. `schema` (every binary): `v`, `contract`, `exits`, `exitPartial` and `exitUnanswered` (five-code binaries), `secretFlags`, `trailingNewline`, `refusal`, `commonTokens` (names any verb can give), `verbs`, `register`, `ok`.
@@ -53,7 +53,7 @@ No verb is misuse, except a macOS LaunchServices launch or a Windows start with 
 - `bundle`: lays out a macOS `.app` at `--at` from this executable (or `--from`) with `eravon` beside it, `--data` written in; needs `--at`; `app`, `bundleId`, `cli`, `executable`, `launch`, `plist`, `scheme`, `urlDelivery`.
 - `window`: opens the window on `--data` (else the bundle's launch file; on Windows `%LOCALAPPDATA%\ERAVON`), `--lang`, `--url` an `eravon://` link; prints nothing.
 - `drive` answer: `write` per kind (`chain`, `local`, `vault`) why it cannot write now (blank when it can) and `writer` (`writer`, `reader`, `other-machine`, `mark-unread`); `door` the waiting request's verb (`held`) and flag names (`flags`); a step's refusal is said in its page block (`said`, `offer`: `name`) while the run answers `ok: true`; the book's `drive` row lists every step (`steps`) and page (`pages`).
-- Refusals: `E_APP_IO` 4 (a file or folder the verb needs does not read or write; `bundle` without `eravon` beside it); `E_APP_SCRIPT` 1 (`drive`, `page-frames`: the script does not read, or a step runs past the budget); `E_APP_NO_DATA` 1 (`window`: no data root given or remembered).
+- Refusals: `E_APP_IO` 4 (a file or folder the verb needs does not read or write; `bundle` without `eravon` beside it); `E_APP_SCRIPT` 1 (`drive`, `page-frames`: the script does not read, or a step runs past the budget); `E_APP_NO_DATA` 1 (`window`: no data root given or remembered); `E_APP_I18N` 1 (`i18n`'s name in the book; a run answers its self-checks in `checker`, `keysetChecker`, `wording` and does not refuse).
 
 ## 4 · `era`
 
@@ -83,6 +83,7 @@ Writes no files, sends nothing; reads are chain-id guarded; `--chain` and `--log
 - `permit`: the EIP-2612 permit digest, with `--sig` the call; needs `--token`, `--owner`, `--spender`, `--deadline`, `--domain`, `--nonce`; `call`, `digest`.
 - `company`: whether company mode opens for `--company`; needs `--endpoint`, `--company`; `identity`, `open`, `shut`, `views`.
 - `time-check`: the company check, then windows and deadlines against the company calendar; needs `--endpoint`, `--company`, `--now`; `identity`, `open`, `shut`, `time`, `views`.
+- `present`: the contracts a chain needs (`deployer`, `multicall`, `standard`, `panel`, `verifier`, `board`, `book`, `registry`, each `--token`) checked on that chain; needs `--endpoint`; `blockMs`, `chainId`, `guildLane`, `passed`, `verdicts` (each `at`, `contract`, `judge` `pass`, `no-contract`, `not-pinned`, `other-chain` or `down`, `lack`).
 - `proposal-read`: reads a proposal file; needs `--file`; `calls`, `contribution`, `digest`, `documents`, `structural`.
 - `proposal-pay`: a proposal call for the company wallet's `pay`; needs `--wallet`, `--token`, `--to`; `call`, `documents`.
 - `proposal-consent`: a proposal call for `consent(party, digest)`; needs `--logic`, `--party`, `--digest`, `--original`, `--kind`; `call`, `documents`.
@@ -149,14 +150,14 @@ Lists (`pointers`, `allow`, `parties`, `members`, `hashes`) are comma-separated,
 
 ## 10 · `erk`
 
-- `check`: a dossier recomputed from the chain, one row per item; needs `--dossier` and `--endpoint` or `--table`; option `--registry`; `caseId`, `counts`, `instance`, `items` (names in the book's `closed.item`, states `pass`, `mismatch`, `unread`), `registries`.
+- `check`: a dossier recomputed from the chain it was made on, one row per item; needs `--dossier` and `--endpoint` or `--table`; option `--registry`; `caseId`, `counts`, `instance`, `items` (names in the book's `closed.item`, states `pass`, `mismatch`, `unread`), `registries`.
 - Refusals: `E_R1_DOSSIER` 1 (the dossier checker refused, its name inside), `E_R1_FORM` 1 (an input does not read as its form).
 
 ## 11 · `erq`
 
-- `act`: every check of the act on an order; needs `--endpoint`, `--chain`, `--logic`, `--order`, `--registry`; `deposit`, `head`, `lf`, `premium`, `quote`, `seat` (`track` `named` with `judge`, `label`, `narrow`, or `guild` with `guild`, `panelHash`, `pool`, `seq`).
+- `act`: every check of the act on an order, the judge's ledger decided on the entries that decide it; needs `--endpoint`, `--chain`, `--logic`, `--order`, `--registry`; `deposit`, `head`, `lf`, `premium`, `quote`, `seat` (`track` `named` with `judge`, `unadded` (each `chainId`, `name`?: a chain of the judge's basis these endpoints do not serve), or `guild` with `guild`, `panelHash`, `pool`, `seq`).
 - `pool`: the pool form's checks on a guild pointer; needs `--endpoint`, `--chain`, `--logic`, `--registry`, `--pointer`, `--guild-terms-file`, `--token`; option `--party`; `amanahHash`, `expires`, `guild`, `head`, `members`, `panelHash`, `quote`, `root`, `router`, `seq`.
-- Refusals add `gate` (`form`, `chain`, `registry`, `pool` or the act's gate): `E_ACT_FORM` 1 (`act`: the order file does not read); the act's and the pool form's `E_ACT_*`, `E_POOL_*`, `E_QUOTE_FORM` 1.
+- Refusals add `gate` (`form`, `chain`, `registry`, `pool` or the act's gate): `E_ACT_FORM` 1 (`act`: the order file does not read); the act's and the pool form's `E_ACT_*`, `E_POOL_*`, `E_QUOTE_FORM` 1, except `E_ACT_LEDGER_UNDECIDED` 4 (an entry deciding the ledger gave no evidence, the ones to prove could not all be proved, or the entry is not found).
 
 ## 12 · `erx`
 
@@ -164,7 +165,7 @@ Reads the chain only; every verb needs `--endpoint` (`rebuild`: `--endpoint` or 
 - `opened`: `Opened` cases by a party's key; needs `--key`, `--side`; `agreement`, `cases` (each `block`, `buyer`, `caseId`, `instance`, `seller`, `tx`), `count`, `foreign`.
 - `rebuild`: an order rebuilt from its opening transaction; needs `--tx`, `--case-id`; `amount`, `buyer`, `caseId`, `logic`, `members`, `past`, `path`, `receipt`, `seller`, `state`, `termsHash`, `token`, `why`.
 - `history`: an instance's events in chain order; needs `--instance`; `count`, `moments` (each `block`, `event`, `logIndex`, `tx`).
-- `ledger`: a judge ledger read and audited; needs `--root`, `--basis-file`; `discarded`, `entries`, `head`, `label`, `lineage`, `narrow`, `notAnchors`, `records`, `root`, `unchecked`.
+- `ledger`: a judge ledger read and audited whole, the command line's one audit (the releasing verbs decide on the entries that decide them); needs `--root`, `--basis-file`; `discarded`, `entries`, `head`, `label`, `lineage`, `narrow`, `notAnchors`, `records`, `root`, `unchecked`.
 - `board-key`: board posts under a key; needs `--key`; `count`, `posts` (each `block`, `document`, `hash`, `key`, `logIndex`, `poster`, `tx`).
 - `board-tx`: one transaction's board posts matching `--hash`; needs `--tx`, `--hash`; `count`, `posts`.
 - `order-no`: a party's cases numbered by month; needs `--key`, `--side`; `count`, `orders` (each `caseId`, `month`, `no`, `seq`).

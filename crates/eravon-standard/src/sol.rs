@@ -259,6 +259,8 @@ pub const BOOK_ACCEDED: Ev = Ev { name: "Acceded", sig: "Acceded(address,address
 pub const AGGREGATE3: Fun = Fun { name: "aggregate3", sig: "aggregate3((address,bool,bytes)[])" };
 pub const MULTICALL3_ETH_BALANCE: Fun = Fun { name: "getEthBalance", sig: "getEthBalance(address)" };
 pub const MULTICALL3_TIMESTAMP: Fun = Fun { name: "getCurrentBlockTimestamp", sig: "getCurrentBlockTimestamp()" };
+pub const MULTICALL3_BLOCK_NUMBER: Fun = Fun { name: "getBlockNumber", sig: "getBlockNumber()" };
+pub const MULTICALL3_BLOCK_HASH: Fun = Fun { name: "getBlockHash", sig: "getBlockHash(uint256)" };
 
 #[cfg(test)]
 mod tests {

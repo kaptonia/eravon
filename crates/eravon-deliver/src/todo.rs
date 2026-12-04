@@ -36,12 +36,10 @@ pub fn check(
     from: u64,
 ) -> Result<Option<Todo>, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    let (rows, _) = eravon_chain::read::logs(
+    let (rows, _) = eravon_chain::read::logs_asked(
         w.t,
         w.table,
-        &o.instance,
-        from.max(eravon_chain::read::instance_from(o.opened)),
-        eravon_chain::seam::Upto::Latest,
+        &eravon_chain::read::LogAsk::instance(&o.instance, from.max(eravon_chain::read::instance_from(o.opened)), eravon_chain::seam::Upto::Latest),
     )
     .map_err(|e| why(e.name(), e.detail()))?;
     let mut closed: Option<(String, U256)> = None;

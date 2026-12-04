@@ -111,7 +111,7 @@ fn pool_verb(f: &Flags) -> Result<Out, Misuse> {
     }
     let registries: Vec<String> = f.many("--registry").into_iter().map(|r| r.to_ascii_lowercase()).collect();
     let chain_fault = |e: a2::fault::Fault| refused("chain", &e.name(), &e.detail());
-    let table = match Table::new(nodes) {
+    let table = match Table::new(chain, nodes) {
         Ok(t) => t,
         Err(e) => return Ok(chain_fault(e)),
     };
@@ -172,7 +172,7 @@ fn act_verb(f: &Flags) -> Result<Out, Misuse> {
         Ok(o) => o,
         Err(e) => return Ok(refused("form", "E_ACT_FORM", &e.detail())),
     };
-    let table = match Table::new(nodes) {
+    let table = match Table::new(chain, nodes) {
         Ok(t) => t,
         Err(e) => return Ok(chain_fault(e)),
     };
@@ -204,11 +204,10 @@ fn act_verb(f: &Flags) -> Result<Out, Misuse> {
         Err(r) => refused(r.gate, &r.name, &r.why),
         Ok(p) => {
             let seat = match p.seat {
-                Seat::Named { judge, label, narrow } => Out::O(vec![
+                Seat::Named { judge, unadded } => Out::O(vec![
                     ("judge", Out::S(judge)),
-                    ("label", Out::S(label)),
-                    ("narrow", Out::A(narrow.into_iter().map(Out::S).collect())),
                     ("track", Out::S("named".into())),
+                    ("unadded", Out::A(unadded.into_iter().map(eravon_cands::judge::unadded_out).collect())),
                 ]),
                 Seat::Guild { guild, seq, panel_hash, pool, .. } => Out::O(vec![
                     ("guild", Out::S(guild)),

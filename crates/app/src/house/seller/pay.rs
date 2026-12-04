@@ -9,6 +9,8 @@ pub struct Pay {
     pub buyer_may_open: String,
     pub said: Option<Said>,
     pub payout: String,
+    pub payout_own: bool,
+    pub own_shown: bool,
     pub fresh: bool,
 }
 
@@ -19,12 +21,15 @@ impl Pay {
             Ok(w) => (w.kept.clone(), w.open_window.to_string(), w.auto_open.to_string(), w.buyer_may_open.to_string()),
             Err(_) => Default::default(),
         };
-        let payout = eravon_vault::payout::get(data, addr).unwrap_or_default();
-        Pay { ways, fund, open_window, auto_open, buyer_may_open, said: None, payout, fresh: true }
+        let mut p = Pay { ways, fund, open_window, auto_open, buyer_may_open, said: None, payout: String::new(), payout_own: false, own_shown: false, fresh: true };
+        p.reread_payout(data, addr);
+        p
     }
 
     pub fn reread_payout(&mut self, data: &str, addr: &str) {
-        self.payout = eravon_vault::payout::get(data, addr).unwrap_or_default();
+        self.payout = eravon_vault::payout::effective(data, addr).unwrap_or_default();
+        self.payout_own = eravon_vault::payout::own(data, addr).unwrap_or_default();
+        self.own_shown = crate::house::orders::company_mode(data, addr).is_none();
     }
 
     pub fn save_opening(&mut self, data: &str, addr: &str, now: u64, ok_word: &str, fund_given: bool) {
@@ -84,6 +89,8 @@ impl Pay {
             ("fund", Out::S(self.fund.clone())),
             ("openWindow", Out::S(self.open_window.clone())),
             ("payout", Out::S(self.payout.clone())),
+            ("payoutOwn", Out::B(self.payout_own)),
+            ("payoutOwnShown", Out::B(self.own_shown)),
         ];
         match &self.ways {
             Ok(w) => m.push(("saved", Out::O(ways::rows(w)))),

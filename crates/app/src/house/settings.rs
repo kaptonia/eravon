@@ -11,8 +11,8 @@ use crate::house::shell::Seat;
 
 mod keys;
 mod account;
-pub use account::gas_of;
-pub(crate) use account::payout_land;
+pub use account::{gas_of, gas_on};
+pub(crate) use account::{payout_land, payout_own_land};
 mod network;
 pub use network::{asked, nodes_of, verbs, zk_away, zk_kits, zk_state};
 use network::*;
@@ -125,6 +125,8 @@ pub struct Settings {
     pub last_backup_failed: Option<u64>,
     pub seat: Seat,
     pub me: String,
+    pub chains: Vec<u64>,
+    pub home: u64,
     pub keys: Result<Vec<KeyRow>, Said>,
     pub gas: Option<Result<(String, String, usize), Said>>,
     pub endpoints: Vec<String>,
@@ -145,6 +147,8 @@ pub struct Settings {
     pub cli_path: Option<eravon_os::cli_path::State>,
     pub cli_anchor: (String, bool),
     pub gas_book: Option<(String, String, u64)>,
+    pub gas_chains: Vec<(u64, Result<(String, String, usize), Said>)>,
+    pub gas_books: Vec<(u64, (String, String, u64))>,
     pub gas_asked: bool,
     pub rotate: Option<Result<RotView, Said>>,
     pub said: Option<Said>,
@@ -187,6 +191,8 @@ impl Settings {
             last_backup_failed: None,
             seat,
             me: String::new(),
+            chains: Vec::new(),
+            home: eravon_literals::constants::default_network().chain_id,
             keys: Ok(Vec::new()),
             gas: None,
             endpoints: Vec::new(),
@@ -207,12 +213,27 @@ impl Settings {
             cli_path: None,
             cli_anchor: (eravon_seal::machine::CliAnchor::Send.as_str().to_string(), true),
             gas_book: None,
+            gas_chains: Vec::new(),
+            gas_books: Vec::new(),
             gas_asked: false,
             rotate: None,
             said: None,
         };
         s.reload(data, env);
         s
+    }
+
+    fn chains_of(&mut self, data: &str, me: &str) -> Option<eravon_vault::settings::Settings> {
+        let home = eravon_vault::store::home_settings(data, me).ok().flatten();
+        self.home = home.as_ref().map_or(eravon_literals::constants::default_network().chain_id, eravon_vault::chains::home_chain);
+        self.chains = home.as_ref().map(|h| h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>()).filter(|c| !c.is_empty()).unwrap_or_else(|| vec![self.home]);
+        self.read_tokens(data);
+        home
+    }
+
+    pub fn chains_follow(&mut self, data: &str) {
+        let me = crate::house::shell::current_key(data, self.seat).unwrap_or_default();
+        let _ = self.chains_of(data, &me);
     }
 
     pub fn reload(&mut self, data: &str, env: &Env) {
@@ -237,12 +258,12 @@ impl Settings {
         }
         self.zone = reading_now(data).0.as_str().to_string();
         self.cli_path = Some(cli_read());
-        self.read_tokens(data);
-        let home = eravon_vault::store::home_settings(data, &now_me).ok().flatten();
+        let home = self.chains_of(data, &now_me);
+        self.endpoints = home.as_ref().and_then(|h| eravon_vault::store::home_record(h)).map(|c| c.nodes.clone()).unwrap_or_default();
         self.rest_on = home.as_ref().is_some_and(|h| h.rest_on);
         let keys = eravon_vault::machine::rest_keys_now();
         let keyed = |b: &str| eravon_chain::rest::service_key(b).is_some_and(|svc| keys.iter().any(|(k, v)| k.eq_ignore_ascii_case(&svc) && !v.is_empty()));
-        self.rest = home.map(|h| h.rest).unwrap_or_default().into_iter().map(|b| {
+        self.rest = home.as_ref().and_then(|h| eravon_vault::store::home_record(h)).map(|c| c.rest.clone()).unwrap_or_default().into_iter().map(|b| {
             let k = keyed(&b);
             (b, k)
         }).collect();
@@ -251,6 +272,7 @@ impl Settings {
         }
         self.me = now_me;
         self.gas = None;
+        self.gas_chains.clear();
         if self.me.is_empty() {
             let why = crate::house::shell::current_key(data, self.seat).err().unwrap_or_default();
             self.said = Some(bad("E_S9_NO_KEY", crate::fill!(crate::house::i18n::Key::SetNoKeyYet; why)));
@@ -266,13 +288,9 @@ impl Settings {
                 settings::Identity::default()
             }
         };
-        self.endpoints = match eravon_vault::store::rpc_endpoints(data, &self.me) {
-            Ok(n) => n,
-            Err(e) => {
-                self.said = Some(bad(e.name(), e.detail()));
-                Vec::new()
-            }
-        };
+        if let Err(e) = eravon_vault::store::home_settings(data, &self.me) {
+            self.said = Some(bad(e.name(), e.detail()));
+        }
         self.zk_link = ident.zikaron_on();
         self.company.on = ident.company_on();
         self.company.address = ident.company.clone();
@@ -324,7 +342,7 @@ pub fn about() -> (String, String) {
         .and_then(|v| v.get("sourceCommit").and_then(|x| x.as_str().map(str::to_string)))
         .unwrap_or_default();
     let digest = eravon_galeed::hash::hex_encode(&eravon_galeed::hash::sha256(LOCK));
-    (format!("ERAVON {}", env!("CARGO_PKG_VERSION")), format!("{commit} · {}", &digest[..18.min(digest.len())]))
+    (format!("{} {}", crate::app_name::APP_NAME, env!("CARGO_PKG_VERSION")), format!("{commit} · {}", &digest[..18.min(digest.len())]))
 }
 
 pub const LOOKS: [&str; 3] = ["light", "dark", "system"];
@@ -335,7 +353,7 @@ pub(crate) fn took(said: Option<&crate::house::seller::Said>) -> bool {
 
 crate::house::merge::lands!(Settings {
     whole: [me, seat],
-    data: [ticket, zk_link, auto_lock, idle_minutes, last_backup, changed, last_backup_failed, keys, gas, endpoints, rest, rest_on, zk, language, zone, refresh_every, way, way_unread, look, company, tokens, token_read, cli_path, cli_anchor, gas_book, gas_asked, rotate],
+    data: [ticket, chains, home, zk_link, auto_lock, idle_minutes, last_backup, changed, last_backup_failed, keys, gas, gas_chains, gas_books, endpoints, rest, rest_on, zk, language, zone, refresh_every, way, way_unread, look, company, tokens, token_read, cli_path, cli_anchor, gas_book, gas_asked, rotate],
     page: [section, token_form, token_sheet],
     keyed(|_: &Settings| ()): [],
     nested: [],

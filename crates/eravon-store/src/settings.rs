@@ -69,7 +69,7 @@ impl Default for Global {
 
 const GLOBAL_MEMBERS: [&str; 8] = ["buyerReady", "exportDir", "lastWriter", "pastCases", "refreshEvery", "sellerReady", "tokens", "v"];
 
-const IDENTITY_MEMBERS: [&str; 11] = ["company", "companyMode", "companyPast", "former", "handOn", "payout", "swept", "timeCheck", "v", "zikaronDir", "zikaronLink"];
+const IDENTITY_MEMBERS: [&str; 13] = ["company", "companyMode", "companyPast", "former", "formerOn", "handOn", "payout", "rotation", "swept", "timeCheck", "v", "zikaronDir", "zikaronLink"];
 
 fn unknown_members(v: &In, known: &[&str]) -> Vec<(String, In)> {
     match v {
@@ -165,7 +165,44 @@ pub struct Identity {
     pub former: Vec<String>,
     pub swept: Vec<String>,
     pub hand_on: Vec<HandOn>,
+    pub rotation: Vec<Passed>,
+    pub former_on: Vec<(u64, String)>,
     pub extra: Vec<(String, In)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Passed {
+    pub from: String,
+    pub chain: u64,
+    pub done: bool,
+    pub step: String,
+    pub why: String,
+}
+
+impl Passed {
+    fn out(&self) -> Out {
+        Out::O(vec![("chain", Out::N(self.chain)), ("done", Out::B(self.done)), ("from", Out::S(self.from.clone())), ("step", Out::S(self.step.clone())), ("why", Out::S(self.why.clone()))])
+    }
+
+    fn open(x: &In) -> R<Passed> {
+        let bad = |why: String| crate::fault::Fault::Form(format!("rotation 的一项{why}"));
+        let chain = match x.get("chain") {
+            Some(In::Int(n)) if *n > 0 => *n as u64,
+            other => return Err(bad(format!("的 chain 要是正整数,档上是 {other:?}"))),
+        };
+        let done = match x.get("done") {
+            Some(In::Bool(b)) => *b,
+            other => return Err(bad(format!("的 done 要是真假,档上是 {other:?}"))),
+        };
+        let text = |k: &str| -> R<String> {
+            match x.get(k) {
+                Some(In::Str(v)) => Ok(v.clone()),
+                None => Ok(String::new()),
+                other => Err(bad(format!("的 {k} 要是字符串,档上是 {other:?}"))),
+            }
+        };
+        Ok(Passed { from: text("from")?, chain, done, step: text("step")?, why: text("why")? })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -300,6 +337,11 @@ impl Identity {
                 self.extra.push((k.clone(), v.clone()));
             }
         }
+        for x in &old.former_on {
+            if !self.former_on.contains(x) {
+                self.former_on.push(x.clone());
+            }
+        }
     }
 }
 
@@ -367,6 +409,12 @@ impl Identity {
         if !self.hand_on.is_empty() {
             members.push(("handOn", Out::A(self.hand_on.iter().map(HandOn::out).collect())));
         }
+        if !self.rotation.is_empty() {
+            members.push(("rotation", Out::A(self.rotation.iter().map(Passed::out).collect())));
+        }
+        if !self.former_on.is_empty() {
+            members.push(("formerOn", Out::A(self.former_on.iter().map(|(c, k)| Out::O(vec![("chain", Out::N(*c)), ("key", Out::S(k.clone()))])).collect())));
+        }
         with_extra(doc::seal(seam::V_IDENTITY_SETTINGS, members), &self.extra)
     }
 
@@ -413,6 +461,14 @@ impl Identity {
                 None => Vec::new(),
                 Some(_) => doc::need_arr(&v, "handOn")?.iter().map(HandOn::open).collect::<R<Vec<_>>>()?,
             },
+            rotation: match v.get("rotation") {
+                None => Vec::new(),
+                Some(_) => doc::need_arr(&v, "rotation")?.iter().map(Passed::open).collect::<R<Vec<_>>>()?,
+            },
+            former_on: match v.get("formerOn") {
+                None => Vec::new(),
+                Some(_) => doc::need_arr(&v, "formerOn")?.iter().map(|x| Ok((doc::need_u64(x, "chain")?, doc::need_str(x, "key")?))).collect::<R<Vec<_>>>()?,
+            },
             extra: unknown_members(&v, &IDENTITY_MEMBERS),
         })
     }
@@ -458,6 +514,32 @@ mod zikaron_link_tests {
         assert_eq!(tc.seen(&c), vec![c.clone(), co, co0, a, b]);
         let back = Identity::open(&tc.seal()).unwrap();
         assert_eq!(back, tc);
+    }
+
+    #[test]
+    fn a_rotation_pass_and_what_a_former_key_holds_on_a_chain_added_later_read_back() {
+        let k = |b: &str| "0x".to_string() + &b.repeat(20);
+        let t = Identity {
+            rotation: vec![Passed { from: k("aa"), chain: 1, done: true, ..Passed::default() }, Passed { from: k("aa"), chain: 10, done: false, step: "accede".into(), why: "E_V_STATE:付不起费".into() }],
+            former_on: vec![(560048, k("aa"))],
+            ..Identity::default()
+        };
+        let bytes = t.seal();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("\"rotation\"") && text.contains("\"formerOn\""), "{text}");
+        assert_eq!(Identity::open(&bytes).unwrap(), t);
+        assert!(!String::from_utf8(Identity::default().seal()).unwrap().contains("rotation"), "written only once a rotation ran");
+    }
+
+    #[test]
+    fn what_a_former_key_holds_on_an_added_chain_goes_with_the_next_rotation() {
+        let k = |b: &str| "0x".to_string() + &b.repeat(20);
+        let first = Identity { former: vec![k("aa")], former_on: vec![(10, k("aa"))], ..Identity::default() };
+        let mut next = Identity::default();
+        next.take_over(&k("bb"), &first);
+        assert_eq!(next.former_on, vec![(10, k("aa"))], "victim: a person who rotated again is still told the first former key holds something on the chain added between");
+        next.take_over(&k("bb"), &first);
+        assert_eq!(next.former_on.len(), 1, "taken over twice, listed once");
     }
 
     #[test]

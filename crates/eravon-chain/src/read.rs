@@ -98,11 +98,11 @@ fn pin_tags<T: Transport>(t: &T, table: &Table, params: &Value) -> R<Value> {
     Ok(Value::Arr(out))
 }
 
-pub(crate) fn asked_until<I: Send + 'static, X: Send + 'static>(items: Vec<I>, work: impl Fn(I) -> X + Send + Sync + 'static, mut enough: impl FnMut(&[Option<&X>]) -> bool) -> Vec<Option<X>> {
+pub(crate) fn asked_until<I: Send + 'static, X: Send + 'static>(items: Vec<I>, work: impl Fn(I) -> X + Send + Sync + 'static, mut enough: impl FnMut(&[Option<&X>]) -> bool, answered: impl Fn(&X) -> bool) -> Vec<Option<X>> {
     crate::endpoints::until_enough(items, move |i| Some(work(i)), || None, |slots: &[Option<Option<X>>]| {
         let view: Vec<Option<&X>> = slots.iter().map(|x| x.as_ref().and_then(Option::as_ref)).collect();
         enough(&view)
-    })
+    }, move |got: &Option<X>| got.as_ref().is_some_and(&answered))
     .into_iter()
     .map(Option::flatten)
     .collect()
@@ -126,6 +126,7 @@ type Asked = (Result<W, Trouble>, Option<Fault>);
 fn ask_each<T: Transport>(t: &T, nodes: &[NodeAt], method: &str, params: &Value) -> Vec<Option<Asked>> {
     let (t, m, p) = (t.clone(), method.to_string(), params.clone());
     let (em, ep) = (method.to_string(), params.clone());
+    let every = waits_for_every(method, params);
     let names: Vec<String> = nodes.iter().map(|n| n.written().to_string()).collect();
     asked_until(
         nodes.to_vec(),
@@ -152,6 +153,7 @@ fn ask_each<T: Transport>(t: &T, nodes: &[NodeAt], method: &str, params: &Value)
             let arrived: Vec<(String, Result<W, Missing>)> = names.iter().zip(view).filter_map(|(n, a)| a.map(|(r, _)| (n.clone(), r.clone().map_err(Missing::Trouble)))).collect();
             crate::judge::enough(&em, &ep, &arrived, None)
         },
+        move |(r, _): &Asked| r.is_ok() && !every,
     )
 }
 
@@ -293,7 +295,7 @@ pub fn read_agreed<T: Transport>(
     params: Vec<Out>,
 ) -> R<Reading> {
     mark::mark(mark::FEATURE);
-    if let Some(kept) = crate::recall::answer(method, &crate::recall::params_text(&params)) {
+    if let Some(kept) = crate::recall::answer(table.on, method, &crate::recall::params_text(&params)) {
         return kept;
     }
     if table.is_empty() {
@@ -332,7 +334,7 @@ pub fn read_agreed_raw<T: Transport>(
     method: &'static str,
     params_json: &str,
 ) -> R<Reading> {
-    if let Some(kept) = crate::recall::answer(method, params_json) {
+    if let Some(kept) = crate::recall::answer(table.on, method, params_json) {
         return kept;
     }
     if table.is_empty() {
@@ -480,6 +482,7 @@ fn agreed_on<T: Transport>(t: &T, table: &Table, method: &str, params: &Value, c
                 }).collect();
                 crate::judge::two_places_alike(&read)
             },
+            Result::is_ok,
         );
         let mut got: Vec<(NodeAt, In, In)> = Vec::new();
         let mut failed: Vec<(NodeAt, Fault)> = Vec::new();
@@ -554,7 +557,7 @@ pub fn block_by_hash<T: Transport>(t: &T, table: &Table, hash: &str) -> R<(In, R
 
 pub fn block_by_number<T: Transport>(t: &T, table: &Table, n: u64) -> R<(In, Reading)> {
     let params = format!("[\"{}\",false]", seam::quantity(n));
-    if let Some(kept) = crate::recall::answer(seam::M_GET_BLOCK, &params) {
+    if let Some(kept) = crate::recall::answer(table.on, seam::M_GET_BLOCK, &params) {
         let r = kept?;
         return Ok((r.value.clone(), r));
     }
@@ -601,14 +604,13 @@ pub fn chain_guard<T: Transport>(t: &T, table: &Table, expect: u64) -> R<(u64, R
             "端点表说的是链 {id},本趟认的是链 {expect}"
         )));
     }
-    eravon_literals::constants::select_chain(id);
     remember(table, &rows, id);
     Ok((id, r))
 }
 
 fn chain_id_read<T: Transport>(t: &T, table: &Table) -> R<(Reading, Vec<String>)> {
     mark::mark(mark::FEATURE);
-    if let Some(kept) = crate::recall::answer(seam::M_CHAIN_ID, &crate::recall::params_text(&[])) {
+    if let Some(kept) = crate::recall::answer(table.on, seam::M_CHAIN_ID, &crate::recall::params_text(&[])) {
         return kept.map(|r| (r, Vec::new()));
     }
     if table.is_empty() {
@@ -653,7 +655,7 @@ fn narrowed(table: &Table) -> Option<Table> {
     if rows.len() == table.list.len() {
         return None;
     }
-    let cut = Table { list: rows.clone(), trace: table.trace.iter().filter(|(e, _)| rows.contains(e)).cloned().collect(), chain: std::sync::OnceLock::new() };
+    let cut = Table { list: rows.clone(), trace: table.trace.iter().filter(|(e, _)| rows.contains(e)).cloned().collect(), chain: std::sync::OnceLock::new(), on: table.on, facts: table.facts, kin: table.kin.clone() };
     let _ = cut.chain.set(id);
     Some(cut)
 }
@@ -672,8 +674,8 @@ fn checking(table: &Table) -> std::sync::Arc<std::sync::Mutex<()>> {
     }
 }
 
-fn accepted(id: u64) -> bool {
-    id == eravon_literals::constants::current_network().standard.chain_id || id == seam::BENCH_CHAIN_ID
+fn accepted(table: &Table, id: u64) -> bool {
+    id == table.on || id == seam::BENCH_CHAIN_ID
 }
 
 
@@ -687,7 +689,7 @@ fn rows_on(table: &Table, id: u64) -> Vec<String> {
 fn checked(table: &Table) -> Option<(u64, usize)> {
     let g = CHECKED.lock().ok()?;
     let mut best: Option<(u64, usize)> = None;
-    for (k, c) in g.iter().filter(|(k, c)| table.list.contains(k) && accepted(*c)) {
+    for (k, c) in g.iter().filter(|(k, c)| table.list.contains(k) && accepted(table, *c)) {
         let _ = k;
         let n = table.list.iter().filter(|e| g.iter().any(|(x, y)| x == *e && y == c)).count();
         if best.is_none_or(|(_, m)| n > m) {
@@ -703,7 +705,7 @@ pub fn covered(table: &Table) -> bool {
 }
 
 pub fn table_chain(table: &Table) -> u64 {
-    table.chain.get().copied().or_else(|| checked(table).map(|(id, _)| id)).unwrap_or_else(|| eravon_literals::constants::current_network().standard.chain_id)
+    table.chain.get().copied().or_else(|| checked(table).map(|(id, _)| id)).unwrap_or(table.on)
 }
 
 fn heard(row: &str, w: &W) {
@@ -750,9 +752,8 @@ pub fn pinned_chain<T: Transport>(t: &T, table: &Table) -> R<(u64, Reading)> {
     ahead_chain_and_head(t, table);
     let (r, rows) = chain_id_read(t, table)?;
     let id = seam::read_quantity(&as_str(&r)?)?;
-    let home = eravon_literals::constants::current_network();
-    if !accepted(id) {
-        return Err(Fault::WrongChain(format!("节点在链 {id},所选的网在链 {}", home.standard.chain_id)));
+    if !accepted(table, id) {
+        return Err(Fault::WrongChain(format!("节点在链 {id},所选的网在链 {}", table.on)));
     }
     remember(table, &rows, id);
     Ok((id, r))
@@ -912,6 +913,7 @@ pub fn ask_ahead_mixed<T: Transport>(t: &T, table: &Table, asks: &[(&'static str
             crate::ahead::ask_ahead(&mut node, &values);
         },
         move |view: &[Option<&()>]| two_places(&seen, view, |_| true),
+        |_: &()| false,
     );
 }
 
@@ -1049,13 +1051,14 @@ pub fn ahead_receipts<T: Transport>(t: &T, table: &Table, hashes: &[String]) {
 }
 
 pub fn side_by_side<I: Send + 'static, X: Send + 'static>(items: Vec<I>, work: impl Fn(I) -> X + Send + Sync + 'static) -> Vec<X> {
-    let work = std::sync::Arc::new(work);
+    let scope = crate::recall::scope();
+    let work = std::sync::Arc::new(move |i: I| crate::recall::within_all(&scope, || work(i)));
     let mut out: Vec<X> = Vec::with_capacity(items.len());
     let mut rest = items.into_iter().peekable();
     while rest.peek().is_some() {
         let part: Vec<I> = rest.by_ref().take(seam::ITEMS_AT_ONCE).collect();
         let w = work.clone();
-        let got = crate::endpoints::until_enough(part, move |i| Some(w(i)), || None, crate::endpoints::every);
+        let got = crate::endpoints::until_enough(part, move |i| Some(w(i)), || None, crate::endpoints::every, |_: &Option<X>| false);
         out.extend(got.into_iter().map(|x| x.flatten().expect("一项的读没做完就停了")));
     }
     out
@@ -1161,44 +1164,75 @@ pub fn instance_from(opened: u64) -> u64 {
     opened.saturating_sub(eravon_literals::constants::SCAN_BACKOFF_BLOCKS)
 }
 
-pub fn logs<T: Transport>(
-    t: &T,
-    table: &Table,
-    addr: &str,
-    from: u64,
-    to: seam::Upto,
-) -> R<(Vec<In>, Reading)> {
-    seam::need_address(addr)?;
-    logs_where(t, table, Some(addr), &[], from, to)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subject {
+    Topic(usize),
+    Instance,
 }
 
-pub fn logs_at_any<T: Transport>(t: &T, table: &Table, addrs: &[String], from: u64, to: seam::Upto) -> R<(Vec<In>, Reading)> {
-    if addrs.is_empty() || addrs.len() > seam::FILTER_FAN {
-        return Err(Fault::Usage(format!("一问的地址该有 1 至 {} 个,给的是 {} 个", seam::FILTER_FAN, addrs.len())));
-    }
-    for a in addrs {
-        seam::need_address(a)?;
-    }
-    if let [one] = addrs {
-        return logs(t, table, one, from, to);
-    }
-    let list: Vec<String> = addrs.iter().map(|a| format!("\"{}\"", a.to_ascii_lowercase())).collect();
-    logs_rest(t, table, &format!(",\"address\":[{}]", list.join(",")), from, to)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogAsk {
+    pub addrs: Vec<String>,
+    pub topics: Vec<Vec<String>>,
+    pub subject: Subject,
+    pub from: u64,
+    pub to: seam::Upto,
 }
 
-pub fn logs_any_ahead<T: Transport>(t: &T, table: &Table, reads: &[(Option<&str>, &[Vec<String>], u64, seam::Upto)], whole: bool) {
-    let first = if whole { u64::MAX } else { eravon_literals::constants::records_floor() };
-    let rests: Vec<(String, u64, seam::Upto, u64)> = reads.iter().filter_map(|(a, tp, from, to)| Some((filter_any(*a, tp).ok()?, *from, *to, first))).collect();
-    rests_ahead(t, table, &rests);
+impl LogAsk {
+    pub fn instance(addr: &str, from: u64, to: seam::Upto) -> LogAsk {
+        LogAsk { addrs: vec![addr.to_string()], topics: Vec::new(), subject: Subject::Instance, from, to }
+    }
+
+    pub fn instances(addrs: &[String], from: u64, to: seam::Upto) -> LogAsk {
+        LogAsk { addrs: addrs.to_vec(), topics: Vec::new(), subject: Subject::Instance, from, to }
+    }
+
+    pub fn named(addr: Option<&str>, topics: Vec<Vec<String>>, at: usize, from: u64, to: seam::Upto) -> LogAsk {
+        LogAsk { addrs: addr.map(str::to_string).into_iter().collect(), topics, subject: Subject::Topic(at), from, to }
+    }
+
+    pub fn rest(&self) -> R<String> {
+        match self.subject {
+            Subject::Topic(i) => {
+                if i == 0 || !matches!(self.topics.get(i), Some(x) if !x.is_empty() && x.iter().all(|v| !v.is_empty())) {
+                    return Err(Fault::Usage(format!("取日志要点名主体:主题位 {i} 空着")));
+                }
+            }
+            Subject::Instance => {
+                if self.addrs.is_empty() {
+                    return Err(Fault::Usage("取日志要点名主体:查询地址空着".into()));
+                }
+            }
+        }
+        if self.addrs.len() > seam::FILTER_FAN {
+            return Err(Fault::Usage(format!("一问的地址该有 1 至 {} 个,给的是 {} 个", seam::FILTER_FAN, self.addrs.len())));
+        }
+        match self.addrs.as_slice() {
+            [] => filter_any(None, &self.topics),
+            [one] => filter_any(Some(one), &self.topics),
+            many => {
+                for a in many {
+                    seam::need_address(a)?;
+                }
+                let list: Vec<String> = many.iter().map(|a| format!("\"{}\"", a.to_ascii_lowercase())).collect();
+                Ok(format!(",\"address\":[{}]{}", list.join(","), topics_rest(&self.topics)?))
+            }
+        }
+    }
 }
 
-pub fn logs_at_any_ahead<T: Transport>(t: &T, table: &Table, reads: &[(Vec<String>, u64, seam::Upto)]) {
-    let rest = |addrs: &[String]| match addrs {
-        [one] => filter_any(Some(one), &[]).ok(),
-        _ => Some(format!(",\"address\":[{}]", addrs.iter().map(|a| format!("\"{}\"", a.to_ascii_lowercase())).collect::<Vec<_>>().join(","))),
-    };
-    let first = eravon_literals::constants::records_floor();
-    let rests: Vec<(String, u64, seam::Upto, u64)> = reads.iter().filter_map(|(a, from, to)| Some((rest(a)?, *from, *to, first))).collect();
+pub fn logs_asked<T: Transport>(t: &T, table: &Table, ask: &LogAsk) -> R<(Vec<In>, Reading)> {
+    logs_rest(t, table, &ask.rest()?, ask.from, ask.to)
+}
+
+pub fn logs_asked_whole<T: Transport>(t: &T, table: &Table, ask: &LogAsk) -> R<(Vec<In>, Reading)> {
+    logs_rest_at(t, table, &ask.rest()?, ask.from, ask.to, u64::MAX)
+}
+
+pub fn logs_asked_ahead<T: Transport>(t: &T, table: &Table, asks: &[LogAsk], whole: bool) {
+    let first = if whole { u64::MAX } else { table.facts.floor };
+    let rests: Vec<(String, u64, seam::Upto, u64)> = asks.iter().filter_map(|a| Some((a.rest().ok()?, a.from, a.to, first))).collect();
     rests_ahead(t, table, &rests);
 }
 
@@ -1247,34 +1281,39 @@ fn filter_any(addr: Option<&str>, topics: &[Vec<String>]) -> R<String> {
         seam::need_address(aa)?;
         rest.push_str(&format!(",\"address\":\"{aa}\""));
     }
-    if !topics.is_empty() {
-        let mut parts = Vec::with_capacity(topics.len());
-        for x in topics {
-            let mut each = Vec::with_capacity(x.len());
-            for v in x {
-                seam::need_hex_bytes("topic", v)?;
-                if v.len() != 66 {
-                    return Err(Fault::Usage(format!("topic 要恰三十二字节:{v:?}")));
-                }
-                each.push(format!("\"{v}\""));
-            }
-            parts.push(match each.len() {
-                0 => "null".to_string(),
-                1 => each.remove(0),
-                _ => format!("[{}]", each.join(",")),
-            });
-        }
-        rest.push_str(&format!(",\"topics\":[{}]", parts.join(",")));
-    }
+    rest.push_str(&topics_rest(topics)?);
     Ok(rest)
+}
+
+fn topics_rest(topics: &[Vec<String>]) -> R<String> {
+    if topics.is_empty() {
+        return Ok(String::new());
+    }
+    let mut parts = Vec::with_capacity(topics.len());
+    for x in topics {
+        let mut each = Vec::with_capacity(x.len());
+        for v in x {
+            seam::need_hex_bytes("topic", v)?;
+            if v.len() != 66 {
+                return Err(Fault::Usage(format!("topic 要恰三十二字节:{v:?}")));
+            }
+            each.push(format!("\"{v}\""));
+        }
+        parts.push(match each.len() {
+            0 => "null".to_string(),
+            1 => each.remove(0),
+            _ => format!("[{}]", each.join(",")),
+        });
+    }
+    Ok(format!(",\"topics\":[{}]", parts.join(",")))
 }
 
 fn floored(from: u64, head: u64, floor: u64) -> u64 {
     if head >= floor { from.max(floor) } else { from }
 }
 
-pub fn records_from(head: u64) -> u64 {
-    floored(0, head, eravon_literals::constants::records_floor())
+pub fn records_from(floor: u64, head: u64) -> u64 {
+    floored(0, head, floor)
 }
 
 pub const UNANSWERED: &str = "unanswered ";
@@ -1394,6 +1433,7 @@ fn apart<T: Transport>(t: &T, nodes: &[NodeAt], filter: &crate::scan::LogFilter,
                 crate::scan::logs_judged_over(&mut node, chain, &f, lo, hi, &list)
             },
             move |view| crate::action::read_while_cut(places.iter().zip(view).filter(|(_, g)| matches!(g, Some(Ok(_)))).map(|(p, _)| p.as_str())),
+            Result::is_ok,
         )
     };
     let mut got = ask(nodes.to_vec());
@@ -1467,44 +1507,8 @@ fn window_logs(nodes: Vec<Box<dyn crate::rpc::Endpoint + Send>>, chain: u64, fil
 }
 
 
-pub fn logs_where<T: Transport>(
-    t: &T,
-    table: &Table,
-    addr: Option<&str>,
-    topics: &[Option<String>],
-    from: u64,
-    to: seam::Upto,
-) -> R<(Vec<In>, Reading)> {
-    let any: Vec<Vec<String>> = topics.iter().map(|x| x.iter().cloned().collect()).collect();
-    logs_any(t, table, addr, &any, from, to)
-}
-
-pub fn logs_any<T: Transport>(
-    t: &T,
-    table: &Table,
-    addr: Option<&str>,
-    topics: &[Vec<String>],
-    from: u64,
-    to: seam::Upto,
-) -> R<(Vec<In>, Reading)> {
-    let rest = filter_any(addr, topics)?;
-    logs_rest(t, table, &rest, from, to)
-}
-
-pub fn logs_any_whole<T: Transport>(
-    t: &T,
-    table: &Table,
-    addr: Option<&str>,
-    topics: &[Vec<String>],
-    from: u64,
-    to: seam::Upto,
-) -> R<(Vec<In>, Reading)> {
-    let rest = filter_any(addr, topics)?;
-    logs_rest_at(t, table, &rest, from, to, u64::MAX)
-}
-
 pub(crate) fn logs_rest<T: Transport>(t: &T, table: &Table, rest: &str, from: u64, to: seam::Upto) -> R<(Vec<In>, Reading)> {
-    logs_rest_at(t, table, rest, from, to, eravon_literals::constants::records_floor())
+    logs_rest_at(t, table, rest, from, to, table.facts.floor)
 }
 
 pub(crate) fn logs_rest_as_asked<T: Transport>(t: &T, table: &Table, rest: &str, from: u64, to: seam::Upto) -> R<(Vec<In>, Reading)> {
@@ -1512,10 +1516,10 @@ pub(crate) fn logs_rest_as_asked<T: Transport>(t: &T, table: &Table, rest: &str,
 }
 
 fn logs_rest_at<T: Transport>(t: &T, table: &Table, rest: &str, from: u64, to: seam::Upto, first: u64) -> R<(Vec<In>, Reading)> {
-    if let Some(r) = crate::recall::current() {
+    if let Some(r) = crate::recall::current_on(table.on) {
         let head = r.store().head;
         let lo = floored(from, head, first);
-        return crate::recall::logs(rest, lo, to).unwrap_or_else(|| Err(Fault::Unread(rest.to_string())));
+        return crate::recall::logs(table.on, rest, lo, to).unwrap_or_else(|| Err(Fault::Unread(rest.to_string())));
     }
     if table.is_empty() {
         return Err(Fault::Usage("端点表是空的".into()));
@@ -1556,6 +1560,7 @@ pub fn ahead_anchors<T: Transport>(t: &T, table: &Table, chain: u64, wants: &[cr
             crate::ahead::read_ahead(&mut node, chain, &wants, crate::ahead::Share::of(&n.place(), Some(&list)));
         },
         all,
+        |_: &()| false,
     );
 }
 
@@ -1563,7 +1568,7 @@ static PROVED_TXS: std::sync::Mutex<std::collections::BTreeMap<(u64, [u8; 32]), 
 
 pub fn proven_transaction<T: Transport>(t: &T, table: &Table, chain: u64, hash: &[u8; 32]) -> Option<In> {
     if crate::recall::current().is_some() {
-        return kept_proven(hash);
+        return kept_proven(chain, hash);
     }
     if let Some(v) = PROVED_TXS.lock().unwrap_or_else(|e| e.into_inner()).get(&(chain, *hash)) {
         return Some(v.clone());
@@ -1574,8 +1579,8 @@ pub fn proven_transaction<T: Transport>(t: &T, table: &Table, chain: u64, hash: 
     Some(v)
 }
 
-fn kept_proven(hash: &[u8; 32]) -> Option<In> {
-    let kept = crate::recall::answer(seam::M_GET_TX, &format!("[\"{}\"]", seam::hex_of(hash)))?.ok()?;
+fn kept_proven(chain: u64, hash: &[u8; 32]) -> Option<In> {
+    let kept = crate::recall::answer(chain, seam::M_GET_TX, &format!("[\"{}\"]", seam::hex_of(hash)))?.ok()?;
     let w = crate::wire::parse(crate::ask::fingerprint(&kept.value).as_bytes())?;
     crate::tx::read(&w).ok().filter(|tx| tx.hash == *hash && !tx.raw.is_empty()).map(|_| kept.value)
 }
@@ -1667,13 +1672,14 @@ fn head_at<T: Transport>(t: &T, table: &Table, tag: &str) -> R<u64> {
     let heads = || {
         let (tt, tg, seen) = (t.clone(), tag.to_string(), nodes.clone());
         let empty = Value::Arr(Vec::new());
+        let _all = crate::endpoints::all_answers();
         let got = asked_until(nodes.clone(), move |e| reached(&tt, &e, &tg), move |view: &[Option<&R<u64>>]| {
             let arrived: Vec<(String, Result<W, Missing>)> = seen.iter().zip(view).filter_map(|(n, h)| match h {
                 Some(Ok(h)) => Some((n.written().to_string(), Ok(crate::wire::from_core(&Value::Str(seam::quantity(*h)))))),
                 _ => None,
             }).collect();
             crate::judge::enough(seam::M_BLOCK_NUMBER, &empty, &arrived, floor)
-        });
+        }, Result::is_ok);
         let mut heights: Vec<(NodeAt, u64)> = Vec::new();
         let mut failed: Vec<(NodeAt, Fault)> = Vec::new();
         for (e, h) in nodes.iter().zip(got) {
@@ -1762,7 +1768,7 @@ fn lagging(high: u64, low: u64) -> bool {
 
 pub fn height<T: Transport>(t: &T, table: &Table) -> R<(u64, Reading)> {
     mark::mark(mark::FEATURE);
-    if let Some(kept) = crate::recall::answer(seam::M_BLOCK_NUMBER, "[]") {
+    if let Some(kept) = crate::recall::answer(table.on, seam::M_BLOCK_NUMBER, "[]") {
         let r = kept?;
         return Ok((seam::read_quantity(&as_str(&r)?)?, r));
     }
@@ -1815,6 +1821,7 @@ pub fn void_read<T: Transport>(t: &T, table: &Table, from: &str, hash: &str, min
                 || two_places(&seen, view, |v| matches!(v, VoidSaid::Past(_, Some(true))))
                 || two_places(&seen, view, |v| matches!(v, VoidSaid::Nonce(_)))
         },
+        |v: &VoidSaid| !matches!(v, VoidSaid::Unread(_)),
     );
     Ok(nodes.into_iter().zip(got).collect())
 }
@@ -1934,7 +1941,7 @@ mod tests {
         let read_to = |kinds: [Answers; 3], to: u64| {
             let a = PORT.fetch_add(3, std::sync::atomic::Ordering::SeqCst);
             let a = a - a % 3 + 3;
-            let table = Table::new((0..3).map(|k| format!("http://127.0.0.1:{}", a + k)).collect()).expect("table");
+            let table = Table::new(1, (0..3).map(|k| format!("http://127.0.0.1:{}", a + k)).collect()).expect("table");
             let t = Capped { kinds, asked: Default::default() };
             let _a = crate::action::open(None);
             let got = logs_rest_as_asked(&t, &table, ",\"topics\":[\"0x0000000000000000000000000000000000000000000000000000000000000001\"]", 0, seam::Upto::Block(to));
@@ -1992,7 +1999,7 @@ mod tests {
     #[test]
     fn a_read_every_node_gave_up_by_the_limit_on_questions_is_named_so_ahead_of_a_node_that_was_down() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let table = Table::new((36_600..36_603).map(|p| format!("http://127.0.0.1:{p}")).collect()).expect("table");
+        let table = Table::new(1, (36_600..36_603).map(|p| format!("http://127.0.0.1:{p}")).collect()).expect("table");
         let t = Capped { kinds: [Answers::Down, Answers::Cap(0, "always no"), Answers::Cap(0, "block range too wide")], asked: Default::default() };
         let _a = crate::action::open(None);
         let f = logs_rest_as_asked(&t, &table, ",\"topics\":[\"0x0000000000000000000000000000000000000000000000000000000000000001\"]", 0, seam::Upto::Block(99_999)).expect_err("no node read it");
@@ -2046,7 +2053,7 @@ mod tests {
             let a = PORT.fetch_add(3, std::sync::atomic::Ordering::SeqCst);
             let a = a - a % 3;
             let urls: Vec<String> = (0..n).map(|k| format!("http://127.0.0.1:{}", a + k)).collect();
-            let table = Table::new(urls.clone()).expect("table");
+            let table = Table::new(1, urls.clone()).expect("table");
             let t = Heads { heads, asked: Default::default() };
             let _action = crate::action::open(None);
             let receipt = W::of(crate::wire::Body::Obj(vec![("blockNumber".into(), W::of(crate::wire::Body::Str("0x40".into()))), ("status".into(), W::of(crate::wire::Body::Str("0x1".into())))]));
@@ -2141,7 +2148,7 @@ mod tests {
             let a = PORT.fetch_add(3, std::sync::atomic::Ordering::SeqCst);
             let a = a - a % 3;
             let urls: Vec<String> = (0..3).map(|k| format!("http://127.0.0.1:{}", a + k)).collect();
-            let table = Table::new(urls.clone()).expect("table");
+            let table = Table::new(1, urls.clone()).expect("table");
             let t = Lagging { form, asked: Default::default() };
             let _action = crate::action::open(None);
             let receipt = W::of(crate::wire::Body::Obj(vec![("blockNumber".into(), W::of(crate::wire::Body::Str("0x40".into()))), ("status".into(), W::of(crate::wire::Body::Str("0x1".into())))]));
@@ -2151,7 +2158,7 @@ mod tests {
             let got: R<(usize, Vec<String>)> = match form {
                 1 | 4 => balance(&t, &table, WHO, seam::TAG_LATEST).map(|(_, r)| (r.endpoints, r.left.iter().map(|(n, w)| format!("{n}={w}")).collect())),
                 2 => height(&t, &table).and_then(|(h, _)| block_by_number(&t, &table, h)).map(|(_, r)| (r.endpoints, r.left.iter().map(|(n, w)| format!("{n}={w}")).collect())),
-                3 => logs(&t, &table, "0x00000000000000000000000000000000000000a1", 0x30, seam::Upto::Latest).map(|(l, r)| (l.len() * 100 + r.endpoints, r.left.iter().map(|(n, w)| format!("{n}={w}")).collect())),
+                3 => logs_asked(&t, &table, &LogAsk::instance("0x00000000000000000000000000000000000000a1", 0x30, seam::Upto::Latest)).map(|(l, r)| (l.len() * 100 + r.endpoints, r.left.iter().map(|(n, w)| format!("{n}={w}")).collect())),
                 _ => height(&t, &table).and_then(|_| crate::sending::receipt(&t, &table, &tx)).map(|r| (usize::from(r.is_some()), Vec::new())),
             };
             let asked = t.asked.lock().unwrap().clone();
@@ -2197,7 +2204,7 @@ mod tests {
         for (heads, asked_again) in [([0x41u64, 0x41], 2usize), ([0x41, 0x3f], pauses + 1)] {
             let a = PORT.fetch_add(2, std::sync::atomic::Ordering::SeqCst);
             let a = a - a % 2;
-            let table = Table::new((0..2).map(|k| format!("http://127.0.0.1:{}", a + k)).collect()).expect("table");
+            let table = Table::new(1, (0..2).map(|k| format!("http://127.0.0.1:{}", a + k)).collect()).expect("table");
             let t = NullBeside { heads, asked: Default::default() };
             let _action = crate::action::open(None);
             let (block, r) = block_by_number(&t, &table, 0x40).unwrap_or_else(|f| panic!("{heads:?}: one node's block, never refused: {} {}", f.name(), f.detail()));
@@ -2287,7 +2294,7 @@ mod tests {
     }
 
     fn table(ports: &[u16]) -> Table {
-        Table::new(ports.iter().map(|p| format!("http://127.0.0.1:{p}")).collect()).unwrap()
+        Table::new(1, ports.iter().map(|p| format!("http://127.0.0.1:{p}")).collect()).unwrap()
     }
 
     #[test]
@@ -2777,7 +2784,7 @@ mod batched {
     }
 
     fn table(port: u16) -> Table {
-        Table::new(vec![format!("http://127.0.0.1:{port}")]).unwrap()
+        Table::new(1, vec![format!("http://127.0.0.1:{port}")]).unwrap()
     }
 
     fn raw_asks(t: &Raws) -> (usize, usize) {
@@ -2886,7 +2893,7 @@ mod batched {
 
     fn kept_chain(port: u16, head: u64) -> (Kept, Table) {
         let t = Kept { heads: std::sync::Arc::new(std::sync::Mutex::new(vec![(port, head)])), logs: vec![(A, 100), (A, 900), (B, 500)], asked: Default::default(), climb: false };
-        let table = Table::new(vec![format!("http://127.0.0.1:{port}")]).unwrap();
+        let table = Table::new(1, vec![format!("http://127.0.0.1:{port}")]).unwrap();
         let _ = table.chain.set(1);
         (t, table)
     }
@@ -2898,7 +2905,7 @@ mod batched {
         let record: std::sync::Arc<Record> = Default::default();
         let read = |addr: &str| {
             let _a = crate::action::open(Some(record.clone()));
-            logs(&t, &table, addr, 0, seam::Upto::Latest).expect("read").0.len()
+            logs_asked(&t, &table, &LogAsk::instance(addr, 0, seam::Upto::Latest)).expect("read").0.len()
         };
         assert_eq!(read(A), 2);
         assert_eq!(read(B), 1, "the other filter answers its own log, never the first's");
@@ -2908,7 +2915,7 @@ mod batched {
         let settled = 1_000 - crate::settled::MARGIN;
         assert_eq!(asked.iter().map(|(_, a, f, to)| (a.as_str(), *f, *to)).collect::<Vec<_>>(), vec![(A, 0, 1_000), (B, 0, 1_000), (A, settled + 1, 1_100)], "the second read of A asks only after its settled block");
         let _none = crate::action::open(None);
-        assert_eq!(logs(&t, &table, A, 0, seam::Upto::Latest).expect("read").0.len(), 2);
+        assert_eq!(logs_asked(&t, &table, &LogAsk::instance(A, 0, seam::Upto::Latest)).expect("read").0.len(), 2);
         assert_eq!(t.asked.lock().unwrap().last().map(|(_, _, f, _)| *f), Some(0), "no keeper: the whole range");
     }
 
@@ -2956,13 +2963,13 @@ mod batched {
     #[test]
     fn a_node_that_once_answered_short_is_asked_again_and_the_read_stands() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let table = Table::new(vec!["http://127.0.0.1:30211".into(), "http://127.0.0.1:30212".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:30211".into(), "http://127.0.0.1:30212".into()]).unwrap();
         let _ = table.chain.set(1);
         let record: std::sync::Arc<Record> = Default::default();
         let t = Lagging { short: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(1)), asked: Default::default() };
         let read = |t: &Lagging| {
             let _a = crate::action::open(Some(record.clone()));
-            logs(t, &table, A, 0, seam::Upto::Latest)
+            logs_asked(t, &table, &LogAsk::instance(A, 0, seam::Upto::Latest))
         };
         let first = read(&t).expect_err("the short one and the whole one apart, two places: refused this once");
         assert_eq!(first.name(), "E_CHAIN_DISAGREE", "{}", first.detail());
@@ -2979,13 +2986,13 @@ mod batched {
         let fresh: std::sync::Arc<Record> = Default::default();
         let still = {
             let _a = crate::action::open(Some(fresh));
-            logs(&always, &table, A, 0, seam::Upto::Latest).expect_err("a node still short")
+            logs_asked(&always, &table, &LogAsk::instance(A, 0, seam::Upto::Latest)).expect_err("a node still short")
         };
         assert_eq!(still.name(), "E_CHAIN_DISAGREE", "{}", still.detail());
         let bare = Lagging { short: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(u32::MAX)), asked: Default::default() };
         {
             let _none = crate::action::open(None);
-            assert_eq!(logs(&bare, &table, A, 0, seam::Upto::Latest).expect_err("apart").name(), "E_CHAIN_DISAGREE");
+            assert_eq!(logs_asked(&bare, &table, &LogAsk::instance(A, 0, seam::Upto::Latest)).expect_err("apart").name(), "E_CHAIN_DISAGREE");
         }
         assert_eq!(bare.asked.lock().unwrap().len(), 2, "nothing kept: asked once, refused at once");
     }
@@ -2995,17 +3002,17 @@ mod batched {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let (t, table) = kept_chain(30202, 1_000);
         let _a = crate::action::open(None);
-        let (rows, _) = logs_at_any(&t, &table, &[A.to_string(), B.to_string()], 0, seam::Upto::Latest).expect("read");
+        let (rows, _) = logs_asked(&t, &table, &LogAsk::instances(&[A.to_string(), B.to_string()], 0, seam::Upto::Latest)).expect("read");
         assert_eq!(rows.len(), 3);
         assert_eq!(t.asked.lock().unwrap().len(), 1, "one question for both");
-        assert!(logs_at_any(&t, &table, &[], 0, seam::Upto::Latest).is_err(), "no address: refused by name");
+        assert!(logs_asked(&t, &table, &LogAsk::instances(&[], 0, seam::Upto::Latest)).is_err(), "no address: refused by name");
     }
 
     #[test]
     fn a_head_stands_on_the_receipt_the_action_read() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let t = Kept { heads: std::sync::Arc::new(std::sync::Mutex::new(vec![(30203, 50), (30204, 47)])), logs: Vec::new(), asked: Default::default(), climb: true };
-        let table = Table::new(vec!["http://127.0.0.1:30203".into(), "http://127.0.0.1:30204".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:30203".into(), "http://127.0.0.1:30204".into()]).unwrap();
         let _ = table.chain.set(1);
         {
             let _a = crate::action::open(None);
@@ -3017,7 +3024,7 @@ mod batched {
             assert!(common_height(&t, &table).expect("a head") >= 50, "the head stands on the receipt's block");
         }
         let slow = Kept { heads: std::sync::Arc::new(std::sync::Mutex::new(vec![(30205, 50), (30206, 10)])), logs: Vec::new(), asked: Default::default(), climb: false };
-        let table = Table::new(vec!["http://127.0.0.1:30205".into(), "http://127.0.0.1:30206".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:30205".into(), "http://127.0.0.1:30206".into()]).unwrap();
         let _ = table.chain.set(1);
         let _a = crate::action::open(None);
         crate::action::landed(table.nodes()[0].written(), 50);
@@ -3072,7 +3079,7 @@ mod batched {
     #[test]
     fn a_void_is_read_from_the_first_two_places_that_settle_it() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let table = Table::new((0..3).map(|k| format!("http://127.0.0.1:{}", 39_099 + k)).collect()).unwrap();
+        let table = Table::new(1, (0..3).map(|k| format!("http://127.0.0.1:{}", 39_099 + k)).collect()).unwrap();
         let _ = table.chain.set(31337);
         let t = Voided { slow: 1_500, asked: Default::default() };
         let start = std::time::Instant::now();

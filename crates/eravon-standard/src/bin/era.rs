@@ -26,6 +26,9 @@ use company::*;
 #[path = "era/precheck.rs"]
 mod precheck;
 use precheck::*;
+#[path = "era/present.rs"]
+mod present;
+use present::*;
 
 #[allow(dead_code)]
 const EXIT_OK: u8 = 0;
@@ -235,6 +238,7 @@ mod register {
         Verb::new("proposal-read", &[Arg::need("--file", T_PATH)], &["E_A1_FORM"], &[]),
         Verb::new("proposal-pay", &[Arg::need("--wallet", T_STR), Arg::need("--token", T_STR), Arg::need("--to", T_STR), Arg::opt("--amount", T_STR), Arg::opt("--amount-text", T_STR), Arg::opt("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR)], &["E_A1_FORM", "E_A1_ABI"], &[]),
         Verb::new("proposal-consent", &[Arg::need("--logic", T_STR), Arg::need("--party", T_STR), Arg::need("--digest", T_STR), Arg::need("--original", T_PATH), Arg::need("--kind", T_STR), Arg::opt("--name", T_STR)], &["E_A1_FORM", "E_A1_ABI"], &[]),
+        Verb::new("present", &[Arg::need("--endpoint", T_ARR), Arg::opt("--chain", T_INT), Arg::opt("--token", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR)], &["E_A1_FORM"], &[C_CHAIN]),
         Verb::plain("schema", &[]),
     ];
 }
@@ -272,6 +276,7 @@ fn run(args: &[String]) -> Result<Out, Misuse> {
         "proposal-read" => proposal_read(&f),
         "proposal-pay" => proposal_pay(&f),
         "proposal-consent" => proposal_consent(&f),
+        "present" => present(&f),
         "schema" => Ok(ok(eravon_literals::schema::out_rows(eravon_literals::schema::register(
             &eravon_literals::schema::version("era"),
             register::ALL,

@@ -66,7 +66,7 @@ impl State {
             State::PriceStale => "价源陈旧",
             State::DepositShort => "卖家押金不足",
             State::Blocked => "开案前核不过",
-            State::AwaitPrev => "待前段",
+            State::AwaitPrev => "待前一期",
             State::Deployed => "已部署",
             State::Expired => "已过期",
             State::Revoked => "已下架",
@@ -327,6 +327,36 @@ pub fn still_acting(w: &crate::Wire<'_>, key: &str, instance: &str) -> Result<bo
     let g = eravon_standard::chain::case_generation(w.t, w.table, instance, w.logic, None).map_err(|e| why(&e.name(), e.detail()))?;
     let acting = eravon_standard::chain::acting_key(w.t, w.table, key, g.is_past()).map_err(|e| why(&e.name(), e.detail()))?;
     Ok(acting.eq_ignore_ascii_case(key))
+}
+
+pub const CHAIN: &str = "chainId";
+
+impl Order {
+    pub fn chain(&self) -> Option<u64> {
+        self.extra(CHAIN).and_then(|x| x.parse().ok())
+    }
+
+    pub fn set_chain(&mut self, chain: u64) {
+        self.set_extra(CHAIN, &chain.to_string());
+    }
+}
+
+pub fn stamp_chain(data: &str, writer: &str, now: u64, me: &str, chain: u64) -> Result<usize, Why> {
+    let bare: Vec<Order> = all(data, me)?.into_iter().filter(|o| crate::poll::known_chain(data, me, o).is_none()).collect();
+    for o in &bare {
+        let mut o = o.clone();
+        o.set_chain(chain);
+        save(data, writer, now, me, &o, &[])?;
+    }
+    Ok(bare.len())
+}
+
+pub fn record_id(data: &str, me: &str, case_id: &str, chain: u64) -> String {
+    let base = case_id.get(2..18).unwrap_or(case_id).to_string();
+    match load(data, me, &base) {
+        Ok(o) if crate::poll::order_chain(data, me, &o) != chain => format!("{base}-{chain}"),
+        _ => base,
+    }
 }
 
 pub fn owner_of(data: &str, me: &str, id: &str) -> String {

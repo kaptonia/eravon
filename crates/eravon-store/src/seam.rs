@@ -5,6 +5,7 @@ pub const V_SETTINGS: &str = "eravon.store.settings/3";
 pub const V_IDENTITY_SETTINGS: &str = "eravon.store.identity-settings/2";
 pub const V_CANDIDATES: &str = "eravon.store.candidates/1";
 pub const V_READING: &str = "eravon.store.reading/3";
+pub const V_READINGS: &str = "eravon.store.readings/1";
 pub const V_RECORD: &str = "eravon.store.record/1";
 pub const V_ARCHIVE: &str = "eravon.store.archive/1";
 pub const V_LOCK: &str = "eravon.store.lock/1";

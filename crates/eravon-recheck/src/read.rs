@@ -64,7 +64,7 @@ pub fn events(logs: &[Log], addr: &str) -> Vec<Event> {
 }
 
 pub fn instance_events<T: Transport>(t: &T, table: &Table, instance: &str, from: u64) -> R<Vec<Event>> {
-    let (rows, _) = a2::read::logs(t, table, instance, from, a2::seam::Upto::of_range(0, None, None)?)?;
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::instance(instance, from, a2::seam::Upto::of_range(0, None, None)?))?;
     let mut logs = Vec::new();
     for r in &rows {
         logs.push(Log::read(r)?);
@@ -173,13 +173,13 @@ pub fn code_at<T: Transport>(t: &T, table: &Table, addr: &str, block: Option<u64
     Ok(a2::read::code(t, table, addr, &at)?.0)
 }
 
-pub fn logs_of<T: Transport>(t: &T, table: &Table, addr: &str, topics: &[Option<String>], from: u64) -> R<Vec<Log>> {
+pub fn logs_of<T: Transport>(t: &T, table: &Table, addr: &str, topics: &[Option<String>], at: usize, from: u64) -> R<Vec<Log>> {
     let any: Vec<Vec<String>> = topics.iter().map(|x| x.iter().cloned().collect()).collect();
-    logs_any_of(t, table, addr, &any, from)
+    logs_any_of(t, table, addr, &any, at, from)
 }
 
-pub fn logs_any_of<T: Transport>(t: &T, table: &Table, addr: &str, topics: &[Vec<String>], from: u64) -> R<Vec<Log>> {
-    let (rows, _) = a2::read::logs_any(t, table, Some(addr), topics, from, a2::seam::Upto::of_range(0, None, None)?)?;
+pub fn logs_any_of<T: Transport>(t: &T, table: &Table, addr: &str, topics: &[Vec<String>], at: usize, from: u64) -> R<Vec<Log>> {
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(Some(addr), topics.to_vec(), at, from, a2::seam::Upto::of_range(0, None, None)?))?;
     let mut out = Vec::new();
     for r in &rows {
         let l = Log::read(r)?;

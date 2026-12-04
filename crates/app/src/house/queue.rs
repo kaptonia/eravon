@@ -30,14 +30,45 @@ fn out_of(all: &[eravon_watch::order::Order]) -> Vec<OrderOut> {
     all.iter().filter_map(|o| o.pending().map(|(what, tx)| OrderOut { instance: o.instance.clone(), what, tx })).collect()
 }
 
+fn direct_on(data: &str, me: &str, key: &[u8; 32], d: &Direct) -> Result<(eravon_cli::shared::Wire, Result<eravon_cli::deskops::direct::Checked, eravon_cli::deskops::No>), crate::house::seller::Said> {
+    use eravon_cli::deskops::direct::Checked;
+    let rank = |r: &Result<Checked, eravon_cli::deskops::No>| match r {
+        Ok(Checked::Done { .. }) => 0,
+        Ok(Checked::Pending(_)) => 1,
+        Ok(Checked::Void(_)) => 2,
+        Err(_) => 3,
+    };
+    let mut best: Option<(eravon_cli::shared::Wire, Result<Checked, eravon_cli::deskops::No>)> = None;
+    let mut first_err: Option<crate::house::seller::Said> = None;
+    let chains: Vec<u64> = match d.chain {
+        Some(c) => vec![c],
+        None => crate::house::seller::goods::chains_of(data, me),
+    };
+    let sole = chains.len() < 2;
+    for chain in chains {
+        match crate::house::orders::wire_on(data, me, chain) {
+            Ok(w) => {
+                let r = eravon_cli::deskops::direct::check(&w, d, key, sole);
+                if best.as_ref().is_none_or(|(_, b)| rank(&r) < rank(b)) {
+                    best = Some((w, r));
+                }
+            }
+            Err(s) => {
+                first_err.get_or_insert(s);
+            }
+        }
+    }
+    best.ok_or_else(|| first_err.unwrap_or_else(|| crate::house::seller::Said::bad("E_WATCH_NO_ENDPOINT", String::new())))
+}
+
 pub fn direct_check(data: &str, me: &str, key: &[u8; 32], d: &Direct) -> crate::house::seller::Said {
     use crate::house::seller::{Said, Tone};
     use eravon_cli::deskops::direct::Checked;
-    let w = match crate::house::orders::wire(data, me) {
-        Ok(w) => w,
+    let (_, got) = match direct_on(data, me, key, d) {
+        Ok(x) => x,
         Err(s) => return s,
     };
-    match eravon_cli::deskops::direct::check(&w, d, key) {
+    match got {
         Ok(Checked::Done { tx, block, status: 1 }) => Said::ok(format!("{tx} · {block}")),
         Ok(Checked::Done { tx, .. }) => Said::bad("E_V_REVERTED", tx),
         Ok(Checked::Void(tx)) => Said::bad("E_V_SENT_VOID", tx),
@@ -48,11 +79,12 @@ pub fn direct_check(data: &str, me: &str, key: &[u8; 32], d: &Direct) -> crate::
 
 pub fn direct_give_up(data: &str, me: &str, key: &[u8; 32], d: &Direct) -> crate::house::seller::Said {
     use crate::house::seller::Said;
-    let w = match crate::house::orders::wire(data, me) {
-        Ok(w) => w,
+    let w = match direct_on(data, me, key, d) {
+        Ok((w, _)) => w,
         Err(s) => return s,
     };
-    match eravon_cli::deskops::direct::give_up(&w, d, key) {
+    let sole = d.chain.is_some() || crate::house::seller::goods::chains_of(data, me).len() < 2;
+    match eravon_cli::deskops::direct::give_up(&w, d, key, sole) {
         Ok(()) => Said::ok(crate::house::i18n::t(crate::house::i18n::Key::QueueDirectGone)),
         Err(n) => Said::bad(&n.name, n.detail()),
     }

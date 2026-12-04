@@ -885,7 +885,7 @@ pub fn cli_state(cli: &Path, moved: bool) -> crate::cli_path::State {
     let Some(dir) = cli.parent() else { return State::Unsupported("no folder".into()) };
     match user_path(moved) {
         Ok(p) if p.split(';').any(|e| same_dir(e, dir)) => State::On,
-        Ok(p) => match p.split(';').filter(|e| !e.trim().is_empty()).find(|e| Path::new(e.trim()).join(format!("{}.exe", crate::cli_path::NAME)).is_file()) {
+        Ok(p) => match p.split(';').filter(|e| !e.trim().is_empty()).find(|e| Path::new(e.trim()).join(crate::CLI_EXE_WINDOWS).is_file()) {
             Some(other) => State::Taken(other.trim().to_string()),
             None => State::Off,
         },
@@ -1024,7 +1024,7 @@ mod tests {
         let (place, app) = (d.join("place"), d.join("app"));
         std::fs::create_dir_all(&place).expect("place");
         std::fs::create_dir_all(&app).expect("app");
-        let cli = app.join(format!("{}.exe", crate::cli_path::NAME));
+        let cli = app.join(crate::CLI_EXE_WINDOWS);
         std::fs::write(&cli, b"MZ").expect("a command line");
         let path_before = std::env::var_os("PATH");
         unsafe { std::env::set_var(ENV_DIR, &place) };

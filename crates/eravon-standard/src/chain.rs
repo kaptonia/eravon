@@ -39,30 +39,30 @@ pub fn code_matches<T: Transport>(
     logic: &str,
 ) -> R<Read<bool>> {
     let (code, r) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST)?;
-    writable(judge(&code, logic, k7::past_rows())?)?;
+    writable(judge(&code, logic, table.on, k7::past_rows(table.on))?)?;
     Ok(wrap(true, &r))
 }
 
 
 pub fn code_generation<T: Transport>(t: &T, table: &Table, instance: &str, logic: &str) -> R<Read<k7::Generation>> {
     let (code, r) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST)?;
-    Ok(wrap(judged(&code, logic)?, &r))
+    Ok(wrap(judged(table.on, &code, logic)?, &r))
 }
 
-pub fn generation_of_code(code: &[u8], logic: &str) -> R<k7::Generation> {
-    judged(code, logic)
+pub fn generation_of_code(chain: u64, code: &[u8], logic: &str) -> R<k7::Generation> {
+    judged(chain, code, logic)
 }
 
 pub fn case_generation<T: Transport>(t: &T, table: &Table, instance: &str, logic: &str, listing_logic: Option<&str>) -> R<k7::Generation> {
     let (code, _) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST)?;
     if code.is_empty() {
-        return Ok(listing_logic.and_then(k7::generation_of_logic).unwrap_or(k7::Generation::Current));
+        return Ok(listing_logic.and_then(|l| k7::generation_of_logic(table.on, l)).unwrap_or(k7::Generation::Current));
     }
-    judged(&code, logic)
+    judged(table.on, &code, logic)
 }
 
-fn judged(code: &[u8], logic: &str) -> R<k7::Generation> {
-    judge(code, logic, k7::past_rows())
+fn judged(chain: u64, code: &[u8], logic: &str) -> R<k7::Generation> {
+    judge(code, logic, chain, k7::past_rows(chain))
 }
 
 
@@ -73,12 +73,12 @@ pub fn acting_key<T: Transport>(t: &T, table: &Table, key: &str, past: bool) -> 
     Ok(current(t, table, key)?.value)
 }
 
-pub fn judge(code: &[u8], logic: &str, past: &[k7::StandardTable]) -> R<k7::Generation> {
+pub fn judge(code: &[u8], logic: &str, chain: u64, past: &[k7::StandardTable]) -> R<k7::Generation> {
     let want = k2::derive::runtime(logic);
     if code == want.as_slice() {
-        return Ok(k7::generation_among(logic, &k7::active_standard(), past).unwrap_or(k7::Generation::Current));
+        return Ok(k7::generation_among(logic, chain, past).unwrap_or(k7::Generation::Current));
     }
-    let current = k7::active_standard().logic;
+    let current = k7::STANDARD_TABLE.logic;
     if !current.eq_ignore_ascii_case(logic) && code == k2::derive::runtime(current).as_slice() {
         return Ok(k7::Generation::Current);
     }
@@ -104,15 +104,15 @@ pub fn past_gate(past: bool) -> R<()> {
 }
 
 
-pub fn listing_writable(logic: &str) -> R<()> {
-    match k7::generation_of_logic(logic) {
+pub fn listing_writable(chain: u64, logic: &str) -> R<()> {
+    match k7::generation_of_logic(chain, logic) {
         Some(g) => writable(g),
         None => Ok(()),
     }
 }
 
-pub fn listing_payable(logic: &str) -> R<()> {
-    payable_under(k7::generation_of_logic(logic))
+pub fn listing_payable(chain: u64, logic: &str) -> R<()> {
+    payable_under(k7::generation_of_logic(chain, logic))
 }
 
 
@@ -547,10 +547,16 @@ pub struct Stage {
     pub logic: String,
 }
 
+impl Stage {
+    pub fn later_cancellable(&self) -> bool {
+        self.ended && self.buyer_bps > 0
+    }
+}
+
 pub fn stage<T: Transport>(t: &T, table: &Table, instance: &str) -> R<Read<Stage>> {
     let (code, _) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST)?;
-    let logic = match judge(&code, k7::active_standard().logic, k7::past_rows())? {
-        k7::Generation::Current => k7::active_standard().logic,
+    let logic = match judge(&code, k7::STANDARD_TABLE.logic, table.on, k7::past_rows(table.on))? {
+        k7::Generation::Current => k7::STANDARD_TABLE.logic,
         k7::Generation::Past(p) => return past_stage(t, table, instance, &p),
     };
     let (out, r) = call_at(t, table, instance, &call::view(sol::STAGE)?)?;
@@ -586,7 +592,7 @@ pub fn stage<T: Transport>(t: &T, table: &Table, instance: &str) -> R<Read<Stage
 fn past_stage<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::StandardTable) -> R<Read<Stage>> {
     let opened = sol::OPENED;
     let topic = order::hex_of(&opened.topic0());
-    let (logs, r) = a2::read::logs_where(t, table, Some(instance), &[Some(topic)], row.first_block, a2::seam::Upto::Latest)?;
+    let (logs, r) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![topic]], ..a2::read::LogAsk::instance(instance, row.first_block, a2::seam::Upto::Latest) })?;
     let not = |why: &str| Fault::Precheck { gate: crate::precheck::GATE_STAGE, why: format!("{instance}(往代实例){why}") };
     let first = logs.first().ok_or_else(|| not("没有 Opened"))?;
     let topics: Vec<String> = first
@@ -616,7 +622,7 @@ fn past_stage<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::Stan
 
 pub fn past_panel<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::StandardTable, index: u64, panel_hash: &[u8; 32]) -> R<(Vec<String>, Vec<[u8; 32]>)> {
     let frozen = order::hex_of(&sol::TRIAL_PANEL_FROZEN.topic0());
-    let (logs, _) = a2::read::logs_where(t, table, Some(instance), &[Some(frozen)], row.first_block, a2::seam::Upto::Latest)?;
+    let (logs, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![frozen]], ..a2::read::LogAsk::instance(instance, row.first_block, a2::seam::Upto::Latest) })?;
     let guild_topic = logs
         .first()
         .and_then(|l| l.get("topics").and_then(|v| v.as_arr()).and_then(|a| a.get(1)).and_then(|x| x.as_str()).map(str::to_string))
@@ -626,7 +632,7 @@ pub fn past_panel<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::
     let book = order::hex_of(&abi::decode(&abi::tuple_types("(address)")?, &out)?.first().ok_or_else(|| Fault::Abi("panelBookOf 没有答".into()))?.addr()?);
     let id = row.proxy_code_hash.to_ascii_lowercase();
     let engaged = order::hex_of(&sol::TRIAL_ENGAGED.topic0());
-    let (rows, _) = a2::read::logs_where(t, table, Some(&book), &[Some(engaged), Some(guild_topic.clone()), Some(id)], row.first_block, a2::seam::Upto::Latest)?;
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(Some(&book), vec![vec![engaged], vec![guild_topic.clone()], vec![id]], 1, row.first_block, a2::seam::Upto::Latest))?;
     for l in &rows {
         let data = order::bytes_of("data", l.get("data").and_then(|x| x.as_str()).unwrap_or_default())?;
         let v = abi::decode(&abi::tuple_types("(uint256,address[],bytes32[],bytes32,uint64)")?, &data)?;
@@ -676,7 +682,7 @@ pub fn verifier_check<T: Transport>(t: &T, table: &Table, o: &order::Order, quot
         &[o.abi()?, Val::Bytes(quote.to_vec()), Val::Bytes(Vec::new()), Val::Bytes(Vec::new()), Val::Arr(Vec::new()), Val::Arr(Vec::new())],
     )?;
     crate::mark::mark(crate::mark::FEATURE);
-    let logic = k7::active_standard().logic;
+    let logic = k7::STANDARD_TABLE.logic;
     let (hex, r) = a2::read::call_from(t, table, logic, k7::VERIFIER, &order::hex_of(&data), a2::seam::TAG_LATEST)?;
     let out = order::bytes_of("答", &hex)?;
     let v = abi::decode(&abi::tuple_types(sol::src_abi::ERAVON_VERIFIER_CHECK_RETURNS)?, &out)?;
@@ -772,16 +778,23 @@ pub fn erc20_decimals<T: Transport>(t: &T, table: &Table, token: &str) -> Option
 }
 
 pub fn amount_decimals<T: Transport>(t: &T, table: &Table, rows: &[eravon_store::settings::TokenRow], token: &str) -> Option<u8> {
+    use eravon_literals::units::{Asked, Source};
     use eravon_vault::tokens;
-    let row = tokens::find(rows, tokens::chain(), token);
-    if let Some(d) = row.filter(|r| matches!(r.source.as_str(), tokens::FROM_FACTORY | tokens::FROM_CHAIN | tokens::FROM_CHAIN_SINGLE)).and_then(|r| r.decimals) {
-        return Some(d);
-    }
-    match token_probe(t, table, token) {
-        TokenProbe::Decimals { decimals, .. } => Some(decimals),
-        TokenProbe::NoDecimals => row.and_then(|r| r.decimals),
-        TokenProbe::NoCode | TokenProbe::Unreachable(_) => None,
-    }
+    let row = tokens::find(rows, table.on, token);
+    let source = match row.map(|r| r.source.as_str()) {
+        None => Source::Absent,
+        Some(tokens::FROM_FACTORY) => Source::Shipped,
+        Some(tokens::FROM_CHAIN | tokens::FROM_CHAIN_SINGLE) => Source::Chain,
+        Some(tokens::FROM_MANUAL) => Source::Typed,
+        Some(_) => Source::Pending,
+    };
+    let mut ask = || match token_probe(t, table, token) {
+        TokenProbe::Decimals { decimals, .. } => Asked::Decimals(decimals),
+        TokenProbe::NoDecimals => Asked::NoFunction,
+        TokenProbe::NoCode => Asked::NoContract,
+        TokenProbe::Unreachable(_) => Asked::Unreached,
+    };
+    eravon_literals::units::action_decimals((source, row.and_then(|r| r.decimals)), &mut ask).ok()
 }
 
 
@@ -844,7 +857,7 @@ pub struct Filled {
 
 pub fn refill_tokens<T: Transport>(data: &str, writer: &str, now: u64, t: &T, table: &Table) -> Filled {
     use eravon_vault::tokens;
-    let chain = tokens::chain();
+    let chain = table.on;
     let rows = tokens::list(data);
     let mut out = Filled::default();
     let mut found: Vec<(String, String, Option<u8>, String)> = Vec::new();
@@ -925,11 +938,6 @@ pub fn permit_facts<T: Transport>(t: &T, table: &Table, token: &str, owner: &str
     Ok(Some((domain, nonce)))
 }
 
-pub fn standard_table() -> (u64, &'static str, &'static str) {
-    let row = k7::active_standard();
-    (row.chain_id, row.logic, row.proxy_code_hash)
-}
-
 #[cfg(test)]
 mod generation_tests {
     use super::*;
@@ -964,24 +972,22 @@ mod generation_tests {
     }
 
     fn past_on(n: k7::Network) -> k7::StandardTable {
-        k7::StandardTable { logic: "0x00000000000000000000000000000000000F1A57", shape: k7::Shape::Trial, ..n.standard }
+        k7::StandardTable { chain_id: n.chain_id, logic: "0x00000000000000000000000000000000000F1A57", shape: k7::Shape::Trial, ..k7::STANDARD_TABLE }
     }
 
     #[test]
     fn a_past_generation_is_written_only_with_the_switch_on() {
-        for n in k7::NETWORKS {
-            k7::pretend_chain(Some(n.standard.chain_id));
-            assert_eq!(k7::current_network().name, n.name);
-            let cur = n.standard.logic;
+        for n in k7::PRESETS {
+            let (chain, cur) = (n.chain_id, k7::STANDARD_TABLE.logic);
             let past = past_on(n);
             let current = k2::derive::runtime(cur);
             let past_code = k2::derive::runtime(past.logic);
-            assert!(matches!(judge(&current, cur, &[past]), Ok(k7::Generation::Current)));
-            assert!(writable(judge(&current, cur, &[past]).unwrap()).is_ok());
-            let g = judge(&past_code, cur, &[past]).expect("a past row reads");
+            assert!(matches!(judge(&current, cur, chain, &[past]), Ok(k7::Generation::Current)));
+            assert!(writable(judge(&current, cur, chain, &[past]).unwrap()).is_ok());
+            let g = judge(&past_code, cur, chain, &[past]).expect("a past row reads");
             assert!(g.is_past() && g.row().logic == past.logic && g.shape() == k7::Shape::Trial);
-            assert!(matches!(judge(&past_code, past.logic, &[past]), Ok(k7::Generation::Past(p)) if p.logic == past.logic));
-            assert!(matches!(judge(&current, past.logic, &[past]), Ok(k7::Generation::Current)));
+            assert!(matches!(judge(&past_code, past.logic, chain, &[past]), Ok(k7::Generation::Past(p)) if p.logic == past.logic));
+            assert!(matches!(judge(&current, past.logic, chain, &[past]), Ok(k7::Generation::Current)));
             k7::set_past_switch(false);
             let refused = writable(g).expect_err("开关关:往代案拒写");
             assert_eq!(refused.name(), crate::fault::PAST_CONTRACT);
@@ -991,10 +997,10 @@ mod generation_tests {
             assert!(writable(g).is_ok(), "开关开:往代案照它那一代的形写");
             assert!(past_gate(true).is_ok());
             k7::set_past_switch(false);
-            assert!(matches!(judge(&past_code, cur, &[]), Err(Fault::CodeHash { .. })));
-            assert!(matches!(judge(b"\x60\x00", cur, &[past]), Err(Fault::CodeHash { .. })));
-            assert!(matches!(judge(&[], cur, &[past]), Err(Fault::CodeHash { .. })));
-            assert!(listing_writable(cur).is_ok() && listing_payable(cur).is_ok());
+            assert!(matches!(judge(&past_code, cur, chain, &[]), Err(Fault::CodeHash { .. })));
+            assert!(matches!(judge(b"\x60\x00", cur, chain, &[past]), Err(Fault::CodeHash { .. })));
+            assert!(matches!(judge(&[], cur, chain, &[past]), Err(Fault::CodeHash { .. })));
+            assert!(listing_writable(chain, cur).is_ok() && listing_payable(chain, cur).is_ok());
             for on in [false, true] {
                 k7::set_past_switch(on);
                 let no = payable_under(Some(g)).expect_err("往代清单不开新案");
@@ -1003,6 +1009,5 @@ mod generation_tests {
             k7::set_past_switch(false);
             assert!(payable_under(Some(k7::Generation::Current)).is_ok() && payable_under(None).is_ok());
         }
-        k7::pretend_chain(None);
     }
 }

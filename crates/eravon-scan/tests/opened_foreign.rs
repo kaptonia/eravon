@@ -24,12 +24,12 @@ impl Chain {
         };
         let params = req.get("params").and_then(In::as_arr).map(<[In]>::to_vec).unwrap_or_default();
         let result = match method.as_str() {
-            "eth_chainId" => format!("\"0x{:x}\"", k7::active_standard().chain_id),
+            "eth_chainId" => format!("\"0x{:x}\"", k7::default_network().chain_id),
             "eth_blockNumber" => format!("\"0x{HEAD:x}\""),
             "eth_getCode" => {
                 let addr = params[0].as_str().expect("地址").to_ascii_lowercase();
                 if self.standard.contains(&addr) {
-                    format!("\"{}\"", eravon_standard::order::hex_of(&eravon_terms::derive::runtime(k7::active_standard().logic)))
+                    format!("\"{}\"", eravon_standard::order::hex_of(&eravon_terms::derive::runtime(k7::STANDARD_TABLE.logic)))
                 } else {
                     "\"0x6000600055\"".into()
                 }
@@ -39,6 +39,7 @@ impl Chain {
                 Some(_) => "[]".into(),
                 None => format!("[{}]", self.logs.join(",")),
             },
+            "eth_call" => format!("\"0x{}\"", "0".repeat(64)),
             _ => "null".into(),
         };
         Ok(Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
@@ -71,7 +72,7 @@ fn opened(emitter: &str, topics: &[String], block: u64) -> String {
 }
 
 fn table(host: u8) -> Table {
-    Table::new(vec![format!("http://127.0.9.{host}:1")]).expect("端点表")
+    Table::new(1, vec![format!("http://127.0.9.{host}:1")]).expect("端点表")
 }
 
 #[test]
@@ -85,7 +86,7 @@ fn a_foreign_three_topic_opened_is_dropped_and_counted() {
         ],
         standard: vec![instance.clone()],
     };
-    let sw = eravon_scan::scan::by_key(&t, &table(1), k7::active_standard().logic, Side::Seller, &seller, 0, Upto::Block(HEAD))
+    let sw = eravon_scan::scan::by_key(&t, &table(1), k7::STANDARD_TABLE.logic, Side::Seller, &seller, 0, Upto::Block(HEAD))
         .expect("他码发出者的三 topic 日志不拒整趟");
     assert_eq!(sw.foreign, 1, "他码那一条丢掉并计数");
     assert_eq!(sw.cases.len(), 1, "真案照收");
@@ -97,7 +98,7 @@ fn a_standard_emitter_out_of_form_is_refused() {
     let (instance, seller) = (addr(0x33), addr(0xa2));
     let case = format!("\"0x{}\"", "d8".repeat(32));
     let t = Chain { logs: vec![opened(&instance, &[case, topic_of(&seller)], 30)], standard: vec![instance.clone()] };
-    let e = eravon_scan::scan::by_key(&t, &table(2), k7::active_standard().logic, Side::Seller, &seller, 0, Upto::Block(HEAD))
+    let e = eravon_scan::scan::by_key(&t, &table(2), k7::STANDARD_TABLE.logic, Side::Seller, &seller, 0, Upto::Block(HEAD))
         .expect_err("标准码发出者的不合形日志是坏读数");
     assert_eq!(e.name(), "E_A3_FORM");
 }

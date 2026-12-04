@@ -15,6 +15,7 @@ pub fn logs_of(w: &Wire, addrs: &[String]) -> Result<Logs, Absent> {
 
 pub fn logs_over<T: Transport>(t: &T, table: &Table, registries: &[String], addrs: &[String]) -> Result<Logs, Absent> {
     let mut out = Logs::default();
+    let mut book = Logs::default();
     let mut asked: Vec<String> = Vec::new();
     let mut layer: Vec<String> = Vec::new();
     for a in addrs {
@@ -23,15 +24,17 @@ pub fn logs_over<T: Transport>(t: &T, table: &Table, registries: &[String], addr
             layer.push(a);
         }
     }
-    if layer.is_empty() {
-        return Ok(out);
-    }
-    let book = eravon_scan::succession::logs(t, table).map_err(|e| Absent::Unreachable(e.name()))?;
-    let (tt, tb) = (t.clone(), table.clone());
-    let rows: Vec<Vec<eravon_literals::json::In>> = eravon_chain::read::side_by_side(registries.to_vec(), move |reg| rows_of(&tt, &tb, &reg)).into_iter().collect::<Result<_, _>>()?;
     while !layer.is_empty() {
+        let lines: Vec<String> = layer.iter().filter(|a| !lined(&book, a)).cloned().collect();
+        let (tt, tb, regs, who) = (t.clone(), table.clone(), registries.to_vec(), layer.clone());
+        let (lt, ltb) = (t.clone(), table.clone());
+        let (fresh, rows) = eravon_chain::read::both(
+            move || eravon_scan::succession::lines(&lt, &ltb, &lines).map_err(|e| Absent::Unreachable(e.name())),
+            move || eravon_chain::read::side_by_side(regs, move |reg| rows_of(&tt, &tb, &reg, &who)).into_iter().collect::<Result<Vec<_>, _>>(),
+        );
+        join(&mut book, fresh?);
         let before = out.publications.len();
-        read(&rows, &layer, &mut out)?;
+        read(&rows?, &layer, &mut out)?;
         let moved = moved_on(&book, &layer);
         asked.extend(layer.drain(..));
         let named = out.publications[before..].iter().flat_map(|p| match adapter::decode(p) {
@@ -50,6 +53,25 @@ pub fn logs_over<T: Transport>(t: &T, table: &Table, registries: &[String], addr
     Ok(out)
 }
 
+fn lined(book: &Logs, a: &str) -> bool {
+    book.accessions.iter().any(|x| [&x.emitter, &x.holder, &x.root].iter().any(|k| k.eq_ignore_ascii_case(a)))
+}
+
+fn join(book: &mut Logs, more: Logs) {
+    for d in more.declarations {
+        if !book.declarations.iter().any(|x| (x.block_number, x.log_index) == (d.block_number, d.log_index)) {
+            book.declarations.push(d);
+        }
+    }
+    for a in more.accessions {
+        if !book.accessions.iter().any(|x| (x.block_number, x.log_index) == (a.block_number, a.log_index)) {
+            book.accessions.push(a);
+        }
+    }
+    book.declarations.sort_by_key(|x| (x.block_number, x.log_index));
+    book.accessions.sort_by_key(|x| (x.block_number, x.log_index));
+}
+
 fn moved_on(book: &Logs, from: &[String]) -> Vec<String> {
     let of = |a: &str| from.iter().any(|f| f.eq_ignore_ascii_case(a));
     let declared = book.declarations.iter().filter(|d| of(&d.emitter)).map(|d| d.to.clone());
@@ -57,49 +79,49 @@ fn moved_on(book: &Logs, from: &[String]) -> Vec<String> {
     declared.chain(acceded).collect()
 }
 
-fn rows_of<T: Transport>(t: &T, table: &Table, reg: &str) -> Result<Vec<eravon_literals::json::In>, Absent> {
+fn rows_of<T: Transport>(t: &T, table: &Table, reg: &str, who: &[String]) -> Result<Vec<eravon_literals::json::In>, Absent> {
     let unreachable = |e: eravon_chain::fault::Fault| Absent::Unreachable(format!("{}:{}", e.name(), reg));
-    let base = eravon_literals::constants::registry_from(reg);
-    let filter = [vec![hex_of(&REGISTRY_EVENTS[0].topic0()), hex_of(&REGISTRY_EVENTS[1].topic0())]];
-    eravon_chain::read::logs_any_whole(t, table, Some(reg), &filter, base, Upto::Latest).map(|(r, _)| r).map_err(unreachable)
+    let base = eravon_literals::constants::registry_floor(table.on, reg);
+    let events = vec![hex_of(&REGISTRY_EVENTS[0].topic0()), hex_of(&REGISTRY_EVENTS[1].topic0())];
+    let named = who.iter().map(|a| eravon_scan::log::address_topic(a)).collect::<Result<Vec<String>, _>>().map_err(|e| Absent::Unverified(e.detail()))?;
+    let asks: Vec<eravon_chain::read::LogAsk> = named.iter().map(|n| eravon_chain::read::LogAsk::named(Some(reg), vec![events.clone(), vec![n.clone()]], 1, base, Upto::Latest)).collect();
+    eravon_chain::read::logs_asked_ahead(t, table, &asks, true);
+    let (tt, tb) = (t.clone(), table.clone());
+    let mut rows = Vec::new();
+    for got in eravon_chain::read::side_by_side(asks, move |a| eravon_chain::read::logs_asked_whole(&tt, &tb, &a)) {
+        rows.extend(got.map(|(r, _)| r).map_err(unreachable)?);
+    }
+    Ok(rows)
 }
 
-fn published_all(w: &Wire) -> Result<Logs, Absent> {
-    let book = eravon_scan::succession::logs(&w.t, &w.table).map_err(|e| Absent::Unreachable(e.name()))?;
-    let (tt, tb) = (w.t.clone(), w.table.clone());
-    let rows: Vec<Vec<eravon_literals::json::In>> = eravon_chain::read::side_by_side(w.registries.clone(), move |reg| rows_of(&tt, &tb, &reg)).into_iter().collect::<Result<_, _>>()?;
-    let mut out = Logs::default();
-    read_where(&rows, &|_| true, &mut out)?;
-    out.declarations = book.declarations;
-    out.accessions = book.accessions;
-    Ok(out)
-}
-
-pub fn guilds_listing(w: &Wire, judge: &str) -> Result<Vec<crate::guild::Card>, Absent> {
-    let logs = published_all(w)?;
-    Ok(listing_of(&logs, judge).iter().map(|g| crate::guild::card_of(&logs, g)).collect())
+pub fn guilds_listing(w: &Wire, judge: &str, known: &[String]) -> Result<Vec<crate::guild::Card>, Absent> {
+    if known.is_empty() {
+        return Ok(Vec::new());
+    }
+    let logs = logs_over(&w.t, &w.table, &w.registries, known)?;
+    Ok(listing_of(&logs, w.table.on, judge).iter().map(|g| crate::guild::card_of(&logs, w.table.on, g)).collect())
 }
 
 pub fn pool_guild(w: &Wire, g: &str) -> Result<crate::guild::Card, Absent> {
-    let logs = published_all(w)?;
-    match guild_now(&logs, g) {
+    let logs = logs_over(&w.t, &w.table, &w.registries, &[g.to_string()])?;
+    match guild_now(&logs, w.table.on, g) {
         Err(adapter::Refusal::Retired) => Err(Absent::Retired),
-        _ => Ok(crate::guild::card_of(&logs, g)),
+        _ => Ok(crate::guild::card_of(&logs, w.table.on, g)),
     }
 }
 
-fn guild_now(logs: &Logs, g: &str) -> Result<adapter::Guild, adapter::Refusal> {
-    adapter::guild_of(logs, eravon_roster::pool::standard_chain_id(), &g.to_ascii_lowercase())
+fn guild_now(logs: &Logs, chain: u64, g: &str) -> Result<adapter::Guild, adapter::Refusal> {
+    adapter::guild_of(logs, chain, &g.to_ascii_lowercase())
 }
 
-pub fn listing_of(logs: &Logs, judge: &str) -> Vec<String> {
+pub fn listing_of(logs: &Logs, chain: u64, judge: &str) -> Vec<String> {
     let judge = judge.to_ascii_lowercase();
     let mut publishers: Vec<String> = logs.publications.iter().map(|p| eravon_galeed::book::current(logs, &p.emitter.to_ascii_lowercase()).to_ascii_lowercase()).collect();
     publishers.sort();
     publishers.dedup();
     let mut out: Vec<String> = publishers
         .into_iter()
-        .filter_map(|g| guild_now(logs, &g).ok())
+        .filter_map(|g| guild_now(logs, chain, &g).ok())
         .filter(|gl| gl.judges.iter().any(|row| row.listed.eq_ignore_ascii_case(&judge) || row.keys.iter().any(|k| k.eq_ignore_ascii_case(&judge))))
         .map(|gl| gl.guild.to_ascii_lowercase())
         .collect();
@@ -167,7 +189,7 @@ mod tests {
             let document = doc.into_bytes();
             Publication { emitter: e.to_string(), block_number: b, log_index: 0, word: hex_of(&eravon_galeed::hash::keccak256(&document)), document }
         };
-        let chain = eravon_roster::pool::standard_chain_id();
+        let chain = 1;
         let roster = |g: &str, js: &[&str]| format!(r#"{{"chainId":{chain},"guild":"{g}","issued":1790000000,"judges":[{}],"kind":"galeed.roster/1"}}"#, js.iter().map(|j| format!("\"{j}\"")).collect::<Vec<_>>().join(","));
         let j = format!("0x{}", "3d".repeat(20));
         let other = format!("0x{}", "77".repeat(20));
@@ -176,8 +198,8 @@ mod tests {
             publications: vec![pubd(&g1, 5, roster(&g1, &[&other, &j])), pubd(&g2, 5, roster(&g2, &[&j])), pubd(&g2, 9, roster(&g2, &[&other])), pubd(&g3, 6, roster(&g4, &[&j])), pubd(&g4, 7, roster(&g4, &[&j]))],
             ..Logs::default()
         };
-        assert_eq!(listing_of(&logs, &j.to_ascii_uppercase().replace("0X", "0x")), vec![g1.clone(), g4.clone()]);
-        assert_eq!(listing_of(&logs, &format!("0x{}", "55".repeat(20))), Vec::<String>::new());
+        assert_eq!(listing_of(&logs, 1, &j.to_ascii_uppercase().replace("0X", "0x")), vec![g1.clone(), g4.clone()]);
+        assert_eq!(listing_of(&logs, 1, &format!("0x{}", "55".repeat(20))), Vec::<String>::new());
         let (old, new) = (format!("0x{}", "8b".repeat(20)), format!("0x{}", "f3".repeat(20)));
         let moved = Logs {
             publications: vec![pubd(&old, 5, roster(&old, &[&j])), pubd(&new, 9, roster(&new, &[&j]))],
@@ -185,7 +207,7 @@ mod tests {
             accessions: vec![eravon_galeed::book::Accession { emitter: new.clone(), block_number: 8, log_index: 0, holder: old.clone(), root: old.clone() }],
             ..Logs::default()
         };
-        assert_eq!(listing_of(&moved, &j), vec![new.clone()]);
+        assert_eq!(listing_of(&moved, 1, &j), vec![new.clone()]);
         let j2 = format!("0x{}", "4e".repeat(20));
         let (g5, g6) = (format!("0x{}", "d5".repeat(20)), format!("0x{}", "f6".repeat(20)));
         let rotated = Logs {
@@ -194,8 +216,8 @@ mod tests {
             declarations: vec![eravon_galeed::book::Declaration { emitter: j.clone(), block_number: 7, log_index: 0, to: j2.clone() }],
             accessions: vec![eravon_galeed::book::Accession { emitter: j2.clone(), block_number: 8, log_index: 0, holder: j.clone(), root: j.clone() }],
         };
-        assert_eq!(listing_of(&rotated, &j), vec![g5.clone()], "seated under the former key, listed under the new one; the retired guild left out");
-        assert_eq!(listing_of(&rotated, &j2), vec![g5.clone()]);
+        assert_eq!(listing_of(&rotated, 1, &j), vec![g5.clone()], "seated under the former key, listed under the new one; the retired guild left out");
+        assert_eq!(listing_of(&rotated, 1, &j2), vec![g5.clone()]);
     }
 
     #[derive(Clone)]
@@ -211,6 +233,8 @@ mod tests {
                 "\"0x7a69\"".to_string()
             } else if b.contains("eth_blockNumber") {
                 "\"0x7fffffff\"".to_string()
+            } else if b.contains("eth_call") {
+                "\"0x\"".to_string()
             } else {
                 self.asked.lock().unwrap().push(b.clone());
                 let status = hex_of(&REGISTRY_EVENTS[1].topic0());
@@ -222,6 +246,7 @@ mod tests {
                         .map(|i| format!("0x{}{}", "0".repeat(24), &addr(i)[2..]))
                         .chain(std::iter::once(stranger))
                         .enumerate()
+                        .filter(|(_, j)| b.contains(&format!("\"{j}\"")))
                         .map(|(i, j)| format!(r#"{{"address":"0x{}","topics":["{status}","{j}"],"data":"0x{:064x}","blockNumber":"0x1","logIndex":"0x{i:x}","transactionHash":"0x{}"}}"#, "aa".repeat(20), 1, "11".repeat(32)))
                         .collect();
                     format!("[{}]", rows.join(","))
@@ -239,7 +264,7 @@ mod tests {
 
     fn over(addrs: &[String]) -> (Logs, Vec<String>) {
         let t = Reg { asked: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())) };
-        let table = Table::new(vec!["http://127.0.0.1:1".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:1".into()]).unwrap();
         let logs = logs_over(&t, &table, &[format!("0x{}", "aa".repeat(20))], addrs).unwrap();
         (logs, t.asked.lock().unwrap().clone())
     }
@@ -263,12 +288,14 @@ mod tests {
                 "\"0x7a69\"".to_string()
             } else if b.contains("eth_blockNumber") {
                 format!("\"0x{:x}\"", self.head.load(std::sync::atomic::Ordering::SeqCst))
+            } else if b.contains("eth_call") {
+                "\"0x\"".to_string()
             } else if !b.contains(&format!("\"0x{}\"", "bb".repeat(20))) {
                 "[]".to_string()
             } else {
                 let from = b.split("\"fromBlock\":\"0x").nth(1).and_then(|x| x.split('"').next()).and_then(|h| u64::from_str_radix(h, 16).ok()).unwrap_or(0);
                 self.froms.lock().unwrap().push(from);
-                if from > 5 {
+                if from > 5 || !b.contains(&format!("\"0x{}{}\"", "0".repeat(24), &addr(0)[2..])) {
                     "[]".to_string()
                 } else {
                     format!(r#"[{{"address":"0x{}","topics":["{status}","0x{}{}"],"data":"0x{:064x}","blockNumber":"0x5","logIndex":"0x0","transactionHash":"0x{}"}}]"#, "bb".repeat(20), "0".repeat(24), &addr(0)[2..], 1, "22".repeat(32))
@@ -304,7 +331,7 @@ mod tests {
     fn a_registrys_rows_are_one_key_read_once_then_only_onward() {
         eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
         let t = Grown { head: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000)), froms: Default::default() };
-        let table = Table::new(vec!["http://127.0.0.1:2".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:2".into()]).unwrap();
         let reg = [format!("0x{}", "bb".repeat(20))];
         let record: std::sync::Arc<Record> = Default::default();
         {
@@ -312,34 +339,40 @@ mod tests {
             let one = logs_over(&t, &table, &reg, &[addr(0)]).unwrap();
             assert_eq!(one.statuses.len(), 1);
         }
-        assert_eq!(*t.froms.lock().unwrap(), vec![0], "头一读:登记与状态一问,自部署块问起");
+        assert_eq!(*t.froms.lock().unwrap(), vec![0], "头一读:这位判官的登记与状态一问,自部署块问起");
         t.head.store(1_100, std::sync::atomic::Ordering::SeqCst);
         {
             let _a = eravon_chain::action::open(Some(record.clone()));
             let two = logs_over(&t, &table, &reg, &[addr(0), addr(1)]).unwrap();
-            assert_eq!(two.statuses.len(), 1, "记录恰一回;别的判官不另问");
+            assert_eq!(two.statuses.len(), 1, "记录恰一回");
         }
         let settled = 1_000 - eravon_chain::settled::MARGIN;
-        assert_eq!(t.froms.lock().unwrap()[1..], [settled + 1], "第二读只问落定之后");
+        let mut second = t.froms.lock().unwrap()[1..].to_vec();
+        second.sort_unstable();
+        assert_eq!(second, vec![0, settled + 1], "第二读:读过的那位只问落定之后,新添的那位自部署块问它自己的一问");
         let _a = eravon_chain::action::open(None);
         let _ = logs_over(&t, &table, &reg, &[addr(0)]).unwrap();
-        assert_eq!(t.froms.lock().unwrap()[2..], [0], "不留读数的动作整段问");
+        assert_eq!(t.froms.lock().unwrap()[3..], [0], "不留读数的动作整段问");
     }
 
     #[test]
     fn a_registry_read_is_one_query_and_keeps_out_the_rest() {
         let (logs, asked) = over(&[]);
         assert_eq!((logs.statuses.len(), asked.len()), (0, 0), "名单为空:一问不发");
-        let three: Vec<String> = (0..3).map(addr).collect();
-        let (logs, asked) = over(&three);
-        let reg_queries: Vec<&String> = asked.iter().filter(|b| b.contains(&"aa".repeat(20))).collect();
-        assert_eq!((asked.len(), reg_queries.len()), (2, 1), "换钥簿一问,登记合约一问:{asked:?}");
         let pubs = hex_of(&REGISTRY_EVENTS[0].topic0());
-        assert!(reg_queries[0].contains(&pubs) && !reg_queries[0].contains(&addr(0)[2..]), "两种记录并一问,不带判官位:{}", reg_queries[0]);
-        let got: Vec<&str> = logs.statuses.iter().map(|s| s.emitter.as_str()).collect();
-        assert_eq!(got, three.iter().map(String::as_str).collect::<Vec<_>>(), "只收问到的那几位");
-        let forty: Vec<String> = (0..40).map(addr).collect();
-        let (logs, asked) = over(&forty);
-        assert_eq!((asked.len(), logs.statuses.len()), (2, 40), "四十位仍是一问");
+        let stranger = "ee".repeat(20);
+        for n in [3usize, 40] {
+            let who: Vec<String> = (0..n).map(addr).collect();
+            let (logs, asked) = over(&who);
+            let reg_queries: Vec<&String> = asked.iter().filter(|b| b.contains(&"aa".repeat(20))).collect();
+            assert_eq!(reg_queries.len(), n, "victim: anyone on a slow link; the registry is asked one question a publisher: {asked:?}");
+            for q in &reg_queries {
+                let named = who.iter().filter(|a| q.contains(&format!("\"0x{}{}\"", "0".repeat(24), &a[2..]))).count();
+                assert!(q.contains(&pubs) && named == 1 && !q.contains(&stranger), "两种记录并一问,点名一位发布者:{q}");
+            }
+            let mut got: Vec<&str> = logs.statuses.iter().map(|s| s.emitter.as_str()).collect();
+            got.sort_unstable();
+            assert_eq!(got, who.iter().map(String::as_str).collect::<Vec<_>>(), "只收问到的那几位,无关的发布者不进应答");
+        }
     }
 }

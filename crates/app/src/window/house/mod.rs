@@ -70,7 +70,7 @@ pub(super) struct Keys {
 
 impl Win {
     pub(super) fn house(&mut self, a: Act) -> crate::house::act::Said {
-        if a.step == Step::PePublish {
+        if a.step == Step::PePublish || a.step == Step::PePublishGo {
             self.hx.published = Some(self.shell.desk.sh.seller.goods.as_ref().and_then(|g| g.edit.as_ref()).and_then(|e| e.last.clone()));
         }
         match apply(&mut self.shell, Action::House(a)) {
@@ -84,13 +84,21 @@ impl Win {
         self.run(Act::with(step, args));
     }
 
+    pub(super) fn stepped(&mut self, step: Step, args: &[(&str, &str)]) -> bool {
+        self.ran(Act::with(step, args))
+    }
+
     pub(super) fn run(&mut self, a: Act) {
+        let _ = self.ran(a);
+    }
+
+    fn ran(&mut self, a: Act) -> bool {
         let before = self.shell.desk.sh.toasts.clone();
-        if let Err(e) = self.house(a) {
-            if self.shell.desk.sh.toasts == before && !before.iter().any(|t| t.head == e) {
-                self.shell.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e, next: String::new(), detail: None });
-            }
+        let Err(e) = self.house(a) else { return true };
+        if self.shell.desk.sh.toasts == before && !before.iter().any(|t| t.head == e) {
+            self.shell.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e, next: String::new(), detail: None });
         }
+        false
     }
 
     pub(super) fn house_go(&mut self, p: Option<HPage>) {
@@ -631,13 +639,19 @@ impl Win {
     }
 
     pub(super) fn write_banner(&mut self, ui: &mut egui::Ui, w: crate::house::shell::Write) -> bool {
-        let Some(cause) = self.shell.write_cause(w) else { return true };
+        let cause = self.shell.write_cause(w);
+        self.write_banner_said(ui, cause)
+    }
+
+    pub(super) fn write_banner_on(&mut self, ui: &mut egui::Ui, w: crate::house::shell::Write, chain: u64) -> bool {
+        let cause = self.shell.write_cause_on(w, chain);
+        self.write_banner_said(ui, cause)
+    }
+
+    fn write_banner_said(&mut self, ui: &mut egui::Ui, cause: Option<&'static str>) -> bool {
+        let Some(cause) = cause else { return true };
         let why = crate::house::i18n::get_named(crate::lang::lang(), cause).0;
-        let network = matches!(cause, "write.noChain" | "write.badChain" | "write.wrongChain");
-        let go = states::banner(ui, states::Banner::Warn, &why, |ui| network && key::key(ui, t(Key::SetNetwork), Role::Secondary, true).clicked());
-        if go {
-            self.shell.desk.goto_section = Some(crate::nav::Section::Network);
-        }
+        let _ = states::banner(ui, states::Banner::Warn, &why, |_| false);
         false
     }
 
@@ -681,7 +695,7 @@ impl Win {
         }
         let flags = q.args.iter().map(|(k, v)| format!("--{k} {v}")).collect::<Vec<_>>().join("\n");
         let (_, go, back) = Self::sheet_with(ctx, "door-ask", eravon_ui::metrics::MODAL_W, |ui, keys| {
-            Self::sheet_head(ui, &t(crate::house::i18n::Key::DoorAskTitle), &t(crate::house::i18n::Key::DoorAskNote));
+            Self::sheet_head(ui, &t(crate::house::i18n::Key::DoorAskTitle), "");
             details_list(ui, "door-ask-details", &[(t(crate::house::i18n::Key::DoorAskVerb).as_str(), Val::mono(q.verb.clone())), (t(crate::house::i18n::Key::DoorAskFlags).as_str(), Val::mono(flags.clone()))]);
             Self::sheet_keys(keys, &t(crate::house::i18n::Key::DoorAskDecline), Some((&t(crate::house::i18n::Key::DoorAskApprove), Role::Commit, true)));
         });
@@ -702,7 +716,7 @@ impl Win {
             .map(|a| a.say);
         let Some(say) = say else { return };
         use crate::task::Kind;
-        if self.shell.house_in_flight(Kind::Goods) || self.shell.house_acting(Kind::Orders) || self.shell.house_acting(Kind::Bo) || self.shell.house_in_flight(Kind::PayLink) {
+        if [Kind::Goods, Kind::Orders, Kind::Bo, Kind::PayLink].into_iter().any(|k| self.shell.key_busy(k, Step::TimeAsk)) {
             return;
         }
         let (_, go, back) = Self::sheet_with(ctx, "time-ask", eravon_ui::metrics::MODAL_W, |ui, keys| {

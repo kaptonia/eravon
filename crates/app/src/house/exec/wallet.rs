@@ -32,20 +32,50 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     })
 }
 
+fn chain_asked(sh: &Shell, a: &Act) -> Result<u64, String> {
+    let asked = match a.opt("chain") {
+        None => None,
+        Some(x) => Some(x.trim().parse::<u64>().map_err(|_| format!("chain 要链号,给的是 {x:?}"))?),
+    };
+    let w = sh.desk.sh.wallet.as_ref().ok_or_else(|| "先打开钱包页".to_string())?;
+    w.chain_of(asked).map_err(|e| format!("{}:{}", e.name, e.detail))
+}
+
+pub(crate) fn coin_asked(w: &crate::house::wallet::Wallet, a: &Act) -> Result<(u64, Option<String>), String> {
+    let chain = match a.opt("chain").map(str::trim).filter(|x| !x.is_empty()) {
+        None => w.chains().first().copied().ok_or_else(|| "钱包里还没有一条链".to_string())?,
+        Some(x) => {
+            let c = x.parse::<u64>().map_err(|_| format!("chain 要链号,给的是 {x:?}"))?;
+            w.chain_of(Some(c)).map_err(|e| format!("{}:{}", e.name, e.detail))?
+        }
+    };
+    let token = a.opt("token").map(str::trim).filter(|x| !x.is_empty()).map(str::to_ascii_lowercase);
+    Ok((chain, token))
+}
+
 fn local(sh: &mut Shell, a: &Act) -> Said {
     let wl = sh.desk.sh.wallet.as_mut().ok_or_else(|| "先打开钱包页".to_string())?;
     let say = match a.step {
         Step::WlSheet => {
             let open = a.opt("open") != Some("false");
-            wl.sheet = open;
-            if open && wl.said.as_ref().is_some_and(|s| s.tone == crate::house::seller::Tone::Bad) {
-                wl.said = None;
-            }
-            if !open {
-                sh.desk.wl_form = (0, String::new(), String::new());
+            if open {
+                let on = coin_asked(wl, a)?;
+                if sh.desk.wl_form.on.as_ref() != Some(&on) {
+                    sh.desk.wl_form = crate::house::desk::WlForm { on: Some(on), ..Default::default() };
+                    sh.desk.wl_again.clear();
+                }
+                let wl = sh.desk.sh.wallet.as_mut().ok_or_else(|| "先打开钱包页".to_string())?;
+                wl.sheet = true;
+                if wl.said.as_ref().is_some_and(|s| s.tone == crate::house::seller::Tone::Bad) {
+                    wl.said = None;
+                }
+                "open".to_string()
+            } else {
+                wl.sheet = false;
+                sh.desk.wl_form = crate::house::desk::WlForm::default();
                 sh.desk.wl_again.clear();
+                "false".to_string()
             }
-            if open { "open" } else { "false" }.to_string()
         }
         Step::WlTx => {
             let h = a.arg("hash")?;
@@ -73,14 +103,16 @@ fn all(sh: &mut Shell, a: &Act) -> Said {
     if sh.desk.sh.wallet.is_none() {
         return Err("先打开钱包页".to_string());
     }
+    let chain = chain_asked(sh, a)?;
     let token = a.opt("token").filter(|x| !x.is_empty()).map(str::to_string);
     let to = a.opt("to").unwrap_or_default().trim().to_string();
-    sh.desk.wl_all_fill = true;
+    let fill = a.opt("fill") != Some("false");
+    sh.desk.wl_all_fill = fill;
     let go = sh.spawn_wallet_at(Site::Sheet("wallet-all"), crate::house::flow::Ask::Asked, move |_s, data, me, mut w, _t| {
-        w.read_all(data, me, token.as_deref(), &to);
+        w.read_all(data, me, chain, token.as_deref(), &to);
         w
     });
-    if !go {
+    if !go && fill {
         sh.desk.wl_all_fill = false;
     }
     sh.started(go)?;
@@ -96,6 +128,7 @@ fn vault_setup(sh: &mut Shell, a: &Act) -> Said {
         return Err("先打开钱包页".to_string());
     }
     let (token, amount) = (a.arg("token")?, a.arg("amount")?.trim().to_string());
+    let chain = chain_asked(sh, a)?;
     let say = format!("{token} · {amount}");
     let mut dir = String::new();
     let mut why = None;
@@ -111,14 +144,14 @@ fn vault_setup(sh: &mut Shell, a: &Act) -> Said {
         }
         sh.spawn_wallet_at(Site::Sheet(crate::house::wallet::VAULT_SEND), true, move |s, data, me, mut w, t| {
             let t = *t;
-            w.vault_setup(s, data, me, &dir, now, &token, &amount, &move || t.live());
+            w.vault_setup(s, data, me, &dir, now, chain, &token, &amount, &move || t.live());
             w
         });
         sh.desk.tr.push(Step::WlVaultSetup, eravon_goods::mark::FEATURE, say.clone());
         return Ok(say);
     }
     let go = sh.spawn_wallet_at(Site::Sheet(crate::house::wallet::VAULT_SHEET), crate::house::flow::Ask::Asked, move |s, data, me, mut w, _t| {
-        w.vault_setup(s, data, me, &dir, now, &token, &amount, &|| true);
+        w.vault_setup(s, data, me, &dir, now, chain, &token, &amount, &|| true);
         w
     });
     sh.started(go)?;
@@ -189,6 +222,7 @@ fn former_move(sh: &mut Shell, a: &Act) -> Said {
         return Err("先打开钱包页".to_string());
     }
     let from = a.arg("a")?.trim().to_ascii_lowercase();
+    let chain = chain_asked(sh, a)?;
     if let Some(w) = sh.write_why(crate::house::shell::Write::Chain) {
         let e = crate::house::seller::Said::bad("E_APP_WRITE", w);
         let line = format!("{} · {}", e.name, e.detail);
@@ -198,7 +232,7 @@ fn former_move(sh: &mut Shell, a: &Act) -> Said {
     let said = from.clone();
     sh.spawn_wallet_at(Site::Page, true, move |s, data, me, mut w, t| {
         let t = *t;
-        w.move_former(s, data, me, &from, &move || t.live());
+        w.move_former(s, data, me, chain, &from, &move || t.live());
         w
     });
     sh.desk.tr.push(Step::WlFormerMove, eravon_wallet::mark::FEATURE, said.clone());
@@ -215,6 +249,7 @@ fn send(sh: &mut Shell, a: &Act) -> Said {
         x => eravon_wallet::send::Amount::Of(x.to_string()),
     };
     let to = a.arg("to")?.trim().to_string();
+    let chain = chain_asked(sh, a)?;
     let seat = sh.desk.seat();
     let again = (seat == Seat::Seller).then(|| a.opt("again").unwrap_or_default().trim().to_string());
     let me = crate::house::shell::current_key(&sh.desk.data, seat).unwrap_or_default();
@@ -232,7 +267,7 @@ fn send(sh: &mut Shell, a: &Act) -> Said {
     let say = if matches!(amount, eravon_wallet::send::Amount::All) { "all".to_string() } else { a.opt("amount").unwrap_or_default().to_string() };
     sh.spawn_wallet_at(Site::Sheet("wallet-send"), true, move |s, data, me, mut w, t| {
         let t = *t;
-        w.transfer(s, data, me, token.as_deref(), &amount, &to, again.as_deref(), &move || t.live());
+        w.transfer(s, data, me, chain, token.as_deref(), &amount, &to, again.as_deref(), &move || t.live());
         w
     });
     sh.desk.tr.push(Step::WlSend, eravon_wallet::mark::FEATURE, say.clone());

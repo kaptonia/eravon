@@ -53,7 +53,7 @@ pub enum Action {
     SelfCheck,
     Measure,
     Quit,
-    SwitchRole,
+    SwitchRole { to: crate::roles::Role },
     ReadIdentities,
     NewIdentity,
     ConfirmIdentity { answers: Vec<(usize, crate::secret::Secret)>, label: String },
@@ -87,6 +87,11 @@ pub enum Action {
     SetZone { zone: crate::when::Zone },
     SetAppearance { appearance: String },
     TakeWriter,
+    AddChain { cells: Vec<String> },
+    ChooseChain { cells: Vec<String> },
+    CheckChain { cells: Vec<String> },
+    RemoveChain { chain: String },
+    ListChains,
     ReadCliPath,
     SetCliPath { on: bool },
     SetCliAnchor { to: crate::machine::CliAnchor },
@@ -99,8 +104,8 @@ pub enum Action {
     CliPassDrop { tag: String },
     SetProxy { choice: String },
     SetRestMode { on: bool },
-    AddRest { base: String, key: crate::secret::Secret },
-    RemoveRest { base: String },
+    AddRest { chain: String, base: String, key: crate::secret::Secret },
+    RemoveRest { chain: String, base: String },
     House(crate::house::act::Act),
 }
 
@@ -220,7 +225,7 @@ impl Action {
             | Action::ReadIdentities
             | Action::NewIdentity
             | Action::DropFresh
-            | Action::SwitchRole
+            | Action::SwitchRole { .. }
             | Action::SwitchIdentity { .. }
             | Action::SetPin { .. }
             | Action::Unlock { .. }
@@ -245,6 +250,11 @@ impl Action {
             | Action::SetLogAsks { .. }
             | Action::SetRestMode { .. }
             | Action::RemoveRest { .. }
+            | Action::AddChain { .. }
+            | Action::CheckChain { .. }
+            | Action::ChooseChain { .. }
+            | Action::RemoveChain { .. }
+            | Action::ListChains
             | Action::SetProxy { .. }
             | Action::SetCliAnchor { .. }
             | Action::SetRefreshEvery { .. }
@@ -257,7 +267,7 @@ impl Action {
     pub fn feature(&self) -> Feature {
         match self {
             Action::Show(_) | Action::SelfCheck | Action::Quit => Feature::H1,
-            Action::SwitchRole
+            Action::SwitchRole { .. }
             | Action::ReadIdentities
             | Action::NewIdentity
             | Action::ConfirmIdentity { .. }
@@ -285,6 +295,7 @@ impl Action {
             Action::OpenHome { .. } | Action::ChangeHome { .. } | Action::TakeWriter => Feature::H3,
             Action::Measure => Feature::H3,
             Action::SetEndpoints { .. } | Action::SetLogAsks { .. } | Action::SetRestMode { .. } | Action::AddRest { .. } | Action::RemoveRest { .. } | Action::SetProxy { .. } => Feature::H2,
+            Action::AddChain { .. } | Action::CheckChain { .. } | Action::ChooseChain { .. } | Action::RemoveChain { .. } | Action::ListChains => Feature::S9,
             Action::SetRefreshEvery { .. } => Feature::S9,
             Action::SetLang { .. } | Action::SetZone { .. } => Feature::H5,
             Action::ReadCliPath | Action::SetCliPath { .. } | Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => Feature::H5,
@@ -302,6 +313,7 @@ impl Action {
                 | Action::SelfCheck
                 | Action::ReadIdentities
                 | Action::Measure
+                | Action::ListChains
         )
     }
 
@@ -341,6 +353,8 @@ pub enum Applied {
     RestAdded { base: String },
     RestKeyed { base: String },
     RestRemoved { left: usize },
+    ChainsListed(usize),
+    ChainRemoved { chain: u64 },
     Spoken(crate::lang::Lang),
     Zoned(crate::when::Zone),
     Appeared(String),
@@ -355,6 +369,7 @@ pub enum Applied {
     Trouble(crate::fault::Fault),
     Consented { text: String },
     House(crate::house::act::Said),
+    SeatKept(crate::roles::Role),
 }
 
 fn after_vault_shut(shell: &mut Shell) {
@@ -379,16 +394,29 @@ pub fn apply(shell: &mut Shell, a: Action) -> Applied {
     if let Some(k) = held_back(shell, &a) {
         return shell.trouble(crate::fault::Fault::known(k, String::new()));
     }
-    if a.pin_asked().is_some() {
+    if matches!(&a, Action::FaceConsent { pin, .. } if pin.is_empty()) && eravon_cli::home::anchor_now(&shell.machine) != eravon_seal::machine::CliAnchor::Send {
+        return shell.trouble(crate::fault::Fault::known(crate::fault::Known::CliQueueOnly, String::new()));
+    }
+    if pin_wanted(&a).is_some() {
         let mut rest = a;
         let pin = rest.hand_pin().unwrap_or_default();
         rest.forget_pin();
+        if shell.opened.is_some() {
+            return body(shell, rest);
+        }
         return vault(shell, move || {
             crate::keybox::check_pin(pin.expose())?;
             Ok(crate::task::Vault::Gate(Box::new(rest)))
         });
     }
     body(shell, a)
+}
+
+pub fn pin_wanted(a: &Action) -> Option<&crate::secret::Secret> {
+    match a {
+        Action::FaceConsent { pin, .. } if pin.is_empty() => None,
+        _ => a.pin_asked(),
+    }
 }
 
 fn delete_gate(pin: &crate::secret::Secret) -> Option<&crate::secret::Secret> {
@@ -444,7 +472,7 @@ pub fn vault_landed(shell: &mut Shell, got: Result<crate::task::Vault, crate::fa
             shell.after_unlock();
             Applied::BackupRestored(summary)
         }
-        Ok(Vault::Identity { row, restored, fresh, was }) => identity_landed(shell, row, restored, fresh, was),
+        Ok(Vault::Identity { row, restored, made, was, lands, unwritten }) => identity_landed(shell, row, restored, made, was, lands, unwritten),
         Err(f) => {
             shell.rekeying = false;
             shell.new_label = None;
@@ -564,7 +592,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Applied::Stopped(shell.tasks.shutdown())
         }
 
-        Action::SwitchRole => match switch_role(shell) {
+        Action::SwitchRole { to } => match switch_role(shell, to) {
             Ok(a) => a,
             Err(f) => shell.trouble(f),
         },
@@ -788,12 +816,12 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(on) => Applied::RestMode(on),
             Err(f) => shell.trouble(f),
         },
-        Action::AddRest { base, key } => match add_rest(shell, &base, &key) {
+        Action::AddRest { chain, base, key } => match add_rest(shell, &chain, &base, &key) {
             Ok(rest::Added::Row(base)) => Applied::RestAdded { base },
             Ok(rest::Added::Keyed(base)) => Applied::RestKeyed { base },
             Err(f) => shell.trouble(f),
         },
-        Action::RemoveRest { base } => match remove_rest(shell, &base) {
+        Action::RemoveRest { chain, base } => match remove_rest(shell, &chain, &base) {
             Ok(left) => Applied::RestRemoved { left },
             Err(f) => shell.trouble(f),
         },
@@ -882,6 +910,26 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             }
             Err(f) => shell.trouble(f),
         },
+        Action::AddChain { cells } => match chain::check_chain(shell, &cells, chain::Then::Add) {
+            Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
+            Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
+            Err(f) => shell.trouble(f),
+        },
+        Action::ChooseChain { cells } => match chain::check_chain(shell, &cells, chain::Then::Home) {
+            Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
+            Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
+            Err(f) => shell.trouble(f),
+        },
+        Action::CheckChain { cells } => match chain::check_chain(shell, &cells, chain::Then::Test) {
+            Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
+            Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
+            Err(f) => shell.trouble(f),
+        },
+        Action::ListChains => Applied::ChainsListed(shell.settings.chains.len()),
+        Action::RemoveChain { chain } => match chain::remove_chain(shell, &chain) {
+            Ok(chain) => Applied::ChainRemoved { chain },
+            Err(f) => shell.trouble(f),
+        },
         Action::House(a) => Applied::House(crate::house::act::apply(shell, a)),
     }
 }
@@ -906,6 +954,7 @@ pub struct Enqueued {
 
 
 mod archive;
+pub mod chain;
 mod face;
 mod rest;
 mod home;
@@ -939,7 +988,7 @@ pub use self::identity::*;
 pub use self::keys::switch_to;
 use self::archive::*;
 use self::rest::*;
-pub use self::rest::add_refused;
+pub use self::rest::{add_refused, key_read_in};
 use self::office::*;
 pub use self::office::{follow_register, settle, Back, Followed, Seating};
 

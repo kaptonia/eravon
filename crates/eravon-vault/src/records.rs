@@ -234,6 +234,7 @@ mod tests {
             created: NO_CREATED.to_string(),
             network: None,
             unread_network: None,
+            last_seat: None,
         };
         let reg = Registry { current: None, rows: vec![row(1, 5, office(3, Some(4), &[2]), office(6, None, &[])), row(9, 10, None, None)], left: Vec::new() };
         let seat = |b: u8| row_of_key(&reg, a(b)).map(|(r, s)| (r.id, s));

@@ -28,7 +28,7 @@ pub enum Refused {
 
 pub fn beside_this_program() -> Option<PathBuf> {
     let me = std::env::current_exe().ok()?;
-    Some(me.parent()?.join(format!("{NAME}{}", std::env::consts::EXE_SUFFIX)))
+    Some(me.parent()?.join(crate::cli_file_name()))
 }
 
 pub fn place_dir() -> Option<PathBuf> {

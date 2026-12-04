@@ -80,7 +80,7 @@ pub fn open(w: &Wire, c: &Case, data: &str, me: &str) -> R<(Plan, String)> {
         return Err(Fault::new("E_P6_OPENED", "订单已开启"));
     }
     let pk = eravon_link::pack::pack(c.pack.as_ref().ok_or_else(|| Fault::new("E_P6_NO_PACK", "请先导入订单文件"))?)?;
-    a1::chain::listing_payable(&pk.listing.logic)?;
+    a1::chain::listing_payable(pk.listing.chain_id, &pk.listing.logic)?;
     let o = crate::act::unopened(c).ok_or_else(|| Fault::new("E_P6_NO_PACK", "请先导入订单文件"))?;
     let n = pk.receipt.candidate as usize;
     let sig_seller = a1::order::bytes_of("要约签名", pk.listing.candidate_sig(n)).unwrap_or_default();

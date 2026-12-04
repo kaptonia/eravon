@@ -135,7 +135,7 @@ fn an_estimate_is_refused_by_the_one_table_and_a_broadcast_goes_once() {
             "eth_estimateGas" => reply(),
             _ => Reply::Drop,
         });
-        let table = eravon_chain::table::Table::new(vec![url]).expect("a table");
+        let table = eravon_chain::table::Table::new(1, vec![url]).expect("a table");
         let got = eravon_chain::gas::estimate_pinned(&t, &table, 0x10, Some(who), who, Some("0x0"), Some("0x")).err().map(|f| f.name());
         assert_eq!(asked.lock().expect("asked").iter().filter(|m| *m == rpc::BROADCAST).count(), 0, "nothing sent");
         got
@@ -163,7 +163,7 @@ fn an_estimate_is_refused_by_the_one_table_and_a_broadcast_goes_once() {
         "eth_getTransactionByHash" => Reply::Say(200, "{\"id\":{id},\"result\":null}".into()),
         _ => Reply::Drop,
     });
-    let table = eravon_chain::table::Table::new(vec![url]).expect("a table");
+    let table = eravon_chain::table::Table::new(1, vec![url]).expect("a table");
     let got = eravon_chain::sending::send_everywhere(&t, &table, &[0x02], &format!("0x{}", "ab".repeat(32)));
     assert!(got.is_err(), "no node took it: {got:?}");
     assert_eq!(asked.lock().expect("asked").iter().filter(|m| *m == rpc::BROADCAST).count(), 1, "the broadcast is asked exactly once");

@@ -8,7 +8,7 @@ pub struct LiveBook<'a> {
 
 impl LiveBook<'_> {
     fn on(&self) -> ChainBook<'_, eravon_chain::transport::Auto> {
-        ChainBook { t: &self.w.t, table: &self.w.table, logic: eravon_literals::constants::active_standard().logic }
+        ChainBook { t: &self.w.t, table: &self.w.table, logic: eravon_literals::constants::STANDARD_TABLE.logic }
     }
 }
 

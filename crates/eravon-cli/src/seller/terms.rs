@@ -47,7 +47,7 @@ impl Shown {
             let registries = eravon_cands::wire::registries(&w.registries).map_err(|a| (a.name().to_string(), a.detail()))?;
             Ok(eravon_cands::wire::Wire { t: w.t, table: w.table, registries, now: c.now })
         });
-        Shown { fees: wire.and_then(|w| eravon_goods::goods::terms_fees(&super::goods::goods_ctx(c, f, who, &signer, &registries), &w, terms)) }
+        Shown { fees: wire.and_then(|w| eravon_goods::goods::terms_fees(&super::goods::goods_ctx_on(c, f, who, &signer, &registries, c.chain), &w, terms)) }
     }
 
     fn field(&self, mut fields: Vec<(String, String)>) -> Vec<(String, String)> {
@@ -155,11 +155,12 @@ pub(super) fn receipt_paste(c: &Ctx, f: &Flags) -> R<Out> {
         Err(_) => decode_receipt_field(&rtext)?,
     };
     let who = c.who(f.one("--address"))?;
-    let w = shared::wire(f, c, Some(&who)).ok();
-    let sw = w.as_ref().map(|w| eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries });
+    let wire_of = |chain: u64| {
+        shared::wire_on(f, c, Some(&who), chain).ok().map(|w| eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries }.held())
+    };
     let o = match &docs {
-        Some((pb, terms)) => eravon_watch::paste::paste(&c.data, &c.writer, c.now, &who, pb, &rb, terms, f.one("--id"), sw.as_ref()),
-        None => eravon_watch::paste::paste_receipt(&c.data, &c.writer, c.now, &who, &rb, f.one("--id"), sw.as_ref()),
+        Some((pb, terms)) => eravon_watch::paste::paste(&c.data, &c.writer, c.now, &who, pb, &rb, terms, f.one("--id"), &wire_of),
+        None => eravon_watch::paste::paste_receipt(&c.data, &c.writer, c.now, &who, &rb, f.one("--id"), &wire_of),
     }
     .map_err(s4)?;
     Ok(ok(vec![

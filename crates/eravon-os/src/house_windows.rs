@@ -127,7 +127,7 @@ mod path_tests {
         let (place, app) = (d.join("place"), d.join("app"));
         std::fs::create_dir_all(&place).expect("place");
         std::fs::create_dir_all(&app).expect("app");
-        let cli = app.join(format!("{}.exe", crate::cli_path::NAME));
+        let cli = app.join(crate::CLI_EXE_WINDOWS);
         std::fs::write(&cli, b"MZ").expect("a command line");
         let long = format!(r"C:\{}", "a".repeat(PATH_MAX_CHARS));
         std::fs::write(place.join(PATH_STAND_IN), &long).expect("a long user path");

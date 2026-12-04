@@ -84,12 +84,13 @@ impl Vault {
 
 pub struct Hydrated {
     pub settings: Settings,
+    pub troubles: Vec<Fault>,
 }
 
 impl Hydrated {
     pub fn read(home: &crate::home::Home) -> Result<Hydrated, Fault> {
         let settings = Settings::read(home)?;
-        Ok(Hydrated { settings })
+        Ok(Hydrated { settings, troubles: Vec::new() })
     }
 }
 
@@ -113,6 +114,14 @@ pub struct ArchiveRead {
     pub records: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendNow {
+    Can(usize),
+    Reading,
+    Out,
+    Nothing,
+}
+
 pub struct Shell {
     pub page: Page,
     pub tasks: Tasks,
@@ -125,6 +134,7 @@ pub struct Shell {
     pub identities: Option<crate::identity::Registry>,
     pub new_words: Option<crate::identity::Fresh>,
     pub new_label: Option<String>,
+    pub opened: Option<crate::keybox::Opened>,
     pub words: Option<Vec<crate::secret::Secret>>,
     pub home: Option<Home>,
     pub lock: Option<Lock>,
@@ -213,6 +223,7 @@ impl Shell {
             identities: None,
             new_words: None,
             new_label: None,
+            opened: None,
             words: None,
             home: None,
             lock: None,
@@ -374,6 +385,10 @@ impl Shell {
         self.archive.as_ref().map(|a| (ids, 0, a.records))
     }
 
+    pub fn other_role(&self) -> crate::roles::Role {
+        self.seat_wish.unwrap_or(self.settings.role).other()
+    }
+
     pub fn identity_listed(&self) -> bool {
         self.identities.as_ref().and_then(|r| r.now()).is_some()
     }
@@ -516,8 +531,9 @@ impl Shell {
     }
 
     pub fn install(&mut self, h: Hydrated) {
-        let Hydrated { settings } = h;
+        let Hydrated { settings, troubles } = h;
         self.settings = settings;
+        self.faults.extend(troubles);
     }
 
     pub fn source_changed(&mut self, scope: Source) {
@@ -538,6 +554,7 @@ impl Shell {
             backup_seen: _,
             new_words: _,
             new_label: _,
+            opened: _,
             words: _,
             vault: _,
             vault_recoverable: _,

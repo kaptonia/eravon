@@ -166,7 +166,7 @@ impl Win {
             self.lock_now(now);
         }
         if switch {
-            self.act(Action::SwitchRole, now);
+            self.act(Action::SwitchRole { to: self.shell.other_role() }, now);
             shell_nav::home(self, motion::Entry::Root, now);
         }
         if status.sync_clicked {
@@ -265,7 +265,8 @@ impl Win {
         let family: Vec<Kind> = self.ux.asked.iter().rev().copied().filter(|k| self.shell.tasks.in_flight(*k) && task_long(*k) && !doing.contains(k)).collect();
         doing.extend(family);
         let d = &self.shell.desk.sh;
-        let say = crate::house::sync::say(d.sync.table, &doing, syncing, d.read_failed.is_some() || self.shell.status.is_some(), d.sync.read_at, wall);
+        let _ = d;
+        let say = self.shell.rail_say(&doing, syncing, self.shell.status.is_some(), wall);
         let progress = match &say {
             crate::house::sync::Say::Doing { kind, .. } => Some(crate::task::stage(*kind).and_then(|s| s.frac())),
             _ => None,

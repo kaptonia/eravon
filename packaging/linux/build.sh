@@ -48,6 +48,8 @@ export CARGO_ENCODED_RUSTFLAGS
 cargo build --release --locked --features "$FEATURES" -p app -p eravon-cli
 # The built binaries carry no path of this machine (`eravon-pack no-paths`); no package is made if they do.
 "$PACK" no-paths "$TARGET_DIR/release/eravon-app" "$TARGET_DIR/release/eravon"
+# Each binary needs only the libraries its closed table names (`eravon-pack elf-needed`); no package is made if one needs another.
+"$PACK" elf-needed "$TARGET_DIR/release/eravon-app" "$TARGET_DIR/release/eravon"
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"

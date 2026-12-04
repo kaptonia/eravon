@@ -228,7 +228,7 @@ pub fn order(
     open_by: u64,
     prev: &str,
 ) -> Result<Order, Fault> {
-    let shape = eravon_literals::constants::generation_of_logic(logic).map_or(Shape::Current, |g| g.shape());
+    let shape = eravon_literals::constants::shape_of_logic(logic);
     order_of(o, chain_id, logic, buyer_key, buyer_payout, open_by, prev, shape)
 }
 

@@ -10,6 +10,7 @@ pub struct Coin {
     pub symbol: String,
     pub decimals: Option<u64>,
     pub have: Result<String, Fault>,
+    pub worth: Option<crate::worth::Worth>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,9 +26,9 @@ impl Balances {
     }
 }
 
-pub fn settlement(data: &str) -> Vec<(String, String, Option<u8>)> {
+pub fn settlement(data: &str, chain: u64) -> Vec<(String, String, Option<u8>)> {
     let rows = eravon_vault::tokens::list(data);
-    eravon_vault::tokens::on_chain(&rows, eravon_vault::tokens::chain()).into_iter().map(|r| (r.label, r.address, r.decimals)).collect()
+    eravon_vault::tokens::on_chain(&rows, chain).into_iter().map(|r| (r.label, r.address, r.decimals)).collect()
 }
 
 fn said(r: Result<String, Fault>) -> Result<String, Fault> {
@@ -36,9 +37,13 @@ fn said(r: Result<String, Fault>) -> Result<String, Fault> {
 
 
 pub fn read(w: &Wire, data: &str, me: &str, extra: &[String]) -> Balances {
+    read_at(w, data, me, extra, None)
+}
+
+pub fn read_at(w: &Wire, data: &str, me: &str, extra: &[String], priced: Option<u64>) -> Balances {
     crate::mark::mark(crate::mark::FEATURE);
-    let mut tokens: Vec<(String, String, Option<u8>)> = settlement(data);
-    let seen: Vec<String> = crate::tx::list(data, me).map(|v| v.into_iter().map(|t| t.token).collect()).unwrap_or_default();
+    let mut tokens: Vec<(String, String, Option<u8>)> = settlement(data, w.table.on);
+    let seen: Vec<String> = crate::tx::list_on(data, me, w.table.on).map(|v| v.into_iter().map(|t| t.token).collect()).unwrap_or_default();
     for t in seen.iter().chain(extra.iter()) {
         let t = t.to_ascii_lowercase();
         if eravon_chain::seam::address_ok(&t) && !tokens.iter().any(|(_, a, _)| *a == t) {
@@ -49,6 +54,9 @@ pub fn read(w: &Wire, data: &str, me: &str, extra: &[String]) -> Balances {
         eravon_chain::read::ahead_balances(&w.t, &w.table, &[me.to_string()], "latest");
         a1::chain::ahead_erc20_balances(&w.t, &w.table, &tokens.iter().map(|(_, a, _)| (a.clone(), me.to_string())).collect::<Vec<_>>());
         a1::chain::ahead_decimals(&w.t, &w.table, &tokens.iter().filter(|(_, _, listed)| listed.is_none()).map(|(_, a, _)| a.clone()).collect::<Vec<_>>());
+        if priced.is_some() {
+            a1::worth::ahead(&w.t, &w.table, &tokens.iter().map(|(_, a, _)| a.clone()).collect::<Vec<_>>());
+        }
     });
     let native = said(eravon_chain::read::balance(&w.t, &w.table, me, "latest").map(|x| x.0).map_err(Fault::from));
     let coins = tokens
@@ -56,7 +64,11 @@ pub fn read(w: &Wire, data: &str, me: &str, extra: &[String]) -> Balances {
         .map(|(symbol, token, listed)| {
             let have = said(a1::chain::erc20_balance(&w.t, &w.table, &token, me).map(|r| U256::from_be(&r.value).to_dec()).map_err(Fault::from));
             let decimals = listed.map(u64::from).or_else(|| if have.is_ok() { a1::chain::side_decimals(&w.t, &w.table, &token) } else { None });
-            Coin { token, symbol, decimals, have }
+            let worth = priced.map(|now| match &have {
+                Ok(h) => a1::worth::on(&w.t, &w.table, &token, h, decimals, now),
+                Err(_) => crate::worth::Worth::Unpriced(crate::worth::UNREAD),
+            });
+            Coin { token, symbol, decimals, have, worth }
         })
         .collect();
     Balances { address: me.to_ascii_lowercase(), native, coins }
@@ -66,7 +78,7 @@ pub fn formers(w: &Wire, data: &str, me: &str, extra: &[String]) -> Vec<Balances
     let Ok(keys) = eravon_vault::store::keys_of(data, me) else { return Vec::new() };
     keys.into_iter()
         .filter(|k| !k.eq_ignore_ascii_case(me))
-        .map(|k| read(w, data, &k, extra))
+        .map(|k| read_at(w, data, &k, extra, None))
         .filter(|b| movable(w, b, me))
         .collect()
 }
@@ -87,9 +99,9 @@ mod tests {
     #[test]
     fn settlement_is_the_pinned_rows_table() {
         let data = eravon_vault::testing::fresh();
-        let rows = eravon_literals::constants::settlement_tokens();
+        let rows = eravon_literals::constants::default_network().tokens;
         assert!(!rows.is_empty());
-        let got = settlement(&data);
+        let got = settlement(&data, eravon_literals::constants::default_network().chain_id);
         assert_eq!(got.len(), rows.len());
         for (t, (gs, ga, gd)) in rows.iter().zip(got.iter()) {
             assert_eq!((t.symbol, t.address.to_ascii_lowercase(), Some(t.decimals)), (gs.as_str(), ga.clone(), *gd));

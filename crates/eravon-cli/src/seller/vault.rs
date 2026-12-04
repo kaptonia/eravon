@@ -25,7 +25,7 @@ pub(super) fn vault_init(c: &Ctx, f: &Flags) -> R<Out> {
     h2::accounts::switch(&c.data, c.seat, &born.address).map_err(home::down)?;
     s.init(&g)?;
     s.init_identity(&born.address, c.now)?;
-    h2::store::change_home(&c.data, &born.address, |h| h.chain_id = Some(chain))?;
+    h2::store::change_home(&c.data, &born.address, |h| h2::store::found(h, chain, false))?;
     let (params, ms) = born.sealed_at;
     Ok(ok(vec![
         ("address", Out::S(born.address.clone())),
@@ -47,7 +47,7 @@ pub(super) fn vault_import(c: &Ctx, f: &Flags) -> R<Out> {
     let session = c.session(f.one("--passcode"))?;
     let address = h2::add::made(&session, c.seat, &label, given.is_some()).map_err(home::down)?;
     let mut after = home::After::default();
-    let born = after.born(&s, &c.data, &address, c.now);
+    let born = after.born(&s, &c.data, &address, c.nodes_on, c.now);
     let identities = after.note(h2::vault::read(&c.data).map_err(home::down)).map_or(0, |v| v.identities.len() as u64);
     let mut out = vec![
         ("address", Out::S(address)),

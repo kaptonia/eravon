@@ -34,14 +34,14 @@ impl Chain {
         }
     }
 
-    pub fn of(data: &str, buyer: &str, injected: &[String], now: u64) -> R<Chain> {
-        let nodes = eravon_vault::store::endpoints(data, buyer)?;
+    pub fn of(data: &str, buyer: &str, chain_id: u64, injected: &[String], now: u64) -> R<Chain> {
+        let (nodes, facts) = eravon_vault::store::reach(data, buyer, chain_id)?;
         if nodes.is_empty() {
             return Err(Fault::new("E_P3_NO_ENDPOINT", "未配置节点"));
         }
-        let table = || a2::endpoints::Table::new(nodes.clone()).map_err(Fault::from);
+        let table = || a2::endpoints::Table::new(chain_id, nodes.clone()).map(|t| t.with_facts(facts).with_kin(eravon_vault::store::kin(data, buyer))).map_err(Fault::from);
         let t = || a2::transport::Auto::web_roots().map_err(Fault::from);
-        let (chain_id, logic, _) = a1::chain::standard_table();
+        let logic = eravon_literals::constants::STANDARD_TABLE.logic;
         let (registries, registry) = match eravon_cands::wire::registries(injected) {
             Ok(r) => (r, Ok(())),
             Err(a) => (Vec::new(), Err(Fault::from(a))),

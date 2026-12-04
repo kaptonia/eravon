@@ -87,7 +87,7 @@ impl Win {
             Self::sheet_head(ui, &title, "");
             ui.add_space(eravon_ui::metrics::CARD_GAP);
             field(ui, &what, None, |ui| {
-                let hint = if side == Side::Judge { "0x…".to_string() } else { eravon_cands::table::pointer_hint() };
+                let hint = if side == Side::Judge { "0x…".to_string() } else { eravon_cands::table::pointer_hint(crate::house::coin::home(&self.shell.settings)) };
                 input::line(ui, &mut input_v, &hint);
             });
             field(ui, &t(crate::house::i18n::Key::IdLabel), None, |ui| {
@@ -130,7 +130,7 @@ impl Win {
                     format!("{} · {}", t(crate::house::i18n::Key::PlCands), law_word(lang, j.version, j.law().err().as_ref())),
                     if j.accepting { (t(crate::house::i18n::Key::CandsAccepting), eravon_ui::palette::Tone::Ok) } else { (t(crate::house::i18n::Key::CandsPaused), eravon_ui::palette::Tone::Grey) },
                 ),
-                Ok(Detail::Guild(g)) => (format!("{} · {} {}", t(crate::house::i18n::Key::CandsGuild), g.members.len(), t(crate::house::i18n::Key::CandsMembers)), if g.unpaced() { (t(crate::house::i18n::Key::CandsUnpaced), eravon_ui::palette::Tone::Warn) } else { (t(crate::house::i18n::Key::HomeChoosable), eravon_ui::palette::Tone::Ok) }),
+                Ok(Detail::Guild(g)) => (format!("{} · {} {}", t(crate::house::i18n::Key::CandsGuild), g.members.len(), t(crate::house::i18n::Key::CandsMembers)), if g.unlaned() { (t(crate::house::i18n::Key::CandsUnlaned), eravon_ui::palette::Tone::Grey) } else if g.unpaced() { (t(crate::house::i18n::Key::CandsUnpaced), eravon_ui::palette::Tone::Warn) } else { (t(crate::house::i18n::Key::HomeChoosable), eravon_ui::palette::Tone::Ok) }),
                 Err(a) => (t(if row.kind == "guild" { crate::house::i18n::Key::CandsGuild } else { crate::house::i18n::Key::PlCands }), (crate::house::i18n::get_named(lang, &format!("cands.absent.{}", a.class())).0, eravon_ui::palette::Tone::Bad)),
             };
             Self::hero(ui, &row.label, &sub, &[hero_pill(&pill.0, pill.1)]);
@@ -146,6 +146,8 @@ impl Win {
         let mut member_open: Option<String> = None;
         let mut url: Option<(&'static str, Option<String>)> = None;
         let mut lapse: Option<String> = None;
+        let mut audit_go: Option<String> = None;
+        let mut add_chain: Option<u64> = None;
         let (mut rename, mut remove) = (false, false);
         match got {
             Err(a) => {
@@ -168,13 +170,17 @@ impl Win {
             }
             Ok(Detail::Judge(j)) => match c.dtab {
                 0 => {
+                    let key = crate::house::audits::key_of(&j.root, &j.basis, &c.chains);
+                    let audited = crate::house::audits::state(&key);
                     let avail = match &j.ledger {
-                        Ok(l) => {
-                            let head = t(if j.offers() { crate::house::i18n::Key::CandsAvailOk } else { crate::house::i18n::Key::CandsAvailBad });
-                            audit_say(&l.label, lang).map_or(head.clone(), |w| format!("{head} · {w}"))
-                        }
+                        Ok(l) if l.broken => t(crate::house::i18n::Key::ErrEACTLEDGERBROKEN),
+                        Ok(l) => match &l.undecided {
+                            Some(u) => format!("{} · {}", t(crate::house::i18n::Key::LedgerUndecided), undecided_word(lang, u)),
+                            None => t(if j.offers() { crate::house::i18n::Key::CandsAvailOk } else { crate::house::i18n::Key::CandsAvailBad }),
+                        },
                         Err(e) => format!("{} · {e}", t(crate::house::i18n::Key::CandsAvailBad)),
                     };
+                    let unadded: Vec<u64> = j.ledger.as_ref().map(|l| l.unadded.clone()).unwrap_or_default();
                     let latest = j.records.as_ref().map(|r| match r {
                         Ok(list) => list.last().map_or(t(crate::house::i18n::Key::BoRecordNone), |r| format!("{} · {}", date_of(r.at), r.label)),
                         Err(_) => t(crate::house::i18n::Key::CandsRecordsDown),
@@ -183,7 +189,7 @@ impl Win {
                         let copied = card::form(ui, |ui, f| {
                             rename = f.go(ui, &t(crate::house::i18n::Key::IdLabel), &row.label, true, "").clicked();
                             f.info(ui, &t(crate::house::i18n::Key::GoodsName), card::Show::Text(j.name.as_deref().unwrap_or("·")));
-                            let copied = f.info(ui, &format!("{} · {}", t(crate::house::i18n::Key::Address), code_word(&c.codes, &j.address, lang)), card::Show::Short(&j.address));
+                            let copied = f.info(ui, &t(crate::house::i18n::Key::Address), card::Show::Short(&j.address));
                             if let Some(h) = &j.home {
                                 if super::casepages::link_row(ui, f, &t(crate::house::i18n::Key::CandsHome), h) {
                                     url = Some(("judge-home", None));
@@ -195,7 +201,16 @@ impl Win {
                             };
                             f.info(ui, &t(crate::house::i18n::Key::CandsLaw), card::Show::Text(&format!("{law} · {}", crate::house::i18n::filln(crate::house::i18n::Key::CandsPublished, &[&date_of(j.published)]))));
                             f.info(ui, &t(crate::house::i18n::Key::CandsAccept), card::Show::Text(&if j.accepting { t(crate::house::i18n::Key::CandsAccepting) } else { t(crate::house::i18n::Key::CandsPaused) }));
-                            f.info(ui, &t(crate::house::i18n::Key::CandsLedger), card::Show::Text(&avail));
+                            if let Some(who) = audit_line(ui, f, lang, &t(crate::house::i18n::Key::CandsLedger), &avail, &j.address, &key, &audited) {
+                                audit_go = Some(who);
+                            }
+                            for ch in &unadded {
+                                let name = crate::house::coin::chain_name_in(lang, *ch, None);
+                                let sub = format!("{name} · {}", crate::fill_in!(lang, crate::house::i18n::Key::ChainNumbered; ch.to_string()));
+                                if f.act(ui, &t(crate::house::i18n::Key::LedgerUnadded), &sub, key::Key::new(&crate::house::i18n::filln_in(lang, crate::house::i18n::Key::LedgerAddChain, &[&name]), Role::Secondary)).clicked() {
+                                    add_chain = Some(*ch);
+                                }
+                            }
                             if let Some(l) = &latest {
                                 f.info(ui, &t(crate::house::i18n::Key::CandsLatest), card::Show::Text(l));
                             }
@@ -204,17 +219,16 @@ impl Win {
                         tell_copied(ui.ctx(), copied);
                     });
                     if !j.trail.is_empty() || !j.attempts.is_empty() {
-                        let hops = std::iter::once(j.listed.clone()).chain(j.trail.iter().filter(|a| !a.eq_ignore_ascii_case(&j.listed)).cloned()).chain(std::iter::once(j.address.clone())).map(|a| format!("{a} · {}", code_word(&c.codes, &a, lang))).collect::<Vec<_>>().join("\n");
+                        let hops = std::iter::once(j.listed.clone()).chain(j.trail.iter().filter(|a| !a.eq_ignore_ascii_case(&j.listed)).cloned()).chain(std::iter::once(j.address.clone())).collect::<Vec<_>>().join("\n");
                         let (tl, al) = (t(crate::house::i18n::Key::CandsTrail), t(crate::house::i18n::Key::CandsAttempts));
                         let mut rows: Vec<(&str, kv::Val)> = Vec::new();
                         if !j.trail.is_empty() {
                             rows.push((&tl, kv::Val::Mono(hops)));
                         }
                         if !j.attempts.is_empty() {
-                            rows.push((&al, kv::Val::Mono(attempts_line(&j.attempts, &c.codes, lang))));
+                            rows.push((&al, kv::Val::Mono(attempts_line(&j.attempts, lang))));
                         }
-                        let says: Vec<String> = [(!j.trail.is_empty(), crate::house::i18n::Key::CandsTrailSay), (!j.attempts.is_empty(), crate::house::i18n::Key::CandsAttemptsSay)].into_iter().filter(|(on, _)| *on).map(|(_, k)| t(k)).collect();
-                        card::section(ui, &t(crate::house::i18n::Key::CandsTrail), &says.join(" "), |ui| details_list(ui, "judge-trail", &rows));
+                        card::section(ui, &t(crate::house::i18n::Key::CandsTrail), "", |ui| details_list(ui, "judge-trail", &rows));
                     }
                     if let Some(n) = j.note_md.as_ref().filter(|n| !n.trim().is_empty()) {
                         card::section(ui, &t(crate::house::i18n::Key::JudgeNote), "", |ui| super::casepages::text_box(ui, "cand-judge-note", n, eravon_ui::house::TEXT_BOX_MAX_H));
@@ -239,9 +253,17 @@ impl Win {
                     Some(Err(e)) => states::err_box(ui, "records", &t(crate::house::i18n::Key::CandsRecordsDown), e, "", ""),
                     Some(Ok(list)) if list.is_empty() => states::empty(ui, Glyph::Receipt, &t(crate::house::i18n::Key::BoRecordNone)),
                     Some(Ok(list)) => {
+                        let done = match crate::house::audits::state(&crate::house::audits::key_of(&j.root, &j.basis, &c.chains)) {
+                            crate::chainx::audit::State::Done(r) => Some(r),
+                            _ => None,
+                        };
+                        let red = |tx: &str| done.as_ref().and_then(|r| r.red.iter().find(|(x, _, _)| x.eq_ignore_ascii_case(tx)).map(|(_, _, w)| w.clone()));
                         card::form(ui, |ui, f| {
                             for r in list.iter().rev() {
-                                f.info(ui, &date_of(r.at), card::Show::Text(&format!("{} · {}{}", short(&r.instance), r.label, r.red.as_ref().map_or(String::new(), |x| format!(" · {x}")))));
+                                f.info(ui, &date_of(r.at), card::Show::Text(&format!("{} · {}{}", short(&r.instance), r.label, red(&r.tx).map_or(String::new(), |x| format!(" · {x}")))));
+                            }
+                            for (tx, label, why) in done.iter().flat_map(|r| r.red.iter()).filter(|(tx, label, _)| !label.is_empty() && !list.iter().any(|x| x.tx.eq_ignore_ascii_case(tx))) {
+                                f.info(ui, &short(tx), card::Show::Text(&format!("{label} · {why}")));
                             }
                         });
                     }
@@ -254,7 +276,7 @@ impl Win {
                         let copied = card::form(ui, |ui, f| {
                             rename = f.go(ui, &t(crate::house::i18n::Key::IdLabel), &row.label, true, "").clicked();
                             f.info(ui, &t(crate::house::i18n::Key::GoodsName), card::Show::Text(if g.card_unread() { g.card } else { g.name.as_deref().unwrap_or("·") }));
-                            let copied = f.info(ui, &format!("{} · {}", t(crate::house::i18n::Key::Address), code_word(&c.codes, &g.address, lang)), card::Show::Short(&g.address));
+                            let copied = f.info(ui, &t(crate::house::i18n::Key::Address), card::Show::Short(&g.address));
                             if let Some(h) = &home {
                                 if super::casepages::link_row(ui, f, &t(crate::house::i18n::Key::CandsHome), h) {
                                     url = Some(("guild-home", None));
@@ -295,8 +317,7 @@ impl Win {
                 _ => {
                     let make = |i: usize| {
                             let m = &g.members[i];
-                            let at = |a: &str| format!("{a} · {}", code_word(&c.codes, a, lang));
-                            let addr = if m.resolved.eq_ignore_ascii_case(&m.listed) { at(&m.listed) } else { format!("{} → {}", at(&m.listed), at(&m.resolved)) };
+                            let addr = if m.resolved.eq_ignore_ascii_case(&m.listed) { m.listed.clone() } else { format!("{} → {}", m.listed, m.resolved) };
                             let text = match m.name.as_ref().filter(|n| !n.trim().is_empty()) {
                                 Some(n) => format!("{n} · {addr}"),
                                 None => addr,
@@ -320,7 +341,7 @@ impl Win {
                                     }
                                 }
                                 if !m.attempts.is_empty() {
-                                    f.info(ui, &t(crate::house::i18n::Key::CandsAttempts), card::Show::Mono(&attempts_line(&m.attempts, &c.codes, lang)));
+                                    f.info(ui, &t(crate::house::i18n::Key::CandsAttempts), card::Show::Mono(&attempts_line(&m.attempts, lang)));
                                 }
                                 if let Some(n) = m.note_md.as_ref().filter(|n| !n.trim().is_empty()) {
                                     f.free(ui, |ui| md_view(ui, n));
@@ -342,6 +363,12 @@ impl Win {
         }
         if let Some(tok) = lapse {
             self.step(Step::LapseOpen, &[("a", &tok)]);
+        }
+        if let Some(who) = audit_go {
+            self.step(Step::CandAudit, &[("a", &who)]);
+        }
+        if let Some(ch) = add_chain {
+            self.open_add_chain(ch, ui.input(|i| i.time));
         }
         if rename {
             self.shell.desk.rename = Some(row.label.clone());
@@ -367,6 +394,8 @@ pub(super) fn cand_pill(b: &eravon_cands::view::Brief, lang: crate::lang::Lang) 
         Pill::Resign => (t(crate::house::i18n::Key::CandsResign), eravon_ui::palette::Tone::Warn),
         Pill::Choosable => (t(crate::house::i18n::Key::HomeChoosable), eravon_ui::palette::Tone::Ok),
         Pill::Unpaced => (t(crate::house::i18n::Key::CandsUnpaced), eravon_ui::palette::Tone::Warn),
+        Pill::NoLane => (t(crate::house::i18n::Key::CandsUnlaned), eravon_ui::palette::Tone::Grey),
+        Pill::Undecided => (t(crate::house::i18n::Key::LedgerUndecided), eravon_ui::palette::Tone::Warn),
         Pill::NoQuote => (t(crate::house::i18n::Key::CandsNoQuote), eravon_ui::palette::Tone::Grey),
     }
 }
@@ -395,7 +424,8 @@ fn unread_word(lang: crate::lang::Lang, u: &eravon_cands::judge::Unread) -> Stri
         match u {
             Unread::Ledger(_) => crate::house::i18n::Key::CandsUnreadLedger,
             Unread::Stranger => crate::house::i18n::Key::CandsUnreadStranger,
-            Unread::NotInLedger => crate::house::i18n::Key::CandsUnreadNotIn,
+            Unread::Undecided => crate::house::i18n::Key::CandsUnreadNotIn,
+            Unread::Broken => crate::house::i18n::Key::CandsUnreadBroken,
             Unread::Discarded => crate::house::i18n::Key::CandsUnreadDiscarded,
             Unread::NoVersion => crate::house::i18n::Key::CandsUnreadNoVersion,
         },
@@ -407,17 +437,8 @@ fn resign_line(lang: crate::lang::Lang, items: &[String]) -> String {
     crate::house::i18n::filln_in(lang, crate::house::i18n::Key::CandsResignItems, &[&items.join(&crate::house::i18n::get(lang, crate::house::i18n::Key::ListJoin).0)])
 }
 
-fn code_word(codes: &[(String, Result<bool, crate::house::seller::Said>)], a: &str, lang: crate::lang::Lang) -> String {
-    let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-    match codes.iter().find(|(x, _)| x.eq_ignore_ascii_case(a)).map(|(_, r)| r) {
-        Some(Ok(true)) => t(crate::house::i18n::Key::CandsIsContract),
-        Some(Ok(false)) => t(crate::house::i18n::Key::CandsIsKey),
-        _ => t(crate::house::i18n::Key::CandsCodeUnread),
-    }
-}
-
-fn attempts_line(attempts: &[eravon_cands::judge::Attempt], codes: &[(String, Result<bool, crate::house::seller::Said>)], lang: crate::lang::Lang) -> String {
-    attempts.iter().map(|a| format!("{} · {} · {}", a.to, code_word(codes, &a.to, lang), crate::house::i18n::filln(crate::house::i18n::Key::CandsAtBlock, &[&a.block.to_string()]))).collect::<Vec<_>>().join("\n")
+fn attempts_line(attempts: &[eravon_cands::judge::Attempt], lang: crate::lang::Lang) -> String {
+    attempts.iter().map(|a| format!("{} · {}", a.to, crate::house::i18n::filln_in(lang, crate::house::i18n::Key::CandsAtBlock, &[&a.block.to_string()]))).collect::<Vec<_>>().join("\n")
 }
 
 fn beyond_rows(ui: &mut egui::Ui, beyond: &[(String, String)], lang: crate::lang::Lang) {
@@ -441,10 +462,10 @@ impl Win {
             match &q.quote {
                 Err(e) => states::err_box(ui, "quote", &t(crate::house::i18n::Key::CandsQuoteBad), e, "", ""),
                 Ok(x) => {
-                    let c = eravon_cands::quote::cells(x, &q.token, decimals, lang);
+                    let c = eravon_cands::quote::cells(q.chain, x, &q.token, decimals, lang);
                     let clocks = eravon_cands::lapse::clocks(x);
                     let foot = crate::house::i18n::filln(crate::house::i18n::Key::CandsQExampleAt, &[&c.example_amount]);
-                    card::section(ui, &crate::house::coin::name(lang, &q.token), &foot, |ui| {
+                    card::section(ui, &crate::house::coin::name(crate::house::coin::home(&self.shell.settings), lang, &q.token), &foot, |ui| {
                         card::form(ui, |ui, f| {
                             f.info(ui, &t(crate::house::i18n::Key::CandsQPremium), card::Show::Text(&format!("{} · {} {}", c.premium, t(crate::house::i18n::Key::CandsQExample), c.example_premium)));
                             f.info(ui, &t(crate::house::i18n::Key::OrdersKvLf), card::Show::Text(&format!("{} · {} {}", c.lawsuit, t(crate::house::i18n::Key::CandsQExample), c.example_lawsuit)));
@@ -464,9 +485,6 @@ impl Win {
                             }
                             f.info(ui, &t(crate::house::i18n::Key::CandsQCap), card::Show::Text(&c.cap));
                             f.info(ui, &t(crate::house::i18n::Key::CandsQAccept), card::Show::Text(&c.accept));
-                            if !c.reference.is_empty() {
-                                f.note(ui, &c.reference);
-                            }
                         });
                     });
                 }
@@ -526,6 +544,62 @@ impl Win {
     }
 }
 
+pub(super) fn undecided_word(lang: crate::lang::Lang, u: &eravon_cands::judge::Undecided) -> String {
+    use eravon_cands::judge::Undecided;
+    let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+    match u {
+        Undecided::Unadded(cs) => format!("{} · {}", t(crate::house::i18n::Key::LedgerUnadded), cs.iter().map(|c| crate::house::coin::chain_name_in(lang, *c, None)).collect::<Vec<_>>().join("、")),
+        Undecided::Unread(cs) => format!("{} · {}", t(crate::house::i18n::Key::LedgerUnread), cs.iter().map(|c| crate::house::coin::chain_name_in(lang, *c, None)).collect::<Vec<_>>().join("、")),
+        Undecided::Unproved(n) => crate::house::i18n::filln_in(lang, crate::house::i18n::Key::LedgerUnproved, &[&n.to_string()]),
+        Undecided::Stopped(n) => crate::house::i18n::filln_in(lang, crate::house::i18n::Key::LedgerStopped, &[&n.to_string()]),
+        Undecided::Absent => t(crate::house::i18n::Key::LedgerAbsent),
+    }
+}
+
+pub(super) fn audit_state_word(lang: crate::lang::Lang, key: &crate::chainx::audit::Key, now: &crate::house::audits::Now) -> Option<String> {
+    use crate::chainx::audit::State;
+    let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+    let reached = |r: &crate::house::audits::Audit| r.reached.iter().map(|(_, b)| *b).max().map(|b| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::AuditReached, &[&b.to_string()]));
+    match now {
+        State::Unaudited | State::Before(_) => None,
+        State::Auditing => Some(t(crate::house::i18n::Key::AuditRunning)),
+        State::Partial(r) => Some(reached(r).map_or_else(|| t(crate::house::i18n::Key::AuditRunning), |b| format!("{} · {b}", t(crate::house::i18n::Key::AuditRunning)))),
+        State::Done(r) => {
+            let head = audit_say(&r.label, lang).unwrap_or_else(|| t(crate::house::i18n::Key::AuditComplete));
+            let mut x = crate::house::i18n::filln_in(lang, crate::house::i18n::Key::AuditDone, &[&head, &r.entries.to_string(), &r.discarded.to_string(), &r.unchecked.to_string()]);
+            if let Some(b) = reached(r) {
+                x = format!("{x} · {b}");
+            }
+            if let Some(u) = crate::house::audits::unkept(key) {
+                x = format!("{x} · {}", crate::house::i18n::filln_in(lang, crate::house::i18n::Key::AuditUnkeptSaid, &[&u]));
+            }
+            Some(x)
+        }
+        State::Failed(f) => {
+            let (name, detail) = f.split_once(':').unwrap_or((f.as_str(), ""));
+            Some(crate::house::i18n::filln_in(lang, crate::house::i18n::Key::AuditFailed, &[&crate::house::refusal::line(lang, name, detail)]))
+        }
+    }
+}
+
+pub(super) fn audit_keyable(now: &crate::house::audits::Now) -> bool {
+    !matches!(now, crate::chainx::audit::State::Auditing | crate::chainx::audit::State::Partial(_))
+}
+
+pub(super) fn audit_line(ui: &mut egui::Ui, f: &mut card::Form, lang: crate::lang::Lang, label: &str, head: &str, who: &str, key: &crate::chainx::audit::Key, now: &crate::house::audits::Now) -> Option<String> {
+    let sub = match audit_state_word(lang, key, now) {
+        Some(w) if head.is_empty() => w,
+        Some(w) => format!("{head} · {w}"),
+        None => head.to_string(),
+    };
+    f.act(ui, label, &sub, key::Key::new(&crate::house::i18n::get(lang, crate::house::i18n::Key::AuditKey).0, Role::Secondary).enabled(audit_keyable(now))).clicked().then(|| who.to_string())
+}
+
+pub(super) fn audit_row(ui: &mut egui::Ui, f: &mut card::Form, lang: crate::lang::Lang, who: &str, key: &crate::chainx::audit::Key) -> Option<String> {
+    let now = crate::house::audits::state(key);
+    audit_line(ui, f, lang, &crate::house::i18n::get(lang, crate::house::i18n::Key::CandsLedger).0, &eravon_orders::table::short(who), who, key, &now)
+}
+
 pub(super) fn audit_say(label: &str, lang: crate::lang::Lang) -> Option<String> {
     use crate::house::i18n::Key as K;
     use eravon::tokens::{Label, Verdict};
@@ -554,6 +628,28 @@ mod audit_tests {
             }
         }
     }
+
+    #[test]
+    fn auditing_says_how_far_with_the_key_greyed_and_a_failure_says_why_with_the_key_open_and_neither_says_counts() {
+        use crate::chainx::audit::State;
+        let key = crate::chainx::audit::Key::of(b"a", b"", b"");
+        let done = crate::house::audits::Audit { label: "COMPLETE".into(), entries: 37, discarded: 41, unchecked: 43, reached: vec![(1, 90)], ..crate::house::audits::Audit::default() };
+        let partial = State::Partial(crate::house::audits::Audit { reached: vec![(1, 90), (10, 7)], ..crate::house::audits::Audit::default() });
+        let failed = State::Failed(format!("{}:", crate::house::audits::ABORTED));
+        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+            let t = |k| crate::house::i18n::get(lang, k).0;
+            let done_word = super::audit_state_word(lang, &key, &State::Done(done.clone())).expect("a done audit says itself");
+            assert!(done_word.contains("37") && done_word.contains("41") && done_word.contains("43"), "{done_word}");
+            let p = super::audit_state_word(lang, &key, &partial).expect("an audit under way says itself");
+            assert!(p.contains(&t(crate::house::i18n::Key::AuditRunning)) && p.contains("90"), "victim: a seller left not knowing the audit is still reading or how far: {p}");
+            assert!(!p.contains(&t(crate::house::i18n::Key::AuditComplete)) && !p.contains("37"), "an audit under way says no result: {p}");
+            let f = super::audit_state_word(lang, &key, &failed).expect("a failed audit says itself");
+            assert!(f.contains(&crate::house::refusal::line(lang, crate::house::audits::ABORTED, "")), "victim: a seller told an audit failed without why: {f}");
+            assert!(!f.contains(&t(crate::house::i18n::Key::AuditComplete)) && !f.contains("37") && f != p, "a failed audit says no result: {f}");
+        }
+        assert!(!super::audit_keyable(&State::Auditing) && !super::audit_keyable(&partial), "the key is greyed while the audit runs");
+        assert!(super::audit_keyable(&failed) && super::audit_keyable(&State::Done(done)) && super::audit_keyable(&State::Unaudited), "the key can be pressed again after a failure");
+    }
 }
 
 #[cfg(test)]
@@ -581,6 +677,8 @@ mod home_pill_tests {
             codes: Vec::new(),
             lapse: None,
             unread: false,
+            drawn: false,
+            chains: vec![1],
         };
         let row = page.rows.as_ref().expect("读成")[0].clone();
         assert_eq!(super::home_pill(Some(&page), me, a, lang), super::cand_pill(&row, lang), "与判官页同一个状态");

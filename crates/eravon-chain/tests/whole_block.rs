@@ -82,7 +82,7 @@ fn rebuild(o: &In) -> Option<Vec<u8>> {
 fn run(port: u16, n: usize, bad: Option<usize>) -> (Vec<Vec<u8>>, Two) {
     eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
     let t = Two { port, txs: raws(n), odd: n / 2, bad, posts: std::sync::Arc::new(Mutex::new(Vec::new())) };
-    let tb = Table::new(vec![format!("http://127.0.0.1:{port}"), format!("http://127.0.0.1:{}", port + 1)]).unwrap();
+    let tb = Table::new(1, vec![format!("http://127.0.0.1:{port}"), format!("http://127.0.0.1:{}", port + 1)]).unwrap();
     let _ = tb.chain.set(1);
     let hashes: Vec<String> = t.txs.iter().map(|x| hex(&eravon::cryptox::keccak256(x))).collect();
     let want = t.txs.clone();

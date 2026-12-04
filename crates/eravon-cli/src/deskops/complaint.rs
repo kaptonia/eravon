@@ -72,6 +72,24 @@ pub struct About {
     pub judge: String,
     pub pool: Result<Option<String>, Said>,
     pub chain_id: u64,
+    pub listed: Vec<String>,
+}
+
+pub fn known_guilds(data: &str, me: &str, chain: u64, listed: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let table = eravon_cands::table::read(data, me).unwrap_or_default();
+    let mine = table.iter().filter(|r| r.row.kind == eravon_cands::table::Side::Guild.word()).filter_map(|r| eravon_cands::table::target(eravon_cands::table::Side::Guild, &[chain], &r.row.address).ok());
+    for g in listed.iter().cloned().chain(mine) {
+        let g = g.to_ascii_lowercase();
+        if eravon_galeed::hexform::is_hex20(&g) && !out.contains(&g) {
+            out.push(g);
+        }
+    }
+    out
+}
+
+fn listed_guilds(listing: &eravon_link::listing::Listing) -> Vec<String> {
+    listing.guilds.iter().map(|g| g.address.to_ascii_lowercase()).collect()
 }
 
 pub fn buyer_about(r: &crate::deskops::buyerpage::BRow) -> Result<About, Said> {
@@ -84,9 +102,10 @@ pub fn buyer_about(r: &crate::deskops::buyerpage::BRow) -> Result<About, Said> {
         None => Err(listing_unread(t(Key::BoTermsMissing))),
         Some(b) => eravon_link::pack::pack(b).map_err(|f| listing_unread(f.token.name())),
     };
-    let chain_id = pack.as_ref().map_or(eravon_literals::constants::active_standard().chain_id, |p| p.listing.chain_id);
+    let chain_id = pack.as_ref().map_or(r.row.chain_id, |p| p.listing.chain_id);
+    let listed = pack.as_ref().map(|p| listed_guilds(&p.listing)).unwrap_or_default();
     let pool = pack.map(|p| guild_of_listing(&p.listing, p.receipt.candidate));
-    Ok(About { judge, pool, chain_id })
+    Ok(About { judge, pool, chain_id, listed })
 }
 
 pub fn signer(path: Result<Option<String>, Said>) -> Result<(), Said> {
@@ -108,23 +127,24 @@ pub fn seller_about(data: &str, addr: &str, r: &eravon_orders::table::Row, order
         Some(o) => od::part(data, addr, &o.id, &od::part_listing())
             .map_err(|(n, d)| listing_unread(&format!("{n} · {d}")))
             .and_then(|b| eravon_link::listing::listing(&b).map_err(|f| listing_unread(f.token.name())))
-            .map(|l| (guild_of_listing(&l, o.candidate), l.chain_id)),
+            .map(|l| (guild_of_listing(&l, o.candidate), l.chain_id, listed_guilds(&l))),
     };
-    let chain_id = listing.as_ref().map_or(eravon_literals::constants::active_standard().chain_id, |(_, c)| *c);
-    Ok(About { judge, pool: listing.map(|(g, _)| g), chain_id })
+    let chain_id = listing.as_ref().map_or(r.chain_id, |(_, c, _)| *c);
+    let listed = listing.as_ref().map(|(_, _, g)| g.clone()).unwrap_or_default();
+    Ok(About { judge, pool: listing.map(|(g, _, _)| g), chain_id, listed })
 }
 
-pub fn read(w: Result<eravon_cands::wire::Wire, eravon_cands::fault::Absent>, instance: &str, case_id: &str, judge: &str, pool: Result<Option<String>, Said>) -> Complaint {
+pub fn read(w: Result<eravon_cands::wire::Wire, eravon_cands::fault::Absent>, chain: u64, instance: &str, case_id: &str, judge: &str, pool: Result<Option<String>, Said>, known: &[String]) -> Complaint {
     let absent = |a: eravon_cands::fault::Absent| Said::bad(a.name(), a.detail());
     let w = w.map_err(absent);
-    let of = |c: eravon_cands::guild::Card| Guild { pointer: eravon_cands::table::pointer_of(&c.address), address: c.address.clone(), card: Ok(c) };
+    let of = |c: eravon_cands::guild::Card| Guild { pointer: eravon_cands::table::pointer_of(chain, &c.address), address: c.address.clone(), card: Ok(c) };
     let guild = pool.and_then(|p| match p {
         Some(g) => match w.and_then(|w| eravon_cands::registry::pool_guild(&w, &g).map_err(absent)) {
-            Ok(c) => Ok(vec![Guild { pointer: eravon_cands::table::pointer_of(&c.address), address: c.address.clone(), card: Ok(c) }]),
+            Ok(c) => Ok(vec![Guild { pointer: eravon_cands::table::pointer_of(chain, &c.address), address: c.address.clone(), card: Ok(c) }]),
             Err(s) if s.name == eravon_cands::fault::Absent::Retired.name() => Err(s),
-            Err(s) => Ok(vec![Guild { pointer: eravon_cands::table::pointer_of(&g), address: g, card: Err(s) }]),
+            Err(s) => Ok(vec![Guild { pointer: eravon_cands::table::pointer_of(chain, &g), address: g, card: Err(s) }]),
         },
-        None => w.and_then(|w| eravon_cands::registry::guilds_listing(&w, judge).map_err(absent)).map(|v| v.into_iter().map(of).collect()),
+        None => w.and_then(|w| eravon_cands::registry::guilds_listing(&w, judge, known).map_err(absent)).map(|v| v.into_iter().map(of).collect()),
     });
     Complaint { instance: instance.to_ascii_lowercase(), case_id: case_id.to_ascii_lowercase(), judge: judge.to_string(), guild, written: None }
 }
@@ -281,6 +301,7 @@ mod tests {
         };
         let row = |access: Access, seats: u64| BRow {
             row: eravon_orders::table::Row {
+            chain_id: 1,
                 instance: "0xabcdef0000000000000000000000000000000001".into(), case_id: String::new(), record: String::new(), number: String::new(),
                 buyer: String::new(), label: String::new(), product: String::new(), amount: "10".into(), token: String::new(),
                 status: Err((String::new(), String::new())), deadline: 0, placed: 0, block: None, chain: Some(view(seats)), local: None,

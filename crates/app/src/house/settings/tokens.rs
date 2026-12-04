@@ -16,12 +16,13 @@ impl TokenForm {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TokenSheet {
+    pub chain: u64,
     pub address: String,
     pub used: Result<Vec<(String, String)>, Said>,
 }
 
-fn here(data: &str) -> Vec<eravon_store::settings::TokenRow> {
-    tokens::on_chain(&tokens::list(data), tokens::chain())
+fn here(data: &str, chains: &[u64]) -> Vec<eravon_store::settings::TokenRow> {
+    tokens::list(data).into_iter().filter(|r| chains.contains(&r.chain)).collect()
 }
 
 fn refill<T: eravon_chain::transport::Transport>(data: &str, now: u64, t: &T, table: &Table) -> eravon_standard::chain::Filled {
@@ -56,39 +57,44 @@ impl Settings {
     }
 
     pub(crate) fn read_tokens(&mut self, data: &str) {
-        self.tokens = here(data);
+        self.tokens = here(data, &self.chains);
     }
 
     pub fn fill_pending(&mut self, data: &str, now: u64) {
-        self.tokens = here(data);
+        self.tokens = here(data, &self.chains);
         if self.me.is_empty() || !self.tokens.iter().any(|r| r.source == tokens::FROM_PENDING || r.source == tokens::FROM_MANUAL) {
             return;
         }
-        let Ok((t, table)) = network::wire(data, &self.me) else { return };
-        let f = refill(data, now, &t, &table);
-        self.take_read(f.read);
-        if f.changed > 0 {
-            self.tokens = here(data);
+        for chain in self.chains.clone() {
+            if !self.tokens.iter().any(|r| r.chain == chain && (r.source == tokens::FROM_PENDING || r.source == tokens::FROM_MANUAL)) {
+                continue;
+            }
+            let Ok((t, table)) = network::wire_on(data, &self.me, chain) else { continue };
+            let f = refill(data, now, &t, &table);
+            self.take_read(f.read);
+            if f.changed > 0 {
+                self.tokens = here(data, &self.chains);
+            }
         }
     }
 
-    pub fn token_add(&mut self, data: &str, address: &str, label: &str, typed: &str, now: u64) {
+    pub fn token_add(&mut self, data: &str, chain: u64, address: &str, label: &str, typed: &str, now: u64) {
         self.token_form.address = address.to_string();
         self.token_form.label = label.to_string();
         let manual = self.token_form.manual_at(address).then_some(typed);
         let me = self.me.clone();
-        let probe = |at: &str| match network::wire(data, &me) {
+        let probe = |at: &str| match network::wire_on(data, &me, chain) {
             Ok((t, table)) => eravon_standard::chain::token_probe(&t, &table, at),
             Err(e) => eravon_standard::chain::TokenProbe::Unreachable(format!("{}:{}", e.name, e.detail)),
         };
-        self.said = Some(match eravon_cli::deskops::tokens::add(data, seam::WRITER, now, address, label, manual, probe) {
+        self.said = Some(match eravon_cli::deskops::tokens::add(data, seam::WRITER, now, chain, address, label, manual, probe) {
             Ok(eravon_cli::deskops::tokens::Added::Manual(at)) => {
                 self.token_form.manual_for = at;
                 Said { tone: crate::house::seller::Tone::Note, name: "token-decimals-manual".to_string(), detail: crate::house::i18n::t(crate::house::i18n::Key::SetTokenManual) }
             }
             Ok(eravon_cli::deskops::tokens::Added::Row(made)) => {
                 let pending = made.source == tokens::FROM_PENDING;
-                self.tokens = here(data);
+                self.tokens = here(data, &self.chains);
                 self.token_form = TokenForm::default();
                 ok(crate::fill!(if pending { crate::house::i18n::Key::SetTokenAddedPending } else { crate::house::i18n::Key::SetTokenAdded }; made.label))
             }
@@ -96,23 +102,23 @@ impl Settings {
         });
     }
 
-    pub fn token_open(&mut self, data: &str, address: &str) {
-        if tokens::find(&self.tokens, tokens::chain(), address).is_none() {
+    pub fn token_open(&mut self, data: &str, chain: u64, address: &str) {
+        if tokens::find(&self.tokens, chain, address).is_none() {
             self.said = Some(bad(tokens::R_UNKNOWN, crate::house::i18n::t(crate::house::i18n::Key::SetTokenTokenUnknown)));
             return;
         }
         let used = eravon_goods::goods::using(data, address).map_err(|e| bad(e.name(), e.detail()));
-        self.token_sheet = Some(TokenSheet { address: address.to_ascii_lowercase(), used });
+        self.token_sheet = Some(TokenSheet { chain, address: address.to_ascii_lowercase(), used });
     }
 
     pub fn token_close(&mut self) {
         self.token_sheet = None;
     }
 
-    pub fn token_remove(&mut self, data: &str, address: &str, now: u64) {
-        self.said = Some(match eravon_cli::deskops::tokens::remove(data, seam::WRITER, now, address) {
+    pub fn token_remove(&mut self, data: &str, chain: u64, address: &str, now: u64) {
+        self.said = Some(match eravon_cli::deskops::tokens::remove(data, seam::WRITER, now, chain, address) {
             Ok(row) => {
-                self.tokens = here(data);
+                self.tokens = here(data, &self.chains);
                 self.token_sheet = None;
                 ok(crate::fill!(crate::house::i18n::Key::SetTokenRemoved; row.label))
             }
@@ -120,9 +126,9 @@ impl Settings {
         });
     }
 
-    pub fn token_decimals(&mut self, data: &str, address: &str, typed: &str, now: u64) {
-        let got = eravon_cli::deskops::tokens::decimals(data, seam::WRITER, now, address, typed);
-        self.tokens = here(data);
+    pub fn token_decimals(&mut self, data: &str, chain: u64, address: &str, typed: &str, now: u64) {
+        let got = eravon_cli::deskops::tokens::decimals(data, seam::WRITER, now, chain, address, typed);
+        self.tokens = here(data, &self.chains);
         self.said = Some(match got {
             Ok(_) => ok(crate::house::i18n::t(crate::house::i18n::Key::SetTokenDecimalsSet)),
             Err(n) => said_no(n),

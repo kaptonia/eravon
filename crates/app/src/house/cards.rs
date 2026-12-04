@@ -2,9 +2,9 @@
 pub enum SetCard {
     Zikaron { dir: String },
     Company { addr: String },
-    TokenAdd { address: String, label: String, decimals: String },
-    TokenRemove { address: String, label: String },
-    TokenDecimals { address: String, text: String },
+    TokenAdd { chain: u64, address: String, label: String, decimals: String },
+    TokenRemove { chain: u64, address: String, label: String },
+    TokenDecimals { chain: u64, address: String, text: String },
     Rotate { keep: bool, let_expire: Vec<String>, revoke: Vec<String> },
 }
 

@@ -142,7 +142,7 @@ pub fn owners_keys(s: &eravon_vault::session::Session, data: &str, me: &str, buy
 pub fn pick(data: &str, owners: &[String], keys: &[String], buyer: bool, w: &Wire, instance: &str) -> Result<String, No> {
     let side = if buyer { Side::Buyer } else { Side::Seller };
     let a3side = if buyer { eravon_scan::scan::Side::Buyer } else { eravon_scan::scan::Side::Seller };
-    let (record, missing) = match eravon_orders::table::record_at(data, owners, a3side, instance).map_err(why)? {
+    let (record, missing) = match eravon_orders::table::record_at(data, owners, a3side, w.table.on, instance).map_err(why)? {
         Some(record) => {
             let missing = match docs::docs(data, owners, side, &record).map_err(why)? {
                 Got::Docs(_) => Vec::new(),

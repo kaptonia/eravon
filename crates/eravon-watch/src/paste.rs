@@ -46,7 +46,7 @@ pub const E_SERIES: &str = "E_WATCH_SERIES";
 
 fn series_ok(data: &str, me: &str, p: &k3::listing::Listing, r: &k3::receipt::Receipt, w: Option<&crate::Wire<'_>>) -> Result<(), Why> {
     let zero = r.prev.eq_ignore_ascii_case(a1::order::NO_PREV);
-    let Some(sr) = p.terms.series.as_ref().filter(|s| s.stage > 1) else {
+    let Some(sr) = p.terms.series.as_ref().filter(|s| !s.first()) else {
         return if zero { Ok(()) } else { Err(why(E_SERIES, "prev 非零的回执只收作系列的后段:这份清单不是系列后段")) };
     };
     if zero {
@@ -58,7 +58,7 @@ fn series_ok(data: &str, me: &str, p: &k3::listing::Listing, r: &k3::receipt::Re
     };
     let bl = order::part(data, me, &before.id, &order::part_listing()).ok().and_then(|b| k3::listing::listing(&b).ok());
     let Some(bl) = bl else { return Err(why(E_SERIES, format!("前段订单 {} 的清单读不成", before.id))) };
-    let agrees = bl.terms.series.as_ref().is_some_and(|b| b.id.eq_ignore_ascii_case(&sr.id) && b.stage + 1 == sr.stage && b.stages == sr.stages)
+    let agrees = bl.terms.series.as_ref().is_some_and(|b| b.id.eq_ignore_ascii_case(&sr.id) && b.leads_into(sr) && b.stages == sr.stages)
         && bl.chain_id == p.chain_id
         && bl.logic.eq_ignore_ascii_case(&p.logic)
         && bl.order.seller_key.eq_ignore_ascii_case(&p.order.seller_key);
@@ -90,10 +90,13 @@ pub fn paste(
     receipt: &[u8],
     terms: &[u8],
     id: Option<&str>,
-    w: Option<&crate::Wire<'_>>,
+    wire_on: &dyn Fn(u64) -> Option<crate::Held>,
 ) -> Result<Order, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     let p = k3::listing::listing(payload).map_err(|f| why(f.token.name(), "清单无效"))?;
+    let held = wire_on(p.chain_id);
+    let w = held.as_ref().map(crate::Held::wire);
+    let w = w.as_ref();
     let r = k3::receipt::receipt_under(&p.logic, receipt).map_err(|f| why(f.token.name(), "回执无效"))?;
     let bound = k3::receipt::bind_receipt(&p, &r).map_err(|v| why(v.name, "回执与订单不匹配"))?;
     let parties = crate::scan::party_keys(data, me)?;
@@ -110,10 +113,10 @@ pub fn paste(
     let case_id = a1::order::hex_of(&bound.salt);
     let id = id
         .map(str::to_string)
-        .unwrap_or_else(|| case_id[2..18].to_string());
+        .unwrap_or_else(|| order::record_id(data, me, &case_id, p.chain_id));
     let old = order::load(data, me, &id)
         .ok()
-        .filter(|x| x.case_id.eq_ignore_ascii_case(&case_id));
+        .filter(|x| x.case_id.eq_ignore_ascii_case(&case_id) && crate::poll::order_chain(data, me, x) == p.chain_id);
     let mut out = Order {
         opened: 0,
         id: id.clone(),
@@ -149,6 +152,7 @@ pub fn paste(
         out.expire_tx = old.expire_tx;
         out.extra = old.extra;
     }
+    out.set_chain(p.chain_id);
     crate::units::fill(data, me, None, &mut out, &r.terms_hash);
     order::save(
         data,
@@ -217,7 +221,7 @@ pub fn paste_receipt(
     me: &str,
     receipt: &[u8],
     id: Option<&str>,
-    w: Option<&crate::Wire<'_>>,
+    wire_on: &dyn Fn(u64) -> Option<crate::Held>,
 ) -> Result<Order, Why> {
     let r = k3::receipt::receipt(receipt)
         .or_else(|e| k3::receipt::receipt_trial(receipt).map_err(|_| e))
@@ -231,5 +235,5 @@ pub fn paste_receipt(
             ),
         ));
     };
-    paste(data, writer, now, me, &pb, receipt, &tb, id, w)
+    paste(data, writer, now, me, &pb, receipt, &tb, id, wire_on)
 }

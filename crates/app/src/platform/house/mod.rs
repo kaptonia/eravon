@@ -12,6 +12,7 @@ use linux as sys;
 mod windows;
 #[cfg(windows)]
 use windows as sys;
+pub mod frame_disk;
 
 pub fn home_dir(injected: &str) -> String {
     if injected.is_empty() { sys::system_home() } else { injected.to_string() }

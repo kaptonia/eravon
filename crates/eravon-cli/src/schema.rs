@@ -3,7 +3,7 @@ use eravon_literals::schema::{T_ARR, T_BOOL, T_INT, T_PATH, T_STR};
 
 use crate::seam;
 
-const TYPES: [(&str, &str); 123] = [
+const TYPES: [(&str, &str); 134] = [
     ("--address", T_STR),
     ("--advance", T_STR),
     ("--again", T_STR),
@@ -11,8 +11,10 @@ const TYPES: [(&str, &str); 123] = [
     ("--amount", T_STR),
     ("--amount-text", T_STR),
     ("--anchor", T_STR),
+    ("--asks", T_INT),
     ("--attach", T_ARR),
     ("--auto-open", T_BOOL),
+    ("--base", T_STR),
     ("--block", T_PATH),
     ("--buyer", T_STR),
     ("--buyer-bps", T_INT),
@@ -23,6 +25,7 @@ const TYPES: [(&str, &str); 123] = [
     ("--candidate", T_ARR),
     ("--case", T_STR),
     ("--chain", T_INT),
+    ("--chain-token", T_ARR),
     ("--continue", T_BOOL),
     ("--check-only", T_BOOL),
     ("--company", T_STR),
@@ -31,6 +34,7 @@ const TYPES: [(&str, &str); 123] = [
     ("--decimals", T_STR),
     ("--draft", T_BOOL),
     ("--draft-file", T_PATH),
+    ("--every-chain", T_BOOL),
     ("--endpoint", T_ARR),
     ("--expiry", T_INT),
     ("--expiry-word", T_STR),
@@ -43,13 +47,14 @@ const TYPES: [(&str, &str); 123] = [
     ("--fund-own", T_BOOL),
     ("--gas-limit", T_INT),
     ("--guild", T_STR),
-    ("--guild-panel", T_STR),
-    ("--guild-seq", T_INT),
-    ("--guild-sig", T_STR),
+    ("--guild-panel", T_ARR),
+    ("--guild-seq", T_ARR),
+    ("--guild-sig", T_ARR),
     ("--home", T_PATH),
     ("--id", T_STR),
+    ("--identity", T_STR),
     ("--instance", T_STR),
-    ("--judge-sig", T_STR),
+    ("--judge-sig", T_ARR),
     ("--key", T_STR),
     ("--kind", T_STR),
     ("--kit", T_STR),
@@ -65,6 +70,7 @@ const TYPES: [(&str, &str); 123] = [
     ("--max-fee", T_STR),
     ("--media-type", T_STR),
     ("--member", T_ARR),
+    ("--new-home", T_PATH),
     ("--new-passcode", T_STR),
     ("--nodes", T_STR),
     ("--note", T_STR),
@@ -76,19 +82,23 @@ const TYPES: [(&str, &str); 123] = [
     ("--out", T_PATH),
     ("--out-pack", T_PATH),
     ("--out-receipt", T_PATH),
+    ("--own", T_BOOL),
     ("--pack", T_STR),
     ("--passcode", T_STR),
     ("--payout", T_STR),
     ("--phrase", T_STR),
     ("--price", T_STR),
+    ("--preset", T_STR),
     ("--price-feed", T_STR),
     ("--priority-fee", T_STR),
     ("--proxy", T_STR),
+    ("--publish-chain", T_ARR),
     ("--pull", T_BOOL),
     ("--q", T_STR),
     ("--receipt", T_STR),
     ("--registry", T_ARR),
     ("--reminder", T_STR),
+    ("--rest-key-file", T_PATH),
     ("--revoke", T_ARR),
     ("--role", T_STR),
     ("--roots", T_PATH),
@@ -121,6 +131,7 @@ const TYPES: [(&str, &str); 123] = [
     ("--token", T_STR),
     ("--tx", T_STR),
     ("--units-text", T_BOOL),
+    ("--usd", T_BOOL),
     ("--wait", T_INT),
     ("--way", T_STR),
     ("--who", T_STR),
@@ -129,7 +140,7 @@ const TYPES: [(&str, &str); 123] = [
     ("--zone", T_STR),
 ];
 
-const WRITES: [&str; 105] = [
+const WRITES: [&str; 119] = [
     "seller-vault-init", "seller-vault-import", "seller-vault-unlock", "seller-vault-passcode",
     "seller-vault-recover", "seller-vault-new-key", "seller-vault-import-words", "seller-vault-switch", "seller-vault-rotate",
     "seller-vault-remove", "seller-vault-reset", "seller-vault-backup", "seller-vault-restore",
@@ -141,14 +152,14 @@ const WRITES: [&str; 105] = [
     "buyer-vault-import-words", "buyer-vault-switch", "buyer-vault-rotate", "buyer-vault-remove", "buyer-vault-reset", "buyer-vault-backup",
     "buyer-vault-restore", "buyer-vault-rebuild", "buyer-vault-phrase", "buyer-payout-set", "buyer-open",
     "buyer-order-sign", "buyer-import", "seller-vault-rename", "seller-seat-set", "seller-backup-export",
-    "seller-backup-restore", "seller-settings-endpoints", "seller-settings-network", "seller-settings-zikaron",
+    "seller-backup-restore", "seller-settings-endpoints", "seller-chain-add", "seller-chain-remove", "seller-settings-rest-add", "seller-settings-rest-remove", "seller-settings-rest-mode", "seller-settings-log-asks", "seller-face-consent", "seller-home-change", "seller-settings-zikaron",
     "seller-settings-zikaron-link", "seller-settings-zone", "seller-settings-cli-path", "seller-settings-proxy",
     "seller-settings-token-add", "seller-settings-token-remove", "seller-settings-token-decimals",
     "seller-settings-company", "seller-settings-time-check", "seller-settings-past-cases", "seller-note-handle", "seller-export",
     "seller-direct-check", "seller-direct-give-up", "seller-payways-set", "seller-candidate-rename",
     "seller-product-listed", "seller-product-delete", "seller-product-export-proposal", "seller-pending-bump",
     "seller-pending-void", "seller-order-label", "seller-deliver-save", "seller-statement-export",
-    "buyer-vault-rename", "buyer-seat-set", "buyer-backup-export", "buyer-backup-restore", "buyer-settings-endpoints", "buyer-settings-network",
+    "buyer-vault-rename", "buyer-seat-set", "buyer-backup-export", "buyer-backup-restore", "buyer-settings-endpoints", "buyer-chain-add", "buyer-chain-remove", "buyer-settings-rest-add", "buyer-settings-rest-remove", "buyer-settings-rest-mode", "buyer-settings-log-asks", "buyer-face-consent", "buyer-home-change",
     "buyer-settings-zikaron", "buyer-settings-zikaron-link", "buyer-settings-zone",
     "buyer-settings-cli-path", "buyer-settings-proxy", "buyer-settings-token-add", "buyer-settings-token-remove",
     "buyer-settings-token-decimals", "buyer-settings-company", "buyer-settings-time-check", "buyer-settings-past-cases", "buyer-note-handle",
@@ -235,10 +246,41 @@ pub fn may_wait(seat: &str, verb: &str) -> bool {
     ours && (SIGNING.contains(&verb) || sends(seat, verb))
 }
 
-const OWN_CHAIN: [&str; 3] = ["settings-network", "settings-endpoints", "vault-rotate"];
+const OWN_CHAIN: [&str; 7] = ["chain-add", "chain-check", "chain-remove", "settings-endpoints", "settings-rest-add", "settings-rest-remove", "vault-rotate"];
 
 pub fn chain_is_own(verb: &str) -> bool {
     OWN_CHAIN.contains(&verb)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Pick {
+    #[default]
+    Free,
+    Object,
+    Link,
+    List,
+    Write,
+}
+
+const PER_CHAIN_READS: [&str; 7] = ["order-list", "fund-check", "history", "list", "offers", "wallet-balance", "wallet-tx"];
+
+const PER_CHAIN_WRITES: [&str; 3] = ["settings-token-add", "settings-token-remove", "settings-token-decimals"];
+
+pub fn pick_of(seat: &str, verb: &str) -> Pick {
+    let Some(row) = args_at(seat, verb) else { return Pick::Free };
+    if chain_is_own(verb) || verb.starts_with("product-") {
+        Pick::Free
+    } else if row.iter().any(|(n, _)| *n == "--instance" || *n == "--pack") || (sends(seat, verb) && row.iter().any(|(n, _)| *n == "--id") && verb != "fund-check") {
+        Pick::Object
+    } else if row.iter().any(|(n, _)| *n == "--link" || *n == "--settle") {
+        Pick::Link
+    } else if PER_CHAIN_READS.contains(&verb) {
+        Pick::List
+    } else if sends(seat, verb) || PER_CHAIN_WRITES.contains(&verb) {
+        Pick::Write
+    } else {
+        Pick::Free
+    }
 }
 
 pub fn place_flags(seat: &str, verb: &str) -> Vec<&'static str> {
@@ -346,16 +388,17 @@ mod tests {
     }
 
     #[test]
-    fn choosing_the_network_takes_the_endpoint_tables_gate_on_both_seats() {
+    fn the_chain_verbs_take_their_own_chain_and_the_door_takes_them_on_both_seats() {
         for seat in [seam::SEAT_SELLER, seam::SEAT_BUYER] {
             let books = if seat == seam::SEAT_BUYER { seam::BUYER_VERBS } else { seam::SELLER_VERBS };
-            assert!(books.contains(&"settings-network") && crate::deskverbs::VERBS.contains(&"settings-network"), "{seat}: in the book and the desktop's table");
-            assert_eq!(door_takes(seat, "settings-network"), door_takes(seat, "settings-endpoints"), "{seat}: the door takes both or neither");
-            assert!(door_takes(seat, "settings-network") && !passcode_only("settings-network") && !sends(seat, "settings-network"), "{seat}: a local write the door takes");
-            let home = |v: &str| crate::verbs::HOME.iter().find(|(n, _)| *n == format!("{seat}-{v}")).map(|(_, r)| crate::doorverbs::names(r)).unwrap_or_default();
-            let endpoints: Vec<&str> = home("settings-endpoints").into_iter().filter(|f| *f != "nodes").collect();
-            assert_eq!(home("settings-network"), endpoints, "{seat}: its door row is the endpoint table's less the nodes");
-            assert!(args_at(seat, "settings-network").is_some_and(|a| a.iter().any(|(n, t)| *n == "--chain" && *t == T_INT)), "{seat}: --chain, a number");
+            assert!(!books.contains(&"settings-network"), "{seat}: retired");
+            for v in crate::deskport::LOCAL {
+                assert!(books.contains(&v) && crate::deskverbs::VERBS.contains(&v), "{seat} {v}: in the book and the desktop's table");
+                assert!(door_takes(seat, v) && !passcode_only(v) && !sends(seat, v), "{seat} {v}: a local verb the door takes");
+            }
+            for v in ["chain-add", "chain-check", "chain-remove", "settings-rest-add", "settings-rest-remove"] {
+                assert!(chain_is_own(v), "{seat} {v}: its --chain names the chain it acts on");
+            }
         }
     }
 

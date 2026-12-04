@@ -103,7 +103,7 @@ fn read(knob: Knob, endpoints: usize) -> eravon_scan::ledger::Ledger {
     let sender = format!("0x{}", &log.get("topics").and_then(In::as_arr).expect("topics")[1].as_str().expect("topic")[26..]);
     let t = Chain { f, knob };
     let net = knob as u8;
-    let table = Table::new((1..=endpoints).map(|i| format!("http://127.0.{net}.{i}:1")).collect()).expect("端点表");
+    let table = Table::new(1, (1..=endpoints).map(|i| format!("http://127.0.{net}.{i}:1")).collect()).expect("端点表");
     let basis = eravon_scan::ledger::basis_of(&[eravon_scan::ledger::Window { chain_id: 31_337, from: 0, to: 16, registries: vec![eravon_scan::ledger::Emitter::Address(emitter)], senders: vec![sender.clone()] }]);
     let ev = eravon_scan::evidence::OnChain { t: &t, table: &table };
     eravon_scan::ledger::read(&t, &table, &ev, 31_337, &sender, &basis, 16).expect("账本读得成")

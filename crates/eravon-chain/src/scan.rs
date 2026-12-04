@@ -109,6 +109,10 @@ impl Refusal {
     }
 }
 
+pub fn endpoint_serves(served: &W, declared: u64) -> bool {
+    chain_served(served) == Some(declared)
+}
+
 pub fn chain_served(served: &W) -> Option<u64> {
     tx::hex_qty(served)
 }
@@ -302,6 +306,7 @@ pub fn logs_ahead<'e>(nodes: &mut [&mut (dyn Endpoint + Send + 'e)], chain: u64,
         },
         String::new,
         |slots: &[Option<String>]| crate::endpoints::distinct_places(slots.iter().flatten().filter(|p| !p.is_empty()).map(String::as_str)) >= 2,
+        |p: &String| !p.is_empty(),
     );
     if crate::endpoints::distinct_places(done.iter().flatten().filter(|p| !p.is_empty()).map(String::as_str)) >= 2 {
         return;
@@ -387,6 +392,7 @@ pub fn logs_agreed(nodes: Vec<Box<dyn Endpoint + Send>>, chain: u64, filter: &Lo
                 }).collect();
                 crate::judge::two_places_alike(&read) || crate::action::read_while_cut(read.iter().map(|(p, _)| *p))
             },
+            |g: &Option<Got>| matches!(g, Some((_, Ok(_)))),
         )
         .into_iter()
         .map(Option::flatten)
@@ -824,3 +830,4 @@ mod window_tests {
     }
 
 }
+

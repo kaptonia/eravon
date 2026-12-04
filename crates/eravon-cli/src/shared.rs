@@ -6,6 +6,7 @@ use eravon_standard::call::Call;
 use eravon_standard::order::Order;
 use eravon_store::vault::Seat;
 use eravon_terms as k2;
+use eravon_link as k3;
 
 use crate::fault::{Fault, R};
 use crate::home::{self, Ctx, Source};
@@ -13,6 +14,8 @@ use crate::answer;
 
 pub struct Flags {
     pairs: Vec<(String, String)>,
+    pub own_chain: bool,
+    pub pick: crate::schema::Pick,
 }
 
 impl Flags {
@@ -21,7 +24,7 @@ impl Flags {
     }
 
     pub fn read(args: &[String]) -> Result<Flags, Misuse> {
-        Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)? })
+        Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)?, own_chain: false, pick: crate::schema::Pick::Free })
     }
 
     pub fn one(&self, k: &str) -> Option<&str> {
@@ -67,10 +70,168 @@ pub fn ctx_musts() -> &'static [&'static str] {
     CTX_REQUIRED
 }
 
+pub const E_CHAIN_PICK: &str = crate::deskops::chain::E_CHAIN_PICK;
+
+pub const E_UNCHECKED: &str = "E_UNCHECKED";
+
+fn listed(chains: &[u64]) -> String {
+    chains.iter().map(u64::to_string).collect::<Vec<_>>().join("、")
+}
+
+fn object_chains(c: &Ctx, f: &Flags) -> Vec<u64> {
+    let Ok(who) = c.who(f.one("--address")) else { return Vec::new() };
+    let Some(instance) = f.one("--instance") else {
+        if let Some(text) = f.one("--pack") {
+            return home::read_bounded(text).ok().and_then(|b| k3::pack::pack(&b).ok()).map(|pk| vec![pk.chain_id]).unwrap_or_default();
+        }
+        let Some(id) = f.one("--id") else { return Vec::new() };
+        return match c.seat {
+            Seat::Buyer => crate::buyer::pack_chain_of_id(c, &who, id).into_iter().collect(),
+            Seat::Seller => eravon_watch::order::load(&c.data, &who, id).map(|o| vec![eravon_watch::poll::order_chain(&c.data, &who, &o)]).unwrap_or_default(),
+        };
+    };
+    match c.seat {
+        Seat::Buyer => crate::buyer::pack_chains(c, &who, instance),
+        Seat::Seller => {
+            let mut on = Vec::new();
+            for o in eravon_watch::order::all(&c.data, &who).unwrap_or_default().iter().filter(|o| o.instance.eq_ignore_ascii_case(instance)) {
+                let ch = eravon_watch::poll::order_chain(&c.data, &who, o);
+                if !on.contains(&ch) {
+                    on.push(ch);
+                }
+            }
+            on
+        }
+    }
+}
+
+fn token_chains(c: &Ctx, token: &str) -> Vec<u64> {
+    let rows = eravon_vault::tokens::list(&c.data);
+    c.chains.iter().copied().filter(|ch| eravon_vault::tokens::find(&rows, *ch, token).is_some()).collect()
+}
+
+fn link_chain(text: &str) -> R<u64> {
+    let bytes = match home::read_bounded(text) {
+        Ok(b) => match k3::settle::settle(&b) {
+            Ok(st) => return Ok(st.chain_id),
+            Err(_) => b,
+        },
+        Err(_) => k3::transport::decode_link(text.trim().as_bytes()).map_err(Fault::from)?.0,
+    };
+    Ok(k3::link::link(&bytes).map_err(Fault::from)?.chain_id)
+}
+
+pub fn link_closed(chain: u64, closed: eravon_vault::chains::Closed) -> Fault {
+    let said = match eravon_literals::constants::network_of(chain) {
+        Some(n) => format!("{} (链 {chain})", n.name),
+        None => format!("链 {chain}"),
+    };
+    match closed {
+        eravon_vault::chains::Closed::NotAdded(_) => Fault::Down { layer: "desk", token: crate::deskops::chain::E_CHAIN_NOT_ADDED.into(), why: format!("这条链接在{said},这个家没添过它:先用 chain-add 添这条链") },
+        eravon_vault::chains::Closed::TestMode(_) => Fault::Down { layer: "desk", token: crate::deskops::chain::E_TEST_MODE_FIXED.into(), why: format!("这条链接在{said},测试模式的家只在它那一条链上,不添别的链") },
+    }
+}
+
+fn link_pick(c: &mut Ctx, f: &Flags) -> R<()> {
+    let Some(text) = f.one("--link").or_else(|| f.one("--settle")) else { return Ok(()) };
+    let Ok(chain) = link_chain(text) else { return Ok(()) };
+    if let Some(a) = c.asked.filter(|a| *a != chain) {
+        return Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这条链接在链 {chain},--chain 给的是 {a}") });
+    }
+    if let Some(home) = c.who(f.one("--address")).ok().and_then(|w| eravon_vault::store::home_settings(&c.data, &w).ok().flatten()) {
+        eravon_vault::chains::open_on(&home, chain).map_err(|x| link_closed(chain, x))?;
+    }
+    c.stand_on(chain);
+    Ok(())
+}
+
+pub fn picked(c: &mut Ctx, f: &Flags) -> R<Option<Vec<u64>>> {
+    if f.pick == crate::schema::Pick::Link {
+        link_pick(c, f)?;
+        return Ok(None);
+    }
+    if f.pick == crate::schema::Pick::Object {
+        if let Some(a) = c.asked {
+            let on = object_chains(c, f);
+            if !on.is_empty() && !on.contains(&a) {
+                return Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这一单在链 {},--chain 给的是 {a}", listed(&on)) });
+            }
+        }
+    }
+    if c.asked.is_some() || c.chains.len() < 2 {
+        return Ok(None);
+    }
+    match f.pick {
+        crate::schema::Pick::Free | crate::schema::Pick::Link => Ok(None),
+        crate::schema::Pick::List => match f.one("--token") {
+            None => Ok(Some(c.chains.clone())),
+            Some(token) => match token_chains(c, token).as_slice() {
+                [] => Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这枚币 {token} 不在这个家任何一条链的币表里:{};用 --chain 指一条", listed(&c.chains)) }),
+                [one] => {
+                    c.stand_on(*one);
+                    Ok(None)
+                }
+                many => Ok(Some(many.to_vec())),
+            },
+        },
+        crate::schema::Pick::Write => Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这个家有几条链:{};用 --chain 指一条", listed(&c.chains)) }),
+        crate::schema::Pick::Object => match object_chains(c, f).as_slice() {
+            [] => Ok(None),
+            [one] => {
+                c.stand_on(*one);
+                Ok(None)
+            }
+            many => Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这一单在几条链上都有记录:{};用 --chain 指一条", listed(many)) }),
+        },
+    }
+}
+
+pub fn unadded(seat: Seat, f: &Flags, asked: Option<u64>, here: &[u64]) -> Option<Fault> {
+    let asked = asked?;
+    if f.own_chain || here.is_empty() || here.contains(&asked) || asked == eravon_chain::seam::BENCH_CHAIN_ID || !f.many("--endpoint").is_empty() || f.one("--table").is_some() {
+        return None;
+    }
+    let seat = match seat {
+        Seat::Buyer => crate::seam::SEAT_BUYER,
+        Seat::Seller => crate::seam::SEAT_SELLER,
+    };
+    Some(crate::deskwire::not_added(seat, asked, here))
+}
+
+pub fn per_chain(c: &mut Ctx, f: &Flags, g: impl Fn(&Ctx, &Flags) -> R<Out>) -> Out {
+    let said = |c: &Ctx, r: R<Out>| r.unwrap_or_else(|e| answer::refuse(&c.why_locked(e)));
+    if let Some(e) = unadded(c.seat, f, c.asked, &c.chains) {
+        return said(c, Err(e));
+    }
+    let chains = match picked(c, f) {
+        Err(e) => return said(c, Err(e)),
+        Ok(None) => return said(c, g(c, f)),
+        Ok(Some(chains)) => chains,
+    };
+    let mut rows = Vec::new();
+    let mut unread = Vec::new();
+    for ch in chains {
+        c.stand_on(ch);
+        let v = said(c, g(c, f));
+        if !matches!(&v, Out::O(m) if m.iter().any(|(k, x)| *k == "ok" && matches!(x, Out::B(true)))) {
+            unread.push(ch);
+        }
+        rows.push(Out::O(vec![("answer", v), ("chainId", Out::N(ch))]));
+    }
+    let mut m = vec![("chains", Out::A(rows)), ("ok", Out::B(unread.is_empty()))];
+    if !unread.is_empty() {
+        m.push(("detail", Out::S(format!("这几条链没读成:{}", listed(&unread)))));
+        m.push(("token", Out::S(E_UNCHECKED.into())));
+    }
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    Out::O(m)
+}
+
 pub fn ctx(f: &Flags, seat: Seat) -> Result<Ctx, Misuse> {
     let (data, now) = ctx_shape(f)?;
-    let c = home::open_ctx(data, now, f.opt("--writer").unwrap_or_else(|| "eravon".to_string()), seat, f.one("--passcode"));
-    home::settle_run_network(&c, f);
+    let mut c = home::open_ctx(data, now, f.opt("--writer").unwrap_or_else(|| "eravon".to_string()), seat, f.one("--passcode"));
+    let who = c.who(f.one("--address")).ok();
+    c.settle_chain(f.opt_int("--chain").ok().flatten(), f.own_chain, who.as_deref());
     Ok(c)
 }
 
@@ -100,6 +261,10 @@ impl Wire {
 
 pub fn route(f: &Flags, ctx: &Ctx, who: Option<&str>) -> eravon_goods::company::Route {
     wire(f, ctx, who).map(|w| (w.t, w.table)).map_err(|e| (e.name().to_string(), e.detail()))
+}
+
+pub fn route_on(f: &Flags, ctx: &Ctx, who: Option<&str>, chain: u64) -> eravon_goods::company::Route {
+    wire_on(f, ctx, who, chain).map(|w| (w.t, w.table)).map_err(|e| (e.name().to_string(), e.detail()))
 }
 
 pub fn payout_flag(f: &Flags, default: &str) -> R<String> {
@@ -190,15 +355,28 @@ fn eth_after_fee(w: &Wire, to: &str, have: &str) -> R<Option<k2::u256::U256>> {
 }
 
 pub fn wire(f: &Flags, ctx: &Ctx, who: Option<&str>) -> R<Wire> {
+    wire_at(f, ctx, who, ctx.nodes_on, ctx.chain)
+}
+
+pub fn wire_on(f: &Flags, ctx: &Ctx, who: Option<&str>, chain: u64) -> R<Wire> {
+    wire_at(f, ctx, who, chain, chain)
+}
+
+fn wire_at(f: &Flags, ctx: &Ctx, who: Option<&str>, nodes_on: u64, chain_id: u64) -> R<Wire> {
     let (inline, file) = (f.many("--endpoint"), f.one("--table"));
     let nodes = match who {
-        Some(a) if inline.is_empty() && file.is_none() => Some(crate::home::or_missing(ctx.endpoints(a))?),
+        Some(a) if inline.is_empty() && file.is_none() => Some(crate::home::or_missing(eravon_vault::store::endpoints(&ctx.data, a, nodes_on).map_err(Fault::from))?),
         _ => None,
     };
-    let (table, source) = home::table(&inline, file, nodes.as_deref())?;
+    let pinned = ctx.asked.filter(|c| *c == chain_id && eravon_literals::constants::network_of(*c).is_some());
+    let (table, source) = home::table(nodes_on, pinned, &inline, file, nodes.as_deref())?;
+    let table = match (source, who) {
+        (home::Source::Identity, Some(a)) => table.with_facts(crate::home::or_missing(eravon_vault::store::reach(&ctx.data, a, nodes_on).map(|x| x.1).map_err(Fault::from))?).with_kin(eravon_vault::store::kin(&ctx.data, a)),
+        (_, Some(a)) => table.with_kin(eravon_vault::store::kin(&ctx.data, a)),
+        _ => table,
+    };
     home::keep_bare_reads();
     let t = home::transport(f.one("--roots"), f.one("--proxy"), source == home::Source::Identity)?;
-    let chain_id = home::chain_id(f.opt_int("--chain")?);
     if source == home::Source::Identity && f.opt_int("--chain")?.is_some_and(|c| eravon_literals::constants::network_of(c).is_none()) {
         eravon_chain::read::chain_guard(&t, &table, chain_id)?;
     }
@@ -410,11 +588,11 @@ pub fn address_of(key: &[u8; 32]) -> R<String> {
 
 pub const DECIMALS_UNREAD: &str = "token-decimals-unread";
 
-pub fn decimals_for(data: &str, w: Option<&Wire>, token: &str) -> Option<u8> {
+pub fn decimals_for(data: &str, chain: u64, w: Option<&Wire>, token: &str) -> Option<u8> {
     let rows = eravon_vault::tokens::list(data);
     match w {
         Some(w) => eravon_standard::chain::amount_decimals(&w.t, &w.table, &rows, token),
-        None => eravon_vault::tokens::decimals_of(&rows, eravon_vault::tokens::chain(), token, None),
+        None => eravon_vault::tokens::decimals_of(&rows, chain, token, None),
     }
 }
 

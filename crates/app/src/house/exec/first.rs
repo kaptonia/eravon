@@ -32,27 +32,41 @@ fn skip(sh: &mut Shell, a: &Act) -> Said {
 }
 
 fn network(sh: &mut Shell, a: &Act) -> Said {
-    let chain = match a.opt("chain") {
-        Some(c) => c.to_string(),
-        None => crate::house::first::chain_on(sh.desk.wiz_chain, sh.home.as_ref().map(|_| &sh.settings)).to_string(),
-    };
-    let c = match super::settings::choose_network(sh, &chain) {
-        Ok(c) => c,
-        Err(said) => {
-            let line = format!("{} · {}", said.name, said.detail);
-            if let Some(f) = sh.desk.first.as_mut() {
-                f.fail(said);
-            }
-            return Err(line);
+    let test = a.opt("test").is_some_and(|v| v == "on");
+    let chain = if test {
+        eravon_literals::constants::NETWORK_SEPOLIA.chain_id
+    } else {
+        match a.opt("chain") {
+            Some(c) => c.trim().parse::<u64>().map_err(|_| format!("链号不是整数:{c}"))?,
+            None => crate::house::first::chain_on(sh.desk.wiz_chain, sh.home.as_ref().map(|_| &sh.settings)),
         }
     };
-    sh.desk.wiz_chain = Some(c);
+    let made = match eravon_literals::constants::network_of(chain) {
+        None => Err(crate::house::seller::Said::bad(eravon_cli::deskops::network::NETWORK_UNKNOWN, format!("链 {chain} 不是已知的网"))),
+        Some(_) if sh.home.is_none() => Ok(()),
+        Some(_) if sh.settings.chains.len() == 1 && eravon_vault::chains::home_chain(&sh.settings) == chain && sh.settings.testing == test => Ok(()),
+        Some(_) => {
+            sh.settings_written();
+            sh.commit_settings(|s| eravon_vault::store::found(s, chain, test)).map_err(|f| crate::house::said_fault(&f))
+        }
+    };
+    if let Err(said) = made {
+        let line = format!("{} · {}", said.name, said.detail);
+        if let Some(f) = sh.desk.first.as_mut() {
+            f.fail(said);
+        }
+        return Err(line);
+    }
+    crate::chainx::forget_serving();
+    sh.desk.wiz_chain = Some(chain);
+    sh.desk.wiz_test = test;
     sh.desk.wiz_chain_done = true;
     if let Some(f) = sh.desk.first.as_mut() {
         f.said = None;
     }
     sh.endpoints_landed();
-    let say = format!("网络 · {c}");
+    sh.chains_moved();
+    let say = format!("网络 · {chain}{}", if test { " · test" } else { "" });
     sh.desk.tr.push(a.step, crate::house::mark::FEATURE, say.clone());
     sh.desk.flush();
     Ok(say)
@@ -113,6 +127,20 @@ fn payout(sh: &mut Shell, a: &Act) -> Said {
     }
     if let Some(v) = a.opt("again") {
         f.set_again(v);
+    }
+    match a.opt("own") {
+        Some("true") => f.set_own(true),
+        Some("false") => f.set_own(false),
+        Some(v) => return Err(format!("own 只收 true 或 false,给的是 {v:?}")),
+        None => {}
+    }
+    if f.own {
+        let (data, me, now) = (sh.desk.data.clone(), sh.desk.addr.clone(), sh.desk.now());
+        if !sh.house_spawn(Kind::First, crate::house::desk::Site::Page, true, move |_| Landed::FirstPayout(crate::house::first::land_payout_own(&data, &me, now))) {
+            sh.desk.busy_said();
+            return Ok("忙".into());
+        }
+        return Ok("卖家钥收款".into());
     }
     if f.payout.trim().is_empty() {
         sh.desk.tr.push(Step::Payout, crate::house::mark::FEATURE, "稍后设置".into());

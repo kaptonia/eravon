@@ -18,6 +18,7 @@ pub enum Fault {
     Unheard { tx_hash: String, why: String },
     TxNotYet { tx_hash: String, waited: u64 },
     Named { name: &'static str, why: String },
+    Group { stop: Box<Fault>, chains: Rows },
 }
 
 impl Fault {
@@ -32,7 +33,7 @@ impl Fault {
             Fault::NotYet { .. } => "E_V_NOT_YET",
             Fault::Reverted { .. } => "E_V_REVERTED",
             Fault::Unconfirmed { .. } => "E_V_UNCONFIRMED",
-            Fault::Series { stop, .. } => stop.name(),
+            Fault::Series { stop, .. } | Fault::Group { stop, .. } => stop.name(),
             Fault::Arg(_) => "E_V_ARG",
             Fault::SentVoid { .. } => "E_V_SENT_VOID",
             Fault::Unheard { .. } => "E_UNREACHABLE",
@@ -61,6 +62,7 @@ impl Fault {
             Fault::SentVoid { tx_hash, nonce } => format!("本机先前直发的这一笔 {tx_hash}(nonce {nonce})没有节点持有、那一个 nonce 已被用掉,再也上不了链;这一次什么也没发,已记为作废,再跑同一条命令即重新发出"),
             Fault::Unheard { why, .. } | Fault::Named { why, .. } => why.clone(),
             Fault::TxNotYet { tx_hash, waited } => format!("{tx_hash} 发出去了,等了 {waited} 秒还没上块;别再发这一笔,再跑同一条命令即先按哈希问它"),
+            Fault::Group { stop, .. } => stop.detail(),
         }
     }
 
@@ -83,6 +85,11 @@ impl Fault {
             Fault::SentVoid { tx_hash, nonce } => vec![("nonce", Out::N(*nonce)), ("txHash", Out::S(tx_hash.clone()))],
             Fault::Unheard { tx_hash, .. } => vec![("tx", Out::S(tx_hash.clone()))],
             Fault::TxNotYet { tx_hash, waited } => vec![("count", Out::N(*waited)), ("tx", Out::S(tx_hash.clone()))],
+            Fault::Group { stop, chains } => {
+                let mut m: Vec<(&'static str, Out)> = stop.extra().into_iter().filter(|(k, _)| *k != "chains").collect();
+                m.push(("chains", Out::A(chains.0.clone())));
+                m
+            }
             Fault::Series { sent, stop } => {
                 let mut m: Vec<(&'static str, Out)> = stop.extra().into_iter().filter(|(k, _)| *k != "txs").collect();
                 m.push(("txs", Out::A(sent.iter().map(|(tx, word)| Out::O(vec![("chain", Out::S((*word).to_string())), ("tx", Out::S(tx.clone()))])).collect())));
@@ -94,6 +101,18 @@ impl Fault {
 }
 
 pub type R<T> = Result<T, Fault>;
+
+#[derive(Clone, Debug)]
+pub struct Rows(pub Vec<eravon_literals::json::Out>);
+
+impl PartialEq for Rows {
+    fn eq(&self, o: &Rows) -> bool {
+        let w = |r: &Rows| eravon_literals::json::write(&eravon_literals::json::Out::A(r.0.clone()));
+        w(self) == w(o)
+    }
+}
+
+impl Eq for Rows {}
 
 const RULE_TOKEN: &str = "E_VAULT_RULE";
 

@@ -3,6 +3,10 @@ use super::*;
 #[derive(Clone, Debug, Default)]
 pub struct RotView {
     pub chains: Vec<(String, u64, &'static str, String, eravon_store::vault::Seat)>,
+    pub by_chain: Option<Out>,
+    pub counts: Vec<eravon_cli::vaultverbs::rotateverb::ChainCount>,
+    pub stops_on: Vec<(u64, eravon_store::vault::Seat, String, String)>,
+    pub former_on: Vec<(u64, String)>,
     pub txs: u64,
     pub txs_most: u64,
     pub owed: Vec<eravon_store::settings::HandOn>,
@@ -41,9 +45,13 @@ impl RotView {
                     eravon_cli::vaultverbs::rotate::Seg::Unread(w) => w.clone(),
                     _ => String::new(),
                 };
-                (c.name.to_string(), c.chain, c.seg.word(), detail, c.seat)
+                (c.name.clone(), c.chain, c.seg.word(), detail, c.seat)
             })
             .collect()
+    }
+
+    fn stops_of(cs: &[eravon_cli::vaultverbs::rotate::OnChain]) -> Vec<(u64, eravon_store::vault::Seat, String, String)> {
+        cs.iter().filter_map(|c| c.stop.as_ref().map(|(step, why)| (c.chain, c.seat, step.clone(), why.clone()))).collect()
     }
 
     pub fn awaiting(&self) -> bool {
@@ -60,8 +68,10 @@ impl RotView {
             ("backupAgain", Out::B(self.backup_again)),
             ("cases", Out::N(self.cases as u64)),
             ("casesUnread", Out::A(self.cases_unread.iter().map(|(c, n, w)| Out::O(vec![("chainId", Out::N(*c)), ("name", Out::S(n.clone())), ("why", Out::S(w.clone()))])).collect())),
+            ("byChain", self.by_chain.clone().unwrap_or(Out::A(Vec::new()))),
             ("chains", Out::A(self.chains.iter().map(|(n, c, st, d, _)| Out::O(vec![("chainId", Out::N(*c)), ("detail", s(d)), ("name", s(n)), ("state", s(st))])).collect())),
             ("deposits", Out::N(self.deposits as u64)),
+            ("formerOn", Out::A(self.former_on.iter().map(|(c, k)| Out::O(vec![("chainId", Out::N(*c)), ("key", s(k))])).collect())),
             ("handed", Out::N(self.handed as u64)),
             ("left", Out::A(self.left.iter().map(|x| s(x)).collect())),
             ("leftOn", Out::A(self.left_on.iter().map(|x| s(x)).collect())),
@@ -118,6 +128,10 @@ impl Settings {
         self.rotate = Some(eravon_cli::vaultverbs::rotate::listed(&i).and_then(|(from, n, l)| eravon_cli::vaultverbs::rotate::part_way(data, &me, &from, &l).map(|part| ((from, n, l), part))).map_err(said).map(|((_, _, l), part)| RotView {
             unfinished: part,
             chains: RotView::chains_of(&l.chains),
+            by_chain: Some(eravon_cli::vaultverbs::rotateverb::by_chain(&l)),
+            counts: eravon_cli::vaultverbs::rotateverb::chain_counts(&l),
+            stops_on: RotView::stops_of(&l.chains),
+            former_on: l.former_on.clone(),
             txs: l.txs,
             txs_most: l.txs_most,
             owed: l.owed.clone(),
@@ -149,6 +163,8 @@ impl Settings {
         let got = if keep { eravon_cli::vaultverbs::rotate::continue_on(&i, seam::WRITER) } else { eravon_cli::vaultverbs::rotate::fresh(&i, seam::WRITER) };
         self.rotate = Some(got.map_err(said).map(|d| RotView {
             chains: RotView::chains_of(&d.chains),
+            stops_on: RotView::stops_of(&d.chains),
+            unfinished: d.chains.iter().any(|c| c.stop.is_some()),
             new: d.new.clone(),
             phrase: d.phrase.as_deref().map(|p| p.split_whitespace().map(eravon_ui::secret::Secret::of).collect()).unwrap_or_default(),
             sent: d.sent.len(),

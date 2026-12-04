@@ -38,7 +38,17 @@ fn step(sh: &mut Shell, a: &Act) -> Said {
             (format!("保存开案设置 · {}", said_of(&pay.said)), eravon_payways::mark::FEATURE)
         }
         _ => {
-            pay.said = Some(crate::house::settings::payout_land(&data, &addr, &a.arg("a")?, &a.arg("again")?, now, &w(crate::house::i18n::Key::SetPayoutSaved)));
+            pay.said = Some(match a.opt("own") {
+                Some(v) => {
+                    let on = match v {
+                        "on" => true,
+                        "off" => false,
+                        other => return Err(format!("own 只收 on 或 off,给的是 {other:?}")),
+                    };
+                    crate::house::settings::payout_own_land(&data, &addr, on, now, &w(crate::house::i18n::Key::SetPayoutSaved))
+                }
+                None => crate::house::settings::payout_land(&data, &addr, &a.arg("a")?, &a.arg("again")?, now, &w(crate::house::i18n::Key::SetPayoutSaved)),
+            });
             pay.reread_payout(&data, &addr);
             (said_of(&pay.said), eravon_literals::trace::Feature::S9)
         }

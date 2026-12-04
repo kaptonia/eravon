@@ -168,6 +168,7 @@ const S_NAMES: &[&str] = &["chosen by this product: key store format and file na
 const S_COMPANY_VIEW: &[&str] =
     &["CHELEK standard (Chelek.sol)", "chosen by this product: company mode views"];
 const S_LOCAL: &[&str] = &["chosen by this product: local data encryption and backups"];
+const S_HOME_OWN: &[&str] = &["chosen by this product: its own member in a home's settings, by chain"];
 const S_PRODUCT: &[&str] = &["chosen by this product: its names"];
 const S_LOWER_NAME: &[&str] = &["chosen by this product: its names", "chosen by this product: URL scheme and bundle identifier"];
 const S_FORMS: &[&str] = &["chosen by this product: the format of its own files"];
@@ -295,7 +296,8 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::COMPANY_VIEWS[1], "eravon_literals::literals::COMPANY_VIEWS[1]", Role::CompanyView, S_COMPANY_VIEW),
     e(lit::COMPANY_VIEWS[2], "eravon_literals::literals::COMPANY_VIEWS[2]", Role::CompanyView, S_COMPANY_VIEW),
     e(lit::COMPANY_VIEWS[3], "eravon_literals::literals::COMPANY_VIEWS[3]", Role::CompanyView, S_COMPANY_VIEW),
-    e_at("ERAVON", "eravon_os::house::APP_FOLDER", &["eravon_os::house::DATA_FOLDER", "eravon_vault::home::HOME_STEM", "app::app_name::APP_NAME"], Role::ProductName, S_PRODUCT),
+    e_at("ERAVON", "eravon_os::house::APP_FOLDER", &["eravon_os::house::DATA_FOLDER", "eravon_vault::home::HOME_STEM"], Role::ProductName, S_PRODUCT),
+    e("Eravon", "app::app_name::APP_NAME", Role::ProductName, S_PRODUCT),
     e("eravon-entry-key", "eravon_ui::nav::ENTRY_KEY", Role::ProductName, S_PRODUCT),
     e("eravon-mdedit", "eravon_ui::mdedit::ID_HEAD", Role::ProductName, S_PRODUCT),
     e(".eravon-desk.d", "eravon_os::machine::APP_DIR", Role::ProductName, S_PRODUCT),
@@ -313,8 +315,9 @@ const FULL_ENTRIES: &[Entry] = &[
     e("eravon/names/v1", "eravon_seal::keybox::NAMES_INFO", Role::LocalData, S_NAMES),
     e("eravon/1", "eravon::tokens::SPEC", Role::DocumentForm, S_FORMS),
     e(crate::REGISTRY_NAME, "eravon_literals::REGISTRY_NAME", Role::ProductName, S_PRODUCT),
-    e("ERAVON.app", "app::house::bundle::APP_DIR", Role::ProductName, S_PRODUCT),
+    e("Eravon.app", "app::house::bundle::APP_DIR", Role::ProductName, S_PRODUCT),
     e_at("eravon-app", "app::house::bundle::EXECUTABLE", &["app::house::WRITER"], Role::ProductName, S_PRODUCT),
+    e("eravon-cli.exe", "eravon_os::house::CLI_EXE_WINDOWS", Role::ProductName, S_PRODUCT),
     e("eravon-door-", "eravon_os::door::NAME_HEAD", Role::ProductName, S_PRODUCT),
     e("eravon-key-", "eravon_vault::seam::KEYFILE_PREFIX", Role::ProductName, S_PRODUCT),
     e("eravon-grid-cell-h", "eravon_ui::grid::TARGET", Role::ProductName, S_PRODUCT),
@@ -362,6 +365,8 @@ const FULL_ENTRIES: &[Entry] = &[
     e("eravon-desk/backup-index/1", "eravon_vault::backup::INDEX_FORM", Role::DocumentForm, S_FORMS),
     e("eravon.store.candidates/1", "eravon_store::seam::V_CANDIDATES", Role::DocumentForm, S_FORMS),
     e("eravon.store.reading/3", "eravon_store::seam::V_READING", Role::DocumentForm, S_FORMS),
+    e("eravon.store.readings/1", "eravon_store::seam::V_READINGS", Role::DocumentForm, S_FORMS),
+    e("eravonChains", "eravon_vault::chains::OWN", Role::LocalData, S_HOME_OWN),
     e("eravon-door/1", "eravon_cli::door::FORM", Role::DocumentForm, S_FORMS),
     e("eravon.store.record/1", "eravon_store::seam::V_RECORD", Role::DocumentForm, S_FORMS),
     e("eravon.store.archive/1", "eravon_store::seam::V_ARCHIVE", Role::DocumentForm, S_FORMS),
@@ -519,7 +524,7 @@ mod tests {
         assert_eq!(n(Role::ZikaronSeam), 7, "ZIKARON 接点七条字面(借读,进 foreign 节):六条发现与索引,加单档记录包的首行");
         assert_eq!(n(Role::DeploySalt), 4, "四段部署盐原像(逻辑、名单簿、验证器、公告板)");
         assert_eq!(n(Role::PlatformIdentifier), 1, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at)");
-        assert_eq!(n(Role::LocalData), 19, "本机数据钥 info、备份魔数与后缀、封存魔数(两版)、封存层的删除标与主人域、位置域与位置摘要钥 info、密钥库格式字面第 2 版、绑定钥 info、金库的绑定域与成员和名两枚 info、命令行凭据域、直发记录封钥 info、已结单记录的形、块时刻记录与标准发射者记录的形");
+        assert_eq!(n(Role::LocalData), 20, "本机数据钥 info、备份魔数与后缀、封存魔数(两版)、封存层的删除标与主人域、位置域与位置摘要钥 info、密钥库格式字面第 2 版、绑定钥 info、金库的绑定域与成员和名两枚 info、命令行凭据域、直发记录封钥 info、已结单记录的形、块时刻记录与标准发射者记录的形,家设置里本家链附属格的成员名");
         assert_eq!(n(Role::LocalDataKind), lit::LOCAL_DATA_KINDS.len(), "档种类名表逐条登记");
         assert_eq!(n(Role::NameKind), lit::NAME_KINDS.len(), "出名函数的种类标签表逐条登记");
         assert_eq!(n(Role::CompanyView), lit::COMPANY_VIEWS.len(), "公司视图逐条登记(三视图与 holds)");

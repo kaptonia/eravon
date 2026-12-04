@@ -157,7 +157,7 @@ pub fn overview(data: &str, me: &str, r: &Row, o: Option<&Order>) -> Overview {
         },
         _ => Judge { addr: String::new(), state: "" },
     };
-    Overview { judge, placed: crate::day::of(r.placed), terms }
+    Overview { judge, placed: crate::when::day(r.placed), terms }
 }
 
 pub fn delivery(data: &str, me: &str, w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Delivery {

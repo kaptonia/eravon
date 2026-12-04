@@ -106,7 +106,7 @@ fn every() -> Vec<Action> {
         Action::SelfCheck,
         Action::Measure,
         Action::Quit,
-        Action::SwitchRole,
+        Action::SwitchRole { to: app::roles::Role::Grantee },
         Action::ReadIdentities,
         Action::NewIdentity,
         Action::ConfirmIdentity { answers: Vec::new(), label: s() },
@@ -137,12 +137,17 @@ fn every() -> Vec<Action> {
         Action::SetEndpoints { specs: "31337=http://127.0.0.1:8545".into() },
         Action::SetLogAsks { n: 7 },
         Action::SetRestMode { on: true },
-        Action::AddRest { base: "https://api.etherscan.io/v2/api".into(), key: app::secret::Secret::of("vg-key") },
-        Action::RemoveRest { base: "https://api.etherscan.io/v2/api".into() },
+        Action::AddRest { chain: "31337".into(), base: "https://api.etherscan.io/v2/api".into(), key: app::secret::Secret::of("vg-key") },
+        Action::RemoveRest { chain: "31337".into(), base: "https://api.etherscan.io/v2/api".into() },
         Action::SetLang { lang: app::lang::Lang::En },
         Action::SetZone { zone: app::when::Zone::Utc },
         Action::SetAppearance { appearance: s() },
         Action::TakeWriter,
+        Action::AddChain { cells: Vec::new() },
+        Action::ChooseChain { cells: Vec::new() },
+        Action::CheckChain { cells: Vec::new() },
+        Action::RemoveChain { chain: s() },
+        Action::ListChains,
         Action::ReadCliPath,
         Action::SetCliPath { on: false },
         Action::SetCliAnchor { to: app::machine::CliAnchor::Send },
@@ -152,7 +157,7 @@ fn every() -> Vec<Action> {
         Action::CliAloneOff,
         Action::CliPassAdd { note: "vg".into(), pin: String::new().into() },
         Action::CliPassDrop { tag: "0000000000000000".into() },
-        Action::FaceConsent { identity: format!("0x{}", "13".repeat(20)), role: "payout".into(), pin: Secret::default() },
+        Action::FaceConsent { identity: format!("0x{}", "13".repeat(20)), role: "eravon-seller".into(), pin: Secret::default() },
         Action::SetProxy { choice: s() },
         Action::House(app::house::act::Act::of(app::house::action::Action::Skin)),
     ]
@@ -175,7 +180,16 @@ fn drive_read_only(shell: &mut Shell, mode: &str, root: &Path) -> usize {
     let skip = [app::lock::LOCK_FILE];
     settle(shell);
     let before = files(root, &skip);
-    let writes: Vec<Action> = every().into_iter().filter(writes_home).collect();
+    let here = shell.settings.chains.first().map(|c| c.chain_id.to_string()).unwrap_or_default();
+    let writes: Vec<Action> = every()
+        .into_iter()
+        .filter(writes_home)
+        .map(|a| match a {
+            Action::AddRest { base, key, .. } => Action::AddRest { chain: here.clone(), base, key },
+            Action::RemoveRest { base, .. } => Action::RemoveRest { chain: here.clone(), base },
+            other => other,
+        })
+        .collect();
     let mut refused = 0;
     for a in writes {
         let name = a.name();

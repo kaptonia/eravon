@@ -113,16 +113,20 @@ fn upto(f: &Flags) -> Result<a2::seam::Upto, Misuse> {
     a2::seam::Upto::of_range(0, to, None).map_err(|_| Misuse::bad("--to", f.one("--to").unwrap_or_default(), eravon_literals::misuse::NOT_INT))
 }
 
+fn chain_of(f: &Flags) -> u64 {
+    f.one("--chain").and_then(|s| s.parse().ok()).unwrap_or(eravon_literals::constants::default_network().chain_id)
+}
+
 fn table(f: &Flags) -> Result<Result<Table, a2::fault::Fault>, Misuse> {
     if let Some(path) = f.one("--table") {
         let bytes = std::fs::read(path).map_err(|_| Misuse::unreadable(path, eravon_literals::misuse::UNREADABLE))?;
-        return Ok(Table::open(&bytes));
+        return Ok(Table::open(chain_of(f), &bytes));
     }
     let inline = f.many("--endpoint");
     if inline.is_empty() {
         return Err(Misuse::args(eravon_literals::misuse::NEED_ENDPOINTS));
     }
-    Ok(Table::new(inline.iter().map(|x| (*x).to_string()).collect()))
+    Ok(Table::new(chain_of(f), inline.iter().map(|x| (*x).to_string()).collect()))
 }
 
 fn wire(f: &Flags) -> a2::fault::R<Auto> {
@@ -130,7 +134,7 @@ fn wire(f: &Flags) -> a2::fault::R<Auto> {
 }
 
 fn chain_and_logic(f: &Flags) -> Result<(u64, String), Misuse> {
-    let (chain, logic, _) = eravon_standard::chain::standard_table();
+    let (chain, logic) = (chain_of(f), eravon_literals::constants::STANDARD_TABLE.logic);
     let c = match f.one("--chain") {
         None => chain,
         Some(s) => s.parse().map_err(|_| Misuse::not_int("--chain", s))?,

@@ -19,6 +19,13 @@ mod wallet;
 pub(crate) use goods::follow;
 
 pub fn run(sh: &mut Shell, a: &Act) -> Said {
+    let was = sh.desk.acting.replace(a.step);
+    let said = domains(sh, a);
+    sh.desk.acting = was;
+    said
+}
+
+fn domains(sh: &mut Shell, a: &Act) -> Said {
     sh.desk.rows_gen += 1;
     let domains: [fn(&mut Shell, &Act) -> Option<Said>; 14] = [core::run, complaint::run, first::run, settings::run, orders::run, goods::run, inner::run, cands::run, payways::run, wallet::run, export::run, queue::run, bo::run, paylink::run];
     for d in domains {

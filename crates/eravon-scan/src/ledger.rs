@@ -25,8 +25,8 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn to_head(chain_id: u64, head: u64, registries: Vec<Emitter>, senders: Vec<String>) -> Window {
-        Window { chain_id, from: a2::read::records_from(head), to: head, registries, senders }
+    pub fn to_head(chain_id: u64, floor: u64, head: u64, registries: Vec<Emitter>, senders: Vec<String>) -> Window {
+        Window { chain_id, from: a2::read::records_from(floor, head), to: head, registries, senders }
     }
 }
 
@@ -100,6 +100,8 @@ pub fn query_from(chain_id: u64, emitter: Option<&str>, from: u64) -> u64 {
 
 pub const UNCHECKED: &str = "未经证据核";
 
+pub const UNREAD: &str = "未读取:读数册里还没有这一锚的证据";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotAnchor {
     pub tx: String,
@@ -131,6 +133,10 @@ pub struct Ledger {
     pub entries: Vec<Held>,
     pub lineage: BTreeSet<String>,
     pub discarded: Vec<Discarded>,
+    pub untested: Vec<Untested>,
+    pub unadded: Vec<u64>,
+    pub unread: Vec<u64>,
+    pub unproved: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,6 +164,10 @@ impl Ledger {
 
     pub fn discarded_entry(&self, entry_id: &str) -> Option<&Discarded> {
         self.discarded.iter().find(|d| d.entry_id.eq_ignore_ascii_case(entry_id))
+    }
+
+    pub fn broken(&self) -> bool {
+        self.report.as_ref().is_some_and(eravon_galeed_scan::fast::broken)
     }
 }
 
@@ -188,6 +198,50 @@ fn from_own(w: Window) -> Window {
 }
 
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Untested {
+    pub chain_id: u64,
+    pub block_number: u64,
+    pub block_hash: String,
+    pub tx: String,
+    pub log_index: u64,
+    pub emitter: String,
+    pub sender: String,
+    pub hash: String,
+    pub bytes: Option<Vec<u8>>,
+}
+
+pub type Pick<'a> = &'a dyn Fn(&Untested) -> bool;
+
+struct Leg {
+    table: Table,
+    head: u64,
+    chain: u64,
+}
+
+struct Cand {
+    leg: usize,
+    log: Log,
+    block_hash: String,
+    listed: bool,
+    window: Window,
+    seen: Untested,
+}
+
+pub struct Reader<'a, T: Transport> {
+    t: &'a T,
+    ev: &'a dyn Evidence,
+    legs: Vec<Leg>,
+    root: String,
+    narrow: Vec<String>,
+    unadded: Vec<u64>,
+    unread: Vec<u64>,
+    windows: Vec<(usize, Window)>,
+    cands: Vec<Cand>,
+    known: crate::judged::Record,
+    held: crate::judged::Record,
+}
+
 pub fn read<T: Transport>(
     t: &T,
     table: &Table,
@@ -197,54 +251,128 @@ pub fn read<T: Transport>(
     basis: &Value,
     head: u64,
 ) -> R<Ledger> {
-    crate::mark::mark(crate::mark::FEATURE);
+    Reader::single(t, table, ev, chain_id, root, basis, head)?.judge(None, None)
+}
+
+pub fn read_over<T: Transport>(t: &T, table: &Table, ev: &dyn Evidence, head: u64, root: &str, basis: &Value, pick: Option<Pick<'_>>) -> R<Ledger> {
+    Reader::over(t, table, ev, head, root, basis)?.judge(pick, None)
+}
+
+fn declared_of(basis: &Value) -> R<Vec<Window>> {
     eravon_galeed_scan::basis::read(basis).ok_or_else(|| Fault::Form("基底不合 galeed/1 §9.4(核不收)".into()))?;
-    let declared = windows(basis).ok_or_else(|| Fault::Form("基底的成员读不出(chains/registries/senders)".into()))?;
-    let (ws, narrow) = reach(&declared, chain_id, head);
-    let topic0 = crate::scan::anchored_topic0();
-    let mut seen: BTreeSet<(String, u64)> = BTreeSet::new();
-    let mut records = Vec::new();
-    let mut not_anchors = Vec::new();
-    let mut emitters = Vec::new();
-    let mut unchecked = Vec::new();
-    let known = crate::judged::known();
-    let mut new = crate::judged::Record::default();
-    let mut candidates: Vec<(Log, String, bool, Window)> = Vec::new();
-    for w in &ws {
-        let senders: Vec<String> = w.senders.iter().map(|s| crate::log::address_topic(s)).collect::<R<_>>()?;
-        if senders.is_empty() {
-            continue;
+    windows(basis).ok_or_else(|| Fault::Form("基底的成员读不出(chains/registries/senders)".into()))
+}
+
+pub fn chains_of(basis: &Value) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    for w in windows(basis).unwrap_or_default() {
+        if !out.contains(&w.chain_id) {
+            out.push(w.chain_id);
         }
-        let class = w.registries.iter().any(|e| matches!(e, Emitter::Class(_)));
-        let mut asks: Vec<Option<String>> = if class {
-            Vec::new()
-        } else {
-            w.registries.iter().filter_map(|e| match e {
-                Emitter::Address(a) => Some(Some(a.clone())),
-                Emitter::Class(_) => None,
-            }).collect()
-        };
-        if class {
-            asks.push(None);
+    }
+    out
+}
+
+impl<'a, T: Transport> Reader<'a, T> {
+    pub fn single(t: &'a T, table: &Table, ev: &'a dyn Evidence, chain_id: u64, root: &str, basis: &Value, head: u64) -> R<Reader<'a, T>> {
+        crate::mark::mark(crate::mark::FEATURE);
+        let declared = declared_of(basis)?;
+        let (ws, narrow) = reach(&declared, chain_id, head);
+        let leg = Leg { table: table.clone(), head, chain: chain_id };
+        Reader::gather(t, ev, vec![leg], ws.into_iter().map(|w| (0, w)).collect(), narrow, Vec::new(), Vec::new(), root)
+    }
+
+    pub fn over(t: &'a T, table: &Table, ev: &'a dyn Evidence, head: u64, root: &str, basis: &Value) -> R<Reader<'a, T>> {
+        crate::mark::mark(crate::mark::FEATURE);
+        let declared = declared_of(basis)?;
+        let mut legs = vec![Leg { table: table.clone(), head, chain: table.on }];
+        let mut unadded: Vec<u64> = Vec::new();
+        let mut unread: Vec<u64> = Vec::new();
+        let mut narrow: Vec<String> = Vec::new();
+        let mut ws: Vec<(usize, Window)> = Vec::new();
+        for chain in chains_of(basis) {
+            let leg = if chain == table.on {
+                Some(0)
+            } else {
+                match table.kin.on(chain) {
+                    None => None,
+                    Some(tb) => match a2::read::height(t, &tb) {
+                        Ok((h, _)) => {
+                            legs.push(Leg { table: tb, head: h, chain });
+                            Some(legs.len() - 1)
+                        }
+                        Err(e) => {
+                            narrow.push(format!("链 {chain} 读不到:{}", Fault::from(e).detail()));
+                            unread.push(chain);
+                            continue;
+                        }
+                    },
+                }
+            };
+            let Some(i) = leg else {
+                unadded.push(chain);
+                continue;
+            };
+            let own: Vec<Window> = declared.iter().filter(|w| w.chain_id == chain).cloned().collect();
+            let (kept, said) = reach(&own, chain, legs[i].head);
+            narrow.extend(said);
+            ws.extend(kept.into_iter().map(|w| (i, w)));
         }
-        let mut found: Vec<(Log, String)> = Vec::new();
-        let topics: Vec<Vec<String>> = vec![vec![topic0.clone()], senders.to_vec()];
-        let reads: Vec<(Option<&str>, &[Vec<String>], u64, a2::seam::Upto)> = asks
-            .iter()
-            .map(|addr| (addr.as_deref(), topics.as_slice(), query_from(w.chain_id, addr.as_deref(), w.from), a2::seam::Upto::Block(w.to)))
-            .filter(|r| r.2 <= w.to)
-            .collect();
-        a2::read::logs_any_ahead(t, table, &reads, true);
-        for addr in asks {
-            let from = query_from(w.chain_id, addr.as_deref(), w.from);
-            if from > w.to {
+        Reader::gather(t, ev, legs, ws, narrow, unadded, unread, root)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn gather(t: &'a T, ev: &'a dyn Evidence, legs: Vec<Leg>, windows: Vec<(usize, Window)>, mut narrow: Vec<String>, unadded: Vec<u64>, mut unread: Vec<u64>, root: &str) -> R<Reader<'a, T>> {
+        let topic0 = crate::scan::anchored_topic0();
+        let mut seen: BTreeSet<(u64, String, u64)> = BTreeSet::new();
+        let mut cands: Vec<Cand> = Vec::new();
+        for (i, w) in &windows {
+            let table = &legs[*i].table;
+            let senders: Vec<String> = w.senders.iter().map(|s| crate::log::address_topic(s)).collect::<R<_>>()?;
+            if senders.is_empty() {
                 continue;
             }
-            {
-                let (rows, _) = a2::read::logs_any_whole(t, table, addr.as_deref(), &topics, from, a2::seam::Upto::Block(w.to)).map_err(Fault::from)?;
+            let class = w.registries.iter().any(|e| matches!(e, Emitter::Class(_)));
+            let mut asks: Vec<Option<String>> = if class {
+                Vec::new()
+            } else {
+                w.registries.iter().filter_map(|e| match e {
+                    Emitter::Address(a) => Some(Some(a.clone())),
+                    Emitter::Class(_) => None,
+                }).collect()
+            };
+            if class {
+                asks.push(None);
+            }
+            let mut found: Vec<(Log, String)> = Vec::new();
+            let topics: Vec<Vec<String>> = vec![vec![topic0.clone()], senders.to_vec()];
+            let reads: Vec<a2::read::LogAsk> = asks
+                .iter()
+                .map(|addr| a2::read::LogAsk::named(addr.as_deref(), topics.clone(), 1, query_from(w.chain_id, addr.as_deref(), w.from), a2::seam::Upto::Block(w.to)))
+                .filter(|r| r.from <= w.to)
+                .collect();
+            a2::read::logs_asked_ahead(t, table, &reads, true);
+            if unread.contains(&w.chain_id) {
+                continue;
+            }
+            for addr in asks {
+                let from = query_from(w.chain_id, addr.as_deref(), w.from);
+                if from > w.to {
+                    continue;
+                }
+                let (rows, _) = match a2::read::logs_asked_whole(t, table, &a2::read::LogAsk::named(addr.as_deref(), topics.clone(), 1, from, a2::seam::Upto::Block(w.to))) {
+                    Ok(x) => x,
+                    Err(e) if *i != 0 => {
+                        narrow.push(format!("链 {} 读不到:{}", w.chain_id, Fault::from(e).detail()));
+                        unread.push(w.chain_id);
+                        found.clear();
+                        break;
+                    }
+                    Err(e) => return Err(Fault::from(e)),
+                };
                 for row in &rows {
                     let l = Log::read(row)?;
-                    if !seen.insert((l.tx.to_ascii_lowercase(), l.log_index)) {
+                    if !seen.insert((w.chain_id, l.tx.to_ascii_lowercase(), l.log_index)) {
                         continue;
                     }
                     if l.topics.len() != 3 {
@@ -254,69 +382,159 @@ pub fn read<T: Transport>(
                     found.push((l, block_hash));
                 }
             }
+            let registry = |a: &str| w.registries.iter().any(|e| matches!(e, Emitter::Address(x) if x == a));
+            let place = |a: &str| w.registries.iter().position(|e| matches!(e, Emitter::Address(x) if x == a)).unwrap_or(w.registries.len());
+            found.sort_by_key(|(l, _)| place(&l.address.to_ascii_lowercase()));
+            for (l, block_hash) in found {
+                let listed = registry(&l.address.to_ascii_lowercase());
+                if !listed && !class {
+                    continue;
+                }
+                let seen = seen_of(w.chain_id, &l, &block_hash);
+                cands.push(Cand { leg: *i, log: l, block_hash, listed, window: w.clone(), seen });
+            }
         }
-        let registry = |a: &str| w.registries.iter().any(|e| matches!(e, Emitter::Address(x) if x == a));
-        let place = |a: &str| w.registries.iter().position(|e| matches!(e, Emitter::Address(x) if x == a)).unwrap_or(w.registries.len());
-        found.sort_by_key(|(l, _)| place(&l.address.to_ascii_lowercase()));
-        for (l, block_hash) in found {
-            let listed = registry(&l.address.to_ascii_lowercase());
-            if !listed && !class {
+        cands.retain(|c| !unread.contains(&c.window.chain_id));
+        Ok(Reader { t, ev, legs, root: root.to_string(), narrow, unadded, unread, windows, cands, known: crate::judged::known(), held: crate::judged::Record::default() })
+    }
+
+    pub fn unadded(&self) -> &[u64] {
+        &self.unadded
+    }
+
+    pub fn unread(&self) -> &[u64] {
+        &self.unread
+    }
+
+    pub fn judge(&mut self, pick: Option<Pick<'_>>, progress: Option<&dyn Fn(u64, u64)>) -> R<Ledger> {
+        let key_of = |c: &Cand| crate::judged::Key::of(c.window.chain_id, &c.block_hash, &c.log.tx, c.log.log_index);
+        let mut take: Vec<usize> = Vec::new();
+        let mut untested: Vec<Untested> = Vec::new();
+        for (n, c) in self.cands.iter().enumerate() {
+            let k = key_of(c);
+            let tested = match pick {
+                None => true,
+                Some(p) => self.known.anchors.contains_key(&k) || self.held.anchors.contains_key(&k) || p(&c.seen),
+            };
+            if tested {
+                take.push(n);
+            } else {
+                untested.push(c.seen.clone());
+            }
+        }
+        let replay = eravon_chain::recall::current().is_some();
+        for (i, leg) in self.legs.iter().enumerate().filter(|_| !replay) {
+            let fresh: Vec<(&Log, &str)> = take
+                .iter()
+                .map(|n| &self.cands[*n])
+                .filter(|c| c.leg == i && !self.known.anchors.contains_key(&key_of(c)) && !self.held.anchors.contains_key(&key_of(c)))
+                .map(|c| (&c.log, c.block_hash.as_str()))
+                .collect();
+            if fresh.is_empty() {
                 continue;
             }
-            candidates.push((l, block_hash, listed, w.clone()));
-        }
-    }
-    let key_of = |l: &Log, h: &str| crate::judged::Key::of(chain_id, h, &l.tx, l.log_index);
-    let new_ones: Vec<(&Log, &str)> = candidates.iter().filter(|(l, h, _, _)| !known.anchors.contains_key(&key_of(l, h))).map(|(l, h, _, _)| (l, h.as_str())).collect();
-    ev.ahead(chain_id, &new_ones);
-    for (l, block_hash, listed, w) in &candidates {
-        let key = key_of(l, block_hash);
-        let judged = match known.anchors.get(&key) {
-            Some(j) => Ok(j.clone()),
-            None => tested(ev, chain_id, l, block_hash).inspect(|j| {
-                new.anchors.insert(key, j.clone());
-            }),
-        }
-        .and_then(|j| in_basis(ev, chain_id, w, l, *listed, j, &known.codes, &mut new.codes));
-        let judged = match judged {
-            Ok(j) => j,
-            Err(e) => {
-                unchecked.push(NotAnchor { tx: l.tx.clone(), log_index: l.log_index, emitter: l.address.to_ascii_lowercase(), block: l.block, reason: format!("{UNCHECKED}:{}", e.detail()) });
-                continue;
-            }
-        };
-        match judged {
-            crate::judged::Judged::Nothing(why) => not_anchors.push(NotAnchor { tx: l.tx.clone(), log_index: l.log_index, emitter: l.address.to_ascii_lowercase(), block: l.block, reason: why }),
-            crate::judged::Judged::Shows(r) => {
-                emitters.push((l.tx.to_ascii_lowercase(), l.address.to_ascii_lowercase()));
-                records.push(r);
+            if i == 0 {
+                self.ev.ahead(leg.chain, &fresh);
+            } else {
+                crate::evidence::OnChain { t: self.t, table: &leg.table }.ahead(leg.chain, &fresh);
             }
         }
+        let mut records = Vec::new();
+        let mut not_anchors = Vec::new();
+        let mut emitters = Vec::new();
+        let mut unchecked = Vec::new();
+        let mut unproved: Vec<String> = Vec::new();
+        let mut cut_at: BTreeSet<(u64, u64)> = BTreeSet::new();
+        let mut new = crate::judged::Record::default();
+        let mut codes = self.known.codes.clone();
+        codes.extend(self.held.codes.iter().map(|(k, v)| (k.clone(), v.clone())));
+        for n in &take {
+            let c = &self.cands[*n];
+            let chain = c.window.chain_id;
+            let own;
+            let ev: &dyn Evidence = if c.leg == 0 {
+                self.ev
+            } else {
+                own = crate::evidence::OnChain { t: self.t, table: &self.legs[c.leg].table };
+                &own
+            };
+            let key = key_of(c);
+            let judged = match self.known.anchors.get(&key).or_else(|| self.held.anchors.get(&key)) {
+                Some(j) => Ok(j.clone()),
+                None if replay => Err(Fault::Form(UNREAD.to_string())),
+                None => tested(ev, chain, &c.log, &c.block_hash).inspect(|j| {
+                    new.anchors.insert(key.clone(), j.clone());
+                }),
+            }
+            .and_then(|j| in_basis(ev, chain, &c.window, &c.log, c.listed, j, &codes, &mut new.codes, replay));
+            if let Some(f) = progress {
+                f(chain, c.log.block);
+            }
+            let l = &c.log;
+            let judged = match judged {
+                Ok(j) => j,
+                Err(e) => {
+                    unchecked.push(NotAnchor { tx: l.tx.clone(), log_index: l.log_index, emitter: l.address.to_ascii_lowercase(), block: l.block, reason: format!("{UNCHECKED}:{}", e.detail()) });
+                    unproved.push(c.seen.hash.clone());
+                    cut_at.insert((chain, l.block));
+                    continue;
+                }
+            };
+            match judged {
+                crate::judged::Judged::Nothing(why) => not_anchors.push(NotAnchor { tx: l.tx.clone(), log_index: l.log_index, emitter: l.address.to_ascii_lowercase(), block: l.block, reason: why }),
+                crate::judged::Judged::Shows(r) => {
+                    emitters.push((l.tx.to_ascii_lowercase(), l.address.to_ascii_lowercase()));
+                    records.push(r);
+                }
+            }
+        }
+        crate::judged::add(&new);
+        for (k, j) in new.anchors {
+            self.held.anchors.entry(k).or_insert(j);
+        }
+        for (k, c) in new.codes {
+            self.held.codes.entry(k).or_insert(c);
+        }
+        let mut narrow = self.narrow.clone();
+        for (chain, b) in &cut_at {
+            narrow.push(format!("链 {chain} 第 {b} 块有锚取不到证据,基底剔除这一块"));
+        }
+        records.retain(|r| !cut_at.contains(&(r.chain_id, r.block_number)));
+        let ws: Vec<Window> = self.windows.iter().map(|(_, w)| w.clone()).collect();
+        let ws = cut(&ws, &cut_at);
+        let basis = basis_of(&ws);
+        let mut l = audited(&self.root, basis, narrow, records, not_anchors);
+        l.emitters = emitters;
+        l.unchecked = unchecked;
+        l.untested = untested;
+        l.unadded = self.unadded.clone();
+        l.unread = self.unread.clone();
+        l.unproved = unproved;
+        Ok(l)
     }
-    crate::judged::add(&new);
-    let mut narrow = narrow;
-    let cut_at: BTreeSet<u64> = unchecked.iter().map(|n| n.block).collect();
-    for b in &cut_at {
-        narrow.push(format!("链 {chain_id} 第 {b} 块有锚取不到证据,基底剔除这一块"));
-    }
-    records.retain(|r| !(r.chain_id == chain_id && cut_at.contains(&r.block_number)));
-    let ws = cut(&ws, chain_id, &cut_at);
-    let basis = basis_of(&ws);
-    let mut l = audited(root, basis, narrow, records, not_anchors);
-    l.emitters = emitters;
-    l.unchecked = unchecked;
-    Ok(l)
 }
 
-fn cut(ws: &[Window], chain_id: u64, blocks: &BTreeSet<u64>) -> Vec<Window> {
+fn seen_of(chain: u64, l: &Log, block_hash: &str) -> Untested {
+    let hash = l.topics.get(2).map(|h| k1::hash::hex_encode(h).to_ascii_lowercase()).unwrap_or_default();
+    let bytes = l.topics.get(2).and_then(|h| eravon_galeed_scan::carried(&l.data, h));
+    Untested {
+        chain_id: chain,
+        block_number: l.block,
+        block_hash: block_hash.to_ascii_lowercase(),
+        tx: l.tx.to_ascii_lowercase(),
+        log_index: l.log_index,
+        emitter: l.address.to_ascii_lowercase(),
+        sender: l.topic_address(1).map(|a| a.to_ascii_lowercase()).unwrap_or_default(),
+        hash,
+        bytes,
+    }
+}
+
+fn cut(ws: &[Window], blocks: &BTreeSet<(u64, u64)>) -> Vec<Window> {
     let mut out = Vec::new();
     for w in ws {
-        if w.chain_id != chain_id {
-            out.push(w.clone());
-            continue;
-        }
         let mut from = w.from;
-        for &b in blocks.iter().filter(|b| **b >= w.from && **b <= w.to) {
+        for &(_, b) in blocks.iter().filter(|(c, b)| *c == w.chain_id && *b >= w.from && *b <= w.to) {
             if b > from {
                 out.push(Window { from, to: b - 1, ..w.clone() });
             }
@@ -383,18 +601,19 @@ fn tested(ev: &dyn Evidence, chain_id: u64, l: &Log, block_hash: &str) -> R<crat
 }
 
 #[allow(clippy::too_many_arguments)]
-fn in_basis(ev: &dyn Evidence, chain_id: u64, w: &Window, l: &Log, listed: bool, judged: crate::judged::Judged, known: &std::collections::BTreeMap<(u64, String, u64), String>, new: &mut std::collections::BTreeMap<(u64, String, u64), String>) -> R<crate::judged::Judged> {
+#[allow(clippy::too_many_arguments)]
+fn in_basis(ev: &dyn Evidence, chain_id: u64, w: &Window, l: &Log, listed: bool, judged: crate::judged::Judged, known: &std::collections::BTreeMap<(u64, String, u64), String>, new: &mut std::collections::BTreeMap<(u64, String, u64), String>, replay: bool) -> R<crate::judged::Judged> {
     let crate::judged::Judged::Shows(r) = &judged else { return Ok(judged) };
     if !sender_listed(w, &r.sender) {
         return Ok(crate::judged::Judged::Nothing("sender outside the basis".into()));
     }
-    if !listed && !admitted(ev, w, l, chain_id, known, new)? {
+    if !listed && !admitted(ev, w, l, chain_id, known, new, replay)? {
         return Ok(crate::judged::Judged::Nothing("emitter outside the basis".into()));
     }
     Ok(judged)
 }
 
-fn admitted(ev: &dyn Evidence, w: &Window, l: &Log, chain_id: u64, known: &std::collections::BTreeMap<(u64, String, u64), String>, new: &mut std::collections::BTreeMap<(u64, String, u64), String>) -> R<bool> {
+fn admitted(ev: &dyn Evidence, w: &Window, l: &Log, chain_id: u64, known: &std::collections::BTreeMap<(u64, String, u64), String>, new: &mut std::collections::BTreeMap<(u64, String, u64), String>, replay: bool) -> R<bool> {
     let addr = l.address.to_ascii_lowercase();
     if w.registries.iter().any(|e| matches!(e, Emitter::Address(a) if *a == addr)) {
         return Ok(true);
@@ -409,6 +628,7 @@ fn admitted(ev: &dyn Evidence, w: &Window, l: &Log, chain_id: u64, known: &std::
     let at = (chain_id, addr.clone(), l.block);
     let h = match known.get(&at).or_else(|| new.get(&at)) {
         Some(h) => h.clone(),
+        None if replay => return Err(Fault::Form(UNREAD.to_string())),
         None => {
             let h = ev.code_hash_at(&addr, l.block)?.to_ascii_lowercase();
             new.insert(at, h.clone());
@@ -468,6 +688,10 @@ impl Ledger {
     pub fn audit_input(&self) -> Option<Vec<u8>> {
         k1::canon::canonical(&input_of(&self.root, &self.basis, &self.records)).ok()
     }
+
+    pub fn input(&self) -> Option<k1::audit::Input> {
+        k1::audit::read_input(&input_of(&self.root, &self.basis, &self.records))
+    }
 }
 
 fn sender_listed(w: &Window, sender: &str) -> bool {
@@ -484,6 +708,28 @@ pub fn audited(root: &str, basis: Value, narrow: Vec<String>, records: Vec<k1::a
     let records = kept(records);
     let input = input_of(root, &basis, &records);
     let read = k1::audit::read_input(&input);
+    of_input(root, basis, narrow, records, not_anchors, read)
+}
+
+pub fn joined(base: &Ledger, more: &Ledger) -> Ledger {
+    let mut records = base.records.clone();
+    for r in &more.records {
+        if !records.iter().any(|x| x.chain_id == r.chain_id && x.block_number == r.block_number && x.tx == r.tx && x.hash == r.hash) {
+            records.push(r.clone());
+        }
+    }
+    let records = kept(records);
+    let input = k1::audit::Input { root: base.root.to_ascii_lowercase(), anchors: records.clone(), basis: base.basis.clone() };
+    let mut l = of_input(&base.root, base.basis.clone(), base.narrow.clone(), records, more.not_anchors.clone(), Some(input));
+    l.emitters = base.emitters.iter().chain(&more.emitters).cloned().collect();
+    l.unchecked = more.unchecked.clone();
+    l.unadded = base.unadded.clone();
+    l.unread = base.unread.clone();
+    l.unproved = base.unproved.iter().chain(&more.unproved).cloned().collect();
+    l
+}
+
+fn of_input(root: &str, basis: Value, narrow: Vec<String>, records: Vec<k1::audit::Record>, not_anchors: Vec<NotAnchor>, read: Option<k1::audit::Input>) -> Ledger {
     let report = read.as_ref().map(k1::audit::audit);
     let mut carried: Vec<(String, Vec<u8>, Value, u64, String)> = Vec::new();
     let mut by_order: Vec<&k1::audit::Record> = records.iter().collect();
@@ -520,7 +766,7 @@ pub fn audited(root: &str, basis: Value, narrow: Vec<String>, records: Vec<k1::a
     };
     entries.sort_by(|a, b| (seq(a), a.entry_id.as_bytes()).cmp(&(seq(b), b.entry_id.as_bytes())));
     let discarded = discarded_of(report.as_ref());
-    Ledger { root: root.to_ascii_lowercase(), basis, narrow, records, not_anchors, emitters: Vec::new(), unchecked: Vec::new(), report, entries, lineage, discarded }
+    Ledger { root: root.to_ascii_lowercase(), basis, narrow, records, not_anchors, emitters: Vec::new(), unchecked: Vec::new(), report, entries, lineage, discarded, untested: Vec::new(), unadded: Vec::new(), unread: Vec::new(), unproved: Vec::new() }
 }
 
 fn discarded_of(report: Option<&Value>) -> Vec<Discarded> {
@@ -633,14 +879,14 @@ mod tests {
         let shows = |j: &crate::judged::Judged| matches!(j, crate::judged::Judged::Shows(_));
         let why = |j: crate::judged::Judged| match j { crate::judged::Judged::Nothing(w) => w, crate::judged::Judged::Shows(_) => "shows".into() };
         let named = basis(&[&signer], vec![Emitter::Address(emitter.clone())]);
-        assert!(shows(&in_basis(&ev, 1, &named, &log, true, kept.clone(), &codes, &mut new).expect("judged")));
+        assert!(shows(&in_basis(&ev, 1, &named, &log, true, kept.clone(), &codes, &mut new, false).expect("judged")));
         let others = basis(&[&other], vec![Emitter::Address(emitter.clone())]);
-        assert_eq!(why(in_basis(&ev, 1, &others, &log, true, kept.clone(), &codes, &mut new).expect("judged")), "sender outside the basis");
+        assert_eq!(why(in_basis(&ev, 1, &others, &log, true, kept.clone(), &codes, &mut new, false).expect("judged")), "sender outside the basis");
         let elsewhere = basis(&[&signer], vec![Emitter::Address(other.clone())]);
-        assert_eq!(why(in_basis(&ev, 1, &elsewhere, &log, false, kept.clone(), &codes, &mut new).expect("judged")), "emitter outside the basis");
+        assert_eq!(why(in_basis(&ev, 1, &elsewhere, &log, false, kept.clone(), &codes, &mut new, false).expect("judged")), "emitter outside the basis");
         codes.insert((1, emitter.clone(), 7), format!("0x{}", "cc".repeat(32)));
         let class = basis(&[&signer], vec![Emitter::Class(format!("0x{}", "cc".repeat(32)))]);
-        assert!(shows(&in_basis(&ev, 1, &class, &log, false, kept.clone(), &codes, &mut new).expect("judged")));
+        assert!(shows(&in_basis(&ev, 1, &class, &log, false, kept.clone(), &codes, &mut new, false).expect("judged")));
         assert_eq!(ev.0.get(), 0, "the kept code value is read, nothing asked");
     }
 
@@ -709,7 +955,7 @@ mod tests {
 
     #[test]
     fn an_unread_fact_leaves_only_that_candidate_unjudged() {
-        let table = Table::new(vec!["http://127.0.0.1:1".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:1".into()]).unwrap();
         let mut x = w(31_337, 0, 10);
         x.registries = vec![Emitter::Class(format!("0x{}", "cc".repeat(32)))];
         let ev = Kits { asked: std::sync::Mutex::new(Vec::new()) };

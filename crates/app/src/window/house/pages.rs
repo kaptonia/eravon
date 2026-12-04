@@ -152,21 +152,16 @@ impl Win {
             let Some(gd) = self.shell.desk.sh.seller.goods.clone() else { return };
             ui.scope(|ui| {
                 if let Some(e) = &gd.edit {
-                    let saving = self.shell.house_in_flight(crate::task::Kind::Goods);
-                    let confirm = e.tab == 4;
-                    let (formal, fees) = (eravon_goods::goods::local(&e.draft).formal(), e.fees_shown().is_some());
-                    let lit = confirm && !saving && formal && fees;
+                    let saving = self.shell.key_busy(crate::task::Kind::Goods, Step::PePublish);
+                    let leaving = self.shell.key_busy(crate::task::Kind::Goods, Step::PeSave) || saving;
+                    let local = eravon_goods::goods::local(&e.draft, e.chain);
+                    let lit = !saving && local.formal();
                     let lang = crate::lang::lang();
-                    let mut missing: Vec<String> = e.last.as_ref().map(|sv| sv.verdict.missing.iter().map(|m| crate::house::i18n::get_named(lang, &format!("goods.cell.{}", super::goods::cell_key(&m.cell))).0).collect()).unwrap_or_default();
+                    let mut missing: Vec<String> = local.missing.iter().map(|m| crate::house::i18n::get_named(lang, &format!("goods.cell.{}", super::goods::cell_key(&m.cell))).0).collect();
                     missing.dedup();
-                    if missing.is_empty() && !fees {
-                        missing.push(t(crate::house::i18n::Key::BoTabFee));
-                    }
-                    if missing.is_empty() && !confirm {
-                        missing.push(t(crate::house::i18n::Key::GoodsTabConfirm));
-                    }
                     let why = crate::house::i18n::filln(crate::house::i18n::Key::GoodsPublishMissing, &[&missing.join(&t(crate::house::i18n::Key::ListJoin))]);
-                    let publish = key::key(ui, &t(crate::house::i18n::Key::GoodsPublish), Role::Primary, lit);
+                    let publish_word = if e.chains.len() > 1 { crate::house::i18n::filln(crate::house::i18n::Key::GoodsPublishToN, &[&e.chains.len().to_string()]) } else { t(crate::house::i18n::Key::GoodsPublish) };
+                    let publish = key::key(ui, &publish_word, Role::Primary, lit);
                     let publish = if lit || missing.is_empty() { publish } else { publish.on_disabled_hover_text(&why) };
                     if publish.clicked() {
                         self.shell.desk.goods_publish = Some(true);
@@ -176,10 +171,10 @@ impl Win {
                     if bare.clicked() {
                         self.shell.desk.goods_publish = Some(false);
                     }
-                    if key::key(ui, &t(crate::house::i18n::Key::ReadNetSave), Role::Secondary, true).clicked() {
+                    if key::key(ui, &t(crate::house::i18n::Key::ReadNetSave), Role::Secondary, !leaving && gd.dirty()).clicked() {
                         self.shell.desk.goods_bar = Some(true);
                     }
-                    if key::key(ui, &t(crate::house::i18n::Key::CfBack), Role::Secondary, !saving).clicked() {
+                    if key::key(ui, &t(crate::house::i18n::Key::CfBack), Role::Secondary, !leaving).clicked() {
                         self.shell.desk.goods_bar = Some(false);
                     }
                     return;

@@ -11,6 +11,7 @@ pub mod codes;
 pub mod codes_own;
 pub mod desk;
 pub mod deskops;
+pub mod deskport;
 pub mod deskverbs;
 pub mod mcp;
 pub mod mcptools;

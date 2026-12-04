@@ -33,6 +33,20 @@ pub struct Series {
     pub stages: u64,
 }
 
+impl Series {
+    pub fn first(&self) -> bool {
+        self.stage <= 1
+    }
+
+    pub fn leads_into(&self, later: &Series) -> bool {
+        self.stage.checked_add(1) == Some(later.stage)
+    }
+
+    pub fn past_lead_of(&self, later: &Series) -> bool {
+        self.stage.saturating_add(1) >= later.stage
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rung {
     pub buyer_bps: u64,

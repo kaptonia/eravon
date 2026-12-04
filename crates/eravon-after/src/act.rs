@@ -275,7 +275,7 @@ fn ruling_kind(state: u64) -> Ruling {
 }
 
 fn ruled_rung(w: &Wire, c: &Case) -> R<Option<u64>> {
-    let (rows, _) = eravon_chain::read::logs(&w.t, &w.table, &c.instance, events_from(c), eravon_chain::seam::Upto::Latest).map_err(|e| Fault::new(e.name(), e.detail()))?;
+    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(&c.instance, events_from(c), eravon_chain::seam::Upto::Latest)).map_err(|e| Fault::new(e.name(), e.detail()))?;
     for r in &rows {
         let Ok(l) = eravon_scan::log::Log::read(r) else { continue };
         let Ok(d) = a1::event::decode(&l.topics, &l.data) else { continue };
@@ -297,7 +297,7 @@ fn share_of(amount: &U256, bps: u64) -> U256 {
 }
 
 fn lapse_split(w: &Wire, c: &Case) -> Result<(u64, u64, u64), String> {
-    let (rows, _) = eravon_chain::read::logs(&w.t, &w.table, &c.instance, events_from(c), eravon_chain::seam::Upto::Latest).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
+    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(&c.instance, events_from(c), eravon_chain::seam::Upto::Latest)).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
     let t0 = a1::sol::OPENED.topic0();
     let opened = rows
         .iter()

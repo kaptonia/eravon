@@ -10,6 +10,13 @@ fn opt(st: &In, key: &str) -> String {
     st.get(key).and_then(|x| x.as_str()).unwrap_or_default().to_string()
 }
 
+fn chain_or_home(sh: &Shell, st: &In) -> String {
+    match opt(st, "chain") {
+        c if c.is_empty() => eravon_vault::store::chain_of(&sh.settings).to_string(),
+        c => c,
+    }
+}
+
 fn secret(st: &In, key: &str) -> Result<Secret, String> {
     Ok(Secret::of(&arg(st, key)?))
 }
@@ -27,12 +34,13 @@ fn on_off(v: &str) -> Result<bool, String> {
 }
 
 fn new_chain(sh: &mut Shell, st: &In) -> Result<(), String> {
+    sh.desk.new_test = opt(st, "test") == "on";
     let c = opt(st, "chain");
     if c.is_empty() {
         return Ok(());
     }
-    let n = eravon_cli::deskops::network::known(&c).map_err(|n| format!("{} · {}", n.name, n.detail()))?;
-    sh.desk.new_chain = Some(n.standard.chain_id);
+    let n = c.trim().parse::<u64>().ok().filter(|n| sh.settings.chain(*n).is_some()).map_or_else(|| eravon_cli::deskops::network::known(&c).map(|n| n.chain_id).map_err(|n| format!("{} · {}", n.name, n.detail())), Ok)?;
+    sh.desk.new_chain = Some(n);
     Ok(())
 }
 
@@ -90,8 +98,16 @@ pub(crate) fn fam_of(sh: &mut Shell, act: Action, st: &In) -> Option<Result<Opti
             },
             Action::SetCliPassDrop => Fam::CliPassDrop { tag: arg(st, "tag")? },
             Action::SetRestMode => Fam::SetRestMode { on: on_off(&arg(st, "v")?)? },
-            Action::SetRestAdd => Fam::AddRest { base: arg(st, "base")?, key: secret(st, "key")? },
-            Action::SetRestRemove => Fam::RemoveRest { base: arg(st, "base")? },
+            Action::SetRestAdd => Fam::AddRest { chain: chain_or_home(sh, st), base: arg(st, "base")?, key: secret(st, "key")? },
+            Action::SetRestRemove => Fam::RemoveRest { chain: chain_or_home(sh, st), base: arg(st, "base")? },
+            Action::SetChainAdd | Action::SetChainCheck => {
+                let num = |k: &str| -> Result<Option<u64>, String> { opt(st, k).trim().parse::<u64>().map(Some).or_else(|_| if opt(st, k).trim().is_empty() { Ok(None) } else { Err(format!("{k} 要整数")) }) };
+                let pick = |k: &str| Some(opt(st, k)).filter(|x| !x.trim().is_empty());
+                let nodes = eravon_cli::deskops::home::nodes_of(&opt(st, "nodes"));
+                let cells = eravon_cli::deskops::chain::cells_of(pick("preset").as_deref(), num("chain")?, pick("label").as_deref(), num("from")?, &nodes, pick("token").as_deref()).map_err(|n| format!("{} · {}", n.name, n.detail()))?;
+                if act == Action::SetChainAdd { Fam::AddChain { cells } } else { Fam::CheckChain { cells } }
+            }
+            Action::SetChainRemove => Fam::RemoveChain { chain: arg(st, "chain")? },
             Action::SetNew => {
                 sh.new_label = Some(opt(st, "label"));
                 new_chain(sh, st)?;

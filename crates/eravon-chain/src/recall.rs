@@ -191,24 +191,47 @@ impl Recall {
 }
 
 thread_local! {
-    static SCOPE: RefCell<Option<Arc<Recall>>> = const { RefCell::new(None) };
+    static SCOPE: RefCell<Vec<Arc<Recall>>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn within<X>(r: &Arc<Recall>, f: impl FnOnce() -> X) -> X {
-    struct Back(Option<Arc<Recall>>);
+    within_all(std::slice::from_ref(r), f)
+}
+
+pub fn within_all<X>(rs: &[Arc<Recall>], f: impl FnOnce() -> X) -> X {
+    struct Back(Vec<Arc<Recall>>);
     impl Drop for Back {
         fn drop(&mut self) {
-            let was = self.0.take();
+            let was = std::mem::take(&mut self.0);
             SCOPE.with(|s| *s.borrow_mut() = was);
         }
     }
-    let was = SCOPE.with(|s| s.borrow_mut().replace(r.clone()));
+    let was = SCOPE.with(|s| std::mem::replace(&mut *s.borrow_mut(), rs.to_vec()));
     let _back = Back(was);
     f()
 }
 
-pub fn current() -> Option<Arc<Recall>> {
+pub fn outside<X>(f: impl FnOnce() -> X) -> X {
+    within_all(&[], f)
+}
+
+pub fn scope() -> Vec<Arc<Recall>> {
     SCOPE.with(|s| s.borrow().clone())
+}
+
+pub fn current() -> Option<Arc<Recall>> {
+    SCOPE.with(|s| s.borrow().first().cloned())
+}
+
+pub fn current_on(chain: u64) -> Option<Arc<Recall>> {
+    SCOPE.with(|s| {
+        let s = s.borrow();
+        if s.is_empty() {
+            return None;
+        }
+        let own = s.iter().find(|r| r.store.chain == chain).or_else(|| s.iter().find(|r| r.store.chain == 0)).cloned();
+        Some(own.unwrap_or_else(|| Recall::over(Arc::new(Store::fresh(chain)))))
+    })
 }
 
 pub fn key(method: &str, params_json: &str) -> String {
@@ -228,8 +251,8 @@ fn parse(text: &str) -> R<In> {
     eravon_literals::json::read(text.as_bytes()).map_err(|e| Fault::Endpoint(format!("读数册里一份答读不回({e})")))
 }
 
-pub(crate) fn answer(method: &str, params_json: &str) -> Option<R<Reading>> {
-    let r = current()?;
+pub(crate) fn answer(chain: u64, method: &str, params_json: &str) -> Option<R<Reading>> {
+    let r = current_on(chain)?;
     let k = key(method, params_json);
     r.use_(format!("a:{k}"));
     Some(match r.store.answers.get(&k) {
@@ -252,8 +275,8 @@ fn block_of(row: &In) -> Option<u64> {
     row.get("blockNumber").and_then(In::as_str).and_then(|h| seam::read_quantity(h).ok())
 }
 
-pub(crate) fn logs(rest: &str, from: u64, to: seam::Upto) -> Option<R<(Vec<In>, Reading)>> {
-    let r = current()?;
+pub(crate) fn logs(chain: u64, rest: &str, from: u64, to: seam::Upto) -> Option<R<(Vec<In>, Reading)>> {
+    let r = current_on(chain)?;
     r.use_(format!("l:{rest}"));
     let Some(tr) = r.store.tracks.iter().find(|t| t.rest == rest && t.lo <= from) else {
         r.want(Want::Logs(rest.to_string(), from));
@@ -278,8 +301,8 @@ pub(crate) fn logs(rest: &str, from: u64, to: seam::Upto) -> Option<R<(Vec<In>, 
     Some(Ok((list, reading)))
 }
 
-pub(crate) fn traced(tx: &str, to: &str, sel: &str) -> Option<R<Traced>> {
-    let r = current()?;
+pub(crate) fn traced(chain: u64, tx: &str, to: &str, sel: &str) -> Option<R<Traced>> {
+    let r = current_on(chain)?;
     let k = trace_key(tx, to, sel);
     r.use_(format!("t:{k}"));
     Some(match r.store.traces.get(&k) {
@@ -807,13 +830,13 @@ mod tests {
         s.put(key(seam::M_GET_BALANCE, "[\"0xab\",\"latest\"]"), Kept { value: Ok("\"0x5\"".into()), agreement: Agreement::Agreed, endpoints: 2 });
         let r = Recall::over(Arc::new(s));
         within(&r, || {
-            let got = answer(seam::M_GET_BALANCE, "[\"0xab\", \"latest\"]").unwrap().unwrap();
+            let got = answer(1, seam::M_GET_BALANCE, "[\"0xab\", \"latest\"]").unwrap().unwrap();
             assert_eq!(got.value.as_str(), Some("0x5"));
             assert_eq!(got.agreement, Agreement::Agreed);
-            assert!(matches!(answer(seam::M_GET_BALANCE, "[\"0xcd\",\"latest\"]"), Some(Err(Fault::Unread(_)))));
+            assert!(matches!(answer(1, seam::M_GET_BALANCE, "[\"0xcd\",\"latest\"]"), Some(Err(Fault::Unread(_)))));
             assert!(refuse(seam::M_SEND_RAW).is_some());
         });
-        assert!(answer(seam::M_GET_BALANCE, "[\"0xab\",\"latest\"]").is_none());
+        assert!(answer(1, seam::M_GET_BALANCE, "[\"0xab\",\"latest\"]").is_none());
         assert_eq!(r.take_wanted(), vec![Want::Read(seam::M_GET_BALANCE.into(), "[\"0xcd\",\"latest\"]".into())]);
         assert!(r.used().contains(&format!("a:{}", key(seam::M_GET_BALANCE, "[\"0xab\",\"latest\"]"))));
     }
@@ -830,7 +853,7 @@ mod tests {
         let back = Store::of_in(&eravon_literals::json::read(&text).unwrap()).unwrap();
         assert_eq!(back, s, "说法不一照原样存回");
         within(&Recall::over(Arc::new(s)), || {
-            assert!(matches!(answer(seam::M_GET_RECEIPT, "[\"0x1\"]"), Some(Err(Fault::Disagree(_)))));
+            assert!(matches!(answer(1, seam::M_GET_RECEIPT, "[\"0x1\"]"), Some(Err(Fault::Disagree(_)))));
         });
     }
 
@@ -840,9 +863,9 @@ mod tests {
         s.tracks.push(Track { rest: ",\"address\":\"0xaa\"".into(), lo: 10, hi: 50, rows: vec![fingerprint(&log("0xaa", &[], 12)), fingerprint(&log("0xaa", &[], 40))], segs: vec![Seg { lo: 10, agreement: Agreement::Single, endpoints: 1, left: Vec::new() }] });
         let r = Recall::over(Arc::new(s));
         within(&r, || {
-            let (rows, _) = logs(",\"address\":\"0xaa\"", 20, seam::Upto::Latest).unwrap().unwrap();
+            let (rows, _) = logs(1, ",\"address\":\"0xaa\"", 20, seam::Upto::Latest).unwrap().unwrap();
             assert_eq!(rows.len(), 1);
-            assert!(matches!(logs(",\"address\":\"0xaa\"", 5, seam::Upto::Latest), Some(Err(Fault::Unread(_)))));
+            assert!(matches!(logs(1, ",\"address\":\"0xaa\"", 5, seam::Upto::Latest), Some(Err(Fault::Unread(_)))));
         });
         assert_eq!(r.take_wanted(), vec![Want::Logs(",\"address\":\"0xaa\"".into(), 5)]);
     }
@@ -964,9 +987,9 @@ mod tests {
         s.set_head(0x20, 0x99, Agreement::Agreed, 2);
         let r = Recall::over(Arc::new(s));
         within(&r, || {
-            let b = answer(seam::M_GET_BLOCK, &params_text(&[Out::S(seam::TAG_LATEST.into()), Out::B(false)])).unwrap().unwrap();
+            let b = answer(1, seam::M_GET_BLOCK, &params_text(&[Out::S(seam::TAG_LATEST.into()), Out::B(false)])).unwrap().unwrap();
             assert_eq!(b.value.get("timestamp").and_then(In::as_str), Some("0x99"));
-            let n = answer(seam::M_BLOCK_NUMBER, "[]").unwrap().unwrap();
+            let n = answer(1, seam::M_BLOCK_NUMBER, "[]").unwrap().unwrap();
             assert_eq!(n.value.as_str(), Some("0x20"));
         });
     }
@@ -982,13 +1005,13 @@ mod tests {
             fn post(&self, _url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
                 let b = String::from_utf8_lossy(body).to_string();
                 let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
-                let chain = format!("\"0x{:x}\"", eravon_literals::constants::current_network().standard.chain_id);
+                let chain = "\"0x1\"".to_string();
                 let result = if b.contains(seam::M_CHAIN_ID) { chain.as_str() } else if b.contains(seam::M_GET_TX) { TX } else { "null" };
                 Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
             }
         }
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let table = Table::new(vec!["http://127.0.0.1:20977".to_string()]).expect("table");
+        let table = Table::new(1, vec!["http://127.0.0.1:20977".to_string()]).expect("table");
         let params = format!("[\"{HASH}\"]");
         let k = key(seam::M_GET_TX, &params);
         let hash: [u8; 32] = seam::bytes_of("hash", HASH).ok().and_then(|b| b.try_into().ok()).expect("hash");

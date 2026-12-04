@@ -103,7 +103,7 @@ pub fn alert(text: &str) {
     if console() {
         return;
     }
-    let (t, c) = (wide(text), wide("ERAVON"));
+    let (t, c) = (wide(text), wide(crate::app_name::APP_NAME));
     // SAFETY: two NUL-terminated strings; no owner window.
     unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), MB_ICONERROR) };
 }

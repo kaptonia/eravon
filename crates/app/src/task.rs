@@ -134,9 +134,16 @@ pub enum Vault {
     Changed,
     Recovered,
     Gate(Box<crate::action::Action>),
-    Identity { row: crate::identity::Row, restored: bool, fresh: bool, was: Option<(String, crate::roles::Role)> },
+    Identity { row: crate::identity::Row, restored: bool, made: Made, was: Option<(String, crate::roles::Role)>, lands: Option<crate::roles::Role>, unwritten: Option<String> },
     PrimarySet { id: String },
     Restored { summary: crate::backup::Summary },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    Window,
+    Generated,
+    Imported,
 }
 
 #[derive(Clone, Debug)]
@@ -198,6 +205,7 @@ pub struct Tasks {
     turnless: std::collections::BTreeSet<Kind>,
     waker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     started: std::collections::BTreeMap<Kind, u64>,
+    settled: std::collections::BTreeMap<Kind, (u64, u64)>,
 }
 
 impl Default for Tasks {
@@ -228,6 +236,7 @@ impl Tasks {
             turnless: std::collections::BTreeSet::new(),
             waker: None,
             started: std::collections::BTreeMap::new(),
+            settled: std::collections::BTreeMap::new(),
         }
     }
 
@@ -305,6 +314,15 @@ impl Tasks {
 
     pub fn landings(&self, k: Kind) -> u64 {
         self.landings.get(&k).copied().unwrap_or(0)
+    }
+
+    pub fn ran_with(&self, k: Kind, serial: u64) -> bool {
+        let Some(last) = self.flying_serial.get(&k).copied() else { return false };
+        match self.settled.get(&k) {
+            _ if last > serial => true,
+            Some((s, at)) if *s == last => *at >= serial,
+            _ => true,
+        }
     }
 
     pub fn answered_since(&self, k: Kind, stamp: u64) -> bool {
@@ -400,6 +418,7 @@ impl Tasks {
                         self.flying_nodes.remove(&o.kind);
                         self.turnless.remove(&o.kind);
                     }
+                    self.settled.insert(o.kind, (o.serial, self.serial));
                     o.earlier = o.epoch != self.epoch;
                     o.renoded = o.kind.reads_nodes() && o.nodes != self.nodes;
                     o.stale = stale_of(o.kind, o.earlier) || o.renoded;

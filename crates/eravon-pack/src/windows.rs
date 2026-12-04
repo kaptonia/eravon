@@ -89,7 +89,7 @@ pub fn lay_out(root: &Path, bin: &Path, target: &str, out: &Path, version: &str)
     std::fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
     let copy = |from: PathBuf, to: &str| std::fs::copy(&from, at.join(to)).map(|_| ()).map_err(|e| format!("{}: {e}", from.display()));
     copy(bin.join("eravon-app.exe"), "eravon-app.exe")?;
-    copy(bin.join("eravon.exe"), "eravon.exe")?;
+    copy(bin.join("eravon.exe"), eravon_os::CLI_EXE_WINDOWS)?;
     copy(root.join("LICENSE"), "LICENSE.txt")?;
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let fonts: Vec<PathBuf> = FONT_LICENCES.iter().map(|f| root.join(f)).collect();

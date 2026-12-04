@@ -18,7 +18,7 @@ impl Nodes {
         let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
         let method = b.split("\"method\":\"").nth(1).and_then(|x| x.split('"').next()).unwrap_or("");
         let result = match method {
-            "eth_chainId" => format!("\"0x{:x}\"", eravon_literals::constants::active_standard().chain_id),
+            "eth_chainId" => format!("\"0x{:x}\"", eravon_literals::constants::default_network().chain_id),
             "eth_blockNumber" => "\"0x40\"".to_string(),
             "eth_getBlockByNumber" => "{\"number\":\"0x40\",\"timestamp\":\"0x64\",\"baseFeePerGas\":\"0x1\"}".to_string(),
             "eth_call" => format!("\"{}\"", (self.call)(url.port).unwrap_or_else(|| "0x".into())),
@@ -39,7 +39,7 @@ fn word_of(addr_byte: u8) -> String {
 }
 
 fn table() -> Table {
-    Table::new(vec!["http://127.0.0.1:8001".into(), "http://127.0.0.1:8002".into()]).expect("两个端点")
+    Table::new(1, vec!["http://127.0.0.1:8001".into(), "http://127.0.0.1:8002".into()]).expect("两个端点")
 }
 
 const KEY: &str = "0x1111111111111111111111111111111111111111";
@@ -97,7 +97,7 @@ fn the_verifier_check_is_asked_as_from_the_logic() {
         prev: order::NO_PREV.to_string(),
     };
     let _ = chain::verifier_check(&n, &table(), &o, &[0u8; 480]);
-    let logic = eravon_literals::constants::active_standard().logic.to_ascii_lowercase();
+    let logic = eravon_literals::constants::STANDARD_TABLE.logic.to_ascii_lowercase();
     let seen = n.seen.lock().expect("锁");
     let call = seen.iter().find(|b| b.contains("eth_call")).expect("问了一次 eth_call");
     assert!(call.to_ascii_lowercase().contains(&format!("\"from\":\"{logic}\"")), "{call}");

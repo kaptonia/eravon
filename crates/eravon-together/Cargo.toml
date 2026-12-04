@@ -1,0 +1,9 @@
+[package]
+name = "eravon-together"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Several chains read at once, each on its own thread within its own limit, each landing as soon as it is read"
+
+[dependencies]

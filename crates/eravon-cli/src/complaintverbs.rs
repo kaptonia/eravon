@@ -44,7 +44,8 @@ fn on(c: &Ctx, f: &Flags, who: &str, buyer: bool) -> R<On> {
         (r, about, Role::Seller)
     };
     let cw = eravon_cands::wire::Wire::on(&shared::route(f, c, Some(who)), &w.registries, c.now);
-    let complaint = cp::read(cw, &row.instance, &row.case_id, &about.judge, about.pool);
+    let known = cp::known_guilds(&c.data, who, about.chain_id, &about.listed);
+    let complaint = cp::read(cw, about.chain_id, &row.instance, &row.case_id, &about.judge, about.pool, &known);
     Ok(On { complaint, logic: row.logic.clone(), chain_id: about.chain_id, role })
 }
 

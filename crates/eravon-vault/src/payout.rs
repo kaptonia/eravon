@@ -49,9 +49,6 @@ pub fn set(data: &str, who: &str, address: &str, again: &str) -> R<String> {
         return Err(Fault::Address("两次输入不一致".into()));
     }
     let ok = accept(address)?;
-    if ok.eq_ignore_ascii_case(who) && crate::records::seat_of(who).is_ok_and(|(_, r)| crate::vault::seat_of(r) == eravon_store::vault::Seat::Seller) {
-        return Err(Fault::SellerKey("收款地址不能是卖家钥:填别的钱包地址".into()));
-    }
     let mut s = crate::store::read_identity(data, who).map_err(Fault::from)?;
     s.payout = ok.clone();
     crate::store::write_identity(data, who, &s).map_err(Fault::from)?;
@@ -60,6 +57,41 @@ pub fn set(data: &str, who: &str, address: &str, again: &str) -> R<String> {
 
 pub fn get(data: &str, who: &str) -> R<String> {
     Ok(crate::store::read_identity(data, who).map_err(Fault::from)?.payout)
+}
+
+pub const OWN: &str = "payoutOwn";
+
+pub fn own_of(t: &eravon_store::settings::Identity) -> bool {
+    matches!(t.extra.iter().find(|(n, _)| n == OWN).map(|(_, v)| v), Some(eravon_literals::json::In::Bool(true)))
+}
+
+pub fn effective_of(t: &eravon_store::settings::Identity, who: &str) -> String {
+    if own_of(t) { who.to_ascii_lowercase() } else { t.payout.clone() }
+}
+
+fn identity_or_blank(data: &str, who: &str) -> R<eravon_store::settings::Identity> {
+    match crate::store::read_identity(data, who) {
+        Ok(t) => Ok(t),
+        Err(eravon_store::fault::Fault::Missing(_)) => Ok(eravon_store::settings::Identity::default()),
+        Err(e) => Err(Fault::from(e)),
+    }
+}
+
+pub fn own(data: &str, who: &str) -> R<bool> {
+    Ok(own_of(&identity_or_blank(data, who)?))
+}
+
+pub fn effective(data: &str, who: &str) -> R<String> {
+    Ok(effective_of(&identity_or_blank(data, who)?, who))
+}
+
+pub fn set_own(data: &str, who: &str, on: bool) -> R<String> {
+    crate::store::change_identity(data, who, |t| {
+        t.extra.retain(|(n, _)| n != OWN);
+        t.extra.push((OWN.to_string(), eravon_literals::json::In::Bool(on)));
+    })
+    .map_err(Fault::from)?;
+    effective(data, who)
 }
 
 #[cfg(test)]
@@ -95,6 +127,21 @@ mod tests {
         let e = accept(bad).unwrap_err();
         assert_eq!(e.name(), "E_VAULT_ADDRESS");
         assert!(e.detail().contains(CASES[0]), "拒的时候把正确写法摆出来:{}", e.detail());
+    }
+
+    #[test]
+    fn the_switch_makes_the_seller_key_the_payout_and_off_gives_back_the_kept_one() {
+        let me = "0x00000000000000000000000000000000000000a1";
+        let kept = "0x00000000000000000000000000000000000000b2";
+        let mut t = eravon_store::settings::Identity { payout: kept.into(), ..Default::default() };
+        assert!(!own_of(&t));
+        assert_eq!(effective_of(&t, me), kept, "off by default: the address kept");
+        t.extra.push((OWN.into(), eravon_literals::json::In::Bool(true)));
+        assert_eq!(effective_of(&t, "0x00000000000000000000000000000000000000A1"), me, "on: the key in office itself");
+        assert_eq!(t.payout, kept, "the kept address is not written over");
+        let mut next = eravon_store::settings::Identity::default();
+        next.take_over(me, &t);
+        assert_eq!(effective_of(&next, "0x00000000000000000000000000000000000000c3"), "0x00000000000000000000000000000000000000c3", "after a key change the switch follows and so the payout is the new key");
     }
 
     #[test]

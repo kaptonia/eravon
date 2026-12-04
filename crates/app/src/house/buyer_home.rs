@@ -17,12 +17,14 @@ pub const ACTIVITY_ROWS: usize = 10;
 #[derive(Clone, Debug, Default)]
 pub struct BHome {
     pub me: String,
+    pub chain: u64,
     pub anchor: String,
     pub stopped: bool,
     pub now: u64,
     pub active: Option<Result<u64, Said>>,
     pub done: Option<Result<u64, Said>>,
     pub balance: Option<Result<eravon_wallet::balance::Balances, Said>>,
+    pub balances: Vec<(u64, Option<Result<eravon_wallet::balance::Balances, Said>>)>,
     pub orders: Vec<BRow>,
     pub activity: Option<Result<Vec<eravon_home::activity::Act>, Said>>,
     pub notes: Option<Result<Vec<Note>, Said>>,
@@ -32,6 +34,7 @@ pub struct BHome {
     pub toast: Option<Said>,
     pub copied: Option<String>,
     pub notify_failed: Vec<String>,
+    pub short: Vec<u64>,
 }
 
 fn active_of(rows: &[BRow]) -> u64 {
@@ -62,19 +65,75 @@ fn name_of(r: &BRow) -> String {
 
 impl BHome {
     pub fn open(s: &eravon_vault::session::Session, data: &str, me: &str) -> BHome {
+        BHome::merge(crate::house::sync::chains_of(data, me).into_iter().map(|c| BHome::open_on(s, data, me, c)).collect())
+    }
+
+    pub fn merge(mut parts: Vec<BHome>) -> BHome {
+        let many = parts.len() > 1;
+        let short = crate::house::home::short_of(&parts.iter().map(|h| (h.chain, matches!(h.active, Some(Ok(_))) && matches!(h.done, Some(Ok(_))))).collect::<Vec<_>>());
+        let mut base = if parts.is_empty() { return BHome::default() } else { parts.remove(0) };
+        base.short = short;
+        base.balances = vec![(base.chain, base.balance.clone())];
+        let sum = |a: Option<Result<u64, Said>>, b: Option<Result<u64, Said>>| match (a, b) {
+            (Some(Ok(x)), Some(Ok(y))) => Some(Ok(x + y)),
+            (Some(Ok(x)), _) | (_, Some(Ok(x))) => Some(Ok(x)),
+            (a, b) => a.or(b),
+        };
+        for h in parts {
+            base.active = sum(base.active.take(), h.active);
+            base.done = sum(base.done.take(), h.done);
+            base.balances.push((h.chain, h.balance));
+            base.orders.extend(h.orders);
+            base.activity = match (base.activity.take(), h.activity) {
+                (Some(Ok(mut a)), Some(Ok(b))) => {
+                    a.extend(b);
+                    Some(Ok(a))
+                }
+                (Some(Ok(a)), _) | (_, Some(Ok(a))) => Some(Ok(a)),
+                (a, b) => a.or(b),
+            };
+            base.notes = match (base.notes.take(), h.notes) {
+                (Some(Ok(mut a)), Some(Ok(b))) => {
+                    a.extend(b);
+                    Some(Ok(a))
+                }
+                (Some(Ok(a)), _) | (_, Some(Ok(a))) => Some(Ok(a)),
+                (a, b) => a.or(b),
+            };
+            base.now = base.now.max(h.now);
+            base.toast = base.toast.or(h.toast);
+        }
+        if !many {
+            return base;
+        }
+        base.notes = base.notes.map(|r| r.map(notes::dedupe));
+        if let Some(Ok(v)) = &base.notes {
+            base.badge = notes::badge(v, &base.marks);
+            base.system = notes::due(v, base.now, &base.marks).into_iter().cloned().collect();
+        }
+        base.orders.sort_by(|a, b| b.row.placed.cmp(&a.row.placed));
+        base.orders.truncate(ORDER_ROWS);
+        if let Some(Ok(a)) = base.activity.as_mut() {
+            crate::house::home::ranked(a);
+        }
+        base
+    }
+
+    pub fn open_on(s: &eravon_vault::session::Session, data: &str, me: &str, chain: u64) -> BHome {
         crate::house::mark::mark(crate::house::mark::FEATURE_P8);
         if !s.is_open() || me.is_empty() {
             return BHome { me: me.to_ascii_lowercase(), stopped: true, ..BHome::default() };
         }
-        let mut h = BHome { me: me.to_ascii_lowercase(), ..BHome::default() };
-        let bo = crate::house::buyer_orders::BOrders::load(s, data, me);
+        let mut h = BHome { me: me.to_ascii_lowercase(), chain, ..BHome::default() };
+        let bo = crate::house::buyer_orders::BOrders::load_on(s, data, me, chain);
         h.anchor = bo.owners.first().cloned().unwrap_or_else(|| me.to_ascii_lowercase());
         let anchor = h.anchor.clone();
         let rows: Result<Vec<BRow>, Said> = match &bo.unscanned {
             Some(u) => Err(u.clone()),
             None => bo.rows.clone().unwrap_or_else(|| Err(Said::bad("E_APP_SCRIPT", crate::house::i18n::t(crate::house::i18n::Key::BhTableUnread)))),
         };
-        let wire = match crate::house::orders::wire(data, me) {
+        let rows = rows.map(|v| v.into_iter().filter(|r| r.row.chain_id == chain).collect::<Vec<BRow>>());
+        let wire = match crate::house::orders::wire_on(data, me, chain) {
             Ok(w) => w,
             Err(e) => {
                 h.toast = (e.name != eravon_watch::E_NO_ENDPOINT).then(|| e.clone());
@@ -90,7 +149,7 @@ impl BHome {
         let now = eravon_home::chain_now(&sw).map(|x| x.0).map_err(said);
         h.now = now.clone().unwrap_or(0);
         let tokens = rows.as_ref().map(|v| crate::house::wallet::tokens_in(v.iter().map(|r| r.row.token.as_str()))).unwrap_or_default();
-        let bal = eravon_wallet::balance::read(&wire, data, me, &tokens);
+        let bal = eravon_wallet::balance::read_at(&wire, data, me, &tokens, Some(crate::house::desk::wall_now()));
         let rows = rows.map(|mut v| {
             for r in v.iter_mut().filter(|r| r.row.decimals.is_none()) {
                 r.row.decimals = bal.coins.iter().find(|c| c.token.eq_ignore_ascii_case(&r.row.token)).and_then(|c| c.decimals);
@@ -157,6 +216,11 @@ impl BHome {
         }
     }
 
+    pub fn sums(&self) -> crate::house::wallet::Sums {
+        let parts: Vec<(u64, Option<&eravon_wallet::balance::Balances>)> = if self.balances.is_empty() { vec![(self.chain, self.balance.as_ref().and_then(|b| b.as_ref().ok()))] } else { self.balances.iter().map(|(c, b)| (*c, b.as_ref().and_then(|b| b.as_ref().ok()))).collect() };
+        crate::house::wallet::sums(parts)
+    }
+
     pub fn rows(&self) -> Out {
         let s = |x: &str| Out::S(x.to_string());
         let mut m: Vec<(&'static str, Out)> = vec![("me", s(&self.me)), ("now", Out::N(self.now)), ("stopped", Out::B(self.stopped))];
@@ -177,13 +241,16 @@ impl BHome {
                     .coins
                     .iter()
                     .filter(|c| c.have.as_ref().is_ok_and(|x| x != "0"))
-                    .map(|c| Out::O(vec![("have", one(&c.have)), ("token", s(&c.token)), ("word", s(&crate::house::coin::word(c.have.as_deref().unwrap_or("0"), c.decimals, &c.token, crate::house::coin::Form::Short)))]))
+                    .map(|c| Out::O([vec![("have", one(&c.have)), ("token", s(&c.token)), ("word", s(&crate::house::coin::shown_word(self.chain, c.have.as_deref().unwrap_or("0"), c.decimals, &c.token)))], crate::house::wallet::worth_rows(c)].concat()))
                     .collect();
                 let unread: Vec<Out> = b.coins.iter().filter(|c| c.have.is_err()).map(|c| s(&c.token)).collect();
-                m.push(("balance", Out::O(vec![("coins", Out::A(held)), ("native", one(&b.native)), ("unread", Out::A(unread))])));
+                m.push(("balance", Out::O(vec![("coins", Out::A(held)), ("native", one(&b.native)), ("unread", Out::A(unread)), ("worth", self.sums().out())])));
             }
             Some(Err(e)) => m.push(("balance", e.out())),
             None => {}
+        }
+        if self.balances.len() > 1 {
+            m.push(("chains", Out::A(self.balances.iter().map(|(c, b)| Out::O(vec![("balance", balance_out(*c, b)), ("chainId", Out::N(*c))])).collect())));
         }
         m.push(("orders", Out::A(self.orders.iter().map(|r| Out::O(vec![("instance", s(&r.row.instance)), ("name", s(&name_of(r)))])).collect())));
         match &self.activity {
@@ -230,12 +297,34 @@ impl BHome {
     }
 }
 
+fn balance_out(chain: u64, b: &Option<Result<eravon_wallet::balance::Balances, Said>>) -> Out {
+    let s = |x: &str| Out::S(x.to_string());
+    match b {
+        Some(Ok(b)) => {
+            let one = |r: &Result<String, eravon_wallet::fault::Fault>| match r {
+                Ok(v) => Out::S(v.clone()),
+                Err(f) => Said::bad(&f.token, f.detail.clone()).out(),
+            };
+            let held: Vec<Out> = b
+                .coins
+                .iter()
+                .filter(|c| c.have.as_ref().is_ok_and(|x| x != "0"))
+                .map(|c| Out::O(vec![("have", one(&c.have)), ("token", s(&c.token)), ("word", s(&crate::house::coin::shown_word(chain, c.have.as_deref().unwrap_or("0"), c.decimals, &c.token)))]))
+                .collect();
+            let unread: Vec<Out> = b.coins.iter().filter(|c| c.have.is_err()).map(|c| s(&c.token)).collect();
+            Out::O(vec![("coins", Out::A(held)), ("native", one(&b.native)), ("unread", Out::A(unread))])
+        }
+        Some(Err(e)) => e.out(),
+        None => Out::Null,
+    }
+}
+
 fn activity(w: &eravon_watch::Wire<'_>, data: &str, owners: &[String], rows: &Result<Vec<BRow>, Said>) -> Result<Vec<eravon_home::activity::Act>, Said> {
     let rows = rows.as_ref().map_err(Clone::clone)?;
     let t = table::Table { rows: rows.iter().map(|r| r.row.clone()).collect(), foreign: 0, agreement: "agreed".into(), unscanned: None };
     let mut all = eravon_home::activity::recent(w, data, owners.first().map(String::as_str).unwrap_or_default(), &Ok(t), usize::MAX).map_err(said)?;
     for o in owners {
-        for tx in eravon_wallet::tx::list(data, o).map_err(|f| Said::bad(&f.token, f.detail))? {
+        for tx in eravon_wallet::tx::list_on(data, o, w.chain_id).map_err(|f| Said::bad(&f.token, f.detail))? {
             if tx.hash.is_empty() || all.iter().any(|a| a.tx.eq_ignore_ascii_case(&tx.hash)) {
                 continue;
             }
@@ -274,11 +363,11 @@ fn gather(w: &eravon_cli::shared::Wire, data: &str, rows: &[BRow], now: u64) -> 
                 if closed.is_none() {
                     if have.cmp_u(&want) != std::cmp::Ordering::Less {
                         v.push(notes::note(Kind::Deploy, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNotePaid; name), 0));
-                    } else if crate::house::buyer_orders::deposit_short(w, r) {
+                    } else if eravon_chain::recall::outside(|| crate::house::buyer_orders::deposit_short(w, r)) {
                         v.push(notes::note(Kind::Pay, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteDepositShort; name), 0));
                     } else {
                         let gap = want.overflowing_sub(&have).0.to_dec();
-                        v.push(notes::note(Kind::Pay, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNotePay; name, crate::house::coin::word(&gap, r.row.decimals, &r.row.token, crate::house::coin::Form::Short)), 0));
+                        v.push(notes::note(Kind::Pay, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNotePay; name, crate::house::coin::shown_word(r.row.chain_id, &gap, r.row.decimals, &r.row.token)), 0));
                     }
                 }
                 if r.access == eravon_after::act::Access::Key && eravon_after::act::take_from(closed, !have.is_zero()) != eravon_after::act::Take::No {
@@ -289,7 +378,7 @@ fn gather(w: &eravon_cli::shared::Wire, data: &str, rows: &[BRow], now: u64) -> 
             Some(x) if x.done() => out.extend(row_notes(&name, &r.row.instance, (|| {
                 let o = eravon_after::act::owed(w, &r.case(), None).map_err(|f| Said::bad(&f.token, f.detail))?;
                 Ok(if o.amount != "0" {
-                    vec![notes::note(Kind::Owed, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteOwed; name, crate::house::coin::word(&o.amount, r.row.decimals, &r.row.token, crate::house::coin::Form::Short)), 0)]
+                    vec![notes::note(Kind::Owed, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteOwed; name, crate::house::coin::shown_word(r.row.chain_id, &o.amount, r.row.decimals, &r.row.token)), 0)]
                 } else {
                     Vec::new()
                 })
@@ -332,8 +421,8 @@ mod tests {
 }
 
 crate::house::merge::lands!(BHome {
-    whole: [me],
-    data: [anchor, stopped, now, active, done, balance, orders, activity, notes, marks, badge, system, toast, copied, notify_failed],
+    whole: [me, chain],
+    data: [anchor, stopped, now, active, done, balance, balances, orders, activity, notes, marks, badge, system, toast, copied, notify_failed, short],
     page: [],
     keyed(|_: &BHome| ()): [],
     nested: [],

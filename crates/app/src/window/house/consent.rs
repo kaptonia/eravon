@@ -8,9 +8,8 @@ fn root_of(typed: &str) -> Option<crate::key::Address> {
 
 fn role_word(role: &str) -> Key {
     match role {
-        "eravon-seller" => Key::IdSeatAuthor,
         "eravon-buyer" => Key::IdSeatGrantee,
-        _ => Key::SetPayout,
+        _ => Key::IdSeatAuthor,
     }
 }
 
@@ -66,7 +65,6 @@ impl Win {
                         fields::stack(ui, |ui, st| {
                             let _ = pin_field(st, ui, t(Key::IdPinGate), None, "set-consent-pin", &mut c.pin, shake, !busy);
                         });
-                        sheet::foot_note(ui, t(Key::ConsentSaid));
                     }
                 }
                 if let Some(f) = &trouble {

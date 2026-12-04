@@ -30,7 +30,7 @@ impl Bench {
         let out = Command::new(env!("CARGO_BIN_EXE_eravon-app")).args(&args).env("HOME", &self.home).output().expect("the binary runs");
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         assert_eq!(out.status.code(), Some(0), "{tag}: {text}");
-        eravon::json::parse(text.as_bytes()).expect("the answer is JSON")
+        eravon::json::parse_tests_1_3(text.as_bytes()).expect("the answer is JSON")
     }
 
     fn first_run(&self) {

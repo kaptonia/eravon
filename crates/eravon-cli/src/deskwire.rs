@@ -139,10 +139,9 @@ pub fn run_for_desktop(req: &crate::door::Request, l: Lent) -> Option<String> {
         argv.push(format!("--{k}"));
         argv.push(v.clone());
     }
-    let f = crate::shared::Flags::read(&argv).ok()?;
-    if let Some(e) = other_chain(seat, verb, &f) {
-        return Some(String::from_utf8_lossy(&eravon_literals::json::write(&crate::answer::refuse(&e))).into_owned());
-    }
+    let mut f = crate::shared::Flags::read(&argv).ok()?;
+    f.own_chain = crate::schema::chain_is_own(verb);
+    f.pick = crate::schema::pick_of(seat, verb);
     let ran = lend(l, || match seat {
         crate::seam::SEAT_BUYER => crate::buyer::run(verb, &f),
         _ => crate::seller::run(verb, &f),
@@ -153,23 +152,15 @@ pub fn run_for_desktop(req: &crate::door::Request, l: Lent) -> Option<String> {
     })
 }
 
-pub const E_OTHER_CHAIN: &str = "E_DOOR_OTHER_CHAIN";
+pub const E_OTHER_CHAIN: &str = crate::deskops::chain::E_CHAIN_NOT_ADDED;
 
-fn other_chain(seat: &str, verb: &str, f: &crate::shared::Flags) -> Option<crate::fault::Fault> {
-    other_chain_of(seat, verb, f.opt_int("--chain").ok().flatten(), eravon_literals::constants::current_network().standard.chain_id)
-}
-
-
-fn other_chain_of(seat: &str, verb: &str, asked: Option<u64>, here: u64) -> Option<crate::fault::Fault> {
-    let asked = asked?;
-    if crate::schema::chain_is_own(verb) || eravon_literals::constants::network_of(asked).is_none() || asked == here {
-        return None;
-    }
+pub(crate) fn not_added(seat: &str, asked: u64, here: &[u64]) -> crate::fault::Fault {
     let said = match crate::out::lang() {
-        crate::out::Lang::Zh => format!("--chain 与这台桌面所在的网不同:经桌面的命令照桌面的网跑;请在桌面的设置 › 网络里换网,或经桌面跑 {seat}-settings-network --chain {asked},或不带 --desktop 直跑"),
-        crate::out::Lang::En => format!("--chain names another network than this desktop's: a command through the desktop runs on the desktop's network; switch it in the desktop's Settings › Network or through the desktop with {seat}-settings-network --chain {asked}, or run without --desktop"),
+        crate::out::Lang::Zh => format!("这个家没添链 {asked}:先跑 {seat}-chain-add 添上这条链"),
+        crate::out::Lang::En => format!("This home has not added chain {asked}: add it first with {seat}-chain-add"),
     };
-    Some(crate::fault::Fault::Down { layer: "desk", token: E_OTHER_CHAIN.to_string(), why: format!("{said} ({asked} · {here})") })
+    let listed: Vec<String> = here.iter().map(u64::to_string).collect();
+    crate::fault::Fault::Down { layer: "desk", token: E_OTHER_CHAIN.to_string(), why: format!("{said} ({asked} · {})", listed.join(",")) }
 }
 
 pub(crate) fn lent_session(data: &str) -> Option<eravon_vault::session::Session> {
@@ -214,50 +205,28 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_the_desktop_is_not_on_is_refused_by_name() {
-        let mainnet = eravon_literals::constants::NETWORK_MAINNET.standard.chain_id;
-        let sepolia = eravon_literals::constants::NETWORK_SEPOLIA.standard.chain_id;
-        for seat in [crate::seam::SEAT_SELLER, crate::seam::SEAT_BUYER] {
-            for (asked, here) in [(sepolia, mainnet), (mainnet, sepolia)] {
-                match super::other_chain_of(seat, "history", Some(asked), here) {
-                    Some(crate::fault::Fault::Down { layer, token, why }) => {
-                        assert_eq!((layer, token.as_str()), ("desk", super::E_OTHER_CHAIN));
-                        let switch = format!("{seat}-settings-network --chain {asked}");
-                        assert!(why.contains("--desktop") && why.contains(&switch) && why.contains(&format!("({asked} · {here})")), "{why}");
-                    }
-                    other => panic!("{seat} {asked} on a desktop on {here}: {other:?}"),
+    fn a_chain_the_home_has_not_added_is_refused_by_name_and_any_added_one_runs() {
+        let mainnet = eravon_literals::constants::NETWORK_MAINNET.chain_id;
+        let op = eravon_literals::constants::NETWORK_OP.chain_id;
+        let flags = |more: &[&str]| crate::shared::Flags::read(&more.iter().map(|x| x.to_string()).collect::<Vec<_>>()).expect("flags");
+        let plain = flags(&[]);
+        for (seat, word) in [(eravon_store::vault::Seat::Seller, crate::seam::SEAT_SELLER), (eravon_store::vault::Seat::Buyer, crate::seam::SEAT_BUYER)] {
+            match crate::shared::unadded(seat, &plain, Some(op), &[mainnet]) {
+                Some(crate::fault::Fault::Down { layer, token, why }) => {
+                    assert_eq!((layer, token.as_str()), ("desk", super::E_OTHER_CHAIN));
+                    assert!(why.contains(&format!("{word}-chain-add")) && why.contains(&format!("({op} · {mainnet})")), "{why}");
                 }
+                other => panic!("{word}: {other:?}"),
             }
-            assert!(super::other_chain_of(seat, "history", Some(mainnet), mainnet).is_none(), "the desktop's own network runs on");
-            assert!(super::other_chain_of(seat, "history", Some(31_337), mainnet).is_none(), "a chain no known network lives on runs on, as a direct run leaves it");
-            assert!(super::other_chain_of(seat, "history", None, mainnet).is_none(), "no --chain runs on");
-        }
-    }
-
-    #[test]
-    fn every_door_row_with_another_networks_chain_runs_only_where_the_chain_is_its_own() {
-        let mainnet = eravon_literals::constants::NETWORK_MAINNET.standard.chain_id;
-        let sepolia = eravon_literals::constants::NETWORK_SEPOLIA.standard.chain_id;
-        let own: [&str; 6] = [
-            "seller-settings-network", "seller-settings-endpoints", "seller-vault-rotate",
-            "buyer-settings-network", "buyer-settings-endpoints", "buyer-vault-rotate",
-        ];
-        let mut ran: Vec<&str> = Vec::new();
-        for (name, row) in crate::verbs::HOME {
-            let (seat, verb) = crate::verbwire::split(name).expect("a door row is a seat's verb");
-            assert!(crate::doorverbs::names(row).contains(&"chain"), "{name}: every door row takes --chain");
-            for (asked, here) in [(sepolia, mainnet), (mainnet, sepolia)] {
-                match super::other_chain_of(seat, verb, Some(asked), here) {
-                    None => ran.push(name),
-                    Some(crate::fault::Fault::Down { token, .. }) => assert_eq!(token, super::E_OTHER_CHAIN, "{name}"),
-                    Some(other) => panic!("{name}: {other:?}"),
-                }
-            }
-        }
-        ran.dedup();
-        assert_eq!(ran.len(), own.len(), "{ran:?}");
-        for name in own {
-            assert!(ran.contains(&name), "{name} runs on another network's --chain: {ran:?}");
+            assert!(crate::shared::unadded(seat, &plain, Some(op), &[mainnet, op]).is_none(), "any chain of the home runs on");
+            assert!(crate::shared::unadded(seat, &plain, None, &[mainnet]).is_none(), "no --chain runs on");
+            assert!(crate::shared::unadded(seat, &plain, Some(op), &[]).is_none(), "no home: no chain set to judge by");
+            assert!(crate::shared::unadded(seat, &plain, Some(eravon_chain::seam::BENCH_CHAIN_ID), &[mainnet]).is_none(), "the bench chain runs on");
+            assert!(crate::shared::unadded(seat, &flags(&["--endpoint", "http://127.0.0.1:1"]), Some(op), &[mainnet]).is_none(), "given nodes run on");
+            assert!(crate::shared::unadded(seat, &flags(&["--table", "t.json"]), Some(op), &[mainnet]).is_none(), "a given table runs on");
+            let mut own = flags(&[]);
+            own.own_chain = true;
+            assert!(crate::shared::unadded(seat, &own, Some(op), &[mainnet]).is_none(), "a verb whose --chain is its own");
         }
     }
 }

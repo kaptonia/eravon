@@ -3,6 +3,7 @@
 pub mod batch;
 pub mod behind;
 pub mod checked;
+pub mod fingerprint;
 pub mod node;
 pub mod sent;
 

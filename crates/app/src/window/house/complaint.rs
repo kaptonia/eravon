@@ -73,7 +73,7 @@ impl Win {
             });
             tell_copied(ui.ctx(), copied);
             if list.len() > 1 && written.is_none() {
-                card::section(ui, &t(K::CpTo), &t(K::CpPickGuild), |ui| {
+                card::section(ui, &t(K::CpTo), "", |ui| {
                     card::form(ui, |ui, f| {
                         for g in list {
                             let on = shown.as_ref().is_some_and(|x| x.address == g.address);
@@ -122,8 +122,6 @@ impl Win {
             if let Some(p) = &written {
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 states::banner(ui, states::Banner::Ok, &crate::house::complaint::written_say(p), |_| ());
-                states::banner(ui, states::Banner::Warn, &t(K::CpSendIt), |_| ());
-                states::note_box(ui, &t(K::CpSendHow));
                 Self::sheet_keys(keys, &t(K::WizFinish), None);
                 return;
             }

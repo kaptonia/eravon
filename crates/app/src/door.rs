@@ -258,6 +258,7 @@ impl Shell {
     }
 
     pub fn door_turn(&mut self, landed: &[Outcome]) {
+        crate::cli_port::door_turn(self);
         if let Some(doing) = self.door_doing.take() {
             self.door_doing = self.door_step(doing, landed);
         }
@@ -267,6 +268,7 @@ impl Shell {
             self.tasks.carry(None);
             let Some(a) = self.door.as_ref().and_then(|d| d.asked.try_recv().ok()) else { return };
             self.door_do(a);
+            self.door_sync();
         }
     }
 
@@ -285,6 +287,9 @@ impl Shell {
         }
         if !self.unlocked() {
             self.door_send(&answer, refused(&Fault::known(Known::Locked, String::new())));
+            return;
+        }
+        if crate::cli_port::at_desk(self, &req, &answer) {
             return;
         }
         let Some(Asked { req, answer }) = crate::house::approve::gate(self, Asked { req, answer }) else { return };

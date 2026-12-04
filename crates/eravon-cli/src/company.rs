@@ -327,7 +327,7 @@ mod tests {
     fn wire(url: String) -> Wire {
         Wire {
             t: eravon_chain::transport::Auto::web_roots().expect("transport"),
-            table: eravon_chain::endpoints::Table::new(vec![url]).expect("table"),
+            table: eravon_chain::endpoints::Table::new(1, vec![url]).expect("table"),
             source: crate::home::Source::Identity,
             chain_id: 1,
             logic: format!("0x{}", "1".repeat(40)),
@@ -392,7 +392,7 @@ mod tests {
         let nothing = wire(node_says_yes());
         assert!(matches!(write(1, &nothing, &co, &d.join("unopened.json").display().to_string(), true, true, export(Deal::Opened(INSTANCE.into()))), Err(Fault::Down { .. })));
         let mut split = wire(node(false));
-        split.table = eravon_chain::endpoints::Table::new(vec![node(false), node_says_yes()]).expect("table");
+        split.table = eravon_chain::endpoints::Table::new(1, vec![node(false), node_says_yes()]).expect("table");
         match write(1, &split, &co, &d.join("split.json").display().to_string(), true, true, export(Deal::Unopened(STRANGER.into()))) {
             Err(Fault::Precheck { gate, why }) => assert!(gate == HOLDER_GATE && why.contains("读不出"), "{gate}:{why}"),
             other => panic!("端点不一致该拒:{other:?}"),

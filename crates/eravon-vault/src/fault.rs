@@ -317,6 +317,11 @@ pub enum Known {
     CredentialFull,
     CredentialRowGone,
     CredentialReclaimed,
+    ChainNotAdded,
+    TestModeFixed,
+    ChainKept,
+    ContractCheck,
+    CliQueueOnly,
 }
 
 impl Known {
@@ -354,7 +359,7 @@ impl Known {
         Known::NETWORK.contains(&self)
     }
 
-    pub const ALL: [Known; 317] = [
+    pub const ALL: [Known; 322] = [
         Known::FontMissing,
         Known::FileMissing,
         Known::Denied,
@@ -672,6 +677,11 @@ impl Known {
         Known::CredentialFull,
         Known::CredentialRowGone,
         Known::CredentialReclaimed,
+        Known::ChainNotAdded,
+        Known::TestModeFixed,
+        Known::ChainKept,
+        Known::ContractCheck,
+        Known::CliQueueOnly,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -993,6 +1003,11 @@ impl Known {
             Known::CredentialFull => "CREDENTIAL_FULL",
             Known::CredentialRowGone => "CREDENTIAL_ROW_GONE",
             Known::CredentialReclaimed => "CREDENTIAL_RECLAIMED",
+            Known::ChainNotAdded => "CHAIN_NOT_ADDED",
+            Known::TestModeFixed => "TEST_MODE_FIXED",
+            Known::ChainKept => "CHAIN_KEPT",
+            Known::ContractCheck => "CONTRACT_CHECK",
+            Known::CliQueueOnly => "CLI_QUEUE_ONLY",
         }
     }
 }
@@ -1318,6 +1333,11 @@ impl Known {
             Known::CredentialFull => L::FaultWhatCredentialFull,
             Known::CredentialRowGone => L::FaultWhatCredentialRowGone,
             Known::CredentialReclaimed => L::FaultWhatCredentialReclaimed,
+            Known::ChainNotAdded => L::FaultWhatChainNotAdded,
+            Known::TestModeFixed => L::FaultWhatTestModeFixed,
+            Known::ChainKept => L::FaultWhatChainKept,
+            Known::ContractCheck => L::FaultWhatContractCheck,
+            Known::CliQueueOnly => L::FaultWhatCliQueueOnly,
         }
     }
 
@@ -1641,6 +1661,11 @@ impl Known {
             Known::CredentialFull => Some(L::FaultNextCredentialFull),
             Known::CredentialRowGone => None,
             Known::CredentialReclaimed => Some(L::FaultNextCredentialReclaimed),
+            Known::ChainNotAdded => None,
+            Known::TestModeFixed => None,
+            Known::ChainKept => None,
+            Known::ContractCheck => None,
+            Known::CliQueueOnly => Some(L::FaultNextCliQueueOnly),
         }
     }
 }
@@ -1792,7 +1817,7 @@ pub fn translate(k: Known) -> &'static str {
         Known::PrimaryNoKeyFile => "这个身份还没导出过密钥文件",
         Known::PrimaryAlready => "它已经是主身份",
         Known::BackupPassword => "备份密码错误",
-        Known::BackupNotOurs => "不是 ERAVON 备份",
+        Known::BackupNotOurs => "不是 Eravon 备份",
         Known::BackupTooNew => "备份来自更新的版本",
         Known::BackupShape => "备份内容不成形",
         Known::Rekeying => "正在重封或替换这一处数据,暂不收其他动作",
@@ -1964,6 +1989,11 @@ pub fn translate(k: Known) -> &'static str {
         Known::CredentialFull => "程序钥已到上限",
         Known::CredentialRowGone => "没有这一把程序钥(已删)",
         Known::CredentialReclaimed => "命令行凭据不成形(或是旧版的),已删去,纯命令行写入已关",
+        Known::ChainNotAdded => "这处家没有添这条链",
+        Known::TestModeFixed => "测试模式的家不能添链",
+        Known::ChainKept => "这条链不给移除",
+        Known::ContractCheck => "必要合约没过检测,这条链没有添上",
+        Known::CliQueueOnly => "命令行上链设为仅加入队列:命令行不签同意书",
     }
 }
 
@@ -1982,6 +2012,7 @@ pub struct Fault {
     each: Vec<crate::lang::Words>,
     nodes: Vec<eravon_send::Why>,
     no_answer: bool,
+    words: Option<Box<crate::lang::Words>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2018,6 +2049,7 @@ impl Fault {
             status: None,
             script: None,
             no_answer: false,
+            words: None,
         }
     }
 
@@ -2094,7 +2126,7 @@ impl Fault {
 
     pub fn unknown(tail: impl Into<String>) -> Fault {
         let tail = tail.into();
-        Fault { class: Class::Unknown, said: tail.clone(), tail, say: None, then: None, landing: None, place: None, status: None, script: None, tails: None, each: Vec::new(), nodes: Vec::new(), no_answer: false }
+        Fault { class: Class::Unknown, said: tail.clone(), tail, say: None, then: None, landing: None, place: None, status: None, script: None, tails: None, each: Vec::new(), nodes: Vec::new(), no_answer: false, words: None }
     }
 
     pub fn class(&self) -> Class {
@@ -2117,6 +2149,10 @@ impl Fault {
         Fault { say: say.or(self.say), then: then.or(self.then), ..self }
     }
 
+    pub fn said_as(self, words: Option<crate::lang::Words>) -> Fault {
+        Fault { words: words.map(Box::new).or(self.words), ..self }
+    }
+
     pub fn then_key(&self) -> Option<crate::lang::Key> {
         self.then
     }
@@ -2130,6 +2166,9 @@ impl Fault {
     }
 
     pub fn human(&self) -> &str {
+        if let (Some(_), Some(w)) = (self.which(), self.words.as_deref()) {
+            return w.spoken();
+        }
         match (self.which(), self.say) {
             (Some(_), Some(said)) => crate::lang::t(said),
             (Some(k), None) => crate::lang::t(k.what()),

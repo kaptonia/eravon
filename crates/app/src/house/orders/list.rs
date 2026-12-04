@@ -14,12 +14,49 @@ impl Orders {
         o
     }
 
+    pub fn table_only_on(data: &str, addr: &str, chain: u64) -> Orders {
+        let mut o = Orders { me: addr.to_string(), ..Orders::default() };
+        o.list_tables(data, addr, &[(chain, String::new(), None)]);
+        o
+    }
+
+    pub fn list_tables(&mut self, data: &str, addr: &str, views: &[(u64, String, Option<std::sync::Arc<eravon_chain::recall::Recall>>)]) {
+        let chains: Vec<u64> = views.iter().map(|(c, _, _)| *c).collect();
+        let got = crate::house::sync::by_chain(
+            &chains,
+            |chain| {
+                let view = views.iter().find(|(c, _, _)| *c == chain).and_then(|(_, _, v)| v.clone());
+                let one = || match wire_on(data, addr, chain) {
+                    Ok(w) => eravon_orders::table::table(data, addr, eravon_scan::scan::Side::Seller, &sw(&w)).map_err(said),
+                    Err(s) if s.name == eravon_watch::E_NO_ENDPOINT => eravon_orders::table::table_unread(data, addr, eravon_scan::scan::Side::Seller, chain, (s.name.clone(), s.detail.clone())).map_err(said),
+                    Err(s) => Err(s),
+                };
+                match view {
+                    Some(v) => crate::house::refresh::draw(std::slice::from_ref(&v), one),
+                    None => one(),
+                }
+            },
+            |t| t.unscanned.as_ref().map(|(n, d)| Said::bad(n, d.clone())),
+        );
+        self.foreign = got.read.iter().map(|(_, t)| t.foreign).sum();
+        match (got.read.is_empty(), got.said) {
+            (true, Some(s)) => {
+                self.unscanned = None;
+                self.table = Some(Err(s));
+            }
+            (_, s) => {
+                self.unscanned = s;
+                self.table = Some(Ok(got.read.into_iter().flat_map(|(_, t)| t.rows).collect()));
+            }
+        }
+    }
+
     pub fn fresh_for(&self, addr: &str) -> bool {
         self.me.eq_ignore_ascii_case(addr)
     }
 
 
-    pub fn backstop(data: &str, addr: &str, now: u64, key: &Key, shown: &std::sync::Arc<eravon_chain::recall::Recall>) -> Orders {
+    pub fn backstop(data: &str, addr: &str, now: u64, key: &Key, shown: &[std::sync::Arc<eravon_chain::recall::Recall>]) -> Orders {
         let mut o = Orders { me: addr.to_string(), ..Orders::default() };
         o.scan(data, addr, now, key);
         crate::house::refresh::draw(shown, || o.list_table(data, addr));
@@ -34,17 +71,18 @@ impl Orders {
     }
 
     pub fn list_table(&mut self, data: &str, addr: &str) {
-        let got = wire(data, addr).and_then(|w| eravon_orders::table::table(data, addr, eravon_scan::scan::Side::Seller, &sw(&w)).map_err(said));
-        match got {
-            Ok(t) => {
-                self.foreign = t.foreign;
-                self.unscanned = t.unscanned.as_ref().map(|(n, d)| Said::bad(n, d.clone()));
-                self.table = Some(Ok(t.rows));
-            }
-            Err(s) => {
-                self.unscanned = None;
-                self.table = Some(Err(s));
-            }
+        let views = home_views(data, addr);
+        self.list_tables(data, addr, &views);
+    }
+
+    pub(crate) fn chain(&self) -> u64 {
+        self.sel_chain.or_else(|| self.row().map(|r| r.chain_id)).unwrap_or(eravon_literals::constants::default_network().chain_id)
+    }
+
+    pub(crate) fn wire_sel(&self, data: &str, addr: &str) -> Result<eravon_cli::shared::Wire, Said> {
+        match self.sel_chain.or_else(|| self.row().map(|r| r.chain_id)) {
+            Some(c) => super::wire_on(data, addr, c),
+            None => super::wire(data, addr),
         }
     }
 
@@ -62,7 +100,7 @@ impl Orders {
             self.detail = None;
             return;
         };
-        let w = match wire(data, addr) {
+        let w = match self.wire_sel(data, addr) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);
@@ -95,7 +133,7 @@ impl Orders {
 
     pub(crate) fn readvance(&mut self, data: &str, addr: &str) {
         let (Some(r), true) = (self.row().cloned(), self.detail.is_some()) else { return };
-        let Ok(w) = wire(data, addr) else { return };
+        let Ok(w) = self.wire_sel(data, addr) else { return };
         let due = advance_of(&sw(&w), &r);
         if let Some(d) = self.detail.as_mut() {
             d.advance = due;
@@ -118,7 +156,7 @@ impl Orders {
             self.said = Some(locked());
             return;
         };
-        let w = match wire(data, addr) {
+        let w = match self.wire_sel(data, addr) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);
@@ -169,6 +207,7 @@ impl Orders {
             self.face = None;
             self.entries = None;
             self.sel = Some(r.instance.clone());
+            self.sel_chain = Some(r.chain_id);
             self.read_detail(data, addr);
         } else {
             self.open_one(data, addr, now, &r.record);
@@ -177,6 +216,7 @@ impl Orders {
 
     pub fn back(&mut self) {
         self.sel = None;
+        self.sel_chain = None;
         self.order = None;
         self.detail = None;
         self.card = None;
@@ -263,29 +303,40 @@ impl Orders {
 
     pub fn scan(&mut self, data: &str, addr: &str, now: u64, key: &Key) {
         let opens = opens(data, addr);
-        let w = match wire(data, addr) {
-            Ok(w) => w,
-            Err(s) => {
-                self.scan = Some(Err(s));
-                return;
+        let keys = eravon_watch::scan::party_keys(data, addr).unwrap_or_default();
+        let mut count = 0usize;
+        let mut bad: Option<Said> = None;
+        for (chain, name, _) in home_views(data, addr) {
+            let named = |s: Said| if name.is_empty() { s } else { Said::bad(&s.name, format!("{name} · {}", s.detail)) };
+            let w = match wire_on(data, addr, chain) {
+                Ok(w) => w,
+                Err(s) => {
+                    bad.get_or_insert(named(s));
+                    continue;
+                }
+            };
+            let book = crate::house::book::load(data, addr, w.table.on).filter(|b| b.holds(addr, w.chain_id, &w.logic) && !keys.is_empty() && b.covers(&keys));
+            let from = book.as_ref().map_or(0, |b| crate::house::refresh::scan_from(b.cursor));
+            let kept: Vec<eravon_scan::scan::Case> = book
+                .map(|b| b.cases.into_iter().map(|c| eravon_scan::scan::Case { case_id: c.case_id, instance: c.instance, seller: c.seller, buyer: c.buyer, block: c.block, tx: c.tx }).collect())
+                .unwrap_or_default();
+            let got = match key.get() {
+                Some(k) => {
+                    let mut p = ShellPost { key: k, addr, w: &w, sent: None };
+                    eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, Some(&mut p))
+                }
+                None => eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, None),
+            };
+            match got {
+                Ok(s) => count += s.enrolled.len() + s.marked.len(),
+                Err(e) => {
+                    bad.get_or_insert(named(said(e)));
+                }
             }
-        };
-        let keys = eravon_vault::keyset::seller(data, addr).unwrap_or_default();
-        let book = crate::house::book::load(data, addr).filter(|b| b.holds(addr, w.chain_id, &w.logic) && !keys.is_empty() && b.covers(&keys));
-        let from = book.as_ref().map_or(0, |b| crate::house::refresh::scan_from(b.cursor));
-        let kept: Vec<eravon_scan::scan::Case> = book
-            .map(|b| b.cases.into_iter().map(|c| eravon_scan::scan::Case { case_id: c.case_id, instance: c.instance, seller: c.seller, buyer: c.buyer, block: c.block, tx: c.tx }).collect())
-            .unwrap_or_default();
-        let got = match key.get() {
-            Some(k) => {
-                let mut p = ShellPost { key: k, addr, w: &w, sent: None };
-                eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, Some(&mut p))
-            }
-            None => eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, None),
-        };
-        self.scan = Some(match got {
-            Ok(s) => Ok(crate::fill!(crate::house::i18n::Key::OrdersScanDone; (s.enrolled.len() + s.marked.len()).to_string())),
-            Err(e) => Err(said(e)),
+        }
+        self.scan = Some(match bad {
+            None => Ok(crate::fill!(crate::house::i18n::Key::OrdersScanDone; count.to_string())),
+            Some(s) => Err(s),
         });
         if let Some(Err(s)) = &self.scan {
             self.said = Some(s.clone());
@@ -315,14 +366,15 @@ impl Orders {
         } else {
             eravon_cli::seller::decode_receipt_field(t).map_err(|e| Said::bad(e.name(), e.detail()))
         };
-        let w = super::wire(data, addr).ok();
-        let r = bytes.and_then(|b| eravon_watch::paste::paste_receipt(data, seam::WRITER, now, addr, &b, None, w.as_ref().map(super::sw).as_ref()).map_err(said));
+        let wire_of = |c: u64| wire_on(data, addr, c).ok().map(|w| super::sw(&w).held());
+        let r = bytes.and_then(|b| eravon_watch::paste::paste_receipt(data, seam::WRITER, now, addr, &b, None, &wire_of).map_err(said));
         match r {
             Ok(o) => {
                 self.said = Some(Said::ok(crate::fill!(crate::house::i18n::Key::OrdersReceiptIn; crate::house::orders::order_label(&o.instance))));
                 self.paste.clear();
                 self.paste_open = false;
                 self.sel = Some(o.instance.to_ascii_lowercase());
+                self.sel_chain = Some(eravon_watch::poll::order_chain(data, addr, &o));
                 self.show(data, addr, o);
                 self.list(data, addr);
             }
@@ -369,6 +421,7 @@ impl Orders {
         match order::load(data, addr, id) {
             Ok(o) => {
                 self.sel = Some(o.instance.to_ascii_lowercase());
+                self.sel_chain = Some(eravon_watch::poll::order_chain(data, addr, &o));
                 self.show(data, addr, o);
                 self.read_face(data, addr);
                 if self.table.is_some() {
@@ -385,7 +438,7 @@ impl Orders {
             self.face = None;
             return;
         }
-        let r = wire(data, addr).and_then(|w| seat::face(&sw(&w), &o).map_err(said));
+        let r = self.wire_sel(data, addr).and_then(|w| seat::face(&sw(&w), &o).map_err(said));
         self.face = Some(r.map(|f| face_view(&f, None, None)));
     }
 
@@ -394,7 +447,7 @@ impl Orders {
             self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersPasteFirst)));
             return;
         };
-        let w = match wire(data, addr) {
+        let w = match self.wire_sel(data, addr) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);
@@ -424,7 +477,7 @@ impl Orders {
             self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersPasteFirst)));
             return;
         };
-        let w = match wire(data, addr) {
+        let w = match self.wire_sel(data, addr) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);
@@ -457,7 +510,7 @@ impl Orders {
             self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersPasteFirst)));
             return;
         };
-        let w = match wire(data, addr) {
+        let w = match self.wire_sel(data, addr) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);
@@ -514,7 +567,7 @@ impl Orders {
             m.push(("timeAsk", x));
         }
         if let Some(o) = &self.order {
-            let (say, gap_row) = line(o);
+            let (say, gap_row) = line(self.chain(), o);
             m.push((
                 "order",
                 Out::O(vec![
@@ -596,4 +649,10 @@ impl Orders {
         self.s2_rows(&mut m);
         Out::O(m)
     }
+}
+
+pub(crate) fn home_views(data: &str, addr: &str) -> Vec<(u64, String, Option<std::sync::Arc<eravon_chain::recall::Recall>>)> {
+    let chains = crate::house::sync::chains_of(data, addr);
+    let named = chains.len() > 1;
+    chains.into_iter().map(|c| (c, if named { crate::house::coin::chain_name(c, None) } else { String::new() }, None)).collect()
 }

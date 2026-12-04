@@ -53,7 +53,7 @@ impl Drop for Bench {
 }
 
 fn rows(answer: &str) -> Vec<(String, bool)> {
-    let v = eravon::json::parse(answer.as_bytes()).expect("the answer is JSON");
+    let v = eravon::json::parse_tests_1_3(answer.as_bytes()).expect("the answer is JSON");
     let Some(eravon::json::Value::Arr(rows)) = v.member("idMenu").and_then(|m| m.member("rows")) else { panic!("no menu rows: {answer}") };
     rows.iter()
         .map(|r| {
@@ -71,7 +71,7 @@ fn current(rows: &[(String, bool)]) -> String {
 }
 
 fn seat(answer: &str) -> String {
-    let v = eravon::json::parse(answer.as_bytes()).expect("the answer is JSON");
+    let v = eravon::json::parse_tests_1_3(answer.as_bytes()).expect("the answer is JSON");
     match v.member("seat") {
         Some(eravon::json::Value::Str(s)) => s.clone(),
         _ => panic!("no seat: {answer}"),
@@ -148,7 +148,7 @@ impl Bench {
 }
 
 fn wizard_steps(answer: &str) -> (Vec<String>, String) {
-    let v = eravon::json::parse(answer.as_bytes()).expect("the answer is JSON");
+    let v = eravon::json::parse_tests_1_3(answer.as_bytes()).expect("the answer is JSON");
     let first = v.member("first").unwrap_or_else(|| panic!("no first-run block: {answer}"));
     let done = match first.member("done") {
         Some(eravon::json::Value::Arr(a)) => a.iter().filter_map(|x| if let eravon::json::Value::Str(s) = x { Some(s.clone()) } else { None }).collect(),
@@ -162,7 +162,7 @@ fn wizard_steps(answer: &str) -> (Vec<String>, String) {
 }
 
 fn fault_codes(answer: &str) -> Vec<String> {
-    let v = eravon::json::parse(answer.as_bytes()).expect("the answer is JSON");
+    let v = eravon::json::parse_tests_1_3(answer.as_bytes()).expect("the answer is JSON");
     match v.member("faults") {
         Some(eravon::json::Value::Arr(a)) => a.iter().filter_map(|f| match f.member("code") { Some(eravon::json::Value::Str(s)) => Some(s.clone()), _ => None }).collect(),
         _ => Vec::new(),

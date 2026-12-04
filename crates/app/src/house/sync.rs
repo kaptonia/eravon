@@ -22,57 +22,74 @@ pub enum Endpoints {
 }
 
 pub fn table(data: &str, addr: &str) -> Endpoints {
-    let nodes = match eravon_vault::store::endpoints(data, addr) {
+    table_on(data, addr, crate::house::coin::here(data, addr))
+}
+
+pub fn table_on(data: &str, addr: &str, chain: u64) -> Endpoints {
+    let (nodes, facts) = match eravon_vault::store::reach(data, addr, chain) {
         Ok(n) => n,
         Err(e) => return Endpoints::Unreadable(e.name().to_string(), e.detail()),
     };
     if nodes.is_empty() {
         return Endpoints::Unset;
     }
-    match Table::new(nodes) {
-        Ok(t) => Endpoints::Ready(t),
+    match Table::new(chain, nodes) {
+        Ok(t) => Endpoints::Ready(t.with_facts(facts).with_kin(eravon_vault::store::kin(data, addr))),
         Err(e) => Endpoints::Bad(e),
     }
 }
 
 
-pub fn mark_configured(sh: &mut Shell, n: usize) {
-    sh.sync.configured = true;
-    sh.sync.endpoints = n;
-    if sh.sync.block.is_none() {
-        sh.sync.table = crate::house::shell::Table::Unread;
+pub fn mark_configured(sh: &mut Shell, chain: u64, n: usize) {
+    let s = &mut sh.on_mut(chain).sync;
+    s.configured = true;
+    s.endpoints = n;
+    if s.block.is_none() {
+        s.table = crate::house::shell::Table::Unread;
     }
 }
 
-pub fn forget(sh: &mut Shell, data: &str, addr: &str, reads: bool) {
-    sh.sync.block = None;
-    sh.sync.chain_time = None;
-    sh.sync.agreement = None;
-    sh.sync.read_at = None;
+pub fn chains_of(data: &str, addr: &str) -> Vec<u64> {
+    match eravon_vault::store::home_settings(data, addr) {
+        Ok(Some(h)) if !h.chains.is_empty() => h.chains.iter().map(|c| c.chain_id).collect(),
+        _ => vec![crate::house::coin::here(data, addr)],
+    }
+}
+
+pub fn forget(sh: &mut Shell, data: &str, addr: &str, reads: bool, only: Option<u64>) {
+    let chains = chains_of(data, addr);
+    if only.is_none() {
+        sh.chains_are(&chains);
+    }
+    for chain in chains.into_iter().filter(|c| only.is_none_or(|o| o == *c)) {
+        forget_on(sh, data, addr, reads, chain);
+    }
+}
+
+fn forget_on(sh: &mut Shell, data: &str, addr: &str, reads: bool, chain: u64) {
+    let o = sh.on_mut(chain);
+    o.sync.block = None;
+    o.sync.chain_time = None;
+    o.sync.agreement = None;
+    o.sync.read_at = None;
+    o.late = false;
     if !reads {
-        sh.sync.table = crate::house::shell::Table::Unread;
+        o.sync.table = crate::house::shell::Table::Unread;
         return;
     }
-    match table(data, addr) {
-        Endpoints::Ready(t) => mark_configured(sh, t.len()),
-        Endpoints::Bad(_) => mark_bad(sh),
-        Endpoints::Unreadable(..) => {
-            sh.sync.configured = false;
-            sh.sync.endpoints = 0;
-            sh.sync.table = crate::house::shell::Table::Unreadable;
-        }
-        Endpoints::Unset => {
-            sh.sync.configured = false;
-            sh.sync.endpoints = 0;
-            sh.sync.table = crate::house::shell::Table::Unset;
-        }
+    match table_on(data, addr, chain) {
+        Endpoints::Ready(t) => mark_configured(sh, chain, t.len()),
+        Endpoints::Bad(_) => mark_bad(sh, chain),
+        Endpoints::Unreadable(..) => sh.on_mut(chain).sync = Sync { configured: false, table: crate::house::shell::Table::Unreadable, ..Sync::default() },
+        Endpoints::Unset => sh.on_mut(chain).sync = Sync { configured: false, table: crate::house::shell::Table::Unset, ..Sync::default() },
     }
 }
 
-pub fn mark_bad(sh: &mut Shell) {
-    sh.sync.configured = false;
-    sh.sync.endpoints = 0;
-    sh.sync.table = crate::house::shell::Table::Bad;
+pub fn mark_bad(sh: &mut Shell, chain: u64) {
+    let s = &mut sh.on_mut(chain).sync;
+    s.configured = false;
+    s.endpoints = 0;
+    s.table = crate::house::shell::Table::Bad;
 }
 
 pub type Refresh = Option<(crate::house::refresh::Plan, Option<crate::house::book::Book>)>;
@@ -108,20 +125,21 @@ pub fn read(table: Table, refresh: Refresh) -> (Option<Tick>, Option<a2::fault::
     }
 }
 
-pub fn land(sh: &mut Shell, got: Option<Tick>, failed: Option<&a2::fault::Fault>) -> bool {
+pub fn land(sh: &mut Shell, data: &str, chain: u64, name: &str, got: Option<Tick>, failed: Option<&a2::fault::Fault>) -> bool {
     let read = got.is_some();
+    sh.on_mut(chain).late = false;
     if let Some(t) = got {
-        head(sh, t);
+        head(sh, data, chain, t);
     }
     if let Some(e) = failed {
-        self::failed(sh, e);
+        self::failed(sh, chain, name, e);
         return false;
     }
     read
 }
 
-fn head(sh: &mut Shell, t: Tick) {
-    sh.sync = Sync {
+fn head(sh: &mut Shell, data: &str, chain: u64, t: Tick) {
+    sh.on_mut(chain).sync = Sync {
         table: crate::house::shell::Table::Ready,
         configured: true,
         endpoints: t.endpoints,
@@ -131,15 +149,32 @@ fn head(sh: &mut Shell, t: Tick) {
         read_at: Some(t.at),
     };
     if let Some(p) = t.pass {
-        crate::house::refresh::land(sh, *p);
+        crate::house::refresh::land(sh, chain, data, *p);
     }
 }
 
-fn failed(sh: &mut Shell, e: &a2::fault::Fault) {
+fn failed(sh: &mut Shell, chain: u64, name: &str, e: &a2::fault::Fault) {
     if matches!(e, a2::fault::Fault::WrongChain(_)) {
-        sh.sync = Sync { table: crate::house::shell::Table::WrongChain, configured: true, endpoints: sh.sync.endpoints, ..Sync::default() };
+        let o = sh.on_mut(chain);
+        o.sync = Sync { table: crate::house::shell::Table::WrongChain, configured: true, endpoints: o.sync.endpoints, ..Sync::default() };
     }
-    sh.toast(fault_toast(e));
+    sh.toast(fault_toast_on(e, name));
+}
+
+pub fn late(sh: &mut Shell, chain: u64, name: &str) {
+    let o = sh.on_mut(chain);
+    o.late = true;
+    o.sync.table = crate::house::shell::Table::Unread;
+    o.failed = Some(a2::fault::Fault::Unread(format!("链 {chain} 在时限里没读完")));
+    sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: crate::fill!(crate::house::i18n::Key::SyncReadFailOn; name), next: crate::house::i18n::t(crate::house::i18n::Key::SyncNextLate), detail: None });
+}
+
+pub fn fault_toast_on(e: &a2::fault::Fault, name: &str) -> Toast {
+    let mut t = fault_toast(e);
+    if !name.is_empty() {
+        t.head = crate::fill!(crate::house::i18n::Key::SyncReadFailOn; name);
+    }
+    t
 }
 
 pub fn fault_toast(e: &a2::fault::Fault) -> Toast {
@@ -206,6 +241,20 @@ pub fn next_of(s: &crate::house::seller::Said) -> String {
     said_next(s).unwrap_or_default()
 }
 
+fn wrong_chains(detail: &str) -> (Option<u64>, Option<u64>) {
+    let num = |t: &str| t.split(|c: char| !c.is_ascii_digit()).find(|x| !x.is_empty()).and_then(|n| n.parse::<u64>().ok());
+    let served = detail.split_once("节点在链 ").and_then(|(_, rest)| num(rest));
+    let table = detail.rsplit_once("在链 ").and_then(|(_, rest)| num(rest));
+    (served, table)
+}
+
+fn chain_word(chain: u64) -> String {
+    match eravon_literals::constants::network_of(chain) {
+        Some(n) => crate::house::i18n::t_named(n.word),
+        None => crate::fill!(crate::house::i18n::Key::ChainNumbered; chain.to_string()),
+    }
+}
+
 fn next_step(e: &a2::fault::Fault) -> String {
     crate::house::i18n::t(match e {
         a2::fault::Fault::Transport(d) if d.starts_with("thread ") => crate::house::i18n::Key::SyncNextThread,
@@ -213,9 +262,11 @@ fn next_step(e: &a2::fault::Fault) -> String {
         a2::fault::Fault::Endpoint(_) => crate::house::i18n::Key::SyncNextEndpoint,
         a2::fault::Fault::Execution(_) => execution_step(e),
         a2::fault::Fault::Disagree(_) => crate::house::i18n::Key::SyncNextDisagree,
-        a2::fault::Fault::WrongChain(_) => {
-            let net = crate::house::i18n::t_named(eravon_literals::constants::current_network().word);
-            return crate::fill!(crate::house::i18n::Key::SyncNextWrongChain; net);
+        a2::fault::Fault::WrongChain(d) => {
+            let (served, table) = wrong_chains(d);
+            let on = table.map(chain_word).unwrap_or_default();
+            let said = served.map(|c| c.to_string()).unwrap_or_default();
+            return crate::fill!(crate::house::i18n::Key::SyncNextWrongChain; on, said);
         }
         a2::fault::Fault::Usage(_) => crate::house::i18n::Key::SyncNextUsage,
         a2::fault::Fault::Unread(_) => crate::house::i18n::Key::SyncNextUnread,
@@ -229,13 +280,13 @@ fn execution_step(e: &a2::fault::Fault) -> crate::house::i18n::Key {
 }
 
 
-pub fn unreadable(sh: &mut Shell, name: &str, detail: &str) {
-    sh.sync = Sync { configured: false, table: crate::house::shell::Table::Unreadable, ..Sync::default() };
+pub fn unreadable(sh: &mut Shell, chain: u64, name: &str, detail: &str) {
+    sh.on_mut(chain).sync = Sync { configured: false, table: crate::house::shell::Table::Unreadable, ..Sync::default() };
     sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: crate::house::i18n::t(crate::house::i18n::Key::SyncSettingsUnread), next: String::new(), detail: Some(format!("{name} · {detail}")) });
 }
 
-pub fn unconfigured(sh: &mut Shell) {
-    sh.sync = Sync { configured: false, table: crate::house::shell::Table::Unset, ..Sync::default() };
+pub fn unconfigured(sh: &mut Shell, chain: u64) {
+    sh.on_mut(chain).sync = Sync { configured: false, table: crate::house::shell::Table::Unset, ..Sync::default() };
     sh.toast(Toast {
         tone: crate::house::seller::Tone::Bad,
         head: crate::house::i18n::t(crate::house::i18n::Key::SyncNoEndpoints),
@@ -253,6 +304,7 @@ pub enum Say {
     BadTable,
     WrongChain,
     Failed,
+    FailedOn(String),
     ReadAt { at: u64, now: u64, stale: bool },
     Never,
 }
@@ -294,12 +346,50 @@ pub const fn voice_word(v: eravon_ui::rail::Voice) -> &'static str {
     }
 }
 
+pub fn task_key(k: crate::task::Kind) -> crate::house::i18n::Key {
+    use crate::house::i18n::Key;
+    use crate::task::Kind;
+    match k {
+        Kind::SelfCheck => Key::TaskSelfCheck,
+        Kind::Archive => Key::TaskArchive,
+        Kind::Keystore => Key::TaskKeystore,
+        Kind::Vault => Key::TaskVault,
+        Kind::Backup => Key::WizBackupTitle,
+        Kind::Path => Key::TaskPath,
+        Kind::CliPath => Key::TaskCliPath,
+        Kind::Sync => Key::TaskSync,
+        Kind::Orders => Key::NavOrders,
+        Kind::Goods => Key::NavGoods,
+        Kind::Cands => Key::NavCands,
+        Kind::Home => Key::NavHome,
+        Kind::Remind => Key::TaskRemind,
+        Kind::PayLink => Key::TaskPaylink,
+        Kind::Bo => Key::TaskBo,
+        Kind::History => Key::PlHistory,
+        Kind::BHome => Key::TaskBhome,
+        Kind::Wallet => Key::TaskWallet,
+        Kind::Settings => Key::NavSettings,
+        Kind::Export => Key::IdExportGroup,
+        Kind::First => Key::TaskFirst,
+        Kind::Door => Key::TaskDoor,
+        Kind::Seat => Key::TaskSeat,
+        Kind::Keep => Key::TaskKeep,
+        Kind::ChainCheck => Key::TaskChainCheck,
+        Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead | Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal => task_key(k.page_of()),
+        k => task_key(k.page_of()),
+    }
+}
+
+pub fn task_word(lang: crate::house::i18n::Lang, k: crate::task::Kind) -> String {
+    crate::house::i18n::get(lang, task_key(k)).0
+}
+
 pub fn say_words(lang: crate::house::i18n::Lang, s: &Say) -> (String, eravon_ui::rail::Voice) {
     use eravon_ui::rail::Voice;
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     match s {
         Say::Doing { kind, others } => {
-            let name = crate::house::i18n::get_named(lang, &format!("task.{}", kind.as_str())).0;
+            let name = task_word(lang, *kind);
             let words = if *others > 0 { crate::fill_in!(lang, crate::house::i18n::Key::SyncDoingMore; name, (others + 1).to_string()) } else { crate::fill_in!(lang, crate::house::i18n::Key::SyncDoing; name) };
             (words, Voice::Task)
         }
@@ -309,6 +399,7 @@ pub fn say_words(lang: crate::house::i18n::Lang, s: &Say) -> (String, eravon_ui:
         Say::BadTable => (t(crate::house::i18n::Key::SyncBad), Voice::Bad),
         Say::WrongChain => (t(crate::house::i18n::Key::SyncWrongChain), Voice::Bad),
         Say::Failed => (t(crate::house::i18n::Key::SyncFailed), Voice::Bad),
+        Say::FailedOn(name) => (crate::fill_in!(lang, crate::house::i18n::Key::SyncReadFailOn; name), Voice::Bad),
         Say::ReadAt { at, now, stale } => {
             let words = crate::fill_in!(lang, crate::house::i18n::Key::SyncLastAt; eravon_orders::when::clock_or_day(*at, *now));
             let _ = stale;
@@ -320,6 +411,18 @@ pub fn say_words(lang: crate::house::i18n::Lang, s: &Say) -> (String, eravon_ui:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_run_on_the_rail_is_said_in_both_languages_and_never_by_its_inner_name() {
+        for k in crate::task::Kind::ALL {
+            for lang in [crate::house::i18n::Lang::Zh, crate::house::i18n::Lang::En] {
+                let (words, _) = super::say_words(lang, &super::Say::Doing { kind: k, others: 0 });
+                let name = super::task_word(lang, k);
+                assert!(!name.is_empty() && !name.starts_with('?') && !name.starts_with('\u{27e6}') && !words.contains('?'), "{} {lang:?}: {words}", k.as_str());
+                assert!(k.act_page().is_none() || (!words.contains(k.as_str()) && name == super::task_word(lang, k.act_page().unwrap_or(k))), "an action's run is said by its page: {} {lang:?}: {words}", k.as_str());
+            }
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -362,16 +465,17 @@ mod tests {
             let back = chain_class(f.name()).expect("链层的名该映得回");
             assert_eq!(std::mem::discriminant(&back), std::mem::discriminant(f));
         }
-        let wrong = crate::house::seller::Said::bad("E_CHAIN_WRONG", "节点在链 1,本构建钉在链 11155111");
-        let net = crate::house::i18n::t_named(eravon_literals::constants::current_network().word);
-        assert!(said_toast(&wrong).next.contains(&net), "异链折成 Said 之后,第二行仍写明换回钉住网络");
+        let wrong = crate::house::seller::Said::bad("E_CHAIN_WRONG", "节点在链 1,所选的网在链 11155111");
+        let net = crate::house::i18n::t_named(eravon_literals::constants::NETWORK_SEPOLIA.word);
+        let next = said_toast(&wrong).next;
+        assert!(next.contains(&net) && next.contains('1'), "异链折成 Said 之后,第二行点名哪条链的节点答成了哪条链:{next}");
         assert_eq!(said_next(&wrong).as_deref(), Some(said_toast(&wrong).next.as_str()));
     }
 
     #[test]
     fn no_endpoints_is_an_error_toast_in_human_words() {
         let mut sh = Shell::default();
-        unconfigured(&mut sh);
+        unconfigured(&mut sh, 1);
         let t = sh.toasts.first().expect("该有一条");
         assert_eq!(t.tone, crate::house::seller::Tone::Bad);
         assert!(t.next.contains("设置 › 网络") && !t.next.contains("settings"), "{}", t.next);
@@ -404,5 +508,51 @@ mod say_tests {
         let line = eravon_literals::constants::READ_STALE_SECS;
         assert_eq!(say(Table::Ready, &[], false, false, Some(NOW - line), NOW), Say::ReadAt { at: NOW - line, now: NOW, stale: false });
         assert_eq!(say(Table::Ready, &[], false, false, Some(NOW - line - 1), NOW), Say::ReadAt { at: NOW - line - 1, now: NOW, stale: true });
+    }
+}
+
+pub struct ByChain<T> {
+    pub read: Vec<(u64, T)>,
+    pub short: Vec<u64>,
+    pub said: Option<crate::house::seller::Said>,
+}
+
+pub fn by_chain<T>(chains: &[u64], mut one: impl FnMut(u64) -> Result<T, crate::house::seller::Said>, gap: impl Fn(&T) -> Option<crate::house::seller::Said>) -> ByChain<T> {
+    let named = chains.len() > 1;
+    let mut out = ByChain { read: Vec::new(), short: Vec::new(), said: None };
+    let mut told: Vec<crate::house::seller::Said> = Vec::new();
+    for &chain in chains {
+        let got = one(chain);
+        let miss = match &got {
+            Ok(t) => gap(t),
+            Err(s) => Some(s.clone()),
+        };
+        if let Some(s) = miss {
+            out.short.push(chain);
+            told.push(if named { crate::house::seller::Said::bad(&s.name, format!("{} · {}", crate::house::coin::chain_name(chain, None), s.detail)) } else { s });
+        }
+        if let Ok(t) = got {
+            out.read.push((chain, t));
+        }
+    }
+    let mut told = told.into_iter();
+    out.said = told.next().map(|first| {
+        let rest: Vec<String> = told.map(|s| s.detail).collect();
+        if rest.is_empty() { first } else { crate::house::seller::Said::bad(&first.name, std::iter::once(first.detail).chain(rest).collect::<Vec<_>>().join("\n")) }
+    });
+    out
+}
+
+#[cfg(test)]
+mod by_chain_tests {
+    use crate::house::seller::Said;
+
+    #[test]
+    fn every_chain_not_read_is_named_and_the_read_ones_are_kept() {
+        let got = super::by_chain(&[1, 10, 42], |c| if c == 10 { Err(Said::bad("E_X", "down")) } else { Ok(c) }, |c| (*c == 42).then(|| Said::bad("E_Y", "half")));
+        assert_eq!(got.read.iter().map(|(c, _)| *c).collect::<Vec<_>>(), vec![1, 42], "a chain read in part keeps its rows");
+        assert_eq!(got.short, vec![10, 42]);
+        let said = got.said.expect("the chains not read are told");
+        assert!(said.detail.contains("down") && said.detail.contains("half"), "victim: a buyer whose second failing chain was hidden behind the first: {}", said.detail);
     }
 }

@@ -350,9 +350,9 @@ fn a_chain_that_is_the_verbs_own_argument_goes_through_the_door() {
         return;
     }
     let (b, mut shell) = Bench::new("chain");
-    let mainnet = eravon_literals::constants::NETWORK_MAINNET.standard.chain_id;
-    let sepolia = eravon_literals::constants::NETWORK_SEPOLIA.standard.chain_id;
-    let here = eravon_literals::constants::current_network().standard.chain_id;
+    let mainnet = eravon_literals::constants::NETWORK_MAINNET.chain_id;
+    let sepolia = eravon_literals::constants::NETWORK_SEPOLIA.chain_id;
+    let here = eravon_literals::constants::default_network().chain_id;
     let other = if here == mainnet { sepolia } else { mainnet };
     let data = b.machine.display().to_string();
     let body = |r: Option<Reply>| match r {
@@ -364,28 +364,21 @@ fn a_chain_that_is_the_verbs_own_argument_goes_through_the_door() {
 
     let read = b.ask("seller-candidate-list", &[("now", "1800000000"), ("address", &b.address), ("chain", &other_s)]);
     let said = body(served(&mut shell, send(&b.place(), read.to_bytes())));
-    assert!(said.contains(eravon_cli::deskwire::E_OTHER_CHAIN) && said.contains(&format!("seller-settings-network --chain {other}")), "{said}");
+    assert!(said.contains(eravon_cli::deskwire::E_OTHER_CHAIN) && said.contains("seller-chain-add"), "{said}");
 
-    let before = eravon_vault::store::urls_on(&eravon_vault::store::home_settings(&data, &b.address).expect("reads").expect("the home").endpoints, here);
+    let before = eravon_vault::store::home_settings(&data, &b.address).expect("reads").expect("the home").chains;
     let node = "http://127.0.0.1:9";
     let nodes = b.ask("seller-settings-endpoints", &[("now", "1800000000"), ("address", &b.address), ("chain", &other_s), ("nodes", node)]);
     let said = body(served(&mut shell, send(&b.place(), nodes.to_bytes())));
-    assert!(ok(&said), "{said}");
+    assert!(!ok(&said) && said.contains(eravon_cli::deskops::chain::E_CHAIN_NOT_ADDED), "nodes for a chain the home has not are refused: {said}");
     settle(&mut shell);
     let disk = eravon_vault::store::home_settings(&data, &b.address).expect("reads").expect("the home");
-    assert_eq!(eravon_vault::store::urls_on(&disk.endpoints, other), vec![node.to_string()], "{:?}", disk.endpoints);
-    assert_eq!(eravon_vault::store::urls_on(&disk.endpoints, here), before, "this network's nodes stay");
+    assert_eq!(disk.chains, before, "nothing written");
 
-    let switch = b.ask("seller-settings-network", &[("now", "1800000000"), ("address", &b.address), ("chain", &other_s)]);
-    let said = body(served(&mut shell, send(&b.place(), switch.to_bytes())));
-    assert!(ok(&said) && said.contains(&format!("\"chainId\":{other}")), "{said}");
+    eravon_vault::store::change_home(&data, &b.address, |s| eravon_vault::chains::put(s, eravon_vault::chains::factory(&eravon_literals::constants::network_of(other).expect("a preset")), eravon_vault::chains::Measured::default())).expect("the other chain is added");
     settle(&mut shell);
-    assert_eq!(eravon_vault::store::network(&data, &b.address).expect("reads"), other, "the home is on the network asked");
-    assert_eq!(eravon_literals::constants::current_network().standard.chain_id, other, "the desktop acts on it now");
-    assert_eq!(shell.settings.chain_id, Some(other), "the shell's copy took it");
-
     let back = b.ask("seller-candidate-list", &[("now", "1800000000"), ("address", &b.address), ("chain", &here_s)]);
-    assert!(body(served(&mut shell, send(&b.place(), back.to_bytes()))).contains(eravon_cli::deskwire::E_OTHER_CHAIN));
+    assert!(!body(served(&mut shell, send(&b.place(), back.to_bytes()))).contains(eravon_cli::deskwire::E_OTHER_CHAIN), "the home's first chain runs on");
     let on = b.ask("seller-candidate-list", &[("now", "1800000000"), ("address", &b.address), ("chain", &other_s)]);
     assert!(!body(served(&mut shell, send(&b.place(), on.to_bytes()))).contains(eravon_cli::deskwire::E_OTHER_CHAIN));
 }

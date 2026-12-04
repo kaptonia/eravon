@@ -1,5 +1,6 @@
 use crate::fault::{classify, Fault, Known};
 use crate::home::{Home, Slot};
+use crate::key::Address;
 use crate::roles::Role;
 use eravon::json::{self, Value};
 
@@ -16,15 +17,15 @@ pub const CAP_DEFAULT: u64 = 4 * 1024 * 1024 * 1024;
 pub struct Settings {
     pub role: Role,
     pub cap_bytes: u64,
-    pub endpoints: Vec<String>,
-    pub rest: Vec<String>,
+    pub chains: Vec<eravon_seal::ground::Chain>,
     pub rest_on: bool,
     pub log_asks: Option<u64>,
-    pub chain_id: Option<u64>,
     pub lang: Option<crate::lang::Lang>,
     pub zone: Option<crate::when::Zone>,
     pub extra: Vec<(String, Value)>,
     pub network: Option<String>,
+    pub old_form: bool,
+    pub testing: bool,
 }
 
 impl Default for Settings {
@@ -32,20 +33,20 @@ impl Default for Settings {
         Settings {
             role: Role::Author,
             cap_bytes: CAP_DEFAULT,
-            endpoints: Vec::new(),
-            rest: Vec::new(),
+            chains: Vec::new(),
             rest_on: false,
             log_asks: None,
-            chain_id: None,
             lang: None,
             zone: None,
             network: None,
             extra: Vec::new(),
+            old_form: false,
+            testing: false,
         }
     }
 }
 
-const MEMBERS: [&str; 10] = ["capBytes", "chainId", "endpoints", "lang", "network", eravon_seal::ground::REST, eravon_seal::ground::REST_ON, eravon_seal::ground::LOG_ASKS, "role", "zone"];
+const MEMBERS: [&str; 12] = ["capBytes", eravon_seal::ground::CHAINS, "chainId", "endpoints", "lang", "network", eravon_seal::ground::REST, eravon_seal::ground::REST_ON, eravon_seal::ground::LOG_ASKS, "role", "testMode", "zone"];
 
 fn field<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
     match v {
@@ -58,7 +59,7 @@ impl Settings {
     pub fn read(home: &Home) -> Result<Settings, Fault> {
         let p = home.dir(Slot::Settings).join(FILE);
         let Some(bytes) = crate::local::read(&p, crate::local::Doc::Settings)? else {
-            return Ok(Settings::default());
+            return Ok(Settings { chains: vec![crate::store::chain_of_old_form(&Value::Obj(Vec::new()))], ..Settings::default() });
         };
         let v = json::parse(&bytes)
             .map_err(|t| Fault::known(Known::SettingsShape, format!("{}: {t:?}", p.display())))?;
@@ -70,15 +71,14 @@ impl Settings {
             Some(Value::Int(n)) if *n > 0 => *n,
             _ => CAP_DEFAULT,
         };
+        let old_form = !eravon_seal::ground::has_chains(&v);
         let ground = eravon_seal::ground::of_settings(&v);
         Ok(Settings {
             role,
             cap_bytes: cap,
-            endpoints: ground.endpoints,
-            rest: ground.rest,
+            chains: if old_form { vec![crate::store::chain_of_old_form(&v)] } else { ground.list },
             rest_on: ground.rest_on,
             log_asks: ground.log_asks.filter(|n| eravon_chain::action::asks_within(*n)),
-            chain_id: ground.chain_id,
             lang: match field(&v, "lang") {
                 Some(Value::Str(x)) => crate::lang::Lang::ALL.iter().copied().find(|l| l.as_str() == x),
                 _ => None,
@@ -87,6 +87,7 @@ impl Settings {
                 Some(Value::Str(x)) => crate::when::Zone::parse(x),
                 _ => None,
             },
+            testing: matches!(field(&v, "testMode"), Some(Value::Bool(true))),
             network: match field(&v, "network") {
                 Some(Value::Str(x)) if crate::deploy::named(x).is_some() => Some(x.clone()),
                 _ => None,
@@ -95,6 +96,7 @@ impl Settings {
                 Value::Obj(ms) => ms.iter().filter(|(k, _)| !MEMBERS.contains(&k.as_str())).cloned().collect(),
                 _ => Vec::new(),
             },
+            old_form,
         })
     }
 
@@ -119,20 +121,9 @@ impl Settings {
             ("capBytes".to_string(), Value::Int(self.cap_bytes)),
             ("role".to_string(), Value::Str(self.role.as_str().to_string())),
         ];
-        if let Some(c) = self.chain_id {
-            m.push(("chainId".to_string(), Value::Int(c)));
-        }
+        m.push((eravon_seal::ground::CHAINS.to_string(), eravon_seal::ground::chains_value(&self.chains)));
         if let Some(n) = &self.network {
             m.push(("network".to_string(), Value::Str(n.clone())));
-        }
-        if !self.endpoints.is_empty() {
-            m.push((
-                "endpoints".to_string(),
-                Value::Arr(self.endpoints.iter().map(|x| Value::Str(x.clone())).collect()),
-            ));
-        }
-        if !self.rest.is_empty() {
-            m.push((eravon_seal::ground::REST.to_string(), Value::Arr(self.rest.iter().map(|x| Value::Str(x.clone())).collect())));
         }
         if self.rest_on {
             m.push((eravon_seal::ground::REST_ON.to_string(), Value::Bool(true)));
@@ -146,6 +137,9 @@ impl Settings {
         if let Some(z) = self.zone {
             m.push(("zone".to_string(), Value::Str(z.as_str().to_string())));
         }
+        if self.testing {
+            m.push(("testMode".to_string(), Value::Bool(true)));
+        }
         for (k, v) in &self.extra {
             if !m.iter().any(|(n, _)| n == k) {
                 m.push((k.clone(), v.clone()));
@@ -156,13 +150,81 @@ impl Settings {
     }
 
     pub fn ground(&self) -> eravon_seal::ground::Ground {
-        eravon_seal::ground::Ground {
-            chain_id: self.chain_id,
-            endpoints: self.endpoints.clone(),
-            rest: self.rest.clone(),
-            rest_on: self.rest_on,
-            log_asks: self.log_asks,
+        eravon_seal::ground::Ground { list: self.chains.clone(), rest_on: self.rest_on, log_asks: self.log_asks }
+    }
+
+    pub fn write_chain(&self) -> Option<&eravon_seal::ground::Chain> {
+        self.chains.iter().find(|c| c.standing == eravon_seal::ground::Standing::Write)
+    }
+
+    pub fn chain_id(&self) -> Option<u64> {
+        self.write_chain().map(|c| c.chain_id)
+    }
+
+    pub fn registry(&self) -> Option<Address> {
+        self.write_chain().map(|c| Address(c.registry))
+    }
+
+    pub fn from_block(&self) -> u64 {
+        self.write_chain().map_or(0, |c| c.from_block)
+    }
+
+    pub fn test_mode(&self) -> bool {
+        self.testing
+    }
+
+    pub fn bare(&self) -> bool {
+        self.write_chain().is_none()
+    }
+
+    pub fn chain(&self, chain: u64) -> Option<&eravon_seal::ground::Chain> {
+        self.chains.iter().find(|c| c.chain_id == chain)
+    }
+
+    pub fn earlier(&self) -> Vec<eravon_seal::ground::Earlier> {
+        self.ground().earlier()
+    }
+
+    pub fn endpoints(&self) -> Vec<String> {
+        self.ground().endpoints()
+    }
+
+    pub fn rest_rows(&self) -> Vec<(u64, String)> {
+        self.chains.iter().flat_map(|c| c.rest.iter().map(move |b| (c.chain_id, b.clone()))).collect()
+    }
+
+    pub fn put_chain(&mut self, c: eravon_seal::ground::Chain) {
+        eravon_seal::ground::put(&mut self.chains, c);
+    }
+
+    pub fn put_write(&mut self, chain_id: u64, registry: Address, from_block: u64, nodes: Vec<String>) {
+        let kept = self.chain(chain_id).cloned();
+        let c = eravon_seal::ground::Chain {
+            standing: eravon_seal::ground::Standing::Write,
+            registry: registry.0,
+            from_block,
+            nodes,
+            ..kept.unwrap_or_else(|| eravon_seal::ground::Chain::new(chain_id, eravon_seal::ground::Standing::Write, registry.0, from_block))
+        };
+        self.put_chain(c);
+    }
+
+    pub fn put_write_specs(&mut self, chain_id: u64, registry: Address, from_block: u64, specs: &[String]) {
+        let mut nodes: Vec<String> = Vec::new();
+        for (c, u) in specs.iter().filter_map(|x| eravon_seal::ground::node_of(x)) {
+            if c == chain_id && !u.is_empty() && !nodes.contains(&u) {
+                nodes.push(u);
+            }
         }
+        self.put_write(chain_id, registry, from_block, nodes);
+    }
+
+    pub fn drop_write(&mut self) {
+        self.chains.retain(|c| c.standing != eravon_seal::ground::Standing::Write);
+    }
+
+    pub fn chain_mut(&mut self, chain: u64) -> Option<&mut eravon_seal::ground::Chain> {
+        self.chains.iter_mut().find(|c| c.chain_id == chain)
     }
 
     pub fn log_asks(&self) -> u64 {
@@ -178,7 +240,7 @@ impl Settings {
 pub fn migrate(from: &Home, to: &std::path::Path) -> Result<Home, Fault> {
     crate::trace::mark(crate::feature::Feature::H3);
     outside_home(from.root(), to)?;
-    if to.exists() && std::fs::read_dir(to).map(|mut d| d.next().is_some()).unwrap_or(false) {
+    if to.exists() && std::fs::read_dir(to).map(|mut d| d.next().is_some()).unwrap_or(true) {
         return Err(Fault::known(Known::Occupied, to.display().to_string()));
     }
     copy_tree(from.root(), to)?;

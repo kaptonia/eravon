@@ -126,16 +126,23 @@ fn run(args: &[String]) -> Result<Out, Misuse> {
     }
 }
 
-fn table(f: &Flags) -> Result<Result<Table, a2::fault::Fault>, Misuse> {
+fn table(f: &Flags, chain: u64) -> Result<Result<Table, a2::fault::Fault>, Misuse> {
     if let Some(path) = f.one("--table") {
         let bytes = std::fs::read(path).map_err(|_| Misuse::unreadable(path, eravon_literals::misuse::UNREADABLE))?;
-        return Ok(Table::open(&bytes));
+        return Ok(Table::open(chain, &bytes));
     }
     let inline = f.many("--endpoint");
     if inline.is_empty() {
         return Err(Misuse::args(eravon_literals::misuse::NEED_ENDPOINTS));
     }
-    Ok(Table::new(inline.iter().map(|x| (*x).to_string()).collect()))
+    Ok(Table::new(chain, inline.iter().map(|x| (*x).to_string()).collect()))
+}
+
+fn endpoints_given(f: &Flags) -> Result<(), Misuse> {
+    if f.one("--table").is_none() && f.many("--endpoint").is_empty() {
+        return Err(Misuse::args(eravon_literals::misuse::NEED_ENDPOINTS));
+    }
+    Ok(())
 }
 
 fn wire(f: &Flags) -> a2::fault::R<Auto> {
@@ -149,7 +156,7 @@ fn check_cmd(f: &Flags) -> Result<Out, Misuse> {
         return Err(Misuse::unreadable(dir, eravon_literals::misuse::NOT_FOLDER));
     }
     std::fs::read_dir(dir).map_err(|_| Misuse::unreadable(dir, eravon_literals::misuse::NOT_FOLDER))?;
-    let t = table(f)?;
+    endpoints_given(f)?;
     eravon_scan::bare::keep_reads_in(eravon_scan::bare::machine_if_there());
     eravon_scan::evidence::keep_blocks_on_machine();
     let opts = Opts { registries: f.many("--registry").iter().map(|x| x.to_ascii_lowercase()).collect(), events_from: 0 };
@@ -161,6 +168,7 @@ fn check_cmd(f: &Flags) -> Result<Out, Misuse> {
         Ok(Opened::Whole(c)) => c,
         Err(e) => return Ok(refused(&e)),
     };
+    let t = table(f, case.chain_id)?;
     let r = (|| -> Result<Vec<report::Item>, Fault> {
         let t = t?;
         let w = wire(f)?;

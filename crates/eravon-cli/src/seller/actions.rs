@@ -234,8 +234,8 @@ pub(super) fn settle_offer(c: &Ctx, f: &Flags) -> R<Out> {
         let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
         let buyer_bps = f.int("--buyer-bps").map_err(|_| Fault::Arg("要 --buyer-bps".into()))?;
         let expiry = f.int("--expiry").map_err(|_| Fault::Arg("要 --expiry".into()))?;
-        let chain_id = home::chain_id(f.opt_int("--chain")?);
         let found = eravon_watch::order::all(&c.data, &who).map_err(s4)?.into_iter().find(|o| o.instance.eq_ignore_ascii_case(&instance));
+        let chain_id = f.opt_int("--chain")?.or_else(|| found.as_ref().map(|o| eravon_watch::poll::order_chain(&c.data, &who, o))).unwrap_or(c.chain);
         let case = match &found {
             Some(o) => o.case_id.clone(),
             None => f.opt("--case").ok_or_else(|| Fault::Arg("本机没有这一单的订单记录:要 --case(案号)".into()))?,
@@ -256,7 +256,10 @@ pub(super) fn settle_offer(c: &Ctx, f: &Flags) -> R<Out> {
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
     let buyer_bps = f.int("--buyer-bps").map_err(|_| Fault::Arg("要 --buyer-bps".into()))?;
     let expiry = f.int("--expiry").map_err(|_| Fault::Arg("要 --expiry".into()))?;
-    let chain_id = home::chain_id(f.opt_int("--chain")?);
+    let chain_id = match f.opt_int("--chain")? {
+        Some(c) => c,
+        None => eravon_watch::order::all(&c.data, &who).map_err(s4)?.iter().find(|o| o.instance.eq_ignore_ascii_case(&instance)).map_or(c.chain, |o| eravon_watch::poll::order_chain(&c.data, &who, o)),
+    };
     let sign = |d: &[u8; 32]| shared::sign(&key, d).map_err(|e| (e.name().to_string(), e.detail()));
     {
         let w = shared::wire(f, c, Some(&who))?;

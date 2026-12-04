@@ -1,16 +1,16 @@
 {
  "schema": 1,
  "product": "ERAVON",
- "release": "0.1.0",
+ "release": "0.1.1",
  "components": [
   {
    "id": "transport",
-   "familyVersion": 13,
+   "familyVersion": 15,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 12
+     "familyVersion": 13
     }
    },
    "home": [
@@ -29,6 +29,7 @@
     "crates/eravon-net/tests/closing.rs",
     "crates/eravon-net/tests/default_way.rs",
     "crates/eravon-net/tests/dial_again.rs",
+    "crates/eravon-net/tests/dial_again_refused.rs",
     "crates/eravon-net/tests/edges.rs",
     "crates/eravon-net/tests/engine_sources.rs",
     "crates/eravon-net/tests/fixtures/self-signed-cert.der",
@@ -358,11 +359,11 @@
     },
     {
      "path": "crates/eravon-net/tests/dial_again.rs",
-     "name": "a_connect_refused_once_is_dialled_once_more_and_a_deadline_spent_is_not"
+     "name": "a_handshake_that_fails_once_is_dialled_once_more_and_answered"
     },
     {
-     "path": "crates/eravon-net/tests/dial_again.rs",
-     "name": "a_handshake_that_fails_once_is_dialled_once_more_and_answered"
+     "path": "crates/eravon-net/tests/dial_again_refused.rs",
+     "name": "a_connect_refused_once_is_dialled_once_more_and_a_deadline_spent_is_not"
     },
     {
      "path": "crates/eravon-net/tests/edges.rs",
@@ -509,12 +510,12 @@
   },
   {
    "id": "node-answer",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 17
+     "familyVersion": 19
     }
    },
    "home": [
@@ -596,6 +597,10 @@
     {
      "path": "crates/app/tests/asking.rs",
      "name": "the_questions_outside_a_read_still_ask_a_node_it_passed_over"
+    },
+    {
+     "path": "crates/app/tests/asking.rs",
+     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
     },
     {
      "path": "crates/app/tests/checks_more/backup_index.rs",
@@ -1234,26 +1239,26 @@
   },
   {
    "id": "log-scan",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 21
+     "familyVersion": 22
     }
    },
    "home": [
     "crates/app/tests/checks_more/foreign_home.rs",
+    "crates/app/tests/checks_more/settled_kept.rs",
     "crates/eravon-chain/src/scan.rs",
     "crates/eravon-chain/src/scan/ahead_logs_tests.rs",
+    "crates/eravon-chain/src/scan/width_tests.rs",
     "crates/eravon-chain/src/settled.rs",
     "crates/eravon-chain/src/tx.rs",
     "crates/eravon-chain/tests/anchoring.rs",
     "crates/eravon-chain/tests/rerun.rs",
     "crates/eravon-send/src/checked.rs",
-    "crates/eravon-send/tests/settled_logs.rs",
-    "crates/app/tests/checks_more/settled_kept.rs",
-    "crates/eravon-chain/src/scan/width_tests.rs"
+    "crates/eravon-send/tests/settled_logs.rs"
    ],
    "tests": [
     {
@@ -1469,12 +1474,12 @@
   },
   {
    "id": "tx-send",
-   "familyVersion": 28,
+   "familyVersion": 29,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 25
+     "familyVersion": 28
     }
    },
    "home": [
@@ -1488,6 +1493,8 @@
     "crates/app/tests/checks_more/window_capture.rs",
     "crates/app/tests/checks_more/wizard_way_out.rs",
     "crates/app/tests/estimate_family.rs",
+    "crates/app/tests/gas_shapes.rs",
+    "crates/app/tests/rerun.rs",
     "crates/eravon-chain/Cargo.toml",
     "crates/eravon-chain/src/lib.rs",
     "crates/eravon-chain/src/rlp.rs",
@@ -1498,9 +1505,8 @@
     "crates/eravon-chain/tests/asking.rs",
     "crates/eravon-chain/tests/estimate.rs",
     "crates/eravon-chain/tests/gaps.rs",
+    "crates/eravon-chain/tests/one_ask.rs",
     "crates/eravon-chain/tests/rerun.rs",
-    "crates/eravon-cli/tests/gas_shapes.rs",
-    "crates/eravon-cli/tests/rerun.rs",
     "crates/eravon-send/Cargo.toml",
     "crates/eravon-send/src/batch.rs",
     "crates/eravon-send/src/lib.rs",
@@ -1508,8 +1514,7 @@
     "crates/eravon-send/tests/closure.rs",
     "crates/eravon-send/tests/r30b1_send_nodes.rs",
     "crates/eravon-vault/src/chainx.rs",
-    "crates/eravon-vault/src/key.rs",
-    "crates/eravon-chain/tests/one_ask.rs"
+    "crates/eravon-vault/src/key.rs"
    ],
    "tests": [
     {
@@ -1569,6 +1574,10 @@
      "name": "the_questions_outside_a_read_still_ask_a_node_it_passed_over"
     },
     {
+     "path": "crates/app/tests/asking.rs",
+     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
+    },
+    {
      "path": "crates/app/tests/checks_more/send_gates.rs",
      "name": "already_taken_answers_are_asked_by_hash_and_no_new_nonce_is_signed"
     },
@@ -1607,6 +1616,14 @@
     {
      "path": "crates/app/tests/checks_more/wizard_way_out.rs",
      "name": "the_way_out_appears_once_a_passcode_and_an_identity_are_here"
+    },
+    {
+     "path": "crates/app/tests/direct.rs",
+     "name": "an_estimate_that_gives_no_figure_sends_nothing"
+    },
+    {
+     "path": "crates/app/tests/direct.rs",
+     "name": "the_command_line_asks_fees_then_the_estimate_at_the_pinned_head_then_sends_once"
     },
     {
      "path": "crates/app/tests/estimate_family.rs",
@@ -1691,6 +1708,186 @@
     {
      "path": "crates/app/tests/estimate_family.rs",
      "name": "words_not_known_under_a_code_are_the_calls_and_said_as_the_nodes_refusal"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_closed_connection_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_code_past_64_bits_is_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_code_written_as_a_fraction_is_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_code_written_as_text_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_coded_error_under_a_server_error_status_is_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_forbidden_page_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_head_refused_with_a_code_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_message_without_a_code_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_rate_limit_page_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_server_error_page_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "a_used_nonce_is_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "an_answer_that_is_not_json_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "an_error_that_is_bare_text_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "an_internal_error_code_is_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "another_code_with_a_reverts_data_is_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "code_three_with_data_is_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "code_three_without_data_is_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "credentials_words_are_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "data_that_is_not_hex_under_a_code_is_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "funds_words_are_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "gas_too_low_words_are_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "missing_method_words_are_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "pending_words_are_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "rate_limit_words_are_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "revert_words_are_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "the_method_code_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "the_neighbours_of_the_rate_limit_code_are_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "the_rate_limit_code_is_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "underpriced_words_are_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "words_not_known_under_a_code_are_the_calls"
+    },
+    {
+     "path": "crates/app/tests/gas_shapes.rs",
+     "name": "wrong_chain_words_are_not_the_calls"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_hash_that_cannot_be_landed_sends_nothing"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_hidden_file_beside_the_record_is_not_a_record"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_home_handed_through_the_systems_variable_keeps_its_record_apart"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_home_that_cannot_be_written_sends_nothing"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_machine_folder_that_does_not_read_signs_nothing"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_record_keeps_any_nonce"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_record_that_does_not_read_signs_nothing"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_rerun_asks_about_what_was_sent_before_signing_anything_new"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_reverted_inclusion_is_said_once_and_the_next_run_sends_afresh"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_void_then_a_send_refused_again_answers_with_the_new_hash"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "held_by_no_node_with_its_nonce_unused_it_is_signed_again_at_that_nonce"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "no_home_sends_nothing"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "of_two_sent_at_one_nonce_the_one_in_a_block_is_the_answer"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "the_record_is_sealed_to_the_sending_key"
     },
     {
      "path": "crates/eravon-chain/src/send.rs",
@@ -1850,6 +2047,10 @@
     },
     {
      "path": "crates/eravon-chain/tests/asking.rs",
+     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds_and_a_single_answer_read_takes_the_first"
+    },
+    {
+     "path": "crates/eravon-chain/tests/asking.rs",
      "name": "one_answer_alone_is_a_single_source_reading"
     },
     {
@@ -1945,194 +2146,6 @@
      "name": "transactions_no_node_holds_are_judged_by_the_nonce_on_chain"
     },
     {
-     "path": "crates/eravon-cli/tests/direct.rs",
-     "name": "an_estimate_that_gives_no_figure_sends_nothing"
-    },
-    {
-     "path": "crates/eravon-cli/tests/direct.rs",
-     "name": "the_command_line_asks_fees_then_the_estimate_at_the_pinned_head_then_sends_once"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_closed_connection_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_code_past_64_bits_is_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_code_written_as_a_fraction_is_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_code_written_as_text_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_coded_error_under_a_server_error_status_is_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_forbidden_page_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_head_refused_with_a_code_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_message_without_a_code_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_rate_limit_page_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_server_error_page_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "a_used_nonce_is_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "an_answer_that_is_not_json_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "an_error_that_is_bare_text_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "an_internal_error_code_is_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "another_code_with_a_reverts_data_is_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "code_three_with_data_is_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "code_three_without_data_is_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "credentials_words_are_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "data_that_is_not_hex_under_a_code_is_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "funds_words_are_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "gas_too_low_words_are_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "missing_method_words_are_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "pending_words_are_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "rate_limit_words_are_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "revert_words_are_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "the_method_code_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "the_neighbours_of_the_rate_limit_code_are_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "the_rate_limit_code_is_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "underpriced_words_are_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "words_not_known_under_a_code_are_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/gas_shapes.rs",
-     "name": "wrong_chain_words_are_not_the_calls"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "a_hash_that_cannot_be_landed_sends_nothing"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "a_hidden_file_beside_the_record_is_not_a_record"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "a_home_handed_through_the_systems_variable_keeps_its_record_apart"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "a_home_that_cannot_be_written_sends_nothing"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "a_machine_folder_that_does_not_read_signs_nothing"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "a_record_keeps_any_nonce"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "a_record_that_does_not_read_signs_nothing"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "a_rerun_asks_about_what_was_sent_before_signing_anything_new"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "a_reverted_inclusion_is_said_once_and_the_next_run_sends_afresh"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "a_void_then_a_send_refused_again_answers_with_the_new_hash"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "held_by_no_node_with_its_nonce_unused_it_is_signed_again_at_that_nonce"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "no_home_sends_nothing"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "of_two_sent_at_one_nonce_the_one_in_a_block_is_the_answer"
-    },
-    {
-     "path": "crates/eravon-cli/tests/rerun.rs",
-     "name": "the_record_is_sealed_to_the_sending_key"
-    },
-    {
      "path": "crates/eravon-send/src/batch.rs",
      "name": "the_balance_gate_compares_at_its_edges"
     },
@@ -2161,12 +2174,12 @@
   },
   {
    "id": "node-agreement",
-   "familyVersion": 23,
+   "familyVersion": 24,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 22
+     "familyVersion": 23
     }
    },
    "home": [
@@ -2178,7 +2191,9 @@
     "crates/app/tests/heads_unread.rs",
     "crates/eravon-chain/src/action.rs",
     "crates/eravon-chain/src/endpoints.rs",
+    "crates/eravon-chain/src/endpoints/limit_tests.rs",
     "crates/eravon-chain/src/judge.rs",
+    "crates/eravon-chain/src/oneread.rs",
     "crates/eravon-chain/src/patience.rs",
     "crates/eravon-chain/tests/anchoring.rs",
     "crates/eravon-chain/tests/asking.rs",
@@ -2188,8 +2203,7 @@
     "crates/eravon-send/src/node.rs",
     "crates/eravon-send/tests/r30b1_send_nodes.rs",
     "crates/eravon-send/tests/rest_rows.rs",
-    "crates/eravon-vault/src/chainx.rs",
-    "crates/eravon-chain/src/endpoints/limit_tests.rs"
+    "crates/eravon-vault/src/chainx.rs"
    ],
    "tests": [
     {
@@ -2243,6 +2257,10 @@
     {
      "path": "crates/app/tests/asking.rs",
      "name": "the_questions_outside_a_read_still_ask_a_node_it_passed_over"
+    },
+    {
+     "path": "crates/app/tests/asking.rs",
+     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -2458,7 +2476,7 @@
     },
     {
      "path": "crates/eravon-chain/src/endpoints/limit_tests.rs",
-     "name": "an_answer_breaks_the_row_and_a_time_out_does_not"
+     "name": "an_answer_breaks_the_row_and_a_time_out_rests_the_node_at_once"
     },
     {
      "path": "crates/eravon-chain/src/endpoints/limit_tests.rs",
@@ -2563,6 +2581,10 @@
     {
      "path": "crates/eravon-chain/tests/asking.rs",
      "name": "not_yet_is_waited_for_at_least_a_block"
+    },
+    {
+     "path": "crates/eravon-chain/tests/asking.rs",
+     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds_and_a_single_answer_read_takes_the_first"
     },
     {
      "path": "crates/eravon-chain/tests/asking.rs",
@@ -2749,18 +2771,18 @@
   },
   {
    "id": "os-platform",
-   "familyVersion": 9,
+   "familyVersion": 10,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 8
+     "familyVersion": 9
     }
    },
    "home": [
     "crates/app/tests/checks_more/node_cell_locks.rs",
     "crates/app/tests/checks_more/unsafe_confined.rs",
-    "crates/eravon-cli/tests/cli.rs",
+    "crates/app/tests/cli.rs",
     "crates/eravon-os/Cargo.toml",
     "crates/eravon-os/src/lib.rs",
     "crates/eravon-os/src/proxy.rs",
@@ -2794,83 +2816,83 @@
      "name": "unsafe_is_only_in_the_platform_pieces"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_disk_failure_says_the_systems_words_in_detail"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_misuse_names_its_subject_on_the_first_line_of_stderr"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_misuse_writes_not_one_byte_to_stdout"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_rest_keys_file_is_misuse_by_its_flag_and_its_key_is_never_said_back"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "an_answer_carries_no_trailing_newline"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "an_answer_is_canonical_json_with_members_in_byte_order"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "every_flag_a_verb_asks_for_lives_in_the_flag_table"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "not_one_of_the_twenty_verbs_passes_without_marking_the_trace"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "not_one_path_that_exits_two_writes_a_byte_to_stdout"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "partial_gets_its_own_exit_code_and_is_never_folded_into_green"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "stdout_has_one_writer_and_that_writer_never_returns"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_crate_leans_on_nothing_but_the_four_bases"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_entropy_well_is_read_by_length_and_has_no_fallback"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_exit_table_is_five_codes_and_they_are_all_different"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_flag_names_the_code_knows_are_each_named_once"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_law_refuses_what_the_shell_hands_it_and_the_token_comes_back_verbatim"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_output_key_table_and_the_reason_table_have_no_twin_spellings"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_verbs_are_counted_and_each_one_answers"
     },
     {
@@ -3046,12 +3068,12 @@
   },
   {
    "id": "durable-write",
-   "familyVersion": 17,
+   "familyVersion": 18,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 16
+     "familyVersion": 17
     }
    },
    "home": [
@@ -3063,7 +3085,7 @@
     "crates/app/tests/checks_more/local_writes.rs",
     "crates/app/tests/checks_more/proxy_locked.rs",
     "crates/app/tests/checks_more/walks_live.rs",
-    "crates/eravon-cli/tests/cli.rs",
+    "crates/app/tests/cli.rs",
     "crates/eravon-glue/Cargo.toml",
     "crates/eravon-glue/src/codes.rs",
     "crates/eravon-glue/src/landing.rs",
@@ -3240,83 +3262,83 @@
      "name": "a_file_gone_while_the_machine_is_walked_is_not_an_error"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_disk_failure_says_the_systems_words_in_detail"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_misuse_names_its_subject_on_the_first_line_of_stderr"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_misuse_writes_not_one_byte_to_stdout"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_rest_keys_file_is_misuse_by_its_flag_and_its_key_is_never_said_back"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "an_answer_carries_no_trailing_newline"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "an_answer_is_canonical_json_with_members_in_byte_order"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "every_flag_a_verb_asks_for_lives_in_the_flag_table"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "not_one_of_the_twenty_verbs_passes_without_marking_the_trace"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "not_one_path_that_exits_two_writes_a_byte_to_stdout"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "partial_gets_its_own_exit_code_and_is_never_folded_into_green"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "stdout_has_one_writer_and_that_writer_never_returns"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_crate_leans_on_nothing_but_the_four_bases"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_entropy_well_is_read_by_length_and_has_no_fallback"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_exit_table_is_five_codes_and_they_are_all_different"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_flag_names_the_code_knows_are_each_named_once"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_law_refuses_what_the_shell_hands_it_and_the_token_comes_back_verbatim"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_output_key_table_and_the_reason_table_have_no_twin_spellings"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_verbs_are_counted_and_each_one_answers"
     },
     {
@@ -3541,11 +3563,19 @@
     },
     {
      "path": "crates/eravon-vault/src/identity.rs",
+     "name": "a_name_another_identity_holds_is_refused_and_its_own_name_is_kept"
+    },
+    {
+     "path": "crates/eravon-vault/src/identity.rs",
      "name": "a_network_cell_this_build_lacks_is_carried"
     },
     {
      "path": "crates/eravon-vault/src/identity.rs",
      "name": "delete_is_allowed_only_with_a_backup_or_a_handover"
+    },
+    {
+     "path": "crates/eravon-vault/src/identity.rs",
+     "name": "each_identity_is_entered_at_the_seat_it_was_left_in"
     },
     {
      "path": "crates/eravon-vault/src/identity.rs",
@@ -3612,12 +3642,12 @@
   },
   {
    "id": "single-writer",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 17
+     "familyVersion": 19
     }
    },
    "home": [
@@ -3931,12 +3961,12 @@
   },
   {
    "id": "local-seal",
-   "familyVersion": 10,
+   "familyVersion": 11,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 8
+     "familyVersion": 10
     }
    },
    "home": [
@@ -4124,12 +4154,12 @@
   },
   {
    "id": "passcode-gate",
-   "familyVersion": 14,
+   "familyVersion": 15,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 12
+     "familyVersion": 14
     }
    },
    "home": [
@@ -4351,12 +4381,12 @@
   },
   {
    "id": "key-file",
-   "familyVersion": 8,
+   "familyVersion": 9,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 7
+     "familyVersion": 8
     }
    },
    "home": [
@@ -4443,7 +4473,7 @@
     },
     {
      "path": "crates/app/tests/checks_more/seat_landing.rs",
-     "name": "an_identity_lands_on_the_seat_in_use_when_it_has_it"
+     "name": "an_identity_is_entered_at_the_seat_it_was_left_in"
     },
     {
      "path": "crates/app/tests/crypto.rs",
@@ -4530,17 +4560,18 @@
   },
   {
    "id": "machine-backup",
-   "familyVersion": 15,
+   "familyVersion": 16,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 13
+     "familyVersion": 15
     }
    },
    "home": [
     "crates/app/src/action/identity.rs",
     "crates/app/src/action/mod.rs",
+    "crates/app/src/window/backup.rs",
     "crates/app/tests/checks_more/vault_gates.rs",
     "crates/app/tests/checks_more/gaps.rs",
     "crates/app/tests/checks_more/backup_index.rs",
@@ -4549,7 +4580,6 @@
     "crates/app/tests/checks_more/gate_landing.rs",
     "crates/eravon-vault/src/backup.rs",
     "crates/eravon-vault/src/machine.rs",
-    "crates/app/src/window/backup.rs",
     "crates/eravon-vault/src/rekey.rs"
    ],
    "tests": [
@@ -4814,12 +4844,12 @@
   },
   {
    "id": "ui-kit",
-   "familyVersion": 23,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 21
+     "familyVersion": 23
     }
    },
    "home": [
@@ -4830,6 +4860,7 @@
     "crates/app/src/platform/drops.rs",
     "crates/app/src/platform/linux.rs",
     "crates/app/src/platform/macos.rs",
+    "crates/app/src/platform/menubar.rs",
     "crates/app/src/platform/mod.rs",
     "crates/app/src/platform/unix.rs",
     "crates/app/src/platform/windows.rs",
@@ -4837,8 +4868,10 @@
     "crates/app/src/task.rs",
     "crates/app/src/window/chrome.rs",
     "crates/app/src/window/common.rs",
+    "crates/app/src/window/drive.rs",
     "crates/app/src/window/faces.rs",
     "crates/app/src/window/mod.rs",
+    "crates/app/src/window/skeleton.rs",
     "crates/app/tests/checks_more/shell_skeleton.rs",
     "crates/app/tests/checks_more/gaps.rs",
     "crates/app/tests/checks_more/identity_secrets.rs",
@@ -4846,12 +4879,14 @@
     "crates/app/tests/checks_more/seat_homes.rs",
     "crates/app/tests/checks_more/wizard_layout.rs",
     "crates/app/tests/checks_more/window_habits.rs",
+    "crates/app/tests/checks_more/wiring_points.rs",
     "crates/app/tests/sync_clock.rs",
     "crates/app/tests/zone_years.rs",
     "crates/eravon-ui/Cargo.toml",
     "crates/eravon-ui/fonts/Inter-Medium.ttf",
     "crates/eravon-ui/fonts/Inter-Regular.ttf",
     "crates/eravon-ui/fonts/Inter-SemiBold.ttf",
+    "crates/eravon-ui/fonts/JetBrainsMono-Bold.ttf",
     "crates/eravon-ui/fonts/JetBrainsMono-Regular.ttf",
     "crates/eravon-ui/fonts/NotoSansSC-Regular.otf",
     "crates/eravon-ui/fonts/OFL-Inter.txt",
@@ -4913,6 +4948,7 @@
     "crates/eravon-ui/tests/compose.rs",
     "crates/eravon-ui/tests/controls.rs",
     "crates/eravon-ui/tests/covers_motion.rs",
+    "crates/eravon-ui/tests/field_reason.rs",
     "crates/eravon-ui/tests/menus_hover.rs",
     "crates/eravon-ui/tests/hand.rs",
     "crates/eravon-ui/tests/icon_pairs.rs",
@@ -4926,19 +4962,13 @@
     "crates/eravon-ui/tests/reveal.rs",
     "crates/eravon-ui/tests/row_geometry.rs",
     "crates/eravon-ui/tests/rows_structure.rs",
+    "crates/eravon-ui/tests/setting_rows.rs",
     "crates/eravon-ui/tests/sheet_details.rs",
     "crates/eravon-ui/tests/size_with_content.rs",
-    "crates/eravon-ui/tests/toast_wrap.rs",
-    "crates/eravon-vault/src/when.rs",
-    "crates/app/src/platform/menubar.rs",
-    "crates/app/src/window/drive.rs",
-    "crates/app/src/window/skeleton.rs",
-    "crates/app/tests/checks_more/wiring_points.rs",
-    "crates/eravon-ui/fonts/JetBrainsMono-Bold.ttf",
-    "crates/eravon-ui/tests/setting_rows.rs",
     "crates/eravon-ui/tests/table_sight.rs",
-    "crates/eravon-ui/tests/field_reason.rs",
-    "crates/eravon-ui/tests/whole_rows.rs"
+    "crates/eravon-ui/tests/toast_wrap.rs",
+    "crates/eravon-ui/tests/whole_rows.rs",
+    "crates/eravon-vault/src/when.rs"
    ],
    "tests": [
     {
@@ -5559,6 +5589,10 @@
     },
     {
      "path": "crates/eravon-ui/tests/layers.rs",
+     "name": "a_radio_row_not_open_is_drawn_grey_and_takes_no_press"
+    },
+    {
+     "path": "crates/eravon-ui/tests/layers.rs",
      "name": "a_row_with_no_line_under_its_title_centres_the_title"
     },
     {
@@ -5787,6 +5821,10 @@
     },
     {
      "path": "crates/eravon-ui/tests/row_geometry.rs",
+     "name": "a_file_row_in_a_narrow_form_says_its_whole_head_and_cuts_the_file_name"
+    },
+    {
+     "path": "crates/eravon-ui/tests/row_geometry.rs",
      "name": "a_fold_lights_no_block"
     },
     {
@@ -5970,12 +6008,12 @@
   },
   {
    "id": "bilingual-table",
-   "familyVersion": 18,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 17
+     "familyVersion": 18
     }
    },
    "home": [
@@ -6049,18 +6087,19 @@
   },
   {
    "id": "app-skeleton",
-   "familyVersion": 21,
+   "familyVersion": 22,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 18
+     "familyVersion": 21
     }
    },
    "home": [
     ".cargo/config.toml",
     "crates/app/src/action/mod.rs",
     "crates/app/src/landing.rs",
+    "crates/app/src/probe.rs",
     "crates/app/src/shell.rs",
     "crates/app/src/task.rs",
     "crates/app/src/window/landing.rs",
@@ -6069,19 +6108,18 @@
     "crates/app/tests/checks_more/homes_landing.rs",
     "crates/app/tests/checks_more/seat_homes.rs",
     "crates/app/tests/checks_more/seat_switch.rs",
+    "crates/app/tests/cli.rs",
     "crates/app/tests/tasks.rs",
     "crates/app/tests/thread_start.rs",
     "crates/eravon-chain/tests/anchoring.rs",
     "crates/eravon-cli/src/lib.rs",
-    "crates/eravon-cli/tests/cli.rs",
     "crates/eravon-glue/src/trace.rs",
     "crates/eravon-vault/src/fault.rs",
     "crates/eravon-vault/src/feature.rs",
     "crates/eravon-vault/src/home.rs",
     "crates/eravon-vault/src/local.rs",
     "crates/eravon-vault/src/trace.rs",
-    "crates/eravon/src/trace.rs",
-    "crates/app/src/probe.rs"
+    "crates/eravon/src/trace.rs"
    ],
    "tests": [
     {
@@ -6213,6 +6251,86 @@
      "name": "an_identity_switch_runs_in_the_background_and_the_last_asked_stands"
     },
     {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_disk_failure_says_the_systems_words_in_detail"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_misuse_names_its_subject_on_the_first_line_of_stderr"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_misuse_writes_not_one_byte_to_stdout"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_rest_keys_file_is_misuse_by_its_flag_and_its_key_is_never_said_back"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "an_answer_carries_no_trailing_newline"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "an_answer_is_canonical_json_with_members_in_byte_order"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "every_flag_a_verb_asks_for_lives_in_the_flag_table"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "not_one_of_the_twenty_verbs_passes_without_marking_the_trace"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "not_one_path_that_exits_two_writes_a_byte_to_stdout"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "partial_gets_its_own_exit_code_and_is_never_folded_into_green"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "stdout_has_one_writer_and_that_writer_never_returns"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_crate_leans_on_nothing_but_the_four_bases"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_entropy_well_is_read_by_length_and_has_no_fallback"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_exit_table_is_five_codes_and_they_are_all_different"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_flag_names_the_code_knows_are_each_named_once"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_law_refuses_what_the_shell_hands_it_and_the_token_comes_back_verbatim"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_output_key_table_and_the_reason_table_have_no_twin_spellings"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_verbs_are_counted_and_each_one_answers"
+    },
+    {
      "path": "crates/app/tests/tasks.rs",
      "name": "every_task_kind_has_a_progress_slot"
     },
@@ -6249,86 +6367,6 @@
      "name": "the_transport_reader_takes_what_the_law_does_not"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "a_disk_failure_says_the_systems_words_in_detail"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "a_misuse_names_its_subject_on_the_first_line_of_stderr"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "a_misuse_writes_not_one_byte_to_stdout"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "a_rest_keys_file_is_misuse_by_its_flag_and_its_key_is_never_said_back"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "an_answer_carries_no_trailing_newline"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "an_answer_is_canonical_json_with_members_in_byte_order"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "every_flag_a_verb_asks_for_lives_in_the_flag_table"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "not_one_of_the_twenty_verbs_passes_without_marking_the_trace"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "not_one_path_that_exits_two_writes_a_byte_to_stdout"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "partial_gets_its_own_exit_code_and_is_never_folded_into_green"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "stdout_has_one_writer_and_that_writer_never_returns"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_crate_leans_on_nothing_but_the_four_bases"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_entropy_well_is_read_by_length_and_has_no_fallback"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_exit_table_is_five_codes_and_they_are_all_different"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_flag_names_the_code_knows_are_each_named_once"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_law_refuses_what_the_shell_hands_it_and_the_token_comes_back_verbatim"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_output_key_table_and_the_reason_table_have_no_twin_spellings"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_verbs_are_counted_and_each_one_answers"
-    },
-    {
      "path": "crates/eravon-vault/src/fault.rs",
      "name": "a_node_reached_that_refused_is_never_said_unreachable"
     },
@@ -6361,246 +6399,274 @@
   },
   {
    "id": "cli-skeleton",
-   "familyVersion": 21,
+   "familyVersion": 22,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 19
+     "familyVersion": 21
     }
    },
    "home": [
     "CLI-SCHEMA.md",
+    "crates/app/src/bin/eravon.rs",
+    "crates/app/tests/cli.rs",
+    "crates/app/tests/contract.rs",
+    "crates/app/tests/desk.rs",
+    "crates/app/tests/endpoint_unechoed.rs",
+    "crates/app/tests/gaps.rs",
+    "crates/app/tests/key_file.rs",
+    "crates/app/tests/misuse_words.rs",
+    "crates/app/tests/proxy_flag.rs",
     "crates/eravon-cli/Cargo.toml",
     "crates/eravon-cli/src/args.rs",
-    "crates/eravon-cli/src/bin/eravon.rs",
     "crates/eravon-cli/src/codes.rs",
     "crates/eravon-cli/src/lib.rs",
     "crates/eravon-cli/src/mcp.rs",
     "crates/eravon-cli/src/out.rs",
     "crates/eravon-cli/src/verbs.rs",
-    "crates/eravon-cli/tests/cli.rs",
-    "crates/eravon-cli/tests/contract.rs",
-    "crates/eravon-cli/tests/desk.rs",
-    "crates/eravon-cli/tests/endpoint_unechoed.rs",
-    "crates/eravon-cli/tests/gaps.rs",
-    "crates/eravon-cli/tests/key_file.rs",
-    "crates/eravon-cli/tests/mcp_engine.rs",
-    "crates/eravon-cli/tests/misuse_words.rs",
-    "crates/eravon-cli/tests/proxy_flag.rs"
+    "crates/eravon-cli/tests/mcp_engine.rs"
    ],
    "tests": [
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_disk_failure_says_the_systems_words_in_detail"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_misuse_names_its_subject_on_the_first_line_of_stderr"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_misuse_writes_not_one_byte_to_stdout"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_rest_keys_file_is_misuse_by_its_flag_and_its_key_is_never_said_back"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "an_answer_carries_no_trailing_newline"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "an_answer_is_canonical_json_with_members_in_byte_order"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "every_flag_a_verb_asks_for_lives_in_the_flag_table"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "not_one_of_the_twenty_verbs_passes_without_marking_the_trace"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "not_one_path_that_exits_two_writes_a_byte_to_stdout"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "partial_gets_its_own_exit_code_and_is_never_folded_into_green"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "stdout_has_one_writer_and_that_writer_never_returns"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_crate_leans_on_nothing_but_the_four_bases"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_entropy_well_is_read_by_length_and_has_no_fallback"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_exit_table_is_five_codes_and_they_are_all_different"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_flag_names_the_code_knows_are_each_named_once"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_law_refuses_what_the_shell_hands_it_and_the_token_comes_back_verbatim"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_output_key_table_and_the_reason_table_have_no_twin_spellings"
     },
     {
-     "path": "crates/eravon-cli/tests/cli.rs",
+     "path": "crates/app/tests/cli.rs",
      "name": "the_verbs_are_counted_and_each_one_answers"
     },
     {
-     "path": "crates/eravon-cli/tests/contract.rs",
+     "path": "crates/app/tests/contract.rs",
      "name": "close_is_fed_only_from_the_per_verb_table"
     },
     {
-     "path": "crates/eravon-cli/tests/contract.rs",
+     "path": "crates/app/tests/contract.rs",
      "name": "each_desktop_refusal_is_answered_by_its_own_name_or_the_command_lines"
     },
     {
-     "path": "crates/eravon-cli/tests/contract.rs",
+     "path": "crates/app/tests/contract.rs",
      "name": "every_verb_in_the_table_has_its_arm_in_run"
     },
     {
-     "path": "crates/eravon-cli/tests/contract.rs",
+     "path": "crates/app/tests/contract.rs",
      "name": "every_verb_takes_exactly_the_flags_the_contract_lists"
     },
     {
-     "path": "crates/eravon-cli/tests/contract.rs",
+     "path": "crates/app/tests/contract.rs",
      "name": "the_contract_answer_is_what_the_tables_say"
     },
     {
-     "path": "crates/eravon-cli/tests/contract.rs",
+     "path": "crates/app/tests/contract.rs",
      "name": "the_contract_takes_no_flag"
     },
     {
-     "path": "crates/eravon-cli/tests/contract.rs",
+     "path": "crates/app/tests/contract.rs",
      "name": "the_usage_line_lists_every_verb"
     },
     {
-     "path": "crates/eravon-cli/tests/contract.rs",
+     "path": "crates/app/tests/contract.rs",
      "name": "with_home_a_verb_takes_exactly_its_home_row"
     },
     {
-     "path": "crates/eravon-cli/tests/desk.rs",
+     "path": "crates/app/tests/desk.rs",
      "name": "a_door_that_breaks_or_cannot_be_reached_is_named"
     },
     {
-     "path": "crates/eravon-cli/tests/desk.rs",
+     "path": "crates/app/tests/desk.rs",
      "name": "each_reply_is_answered_by_the_verbs_own_answer"
     },
     {
-     "path": "crates/eravon-cli/tests/desk.rs",
+     "path": "crates/app/tests/desk.rs",
      "name": "misuse_is_judged_before_the_desktop_is_asked"
     },
     {
-     "path": "crates/eravon-cli/tests/desk.rs",
+     "path": "crates/app/tests/desk.rs",
      "name": "no_desktop_for_that_home_is_no_answer"
     },
     {
-     "path": "crates/eravon-cli/tests/desk.rs",
+     "path": "crates/app/tests/desk.rs",
      "name": "the_output_through_the_desktop_is_the_same_in_either_language"
     },
     {
-     "path": "crates/eravon-cli/tests/desk.rs",
+     "path": "crates/app/tests/desk.rs",
      "name": "the_request_carries_each_flag_as_read"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "a_key_in_a_node_address_is_never_said"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "a_line_end_inside_the_address_keeps_the_first_line_whole"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "a_port_past_16_bits_says_the_chain_id_and_the_length_after"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "a_scheme_out_of_the_set_says_the_chain_id_and_the_length_after"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "a_tab_inside_the_address_is_named_by_place_and_length"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "a_user_and_password_in_the_address_are_never_echoed"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "a_value_that_reads_is_not_misuse"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "an_empty_port_says_the_chain_id_and_the_length_after"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "an_empty_value_is_named_by_place_and_length"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "scan_names_the_place_and_asks_no_node_before_judging_every_value"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "white_space_at_either_end_reads"
     },
     {
-     "path": "crates/eravon-cli/tests/endpoint_unechoed.rs",
+     "path": "crates/app/tests/endpoint_unechoed.rs",
      "name": "white_space_inside_the_address_is_named_by_place_and_length"
     },
     {
-     "path": "crates/eravon-cli/tests/gaps.rs",
+     "path": "crates/app/tests/gaps.rs",
      "name": "a_key_file_others_can_read_is_said_by_its_path_for_init_and_annotate"
     },
     {
-     "path": "crates/eravon-cli/tests/gaps.rs",
+     "path": "crates/app/tests/gaps.rs",
      "name": "a_key_file_that_is_not_a_key_is_said_without_its_contents"
     },
     {
-     "path": "crates/eravon-cli/tests/gaps.rs",
+     "path": "crates/app/tests/gaps.rs",
      "name": "audit_out_into_an_unwritable_folder_says_the_systems_words"
     },
     {
-     "path": "crates/eravon-cli/tests/gaps.rs",
+     "path": "crates/app/tests/gaps.rs",
      "name": "the_language_is_the_first_variable_set_and_not_empty"
     },
     {
-     "path": "crates/eravon-cli/tests/key_file.rs",
+     "path": "crates/app/tests/key_file.rs",
      "name": "a_key_file_gives_the_key_the_command_line_gives"
     },
     {
-     "path": "crates/eravon-cli/tests/key_file.rs",
+     "path": "crates/app/tests/key_file.rs",
      "name": "every_other_form_is_misuse_by_name"
     },
     {
-     "path": "crates/eravon-cli/tests/key_file.rs",
+     "path": "crates/app/tests/key_file.rs",
      "name": "every_verb_that_takes_the_key_takes_the_key_file"
+    },
+    {
+     "path": "crates/app/tests/misuse_words.rs",
+     "name": "a_word_that_may_be_anything_is_never_echoed"
+    },
+    {
+     "path": "crates/app/tests/misuse_words.rs",
+     "name": "no_misuse_line_echoes_a_word_the_person_typed"
+    },
+    {
+     "path": "crates/app/tests/misuse_words.rs",
+     "name": "the_lines_for_people_follow_the_systems_language"
+    },
+    {
+     "path": "crates/app/tests/proxy_flag.rs",
+     "name": "a_proxy_address_is_gone_through"
+    },
+    {
+     "path": "crates/app/tests/proxy_flag.rs",
+     "name": "any_other_proxy_is_misuse"
+    },
+    {
+     "path": "crates/app/tests/proxy_flag.rs",
+     "name": "none_goes_straight"
+    },
+    {
+     "path": "crates/app/tests/proxy_flag.rs",
+     "name": "system_and_no_flag_follow_the_system"
     },
     {
      "path": "crates/eravon-cli/tests/mcp_engine.rs",
@@ -6613,46 +6679,18 @@
     {
      "path": "crates/eravon-cli/tests/mcp_engine.rs",
      "name": "the_tools_are_read_off_the_verb_table_and_the_table_handed_in"
-    },
-    {
-     "path": "crates/eravon-cli/tests/misuse_words.rs",
-     "name": "a_word_that_may_be_anything_is_never_echoed"
-    },
-    {
-     "path": "crates/eravon-cli/tests/misuse_words.rs",
-     "name": "no_misuse_line_echoes_a_word_the_person_typed"
-    },
-    {
-     "path": "crates/eravon-cli/tests/misuse_words.rs",
-     "name": "the_lines_for_people_follow_the_systems_language"
-    },
-    {
-     "path": "crates/eravon-cli/tests/proxy_flag.rs",
-     "name": "a_proxy_address_is_gone_through"
-    },
-    {
-     "path": "crates/eravon-cli/tests/proxy_flag.rs",
-     "name": "any_other_proxy_is_misuse"
-    },
-    {
-     "path": "crates/eravon-cli/tests/proxy_flag.rs",
-     "name": "none_goes_straight"
-    },
-    {
-     "path": "crates/eravon-cli/tests/proxy_flag.rs",
-     "name": "system_and_no_flag_follow_the_system"
     }
    ],
    "nameZh": "命令行骨架与契约自答"
   },
   {
    "id": "packaging-release",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 3
+     "familyVersion": 4
     }
    },
    "home": [
@@ -6703,6 +6741,10 @@
      "name": "the_comment_is_zeroed_in_place"
     },
     {
+     "path": "crates/eravon-pack/src/elf.rs",
+     "name": "the_libraries_a_program_needs_are_read_and_any_past_its_table_named"
+    },
+    {
      "path": "crates/eravon-pack/src/notices.rs",
      "name": "a_licence_named_by_file_is_listed_and_carried"
     },
@@ -6745,18 +6787,22 @@
     {
      "path": "crates/eravon-pack/tests/packaging.rs",
      "name": "the_path_mappings_are_spelled_in_one_place"
+    },
+    {
+     "path": "crates/eravon-pack/tests/packaging.rs",
+     "name": "the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise"
     }
    ],
    "nameZh": "打包与发布"
   },
   {
    "id": "ci-toolchain",
-   "familyVersion": 5,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 4
+     "familyVersion": 5
     }
    },
    "home": [
@@ -6784,18 +6830,22 @@
     {
      "path": "crates/eravon-pack/tests/packaging.rs",
      "name": "the_path_mappings_are_spelled_in_one_place"
+    },
+    {
+     "path": "crates/eravon-pack/tests/packaging.rs",
+     "name": "the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise"
     }
    ],
    "nameZh": "CI 与工具链"
   },
   {
    "id": "family-literals",
-   "familyVersion": 7,
+   "familyVersion": 8,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 6
+     "familyVersion": 7
     }
    },
    "home": [
@@ -6821,12 +6871,12 @@
   },
   {
    "id": "structure-pins",
-   "familyVersion": 16,
+   "familyVersion": 18,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 15
+     "familyVersion": 16
     }
    },
    "home": [
@@ -7194,17 +7244,18 @@
   },
   {
    "id": "cli-desktop",
-   "familyVersion": 25,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 22
+     "familyVersion": 25
     }
    },
    "home": [
     "CLI-SCHEMA.md",
     "crates/app/src/action/mod.rs",
+    "crates/app/src/action/rest.rs",
     "crates/app/src/door.rs",
     "crates/app/src/nav.rs",
     "crates/app/src/shell.rs",
@@ -7212,21 +7263,23 @@
     "crates/app/src/window/faces.rs",
     "crates/app/src/window/landing.rs",
     "crates/app/src/window/mod.rs",
+    "crates/app/src/window/network.rs",
     "crates/app/src/window/settings.rs",
     "crates/app/tests/checks_more/door_lock.rs",
     "crates/app/tests/checks_more/door_serial.rs",
     "crates/app/tests/checks_more/homes_landing.rs",
     "crates/app/tests/checks_more/bilingual_evidence.rs",
+    "crates/app/tests/cli.rs",
+    "crates/app/tests/contract.rs",
+    "crates/app/tests/desk.rs",
     "crates/eravon-cli/src/args.rs",
     "crates/eravon-cli/src/codes.rs",
     "crates/eravon-cli/src/desk.rs",
     "crates/eravon-cli/src/door.rs",
+    "crates/eravon-cli/src/named.rs",
     "crates/eravon-cli/src/out.rs",
     "crates/eravon-cli/src/sealed.rs",
     "crates/eravon-cli/src/verbs.rs",
-    "crates/eravon-cli/tests/cli.rs",
-    "crates/eravon-cli/tests/contract.rs",
-    "crates/eravon-cli/tests/desk.rs",
     "crates/eravon-os/src/cli_path.rs",
     "crates/eravon-os/src/door.rs",
     "crates/eravon-os/src/lib.rs",
@@ -7237,10 +7290,7 @@
     "crates/eravon-vault/src/fault.rs",
     "crates/eravon-vault/src/home.rs",
     "crates/eravon-vault/src/lang.rs",
-    "crates/eravon-vault/src/machine.rs",
-    "crates/app/src/action/rest.rs",
-    "crates/app/src/window/network.rs",
-    "crates/eravon-cli/src/named.rs"
+    "crates/eravon-vault/src/machine.rs"
    ],
    "tests": [
     {
@@ -7384,6 +7434,142 @@
      "name": "every_worded_evidence_is_made_in_both_languages"
     },
     {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_disk_failure_says_the_systems_words_in_detail"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_misuse_names_its_subject_on_the_first_line_of_stderr"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_misuse_writes_not_one_byte_to_stdout"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_rest_keys_file_is_misuse_by_its_flag_and_its_key_is_never_said_back"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "an_answer_carries_no_trailing_newline"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "an_answer_is_canonical_json_with_members_in_byte_order"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "every_flag_a_verb_asks_for_lives_in_the_flag_table"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "not_one_of_the_twenty_verbs_passes_without_marking_the_trace"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "not_one_path_that_exits_two_writes_a_byte_to_stdout"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "partial_gets_its_own_exit_code_and_is_never_folded_into_green"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "stdout_has_one_writer_and_that_writer_never_returns"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_crate_leans_on_nothing_but_the_four_bases"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_entropy_well_is_read_by_length_and_has_no_fallback"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_exit_table_is_five_codes_and_they_are_all_different"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_flag_names_the_code_knows_are_each_named_once"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_law_refuses_what_the_shell_hands_it_and_the_token_comes_back_verbatim"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_output_key_table_and_the_reason_table_have_no_twin_spellings"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "the_verbs_are_counted_and_each_one_answers"
+    },
+    {
+     "path": "crates/app/tests/contract.rs",
+     "name": "close_is_fed_only_from_the_per_verb_table"
+    },
+    {
+     "path": "crates/app/tests/contract.rs",
+     "name": "each_desktop_refusal_is_answered_by_its_own_name_or_the_command_lines"
+    },
+    {
+     "path": "crates/app/tests/contract.rs",
+     "name": "every_verb_in_the_table_has_its_arm_in_run"
+    },
+    {
+     "path": "crates/app/tests/contract.rs",
+     "name": "every_verb_takes_exactly_the_flags_the_contract_lists"
+    },
+    {
+     "path": "crates/app/tests/contract.rs",
+     "name": "the_contract_answer_is_what_the_tables_say"
+    },
+    {
+     "path": "crates/app/tests/contract.rs",
+     "name": "the_contract_takes_no_flag"
+    },
+    {
+     "path": "crates/app/tests/contract.rs",
+     "name": "the_usage_line_lists_every_verb"
+    },
+    {
+     "path": "crates/app/tests/contract.rs",
+     "name": "with_home_a_verb_takes_exactly_its_home_row"
+    },
+    {
+     "path": "crates/app/tests/desk.rs",
+     "name": "a_door_that_breaks_or_cannot_be_reached_is_named"
+    },
+    {
+     "path": "crates/app/tests/desk.rs",
+     "name": "each_reply_is_answered_by_the_verbs_own_answer"
+    },
+    {
+     "path": "crates/app/tests/desk.rs",
+     "name": "misuse_is_judged_before_the_desktop_is_asked"
+    },
+    {
+     "path": "crates/app/tests/desk.rs",
+     "name": "no_desktop_for_that_home_is_no_answer"
+    },
+    {
+     "path": "crates/app/tests/desk.rs",
+     "name": "the_output_through_the_desktop_is_the_same_in_either_language"
+    },
+    {
+     "path": "crates/app/tests/desk.rs",
+     "name": "the_request_carries_each_flag_as_read"
+    },
+    {
      "path": "crates/eravon-cli/src/door.rs",
      "name": "a_door_is_named_by_its_places_as_the_system_resolves_them"
     },
@@ -7394,142 +7580,6 @@
     {
      "path": "crates/eravon-cli/src/door.rs",
      "name": "requests_and_replies_read_back_as_written"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "a_disk_failure_says_the_systems_words_in_detail"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "a_misuse_names_its_subject_on_the_first_line_of_stderr"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "a_misuse_writes_not_one_byte_to_stdout"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "a_rest_keys_file_is_misuse_by_its_flag_and_its_key_is_never_said_back"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "an_answer_carries_no_trailing_newline"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "an_answer_is_canonical_json_with_members_in_byte_order"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "every_flag_a_verb_asks_for_lives_in_the_flag_table"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "not_one_of_the_twenty_verbs_passes_without_marking_the_trace"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "not_one_path_that_exits_two_writes_a_byte_to_stdout"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "partial_gets_its_own_exit_code_and_is_never_folded_into_green"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "stdout_has_one_writer_and_that_writer_never_returns"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_crate_leans_on_nothing_but_the_four_bases"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_entropy_well_is_read_by_length_and_has_no_fallback"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_exit_table_is_five_codes_and_they_are_all_different"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_flag_names_the_code_knows_are_each_named_once"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_law_refuses_what_the_shell_hands_it_and_the_token_comes_back_verbatim"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_output_key_table_and_the_reason_table_have_no_twin_spellings"
-    },
-    {
-     "path": "crates/eravon-cli/tests/cli.rs",
-     "name": "the_verbs_are_counted_and_each_one_answers"
-    },
-    {
-     "path": "crates/eravon-cli/tests/contract.rs",
-     "name": "close_is_fed_only_from_the_per_verb_table"
-    },
-    {
-     "path": "crates/eravon-cli/tests/contract.rs",
-     "name": "each_desktop_refusal_is_answered_by_its_own_name_or_the_command_lines"
-    },
-    {
-     "path": "crates/eravon-cli/tests/contract.rs",
-     "name": "every_verb_in_the_table_has_its_arm_in_run"
-    },
-    {
-     "path": "crates/eravon-cli/tests/contract.rs",
-     "name": "every_verb_takes_exactly_the_flags_the_contract_lists"
-    },
-    {
-     "path": "crates/eravon-cli/tests/contract.rs",
-     "name": "the_contract_answer_is_what_the_tables_say"
-    },
-    {
-     "path": "crates/eravon-cli/tests/contract.rs",
-     "name": "the_contract_takes_no_flag"
-    },
-    {
-     "path": "crates/eravon-cli/tests/contract.rs",
-     "name": "the_usage_line_lists_every_verb"
-    },
-    {
-     "path": "crates/eravon-cli/tests/contract.rs",
-     "name": "with_home_a_verb_takes_exactly_its_home_row"
-    },
-    {
-     "path": "crates/eravon-cli/tests/desk.rs",
-     "name": "a_door_that_breaks_or_cannot_be_reached_is_named"
-    },
-    {
-     "path": "crates/eravon-cli/tests/desk.rs",
-     "name": "each_reply_is_answered_by_the_verbs_own_answer"
-    },
-    {
-     "path": "crates/eravon-cli/tests/desk.rs",
-     "name": "misuse_is_judged_before_the_desktop_is_asked"
-    },
-    {
-     "path": "crates/eravon-cli/tests/desk.rs",
-     "name": "no_desktop_for_that_home_is_no_answer"
-    },
-    {
-     "path": "crates/eravon-cli/tests/desk.rs",
-     "name": "the_output_through_the_desktop_is_the_same_in_either_language"
-    },
-    {
-     "path": "crates/eravon-cli/tests/desk.rs",
-     "name": "the_request_carries_each_flag_as_read"
     },
     {
      "path": "crates/eravon-os/src/door.rs",
@@ -7816,12 +7866,12 @@
   },
   {
    "id": "qr-code",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 1
+     "familyVersion": 2
     }
    },
    "home": [
@@ -7871,15 +7921,16 @@
   },
   {
    "id": "sealed-layer",
-   "familyVersion": 11,
+   "familyVersion": 13,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 10
+     "familyVersion": 11
     }
    },
    "home": [
+    "crates/app/tests/checks_more/chain_set.rs",
     "crates/app/tests/checks_more/cli_writes.rs",
     "crates/eravon-cli/src/sealed.rs",
     "crates/eravon-seal/Cargo.toml",
@@ -7895,6 +7946,18 @@
     "crates/eravon-vault/src/keybox.rs"
    ],
    "tests": [
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_rest_key_stays_while_any_home_of_this_machine_has_a_row_of_its_service_or_is_not_read"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_rest_row_is_its_chains_and_removing_it_keeps_the_key_another_chain_uses"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "nodes_set_for_a_chain_leave_every_other_chains_nodes_as_they_are"
+    },
     {
      "path": "crates/app/tests/checks_more/cli_writes.rs",
      "name": "a_new_master_key_takes_the_credential_back_as_it_takes_effect"
@@ -7961,7 +8024,11 @@
     },
     {
      "path": "crates/eravon-seal/src/ground.rs",
-     "name": "the_four_read_as_set_or_not_set"
+     "name": "an_old_file_reads_as_one_record_a_chain"
+    },
+    {
+     "path": "crates/eravon-seal/src/ground.rs",
+     "name": "the_new_form_reads_back_what_it_wrote_and_keeps_one_record_a_chain"
     },
     {
      "path": "crates/eravon-seal/src/identities.rs",
@@ -8008,12 +8075,12 @@
   },
   {
    "id": "md-editor",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "GALEED",
     "previous": {
      "by": "GALEED",
-     "familyVersion": 1
+     "familyVersion": 4
     }
    },
    "home": [
@@ -8080,6 +8147,10 @@
     },
     {
      "path": "crates/eravon-ui/tests/own_layout_rules.rs",
+     "name": "an_editor_not_focused_leaves_the_wheel_to_the_page"
+    },
+    {
+     "path": "crates/eravon-ui/tests/own_layout_rules.rs",
      "name": "every_scroll_area_of_the_own_widgets_goes_in_through_scroll"
     },
     {
@@ -8095,12 +8166,12 @@
   },
   {
    "id": "one-file",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 3
+     "familyVersion": 4
     }
    },
    "home": [
@@ -8131,10 +8202,13 @@
   },
   {
    "id": "face-core",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": {
+     "by": "ZIKARON",
+     "familyVersion": 1
+    }
    },
    "home": [
     "crates/eravon-face/Cargo.toml",
@@ -8178,12 +8252,12 @@
   },
   {
    "id": "face-glue",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 4
+     "familyVersion": 5
     }
    },
    "home": [
@@ -8199,16 +8273,23 @@
   },
   {
    "id": "background-audit",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": {
+     "by": "ZIKARON",
+     "familyVersion": 1
+    }
    },
    "home": [
     "crates/eravon-send/src/behind.rs",
     "crates/eravon-send/tests/behind.rs"
    ],
    "tests": [
+    {
+     "path": "crates/eravon-send/tests/behind.rs",
+     "name": "a_part_stands_only_while_auditing_and_the_whole_replaces_it"
+    },
     {
      "path": "crates/eravon-send/tests/behind.rs",
      "name": "a_result_is_kept_by_its_key_and_read_back_after_a_restart"
@@ -8244,8 +8325,8 @@
     "previous": null
    },
    "home": [
-    "crates/eravon-vault/src/reads.rs",
-    "crates/app/tests/frame_reads.rs"
+    "crates/app/tests/frame_reads.rs",
+    "crates/eravon-vault/src/reads.rs"
    ],
    "tests": [
     {
@@ -8285,10 +8366,13 @@
   },
   {
    "id": "key-office",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": {
+     "by": "ZIKARON",
+     "familyVersion": 1
+    }
    },
    "home": [
     "crates/app/src/action/office.rs",
@@ -8355,12 +8439,12 @@
   },
   {
    "id": "first-run",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 1
+     "familyVersion": 2
     }
    },
    "home": [
@@ -8382,10 +8466,13 @@
   },
   {
    "id": "deploy-table",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": {
+     "by": "ZIKARON",
+     "familyVersion": 1
+    }
    },
    "home": [
     "crates/eravon-vault/src/deploy.rs"
@@ -8401,10 +8488,141 @@
     },
     {
      "path": "crates/eravon-vault/src/deploy.rs",
+     "name": "each_kind_is_read_by_its_kind_and_every_name_stays_known"
+    },
+    {
+     "path": "crates/eravon-vault/src/deploy.rs",
      "name": "every_row_is_well_formed_and_names_are_distinct"
     }
    ],
    "nameZh": "部署表"
+  },
+  {
+   "id": "chain-pages",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ZIKARON",
+    "previous": null
+   },
+   "home": [
+    "crates/app/src/chainpages.rs",
+    "crates/app/src/window/chainpages.rs",
+    "crates/app/tests/checks_more/chain_pages.rs",
+    "crates/eravon-send/src/fingerprint.rs"
+   ],
+   "tests": [
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "a_judgement_stands_only_over_the_very_cells_it_judged"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "each_check_runs_once_in_order_and_the_failed_make_one_sentence"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "the_chain_pages_files_carry_no_content_of_this_product"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "the_count_online_takes_only_chains_read_and_up"
+    }
+   ],
+   "nameZh": "网络页、添加网络与向导选网络"
+  },
+  {
+   "id": "read-together",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ZIKARON",
+    "previous": null
+   },
+   "home": [
+    "crates/eravon-together/Cargo.toml",
+    "crates/eravon-together/src/lib.rs",
+    "crates/eravon-together/tests/together.rs"
+   ],
+   "tests": [
+    {
+     "path": "crates/eravon-together/tests/together.rs",
+     "name": "a_chain_not_read_is_handed_back_with_its_chain_and_why"
+    },
+    {
+     "path": "crates/eravon-together/tests/together.rs",
+     "name": "a_slow_chain_does_not_hold_back_the_ones_already_read"
+    },
+    {
+     "path": "crates/eravon-together/tests/together.rs",
+     "name": "at_its_limit_a_chain_is_late_the_call_returns_and_the_late_read_is_told_to_stop"
+    },
+    {
+     "path": "crates/eravon-together/tests/together.rs",
+     "name": "chains_read_here_borrow_their_parts_and_each_lands_once_as_it_comes"
+    },
+    {
+     "path": "crates/eravon-together/tests/together.rs",
+     "name": "each_chain_lands_exactly_once_whatever_becomes_of_it"
+    },
+    {
+     "path": "crates/eravon-together/tests/together.rs",
+     "name": "no_chain_reads_nothing_and_lands_nothing"
+    },
+    {
+     "path": "crates/eravon-together/tests/together.rs",
+     "name": "one_chain_with_no_limit_is_read_on_the_callers_own_thread"
+    }
+   ],
+   "nameZh": "各链同读"
+  },
+  {
+   "id": "amount-units",
+   "familyVersion": 1,
+   "origin": {
+    "by": "GALEED",
+    "previous": null
+   },
+   "home": [
+    "crates/eravon-literals/src/units.rs"
+   ],
+   "tests": [
+    {
+     "path": "crates/eravon-literals/src/units.rs",
+     "name": "a_comma_reads_only_as_a_thousands_separator"
+    },
+    {
+     "path": "crates/eravon-literals/src/units.rs",
+     "name": "a_short_writing_comes_only_with_its_whole_one"
+    },
+    {
+     "path": "crates/eravon-literals/src/units.rs",
+     "name": "an_action_takes_the_decimals_in_one_order"
+    },
+    {
+     "path": "crates/eravon-literals/src/units.rs",
+     "name": "an_amount_is_written_one_way_with_what_the_caller_gives"
+    },
+    {
+     "path": "crates/eravon-literals/src/units.rs",
+     "name": "signs_a_lone_point_and_blanks_are_no_amount"
+    },
+    {
+     "path": "crates/eravon-literals/src/units.rs",
+     "name": "the_example_table_reads_and_writes_back_row_by_row"
+    },
+    {
+     "path": "crates/eravon-literals/src/units.rs",
+     "name": "the_plain_writing_reads_back_to_the_same_integer"
+    },
+    {
+     "path": "crates/eravon-literals/src/units.rs",
+     "name": "the_short_table_cuts_toward_zero"
+    },
+    {
+     "path": "crates/eravon-literals/src/units.rs",
+     "name": "the_whole_uint256_range_and_one_past_it"
+    }
+   ],
+   "nameZh": "金额单位:最小单位与整币的换算与写法"
   }
  ]
 }

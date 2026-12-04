@@ -116,8 +116,19 @@ fn dead() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+fn hangs_up() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = l.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            drop(s);
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
 fn table(list: &[String]) -> Table {
-    Table::new(list.to_vec()).expect("a table")
+    Table::new(1, list.to_vec()).expect("a table")
 }
 
 #[test]
@@ -125,11 +136,12 @@ fn a_key_in_a_node_address_is_in_no_sentence() {
     eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
     let t = Http::with_timeout(std::time::Duration::from_secs(5));
     let gone = dead();
+    let silent = hangs_up();
     let path = |at: &str| format!("{at}/v3/{KEY}");
     let forms: Vec<(&str, Vec<String>)> = vec![
         ("deadInPath", vec![path(&gone)]),
         ("deadInQuery", vec![format!("{gone}/rpc?apikey={KEY}")]),
-        ("aliveBesideDead", vec![path(&gone), path(&node(live))]),
+        ("aliveBesideDead", vec![path(&silent), path(&node(live))]),
         ("refusingInPath", vec![path(&node(refusing))]),
         ("statusInPath", vec![path(&node(status))]),
         ("malformedInPath", vec![path(&node(malformed))]),
@@ -179,7 +191,7 @@ fn the_home_read_failure_toast_names_no_key() {
 fn a_node_item_that_does_not_read_is_said_by_its_length() {
     const IN: &str = "k3yInTheItem55";
     for item in [format!("http://127.0.0.1:1/{IN} x"), format!("ftp://127.0.0.1:1/{IN}"), format!("http://user:{IN}@127.0.0.1:1/"), format!("http://127.0.0.1:1?apikey={IN}")] {
-        let said = Table::new(vec![item.clone()]).expect_err("refused").detail();
+        let said = Table::new(1, vec![item.clone()]).expect_err("refused").detail();
         assert!(!said.contains(IN), "{item}: the key is said: {said}");
         assert!(said.contains(&format!("({} 字节)", item.len())), "{item}: said by its length: {said}");
     }
@@ -225,7 +237,7 @@ fn rpc_node(answer: fn(&str) -> Option<String>) -> String {
 }
 
 fn eps(urls: &[&String]) -> Table {
-    Table::new(urls.iter().map(|u| u.to_string()).collect()).expect("a table")
+    Table::new(1, urls.iter().map(|u| u.to_string()).collect()).expect("a table")
 }
 
 fn quick() {
@@ -261,6 +273,13 @@ fn node_at_240(m: &str) -> Option<String> {
         other => return node_at_256(other),
     })
 }
+
+fn node_at_240_late(m: &str) -> Option<String> {
+    if m == "eth_blockNumber" {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    node_at_240(m)
+}
 fn node_at_128(m: &str) -> Option<String> {
     Some(match m {
         "eth_blockNumber" => "\"0x80\"".into(),
@@ -282,9 +301,17 @@ fn the_head_is_the_smallest_and_a_node_too_far_behind_is_named() {
 }
 
 #[test]
+fn where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached() {
+    quick();
+    let (high, late) = (rpc_node(node_at_256), rpc_node(node_at_240_late));
+    let _one = eravon_chain::endpoints::one_answer();
+    assert_eq!(head_block(&eps(&[&high, &late])).expect("a head"), (0xf0, 2), "the node a few blocks behind and later to answer still sets the head");
+}
+
+#[test]
 fn a_silent_node_is_passed_over_named_and_the_reading_is_single_source() {
     quick();
-    let (live, gone) = (rpc_node(node_at_256), dead());
+    let (live, gone) = (rpc_node(node_at_256), hangs_up());
     let on = eps(&[&gone, &live]);
     let _ = on.chain.set(31337);
     let (wei, r) = balance(&on).expect("a balance");

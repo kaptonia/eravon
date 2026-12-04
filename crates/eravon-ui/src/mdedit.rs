@@ -553,6 +553,10 @@ fn apply(src: &mut String, a: usize, b: usize, tool: Tool) -> (usize, usize) {
 }
 
 pub fn md_editor(ui: &mut Ui, id: &str, src: &mut String, tools: [&str; 7], height: f32, extra: impl FnOnce(&mut Ui)) -> bool {
+    md_editor_hinted(ui, id, src, tools, height, "", extra)
+}
+
+pub fn md_editor_hinted(ui: &mut Ui, id: &str, src: &mut String, tools: [&str; 7], height: f32, hint: &str, extra: impl FnOnce(&mut Ui)) -> bool {
     let edit_id = ui.make_persistent_id((ID_HEAD, id));
     let mut changed = false;
     let mut pressed: Option<Tool> = None;
@@ -600,13 +604,13 @@ pub fn md_editor(ui: &mut Ui, id: &str, src: &mut String, tools: [&str; 7], heig
         let old_sel = egui::text_edit::TextEditState::load(ui.ctx(), edit_id).and_then(|st| st.cursor.char_range()).map(|r| (r.secondary.index, r.primary.index));
         let arrow = ui.input(|i| i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowRight));
         let focused = ui.memory(|m| m.has_focus(edit_id));
-        scrolled(ui, focused, egui::ScrollArea::vertical().id_salt((ID_HEAD, "scroll", id)).max_height(height).auto_shrink([false, false]), |ui| {
+        scrolled(ui, focused, id, height, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 16)).show(ui, |ui| {
                 ui.set_min_height(height - 32.0);
                 let mut composing = false;
                 let mut out = crate::compose::around(ui, edit_id, src, |ui, src| {
                     composing = *src != entry || (ui.memory(|m| m.has_focus(edit_id)) && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Ime(_)))));
-                    egui::TextEdit::multiline(src).id(edit_id).desired_width(f32::INFINITY).desired_rows(12).frame(egui::Frame::NONE).layouter(&mut layouter).show(ui)
+                    egui::TextEdit::multiline(src).id(edit_id).hint_text(hint).desired_width(f32::INFINITY).desired_rows(12).frame(egui::Frame::NONE).layouter(&mut layouter).show(ui)
                 });
                 changed |= out.response.changed();
                 if let (false, Some(r)) = (composing, out.state.cursor.char_range()) {
@@ -657,11 +661,12 @@ pub fn md_editor(ui: &mut Ui, id: &str, src: &mut String, tools: [&str; 7], heig
     changed && *src != entry
 }
 
-fn scrolled<R>(ui: &mut Ui, focused: bool, area: egui::ScrollArea, add: impl FnOnce(&mut Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
+
+fn scrolled<R>(ui: &mut Ui, focused: bool, id: &str, height: f32, add: impl FnOnce(&mut Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
     if focused {
-        return crate::scroll::nested(ui, area, add);
+        return crate::scroll::nested(ui, egui::ScrollArea::vertical().id_salt((ID_HEAD, "scroll", id)).max_height(height).auto_shrink([false, false]), add);
     }
-    area.scroll_source(egui::scroll_area::ScrollSource { mouse_wheel: false, ..egui::scroll_area::ScrollSource::ALL }).show(ui, add)
+    crate::scroll::page(ui, egui::ScrollArea::vertical().id_salt((ID_HEAD, "scroll", id)).max_height(height).auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { mouse_wheel: false, ..egui::scroll_area::ScrollSource::ALL }), add)
 }
 
 #[cfg(test)]

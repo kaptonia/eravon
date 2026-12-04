@@ -122,6 +122,16 @@ pub struct Sync {
     pub read_at: Option<u64>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct On {
+    pub chain: u64,
+    pub sync: Sync,
+    pub book: Option<crate::house::book::Book>,
+    pub failed: Option<eravon_chain::fault::Fault>,
+    pub late: bool,
+    pub left: Option<eravon_vault::chains::Left>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Shell {
     seat: Seat,
@@ -137,7 +147,7 @@ pub struct Shell {
     pub read_said: Vec<(&'static str, String)>,
     pub last_input: u64,
     pub home_asked: bool,
-    pub sync: Sync,
+    pub on: Vec<On>,
     pub links: Vec<(&'static str, usize)>,
     pub words: Vec<(String, bool, String)>,
     pub idle_ticks: u64,
@@ -149,11 +159,9 @@ pub struct Shell {
     pub buyer_home: Option<crate::house::buyer_home::BHome>,
     pub export: Option<crate::house::export::Export>,
     pub queue: Option<crate::house::queue::View>,
-    pub book: Option<crate::house::book::Book>,
     pub refreshes: Vec<crate::house::refresh::Seen>,
     pub refresh_at: Option<u64>,
     pub refresh_every: u64,
-    pub read_failed: Option<eravon_chain::fault::Fault>,
     pub book_gen: u64,
     pub reshow_due: bool,
     pub draw_asked: Option<u64>,
@@ -208,13 +216,16 @@ impl Shell {
             st.drop_reads();
         }
         self.stash = s;
-        self.book = None;
-        self.read_failed = None;
+        for o in &mut self.on {
+            o.book = None;
+            o.failed = None;
+            o.late = false;
+        }
     }
 
     pub fn lock_reads(&mut self) {
         self.drop_reads();
-        self.sync = Sync::default();
+        self.on.clear();
     }
 
 }
@@ -235,7 +246,7 @@ impl Default for Shell {
             read_said: Vec::new(),
             last_input: 0,
             home_asked: false,
-            sync: Sync::default(),
+            on: Vec::new(),
             links: Vec::new(),
             words: Vec::new(),
             idle_ticks: 0,
@@ -247,11 +258,9 @@ impl Default for Shell {
             buyer_home: None,
             export: None,
             queue: None,
-            book: None,
             refreshes: Vec::new(),
             refresh_at: None,
             refresh_every: eravon_literals::constants::READ_REFRESH_SECS,
-            read_failed: None,
             book_gen: 0,
             reshow_due: false,
             draw_asked: None,
@@ -263,6 +272,61 @@ impl Default for Shell {
 pub struct Door(());
 
 impl Shell {
+    pub fn sync(&self) -> Sync {
+        self.on.first().map(|o| o.sync.clone()).unwrap_or_default()
+    }
+
+    pub fn book(&self) -> Option<&crate::house::book::Book> {
+        self.on.first().and_then(|o| o.book.as_ref())
+    }
+
+    pub fn book_on(&self, chain: u64) -> Option<&crate::house::book::Book> {
+        self.on(chain).and_then(|o| o.book.as_ref())
+    }
+
+    pub fn on(&self, chain: u64) -> Option<&On> {
+        self.on.iter().find(|o| o.chain == chain)
+    }
+
+    pub fn on_mut(&mut self, chain: u64) -> &mut On {
+        let i = match self.on.iter().position(|o| o.chain == chain) {
+            Some(i) => i,
+            None => {
+                self.on.push(On { chain, ..On::default() });
+                self.on.len() - 1
+            }
+        };
+        &mut self.on[i]
+    }
+
+    pub fn chains_are(&mut self, chains: &[u64]) {
+        self.on.retain(|o| chains.contains(&o.chain));
+        for c in chains {
+            let _ = self.on_mut(*c);
+        }
+        self.on.sort_by_key(|o| chains.iter().position(|c| *c == o.chain).unwrap_or(usize::MAX));
+    }
+
+    pub fn failed_on(&self, chain: u64) -> Option<&eravon_chain::fault::Fault> {
+        self.on(chain).and_then(|o| o.failed.as_ref())
+    }
+
+    pub fn failed_any(&self) -> Option<(u64, &eravon_chain::fault::Fault)> {
+        self.on.iter().find_map(|o| o.failed.as_ref().map(|f| (o.chain, f)))
+    }
+
+    pub fn table_on(&self, chain: u64) -> Table {
+        self.on(chain).map_or(Table::Unread, |o| o.sync.table)
+    }
+
+    pub fn left_on(&self, chain: u64) -> Option<eravon_vault::chains::Left> {
+        self.on(chain).and_then(|o| o.left)
+    }
+
+    pub fn forget_chain(&mut self, chain: u64) {
+        self.on.retain(|o| o.chain != chain);
+    }
+
     pub fn seat(&self) -> Seat {
         self.seat
     }
@@ -325,7 +389,12 @@ impl Shell {
         }
         if !self.quitting {
             self.quitting = true;
-            let what: Vec<&str> = writing.iter().map(|k| k.as_str()).collect();
+            let mut what: Vec<String> = Vec::new();
+            for w in writing.iter().map(|k| crate::house::sync::task_word(lang, *k)) {
+                if !what.contains(&w) {
+                    what.push(w);
+                }
+            }
             self.toast(Toast { tone: crate::house::seller::Tone::Note, head: crate::house::i18n::get(lang, crate::house::i18n::Key::QuitWriting).0, next: crate::house::i18n::get(lang, crate::house::i18n::Key::QuitWritingNext).0, detail: Some(what.join(" · ")) });
         }
         false
@@ -439,32 +508,36 @@ impl Shell {
                     .collect(),
             ),
         ));
-        let mut s = vec![
-            ("configured", Out::B(self.sync.configured)),
-            ("endpoints", Out::N(self.sync.endpoints as u64)),
-            ("table", Out::S(self.sync.table.name().to_string())),
-        ];
-        if let Some(b) = self.sync.block {
-            s.push(("block", Out::N(b)));
-        }
-        if let Some(t) = self.sync.chain_time {
-            s.push(("chainTime", Out::N(t)));
-        }
-        if let Some(a) = self.sync.agreement {
-            s.push(("agreement", Out::S(a.to_string())));
-        }
-        if let Some(at) = self.sync.read_at {
-            s.push(("readAt", Out::N(at)));
-            s.push(("stale", Out::B(crate::house::book::stale(at, self.clock / 1000))));
-        }
-        s.sort_by(|a, b| a.0.cmp(b.0));
-        m.push(("sync", Out::O(s)));
-        if self.sync.read_at.is_some() {
-            let say = crate::house::sync::say(self.sync.table, &[], false, self.read_failed.is_some(), self.sync.read_at, self.clock / 1000);
+        let sync = self.sync();
+        m.push(("sync", sync_rows(&sync, self.clock / 1000)));
+        m.push((
+            "chains",
+            Out::A(
+                self.on
+                    .iter()
+                    .map(|o| {
+                        let mut c = vec![("chainId", Out::N(o.chain)), ("late", Out::B(o.late)), ("sync", sync_rows(&o.sync, self.clock / 1000))];
+                        if let Some(f) = &o.failed {
+                            c.push(("failed", Out::S(f.name().to_string())));
+                        }
+                        if let Some(l) = o.left {
+                            c.push(("left", Out::O(vec![("orders", Out::N(l.orders as u64)), ("owed", l.owed.map_or(Out::Null, Out::B)), ("selling", Out::N(l.selling as u64))])));
+                        }
+                        if let Some(b) = &o.book {
+                            c.push(("book", b.rows(self.clock / 1000)));
+                        }
+                        c.sort_by(|a, b| a.0.cmp(b.0));
+                        Out::O(c)
+                    })
+                    .collect(),
+            ),
+        ));
+        if sync.read_at.is_some() {
+            let say = crate::house::sync::say(sync.table, &[], false, self.failed_any().is_some(), sync.read_at, self.clock / 1000);
             let (line, voice) = crate::house::sync::say_words(crate::house::i18n::Lang::Zh, &say);
             m.push(("rail", Out::O(vec![("line", Out::S(line)), ("voice", Out::S(crate::house::sync::voice_word(voice).to_string()))])));
         }
-        if let Some(b) = &self.book {
+        if let Some(b) = self.book() {
             m.push(("book", b.rows(self.clock / 1000)));
         }
         if let Some(n) = self.draw_asked {
@@ -483,6 +556,26 @@ impl Shell {
         m.sort_by(|a, b| a.0.cmp(b.0));
         m
     }
+}
+
+fn sync_rows(sync: &Sync, now: u64) -> eravon_literals::json::Out {
+    use eravon_literals::json::Out;
+    let mut s = vec![("configured", Out::B(sync.configured)), ("endpoints", Out::N(sync.endpoints as u64)), ("table", Out::S(sync.table.name().to_string()))];
+    if let Some(b) = sync.block {
+        s.push(("block", Out::N(b)));
+    }
+    if let Some(t) = sync.chain_time {
+        s.push(("chainTime", Out::N(t)));
+    }
+    if let Some(a) = sync.agreement {
+        s.push(("agreement", Out::S(a.to_string())));
+    }
+    if let Some(at) = sync.read_at {
+        s.push(("readAt", Out::N(at)));
+        s.push(("stale", Out::B(crate::house::book::stale(at, now))));
+    }
+    s.sort_by(|a, b| a.0.cmp(b.0));
+    Out::O(s)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -559,7 +652,7 @@ mod tests {
         assert!(sh.quitting);
         let said = sh.toasts.first().cloned().expect("说一次还在写");
         assert_eq!(said.head, crate::house::i18n::get(crate::house::i18n::Lang::Zh, crate::house::i18n::Key::QuitWriting).0);
-        assert_eq!(said.detail.as_deref(), Some("goods · export"));
+        assert_eq!(said.detail, Some(format!("{} · {}", crate::house::sync::task_word(crate::house::i18n::Lang::Zh, Kind::Goods), crate::house::sync::task_word(crate::house::i18n::Lang::Zh, Kind::Export))), "the window says the runs in words, not by their inner names");
         assert!(!sh.quit(crate::house::i18n::Lang::Zh, &[Kind::Goods]));
         assert_eq!(sh.toasts.len(), 1, "只说一次");
         assert!(sh.quit(crate::house::i18n::Lang::Zh, &[]), "落完即关");

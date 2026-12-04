@@ -55,15 +55,22 @@ pub struct Room {
     pub cap: String,
     pub tip: String,
     pub avail: U256,
+    pub source: &'static str,
 }
 
-pub fn eth_room(w: &Wire, gas: u64, have: &U256) -> R<Room> {
-    let eravon_chain::gas::Fees { cap, tip, .. } = eravon_chain::gas::suggested_fees(&w.t, &w.table)?;
+pub fn eth_room(w: &Wire, gas: u64, have: &U256, given: Option<&(String, String)>) -> R<Room> {
+    let (cap, tip, source) = match given {
+        Some((m, p)) => (U256::from_be(&crate::send::word(m)?).to_dec(), U256::from_be(&crate::send::word(p)?).to_dec(), "given"),
+        None => {
+            let f = eravon_chain::gas::suggested_fees(&w.t, &w.table)?;
+            (f.cap, f.tip, f.tip_from.word())
+        }
+    };
     let price = U256::from_dec(&cap).unwrap_or(U256::ZERO);
     let wide = price.mul_wide(&U256::from_u64(gas));
     let fee = U256([wide.0[0], wide.0[1], wide.0[2], wide.0[3]]);
     let avail = if have.cmp_u(&fee) == Ordering::Greater { have.overflowing_sub(&fee).0 } else { U256::ZERO };
-    Ok(Room { cap, tip, avail })
+    Ok(Room { cap, tip, avail, source })
 }
 
 pub fn run(w: &Wire, from: &str, to: &str, tokens: &[String], eth: bool, base: &Opts, post: &mut dyn FnMut(&Post<'_>) -> R<String>, still: &dyn Fn() -> bool) -> Moved {
@@ -134,8 +141,11 @@ fn ether(w: &Wire, from: &str, to: &str, base: &Opts, m: &mut Moved, post: &mut 
         return Err(p7(AMOUNT, "余额为零,没有可转的 ETH"));
     }
     let call = a1::call::Call { to: dest, data: Vec::new() };
-    let gas = crate::send::limit(w, from, &call, &have.to_dec())?;
-    let Room { cap, tip, avail } = eth_room(w, gas, &have)?;
+    let gas = match base.gas_limit {
+        Some(g) => g,
+        None => crate::send::limit(w, from, &call, &have.to_dec())?,
+    };
+    let Room { cap, tip, avail, .. } = eth_room(w, gas, &have, base.fees.as_ref())?;
     if avail.is_zero() {
         return Err(p7(AMOUNT, "留足手续费之后没有可转的 ETH"));
     }

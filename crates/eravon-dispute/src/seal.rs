@@ -36,9 +36,16 @@ pub fn origins(home: &str, manual: Option<&str>, kit: Option<&str>, drop: Option
 }
 
 pub fn pick_from(ledger: &Result<eravon_scan::ledger::Ledger, String>) -> Pick {
-    match ledger.as_ref().ok().and_then(eravon_scan::ledger::Ledger::audit_input).and_then(|b| eravon_galeed::canon::read(&b).ok()) {
-        Some(input) => k6::recipients::pick(&input),
+    match ledger.as_ref().ok().and_then(eravon_scan::ledger::Ledger::audit_input) {
+        Some(b) => pick_of_input(&b),
         None => Pick::Unread,
+    }
+}
+
+pub fn pick_of_input(bytes: &[u8]) -> Pick {
+    match eravon_galeed::canon::read(bytes) {
+        Ok(input) => k6::recipients::pick(&input),
+        Err(_) => Pick::Unread,
     }
 }
 

@@ -327,7 +327,10 @@ pub(in crate::window) fn info_rows(ui: &mut egui::Ui, f: &mut card::Form, rows: 
             kv::Val::Text(s) => f.info(ui, k, card::Show::Text(s)),
             kv::Val::Mono(s) => f.info(ui, k, card::Show::Copy(s)),
             kv::Val::Figure(s) => f.info(ui, k, card::Show::Mono(s)),
-            kv::Val::Amount(a) => f.info(ui, k, card::Show::Mono(&a.shown)),
+            kv::Val::Amount(a) => {
+                info_amount(ui, f, k, a);
+                None
+            }
             kv::Val::Mark(m, s) => f.info(ui, k, card::Show::Mark(*m, s)),
             kv::Val::Quiet(s) => f.info(ui, k, card::Show::Empty(s)),
             kv::Val::Loading(_) => f.info(ui, k, card::Show::Empty("…")),
@@ -335,6 +338,13 @@ pub(in crate::window) fn info_rows(ui: &mut egui::Ui, f: &mut card::Form, rows: 
         copied = c.or(copied);
     }
     copied
+}
+
+pub(in crate::window) fn info_amount(ui: &mut egui::Ui, f: &mut card::Form, title: &str, a: &eravon_ui::layer::Amount) {
+    let _ = f.line(ui, None, title, "", false, false, c(C::Ink), |ui| {
+        let r = ui.label(egui::RichText::new(&a.shown).font(Type::Note.font()).color(c(C::Ink2)));
+        let _ = eravon_ui::layer::amount_tip(r, a);
+    });
 }
 
 pub(in crate::window) fn rows_section(ui: &mut egui::Ui, title: &str, rows: &[(&str, kv::Val)]) {

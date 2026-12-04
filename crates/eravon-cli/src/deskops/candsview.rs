@@ -28,6 +28,8 @@ pub enum Pill {
     Resign,
     Choosable,
     Unpaced,
+    NoLane,
+    Undecided,
     NoQuote,
 }
 
@@ -41,6 +43,8 @@ impl Pill {
             Pill::Resign => "resign",
             Pill::Choosable => "choosable",
             Pill::Unpaced => "unpaced",
+            Pill::NoLane => "noLane",
+            Pill::Undecided => "undecided",
             Pill::NoQuote => "noQuote",
         }
     }
@@ -56,7 +60,9 @@ pub fn pill_of(b: &Brief) -> Pill {
         Ok(s) if !s.accepting => Pill::Closed,
         Ok(s) if s.needs_resign => Pill::Resign,
         Ok(s) if s.selectable => Pill::Choosable,
+        Ok(s) if s.unlaned => Pill::NoLane,
         Ok(s) if s.unpaced => Pill::Unpaced,
+        Ok(s) if matches!(s.unread, Some(eravon_cands::judge::Unread::Undecided | eravon_cands::judge::Unread::Broken)) => Pill::Undecided,
         Ok(_) => Pill::NoQuote,
     }
 }
@@ -104,7 +110,7 @@ pub fn quote_out(q: &eravon_cands::quote::Row, decimals: &[(String, Option<u64>)
     let mut m = vec![("token", Out::S(q.token.clone())), ("usable", Out::B(q.usable))];
     match &q.quote {
         Ok(x) => {
-            let c = eravon_cands::quote::cells(x, &q.token, decimals, eravon_vault::lang::Lang::Zh);
+            let c = eravon_cands::quote::cells(q.chain, x, &q.token, decimals, eravon_vault::lang::Lang::Zh);
             m.push((
                 "cells",
                 Out::O(vec![
@@ -153,16 +159,22 @@ pub fn judge_out(j: &eravon_cands::judge::JudgeView) -> Out {
     m.push((
         "ledger",
         match &j.ledger {
-            Ok(l) => Out::O(vec![
-                ("amanahFound", Out::B(l.amanah_found)),
-                ("discarded", Out::A(l.discarded.iter().map(|n| Out::S(n.clone())).collect())),
-                ("entries", Out::N(l.entries as u64)),
-                ("inLineage", Out::B(l.in_lineage)),
-                ("label", Out::S(l.label.clone())),
-                ("narrow", Out::A(l.narrow.iter().map(|n| Out::S(n.clone())).collect())),
-                ("ok", Out::B(true)),
-                ("unchecked", Out::A(l.unchecked.iter().map(|n| Out::S(n.clone())).collect())),
-            ]),
+            Ok(l) => {
+                let mut x = vec![
+                    ("amanahFound", Out::B(l.amanah_found)),
+                    ("inLineage", Out::B(l.in_lineage)),
+                    ("ok", Out::B(true)),
+                    ("unadded", Out::A(l.unadded.iter().map(|c| eravon_cands::judge::unadded_out(*c)).collect())),
+                ];
+                if l.broken {
+                    x.push(("broken", Out::B(true)));
+                }
+                if let Some(u) = &l.undecided {
+                    x.push(("undecided", Out::O(vec![("why", Out::S(u.says())), ("word", Out::S(u.word().to_string()))])));
+                }
+                x.sort_by(|a, b| a.0.cmp(b.0));
+                Out::O(x)
+            }
             Err(e) => Out::O(vec![("ok", Out::B(false)), ("why", Out::S(e.clone()))]),
         },
     ));
@@ -329,7 +341,7 @@ mod page_tests {
     }
 
     fn summary(accepting: bool, resign: bool, selectable: bool, current: &str) -> Summary {
-        Summary { version: Some(1), unread: None, accepting, selectable, unpaced: false, needs_resign: resign, resign_items: if resign { vec!["goods".into()] } else { Vec::new() }, members: 0, pool: false, lapses: Vec::new(), current: current.into() }
+        Summary { version: Some(1), unread: None, accepting, selectable, unpaced: false, unlaned: false, needs_resign: resign, resign_items: if resign { vec!["goods".into()] } else { Vec::new() }, members: 0, pool: false, lapses: Vec::new(), current: current.into() }
     }
 
     fn key(o: &Out, k: &str) -> Option<Out> {

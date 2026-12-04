@@ -3,7 +3,7 @@ use crate::out;
 
 pub static TABLE: Table = Table {
     name: "eravon",
-    not_writes: &NOT_WRITES,
+    withheld: &WITHHELD,
     reads: &READS,
     writes_too: &[],
     home_optional: &[],
@@ -17,7 +17,7 @@ pub static TABLE: Table = Table {
     told,
 };
 
-const NOT_WRITES: [&str; 44] = [
+const WITHHELD: [&str; 46] = [
     "seller-vault-init",
     "seller-vault-import",
     "seller-vault-unlock",
@@ -40,6 +40,7 @@ const NOT_WRITES: [&str; 44] = [
     "seller-direct-check",
     "seller-direct-give-up",
     "seller-pending-bump",
+    "seller-vault-lock",
     "buyer-vault-init",
     "buyer-vault-import",
     "buyer-vault-unlock",
@@ -62,6 +63,7 @@ const NOT_WRITES: [&str; 44] = [
     "buyer-backup-restore",
     "buyer-direct-check",
     "buyer-direct-give-up",
+    "buyer-vault-lock",
 ];
 
 const HELD: [&str; 4] = ["passcode", "writer", "proxy", "roots"];
@@ -80,7 +82,7 @@ const READS: [(&str, &[&str]); 10] = [
     ("buyer-choose", &HELD),
 ];
 
-const DOOR_READS: [&str; 25] = [
+const DOOR_READS: [&str; 33] = [
     "seller-vault-derive",
     "seller-vault-accounts",
     "seller-payout-show",
@@ -96,6 +98,8 @@ const DOOR_READS: [&str; 25] = [
     "seller-order-list",
     "seller-order-show",
     "seller-fund-check",
+    "seller-chain-list",
+    "seller-chain-check",
     "buyer-vault-derive",
     "buyer-vault-accounts",
     "buyer-payout-show",
@@ -106,9 +110,15 @@ const DOOR_READS: [&str; 25] = [
     "buyer-offers",
     "buyer-wallet-balance",
     "buyer-wallet-tx",
+    "buyer-chain-list",
+    "buyer-chain-check",
+    "seller-home-measure",
+    "seller-self-check",
+    "buyer-home-measure",
+    "buyer-self-check",
 ];
 
-const PATHS: [(&str, &str); 17] = [
+const PATHS: [(&str, &str); 19] = [
     ("", crate::verbs::HOME_FLAG),
     ("", "data"),
     ("", "block"),
@@ -120,9 +130,11 @@ const PATHS: [(&str, &str); 17] = [
     ("", "machine"),
     ("", "manifest-dir"),
     ("", "manifest-file"),
+    ("", "new-home"),
     ("", "out"),
     ("", "out-pack"),
     ("", "out-receipt"),
+    ("", "rest-key-file"),
     ("", "roots"),
     ("", "table"),
     ("", "terms"),
@@ -194,7 +206,18 @@ fn told(tool: &str) -> &'static str {
         "seller-candidate-rename" => ("改判官或行会的备注名", "Rename a judge or guild"),
         "seller-seat-set" => ("为一把钥立卖家席", "Set up the seller seat for a key"),
         "seller-settings-endpoints" | "buyer-settings-endpoints" => ("设置节点", "Set the nodes"),
-        "seller-settings-network" | "buyer-settings-network" => ("切换所在的网络", "Switch the network the home is on"),
+        "seller-chain-list" | "buyer-chain-list" => ("列出这个家添过的链", "List the chains this home has added"),
+        "seller-chain-check" | "buyer-chain-check" => ("检测一条链上的必要合约,不存", "Check a chain's required contracts without saving"),
+        "seller-chain-add" | "buyer-chain-add" => ("检测过后添一条链", "Add a chain once its check passes"),
+        "seller-chain-remove" | "buyer-chain-remove" => ("移除一条链", "Remove a chain"),
+        "seller-settings-rest-add" | "buyer-settings-rest-add" => ("给一条链添 REST 行", "Add a REST row to a chain"),
+        "seller-settings-rest-remove" | "buyer-settings-rest-remove" => ("移除一条链的 REST 行", "Remove a REST row from a chain"),
+        "seller-settings-rest-mode" | "buyer-settings-rest-mode" => ("开关 REST", "Turn REST on or off"),
+        "seller-settings-log-asks" | "buyer-settings-log-asks" => ("设置节点最大问数", "Set the most asks a node is sent"),
+        "seller-face-consent" | "buyer-face-consent" => ("用这一席的钥签一份签入 Zikaron 身份的同意书", "Sign a consent to join a Zikaron identity with this seat's key"),
+        "seller-home-measure" | "buyer-home-measure" => ("量这个家的大小", "Measure this home"),
+        "seller-home-change" | "buyer-home-change" => ("把这一席的家换到另一个目录", "Move this seat's home to another folder"),
+        "seller-self-check" | "buyer-self-check" => ("自检这个进程的字体与追踪", "Check this process's fonts and trace"),
         "seller-settings-zikaron" | "buyer-settings-zikaron" => ("设置 ZIKARON 目录", "Set the ZIKARON folder"),
         "seller-settings-zikaron-link" | "buyer-settings-zikaron-link" => ("开关 ZIKARON 连接", "Turn the ZIKARON link on or off"),
         "seller-settings-zone" | "buyer-settings-zone" => ("设置时区", "Set the time zone"),

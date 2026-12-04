@@ -244,8 +244,9 @@ impl Win {
             Some(Ok(_)) => {
                 let shown = os.shown();
                 let heads = [t(crate::house::i18n::Key::OrdersColNo), t(crate::house::i18n::Key::IdSeatGrantee), t(crate::house::i18n::Key::PlTitle), t(crate::house::i18n::Key::OrdersColDeadline), t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::SetZkState)];
+                let widest = shown.iter().map(|r| eravon_ui::paint::galley(ui, &r.number, eravon_ui::tokens::Type::MonoSmall, c(C::Ink)).size().x).fold(0.0, f32::max);
                 let cols = [
-                    table::col(&heads[0], table::Col::Px(eravon_ui::house::COL_ORDER_NO)),
+                    table::col(&heads[0], table::Col::Px(table::fit_width(widest, eravon_ui::house::COL_ORDER_NO, f32::MAX))),
                     table::col(&heads[1], table::Col::Px(eravon_ui::house::COL_WHO)),
                     table::col(&heads[2], eravon_ui::house::REST),
                     table::col(&heads[3], table::Col::Px(eravon_ui::house::COL_DEADLINE)),
@@ -267,7 +268,7 @@ impl Win {
                             table::Cell::Text(product),
                             table::Cell::Mono(day_or(r.deadline)),
                             state_cell(r, lang),
-                            table::Cell::Amount(crate::house::coin::amount_tip(lang, &r.amount, r.decimals, &r.token)),
+                            table::Cell::Amount(crate::house::coin::amount_tip(r.chain_id, lang, &r.amount, r.decimals, &r.token)),
                             table::Cell::Chev,
                         ];
                         table::Row { cells, click: true, gone: false, on: false }
@@ -314,7 +315,7 @@ impl Win {
         {
             let goods = if r.product.is_empty() { t(crate::house::i18n::Key::BoTermsMissing) } else { r.product.clone() };
             let number = crate::house::orders::row_label(&r);
-            let mut sub = format!("{number} · {}", crate::house::coin::amount(lang, &r.amount, r.decimals, &r.token, crate::house::coin::Form::Short));
+            let mut sub = format!("{number} · {}", crate::house::coin::pair(r.chain_id, lang, &r.amount, r.decimals, &r.token).0);
             if let Some(w) = state_why(&r, lang) {
                 sub = format!("{sub} · {w}");
             }
@@ -329,7 +330,7 @@ impl Win {
             let tab = tabs[i];
             self.step(Step::OrderTab, &[("v", tab.word())]);
         }
-        let reading = self.shell.house_in_flight(crate::task::Kind::Orders);
+        let reading = self.shell.key_busy(crate::task::Kind::Orders, Step::ComplaintWrite);
         self.complaint_sheet(ui.ctx(), &r.instance, os.complaint.as_ref(), os.said.as_ref(), reading);
         match tabs.get(at).copied().unwrap_or_default() {
             crate::house::orders::Tab::Overview => self.overview_tab(ui, os, &r),
@@ -344,7 +345,7 @@ impl Win {
         use super::casepages::Asked;
         use crate::house::orders::Inner;
         let lang = crate::lang::lang();
-        let coin = |x: &str| crate::house::coin::amount(lang, x, r.decimals, &r.token, crate::house::coin::Form::Full);
+        let coin = |x: &str| crate::house::coin::amount(r.chain_id, lang, x, r.decimals, &r.token, crate::house::coin::Form::Full);
         let names = |a: &str| self.cand_label(a);
         let asked = match inner {
             Inner::Judge(tab) => {
@@ -429,7 +430,7 @@ impl Win {
         let order = os.order.clone();
         let co = os.company;
         let locked = past_locked(r.past);
-        let can = !locked && self.write_banner(ui, if co { crate::house::shell::Write::Local } else { crate::house::shell::Write::Chain });
+        let can = !locked && self.write_banner_on(ui, if co { crate::house::shell::Write::Local } else { crate::house::shell::Write::Chain }, r.chain_id);
         let why = past_why(locked, lang);
         let acts = crate::house::orders::shown_acts(r);
         let has = |a: eravon_orders::status::Act| acts.contains(&a);
@@ -471,7 +472,7 @@ impl Win {
         };
         let deadline = if r.deadline == 0 { String::new() } else { format!("{} {}", t(crate::house::i18n::Key::OrdersColDeadline), day_or(r.deadline)) };
         let mut main_hit = false;
-        let watch = order.as_ref().map(crate::house::orders::line);
+        let watch = order.as_ref().map(|o| crate::house::orders::line(r.chain_id, o));
         card::form(ui, |ui, f| {
             f.summary(ui, glyph, tint, &state_say(r, lang), past_pill(r, lang).as_deref().map(|p| (Mark::Todo, p)), &deadline, |ui| {
                 let (label, role, on) = match main {
@@ -484,7 +485,7 @@ impl Win {
                 main_hit = key::show(ui, key::Key::new(&label, role).enabled(on).why(&why)).clicked();
             });
             f.facts(ui, &[
-                (&t(crate::house::i18n::Key::OrdersAmount), card::Fact::Amount(&crate::house::coin::amount_tip(lang, &r.amount, r.decimals, &r.token))),
+                (&t(crate::house::i18n::Key::OrdersAmount), card::Fact::Amount(&crate::house::coin::amount_tip(r.chain_id, lang, &r.amount, r.decimals, &r.token))),
                 (&t(crate::house::i18n::Key::PlCands), card::Fact::Text(&judge)),
                 (&t(crate::house::i18n::Key::BoKvPlaced), card::Fact::Mono(&eravon_orders::when::day(r.placed))),
             ]);
@@ -532,7 +533,7 @@ impl Win {
             self.overview_tail(ui, os, r);
             return;
         };
-        let (_, gap_row) = crate::house::orders::line(&o);
+        let (_, gap_row) = crate::house::orders::line(crate::house::coin::home(&self.shell.settings), &o);
         let face_say = matches!(&os.face, Some(Ok(f)) if !f.say.is_empty() || f.redraw.is_some() || f.sweep.is_some()) || matches!(&os.face, Some(Err(_)));
         let pend = o.pending().zip(o.pending_at());
         let paste = has(eravon_orders::status::Act::PasteConfirm);
@@ -561,7 +562,7 @@ impl Win {
                                 }
                             }
                             None if o.note == eravon_watch::send::EXPIRED_NOTE && !o.expire_tx.is_empty() => {
-                                let amount = crate::house::coin::amount(lang, &o.balance, eravon_watch::units::of(&o), &o.token, crate::house::coin::Form::Short);
+                                let amount = crate::house::coin::pair(crate::house::coin::home(&self.shell.settings), lang, &o.balance, eravon_watch::units::of(&o), &o.token).0;
                                 one(f, ui, &crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersExpiredDone, &[&amount, &eravon_orders::table::short(&o.buyer_payout), &eravon_orders::table::short(&o.expire_tx)]));
                             }
                             None if !opened(r) && state_why(r, lang).is_some() => {}
@@ -733,7 +734,7 @@ impl Win {
         let keys = [t(crate::house::i18n::Key::OrdersColNo), t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::OrdersKvCase), t(crate::house::i18n::Key::SetContractAddr), t(crate::house::i18n::Key::OrdersKvBuyerAddr), t(crate::house::i18n::Key::OrdersKvJudgeAddr), t(crate::house::i18n::Key::PlToken), t(crate::house::i18n::Key::OrdersKvStateRaw)];
         let mut rows = vec![
             (keys[0].as_str(), kv::Val::Figure(if r.number.is_empty() { "·".into() } else { r.number.clone() })),
-            (keys[1].as_str(), kv::Val::Text(crate::house::coin::amount(crate::lang::lang(), &r.amount, r.decimals, &r.token, crate::house::coin::Form::Full))),
+            (keys[1].as_str(), kv::Val::Text(crate::house::coin::amount(r.chain_id, crate::lang::lang(), &r.amount, r.decimals, &r.token, crate::house::coin::Form::Full))),
             (keys[2].as_str(), kv::Val::Mono(r.case_id.clone())),
             (keys[3].as_str(), kv::Val::Mono(r.instance.clone())),
             (keys[4].as_str(), kv::Val::Mono(r.buyer.clone())),
@@ -903,13 +904,13 @@ impl Win {
         let Some(x) = os.detail.as_ref().and_then(|d| d.dispute.clone()) else { return };
         let mut open_own: Option<u64> = None;
         let co = os.company;
-        let can = !past && self.write_banner(ui, if co { crate::house::shell::Write::Local } else { crate::house::shell::Write::Chain });
+        let can = !past && self.write_banner_on(ui, if co { crate::house::shell::Write::Local } else { crate::house::shell::Write::Chain }, os.chain());
         let why = past_why(past, lang);
         card::section(ui, &t(crate::house::i18n::Key::OrdersClaimSection), "", |ui| {
             card::form(ui, |ui, f| {
                 f.info(ui, &t(crate::house::i18n::Key::OrdersKvDisputed), card::Show::Mono(&eravon_orders::when::minute(x.at)));
                 f.info(ui, &t(crate::house::i18n::Key::BoRuleBy), card::Show::Mono(&day_or(x.deadline)));
-                f.info(ui, &t(crate::house::i18n::Key::OrdersBuyerLf), card::Show::Text(&crate::house::orders::money(lang, os.order.as_ref(), &x.lf)));
+                f.info(ui, &t(crate::house::i18n::Key::OrdersBuyerLf), card::Show::Text(&crate::house::orders::money(crate::house::coin::home(&self.shell.settings), lang, os.order.as_ref(), &x.lf)));
             });
         });
         card::section(ui, &t(crate::house::i18n::Key::OrdersEvidence), "", |ui| {
@@ -1007,13 +1008,44 @@ impl Win {
     pub(super) fn entries_area(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let mut audit: Option<String> = None;
+        let mut add_chain: Option<u64> = None;
         match &os.entries {
-            Some(Ok(es)) if !es.is_empty() => {
+            Some(Ok(es)) if !es.rows.is_empty() || es.undecided.is_some() || es.broken || !es.unadded.is_empty() || !es.unread.is_empty() => {
                 card::section(ui, &t(crate::house::i18n::Key::OrdersEntries), "", |ui| {
-                    for (k, e) in es.iter().enumerate() {
-                        let (m, word) = match &e.red {
-                            Some(r) => (Mark::Bad, r.clone()),
-                            None => (Mark::Ok, t(if e.kind.contains("resign") { crate::house::i18n::Key::OrdersEntryResign } else { crate::house::i18n::Key::OrdersEntryRuling })),
+                    if es.broken {
+                        card::form(ui, |ui, f| f.info(ui, &t(crate::house::i18n::Key::ErrEACTLEDGERBROKEN), card::Show::Mark(Mark::Bad, "")));
+                    }
+                    if let Some(u) = &es.undecided {
+                        let said = eravon_cands::judge::Undecided::of_said(u).map_or_else(|| u.clone(), |x| super::cands::undecided_word(lang, &x));
+                        card::form(ui, |ui, f| {
+                            let _ = f.line(ui, None, &t(crate::house::i18n::Key::LedgerUndecided), &said, false, false, c(C::Ink), |_| ());
+                            for s in &es.seated {
+                                if let Some(go) = super::cands::audit_row(ui, f, lang, &s.judge, &crate::house::audits::key_of(&s.root, &s.basis, &self.shell.settings.chains.iter().map(|x| x.chain_id).collect::<Vec<_>>())) {
+                                    audit = Some(go);
+                                }
+                            }
+                        });
+                    }
+                    if !es.unadded.is_empty() || !es.unread.is_empty() {
+                        card::form(ui, |ui, f| {
+                            for ch in &es.unadded {
+                                let name = crate::house::coin::chain_name_in(lang, *ch, None);
+                                let sub = format!("{name} · {}", crate::fill_in!(lang, crate::house::i18n::Key::ChainNumbered; ch.to_string()));
+                                if f.act(ui, &t(crate::house::i18n::Key::LedgerUnadded), &sub, key::Key::new(&crate::house::i18n::filln_in(lang, crate::house::i18n::Key::LedgerAddChain, &[&name]), Role::Secondary)).clicked() {
+                                    add_chain = Some(*ch);
+                                }
+                            }
+                            for ch in &es.unread {
+                                f.info(ui, &t(crate::house::i18n::Key::LedgerUnread), card::Show::Text(&crate::house::coin::chain_name_in(lang, *ch, None)));
+                            }
+                        });
+                    }
+                    for (k, e) in es.rows.iter().enumerate() {
+                        let (m, word) = match (&e.red, &e.undecided) {
+                            (Some(r), _) => (Mark::Bad, format!("{} · {r}", t(crate::house::i18n::Key::EntryNotCounted))),
+                            (None, Some(u)) => (Mark::Warn, format!("{} · {u}", t(crate::house::i18n::Key::LedgerUndecided))),
+                            (None, None) => (Mark::Ok, t(if e.kind.contains("resign") { crate::house::i18n::Key::OrdersEntryResign } else { crate::house::i18n::Key::OrdersEntryRuling })),
                         };
                         card::form(ui, |ui, f| f.info(ui, &word, card::Show::Mark(m, "")));
                         super::casepages::text_box(ui, &format!("order-entry-{k}"), &e.text, eravon_ui::house::TEXT_BOX_MAX_H);
@@ -1023,6 +1055,12 @@ impl Win {
             }
             Some(Err(s)) => said_banner(ui, "orders-said-1", lang, &s.name, &s.detail),
             _ => {}
+        }
+        if let Some(who) = audit {
+            self.step(Step::CandAudit, &[("a", &who)]);
+        }
+        if let Some(ch) = add_chain {
+            self.open_add_chain(ch, ui.input(|i| i.time));
         }
     }
 
@@ -1063,17 +1101,16 @@ impl Win {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let Some(d) = &os.detail else { return };
         let f = &d.fee;
-        let word = |x: &str| crate::house::coin::amount(lang, x, r.decimals, &r.token, crate::house::coin::Form::Full);
+        let word = |x: &str| crate::house::coin::amount(r.chain_id, lang, x, r.decimals, &r.token, crate::house::coin::Form::Full);
         card::section(ui, &t(crate::house::i18n::Key::BoTabFee), "", |ui| {
             card::form(ui, |ui, fm| {
                 fm.info(ui, &t(crate::house::i18n::Key::ExPrice), card::Show::Text(&word(&f.amount)));
-                let judge_sub = format!("{} · {}", t(crate::house::i18n::Key::OrdersFeeFromDeposit), t(crate::house::i18n::Key::OrdersFeeJudgeNote));
-                let lf_sub = format!("{} · {}", t(crate::house::i18n::Key::OrdersFeeInDeposit), t(crate::house::i18n::Key::OrdersFeeLfNote));
-                let _ = fm.line(ui, None, &t(crate::house::i18n::Key::CandsQPremium), &judge_sub, false, false, c(C::Ink), |ui| {
+                let lf_sub = t(crate::house::i18n::Key::OrdersFeeLfNote);
+                let _ = fm.line(ui, None, &t(crate::house::i18n::Key::CandsQPremium), "", false, false, c(C::Ink), |ui| {
                     ui.label(egui::RichText::new(word(&f.judge_fee)).font(Type::Note.font()).color(c(C::Ink2)));
                 });
                 let _ = fm.line(ui, None, &t(crate::house::i18n::Key::OrdersKvLf), &lf_sub, false, false, c(C::Ink), |ui| {
-                    ui.label(egui::RichText::new(crate::house::coin::pair(lang, &f.lf.1, &f.lf.0, r.decimals, &r.token, crate::house::coin::Form::Full)).font(Type::Note.font()).color(c(C::Ink2)));
+                    ui.label(egui::RichText::new(crate::house::coin::have_need(r.chain_id, lang, &f.lf.1, &f.lf.0, r.decimals, &r.token)).font(Type::Note.font()).color(c(C::Ink2)));
                 });
                 let _ = fm.line(ui, None, &t(crate::house::i18n::Key::OrdersKvBond), &t(crate::house::i18n::Key::OrdersFeeDepositIs), false, false, c(C::Ink), |ui| {
                     ui.label(egui::RichText::new(word(&f.deposit)).font(Type::Note.font()).color(c(C::Ink2)));
@@ -1134,6 +1171,7 @@ mod past_tests {
 
     fn row(past: bool) -> eravon_orders::table::Row {
         eravon_orders::table::Row {
+            chain_id: 1,
             instance: String::new(),
             case_id: String::new(),
             record: String::new(),
@@ -1190,6 +1228,7 @@ mod why_tests {
 
     fn row(local: Option<L>, note: &str, stage: Option<u64>) -> eravon_orders::table::Row {
         eravon_orders::table::Row {
+            chain_id: 1,
             instance: "0x00000000000000000000000000000000000000c1".into(),
             case_id: String::new(),
             record: "r".into(),

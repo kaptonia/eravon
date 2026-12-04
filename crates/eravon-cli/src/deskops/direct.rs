@@ -4,6 +4,7 @@ use crate::shared::Wire;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Direct {
     pub dir: String,
+    pub chain: Option<u64>,
     pub from: String,
     pub to: String,
     pub txs: Vec<String>,
@@ -32,6 +33,7 @@ pub fn open(me: &str, secret: &[u8; 32]) -> Result<Vec<Direct>, No> {
             let last = recs.last()?.clone();
             let c = &last.carried;
             (c.from.is_empty() || c.from.eq_ignore_ascii_case(me)).then(|| Direct {
+                chain: chain_of(&machine, &dir),
                 dir: dir.display().to_string(),
                 from: c.from.clone(),
                 to: c.to.clone(),
@@ -40,6 +42,34 @@ pub fn open(me: &str, secret: &[u8; 32]) -> Result<Vec<Direct>, No> {
             })
         })
         .collect())
+}
+
+pub const CHAIN_DIR: &str = "sent-direct-chain";
+
+fn chain_at(machine: &std::path::Path, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    Some(machine.join(CHAIN_DIR).join(dir.file_name()?))
+}
+
+pub fn note_chain(machine: &std::path::Path, dir: &std::path::Path, chain: u64) -> Result<(), String> {
+    let at = chain_at(machine, dir).ok_or_else(|| dir.display().to_string())?;
+    if chain_of(machine, dir) == Some(chain) {
+        return Ok(());
+    }
+    if let Some(up) = at.parent() {
+        std::fs::create_dir_all(up).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&at, chain.to_string()).map_err(|e| e.to_string())
+}
+
+pub fn chain_of(machine: &std::path::Path, dir: &std::path::Path) -> Option<u64> {
+    std::fs::read_to_string(chain_at(machine, dir)?).ok()?.trim().parse().ok()
+}
+
+pub fn judges_on(d: &Direct, chain: u64, sole: bool) -> bool {
+    match d.chain {
+        Some(c) => c == chain,
+        None => sole,
+    }
 }
 
 pub fn find(me: &str, secret: &[u8; 32], tx: &str) -> Result<Direct, No> {
@@ -59,7 +89,7 @@ fn io(e: crate::fault::Fault) -> No {
     No::new(e.name(), vec![e.detail()])
 }
 
-pub fn check(w: &Wire, d: &Direct, secret: &[u8; 32]) -> Result<Checked, No> {
+pub fn check(w: &Wire, d: &Direct, secret: &[u8; 32], sole: bool) -> Result<Checked, No> {
     let dir = std::path::Path::new(&d.dir);
     eravon_chain::read::ahead_receipts(&w.t, &w.table, &d.txs);
     for tx in &d.txs {
@@ -68,7 +98,7 @@ pub fn check(w: &Wire, d: &Direct, secret: &[u8; 32]) -> Result<Checked, No> {
             return Ok(Checked::Done { tx: tx.clone(), block: r.block, status: r.status });
         }
     }
-    if d.from.is_empty() {
+    if d.from.is_empty() || !judges_on(d, w.chain_id, sole) {
         return Ok(Checked::Pending(d.last().to_string()));
     }
     match eravon_watch::send::void_check(&d.from, &sw(w), d.last(), &d.at).map_err(|(n, why)| No::new(&n, vec![why]))? {
@@ -80,8 +110,8 @@ pub fn check(w: &Wire, d: &Direct, secret: &[u8; 32]) -> Result<Checked, No> {
     }
 }
 
-pub fn give_up(w: &Wire, d: &Direct, secret: &[u8; 32]) -> Result<(), No> {
-    if d.from.is_empty() {
+pub fn give_up(w: &Wire, d: &Direct, secret: &[u8; 32], sole: bool) -> Result<(), No> {
+    if d.from.is_empty() || !judges_on(d, w.chain_id, sole) {
         return Err(No::new(eravon_watch::send::NOT_VOID, vec![d.last().to_string()]));
     }
     match eravon_watch::send::void_check(&d.from, &sw(w), d.last(), &d.at).map_err(|(n, why)| No::new(&n, vec![why]))? {

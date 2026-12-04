@@ -503,7 +503,7 @@ mod tests {
         let t = eravon_chain::transport::Auto::web_roots().unwrap().with_timeout(std::time::Duration::from_secs(5));
         let tx = "0x00000000000000000000000000000000000000000000000000000000000000ab";
         for ((a, b), want) in [((8, 9), HandOver { claim_block: 5, finalized: 8, ready: true }), ((4, 5), HandOver { claim_block: 5, finalized: 4, ready: false })] {
-            let table = eravon_chain::endpoints::Table::new(vec![node(a), node(b)]).unwrap();
+            let table = eravon_chain::endpoints::Table::new(1, vec![node(a), node(b)]).unwrap();
             let w = Wire { t: &t, table: &table, chain_id: 31337, logic: "0x0000000000000000000000000000000000000001", registries: &[] };
             assert_eq!(hand_over(&w, tx), Ok(want), "finalized {a} and {b}");
         }

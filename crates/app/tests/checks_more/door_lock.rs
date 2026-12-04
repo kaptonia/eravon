@@ -465,10 +465,10 @@ fn a_save_on_the_window_after_the_door_wrote_the_settings_keeps_what_the_door_wr
     let ask = b.ask("seller-settings-endpoints", &[("now", "1800000000"), ("address", &b.address), ("chain", "1"), ("nodes", node)]);
     assert!(answered(&served(&mut shell, send(&b.place(), ask.to_bytes()))), "the door wrote the nodes");
     settle(&mut shell);
-    let on_main = |specs: &[String]| eravon_vault::store::urls_on(specs, 1);
-    assert_eq!(on_main(&shell.settings.endpoints), vec![node.to_string()], "the shell's copy took what the door wrote");
+    let on_main = |s: &app::settings::Settings| s.chain(1).map(|c| c.nodes.clone()).unwrap_or_default();
+    assert_eq!(on_main(&shell.settings), vec![node.to_string()], "the shell's copy took what the door wrote");
     let _ = apply(&mut shell, Action::SetZone { zone: app::when::Zone::Utc });
     let disk = eravon_vault::store::home_settings(&b.machine.display().to_string(), &b.address).expect("reads").expect("the home");
-    assert_eq!(on_main(&disk.endpoints), vec![node.to_string()], "the window's save kept the door's node: {:?}", disk.endpoints);
+    assert_eq!(on_main(&disk), vec![node.to_string()], "the window's save kept the door's node: {:?}", disk.chains);
 }
 

@@ -14,17 +14,28 @@ pub fn registries(given: &[String]) -> Result<Vec<String>, Refused> {
 }
 
 pub fn check(w: &Wire<'_>, o: &Order) -> Result<Passed, Refused> {
+    check_seated(w, o).1
+}
+
+pub fn check_seated(w: &Wire<'_>, o: &Order) -> (Vec<u64>, Result<Passed, Refused>) {
     crate::mark::mark(crate::mark::FEATURE);
-    let regs = registries_of(w.registries)?;
-    eravon_standard::chain::ahead_act(w.t, w.table, o, w.logic);
-    let (head, _) = eravon_chain::read::height(w.t, w.table).map_err(|e| read_refused(e.name(), e.detail()))?;
-    let now = eravon_scan::scan::block_stamp(w.t, w.table, head).map_err(|e| read_refused(&e.name(), e.detail()))?;
-    let zero = |a: &str| a.trim_start_matches("0x").bytes().all(|b| b == b'0');
-    let asked: Vec<String> = [o.offer.judge.clone(), o.offer.guild.clone()].into_iter().filter(|a| !zero(a)).collect();
-    let logs = eravon_cands::registry::logs_over(w.t, w.table, &regs, &asked).map_err(|a| read_refused(a.name(), a.detail()))?;
+    let ready = (|| -> Result<(eravon_roster::adapter::Logs, u64, u64), Refused> {
+        let regs = registries_of(w.registries)?;
+        eravon_standard::chain::ahead_act(w.t, w.table, o, w.logic);
+        let (head, _) = eravon_chain::read::height(w.t, w.table).map_err(|e| read_refused(e.name(), e.detail()))?;
+        let now = eravon_scan::scan::block_stamp(w.t, w.table, head).map_err(|e| read_refused(&e.name(), e.detail()))?;
+        let zero = |a: &str| a.trim_start_matches("0x").bytes().all(|b| b == b'0');
+        let asked: Vec<String> = [o.offer.judge.clone(), o.offer.guild.clone()].into_iter().filter(|a| !zero(a)).collect();
+        let logs = eravon_cands::registry::logs_over(w.t, w.table, &regs, &asked).map_err(|a| read_refused(a.name(), a.detail()))?;
+        Ok((logs, head, now))
+    })();
+    let (logs, head, now) = match ready {
+        Ok(x) => x,
+        Err(r) => return (Vec::new(), Err(r)),
+    };
     let ev = eravon_scan::evidence::OnChain { t: w.t, table: w.table };
     let book = eravon_cands::book::ChainBook { t: w.t, table: w.table, logic: w.logic };
-    act::check(&Act { t: w.t, table: w.table, logs: &logs, book: &book, ev: &ev, chain_id: w.chain_id, head, now }, o, w.logic)
+    act::check_seated(&Act { t: w.t, table: w.table, logs: &logs, book: &book, ev: &ev, chain_id: w.chain_id, head, now }, o, w.logic)
 }
 
 pub fn priced(w: &Wire<'_>, o: &Order) -> Result<eravon_standard::precheck::Priced, Refused> {

@@ -4,6 +4,7 @@ pub mod bare;
 pub mod board;
 pub mod codes;
 pub mod evidence;
+pub mod fast;
 pub mod fault;
 pub mod judged;
 pub mod kit;

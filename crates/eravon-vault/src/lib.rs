@@ -24,6 +24,7 @@ pub mod vault;
 pub mod words;
 
 pub mod chainx;
+pub mod chains;
 pub mod deploy;
 pub mod family;
 pub mod fault;

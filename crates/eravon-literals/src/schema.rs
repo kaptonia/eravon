@@ -97,6 +97,8 @@ pub const UNANSWERED: &[&str] = &[
     "E_SERVICE_KEY_MISSING",
     "E_WRONG_CHAIN",
     "E_NODE_REFUSED",
+    "E_UNCHECKED",
+    "E_ACT_LEDGER_UNDECIDED",
 ];
 
 pub fn class(token: &str) -> Exit {

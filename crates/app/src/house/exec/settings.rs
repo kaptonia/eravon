@@ -3,8 +3,6 @@ use crate::house::action::Action as Step;
 use crate::house::settings::Section;
 use crate::shell::Shell;
 
-const E_NETWORK_UNKNOWN: &str = eravon_cli::deskops::network::NETWORK_UNKNOWN;
-
 pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     let s = a.step;
     if !matches!(
@@ -18,7 +16,6 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::SetZkLink
             | Step::SetCompany
             | Step::SetTimeCheck
-            | Step::SetNetwork
             | Step::SetPastCases
             | Step::SetRotate
             | Step::SetRotateGo
@@ -82,8 +79,9 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
             return Ok(step.name().to_string());
         }
         Step::SetTokenAdd => {
+            let chain = step_chain(sh, a)?;
             let (ad, l, d) = (a.arg("a")?, a.opt("label").unwrap_or_default().to_string(), a.opt("d").unwrap_or_default().to_string());
-            sh.spawn_settings(step, true, move |s, data| s.token_add(data, &ad, &l, &d, now));
+            sh.spawn_settings(step, true, move |s, data| s.token_add(data, chain, &ad, &l, &d, now));
             return Ok(step.name().to_string());
         }
         Step::SetSection => {
@@ -116,21 +114,17 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         sh.spawn_settings_keyed(step, move |s, ses, data| s.rotate_go(data, ses, keep, &let_expire, &revoke, leave, now));
         return Ok(step.name().to_string());
     }
-    if step == Step::SetNetwork {
-        let got = choose_network(sh, &a.arg("chain")?).map(|_| ());
-        let x = sh.desk.sh.seller.settings.as_mut().ok_or_else(|| "先打开设置那一页".to_string())?;
-        x.endpoints_set(&data, &env, got, &w(crate::house::i18n::Key::SettingSaved));
-        x.read_tokens(&data);
-        let said = x.said.as_ref().map_or(String::new(), |s| format!("{} · {}", s.name, s.detail));
-        set_after(sh, step);
-        return Ok(format!("{} · {said}", step.name()));
-    }
     if step == Step::SetEndpoints {
-        let on = eravon_vault::store::chain_of(&sh.settings);
+        let on = step_chain(sh, a)?;
         let got = crate::house::settings::Settings::endpoint_specs(on, &crate::house::settings::nodes_of(a.opt("v").unwrap_or_default()))
             .and_then(|typed| crate::chainx::typed_all(&typed).map_err(|f| crate::house::said_fault(&f)))
             .and_then(|typed| {
-                let specs = eravon_vault::store::typed_on(&sh.settings.endpoints, on, typed).join(" ");
+                let kept = eravon_vault::store::specs_on(on, &sh.settings.chain(on).map(|c| c.nodes.clone()).unwrap_or_default());
+                let mut specs = eravon_vault::store::typed_on(&kept, on, typed);
+                if eravon_vault::store::urls_on(&specs, on).is_empty() {
+                    specs.push(format!("{on}="));
+                }
+                let specs = specs.join(" ");
                 match crate::action::apply_settled(sh, crate::action::Action::SetEndpoints { specs }) {
                     crate::action::Applied::Trouble(f) => Err(crate::house::said_fault(&f)),
                     _ => Ok(()),
@@ -140,15 +134,16 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         let n = crate::house::settings::nodes_of(a.opt("v").unwrap_or_default()).len();
         x.endpoints_set(&data, &env, got, &crate::fill!(crate::house::i18n::Key::EndpointsSaid; n.to_string()));
         let said = x.said.as_ref().map_or(String::new(), |s| format!("{} · {}", s.name, s.detail));
-        set_after(sh, step);
+        set_after_on(sh, step, &[on]);
         return Ok(format!("{} · {said}", step.name()));
     }
+    let chain = step_chain(sh, a)?;
     let x = sh.desk.sh.seller.settings.as_mut().ok_or_else(|| "先打开设置那一页".to_string())?;
     match step {
-        Step::SetToken => x.token_open(&data, &a.arg("a")?),
+        Step::SetToken => x.token_open(&data, chain, &a.arg("a")?),
         Step::SetTokenClose => x.token_close(),
-        Step::SetTokenRemove => x.token_remove(&data, &a.arg("a")?, now),
-        Step::SetTokenDecimals => x.token_decimals(&data, &a.arg("a")?, &a.arg("d")?, now),
+        Step::SetTokenRemove => x.token_remove(&data, chain, &a.arg("a")?, now),
+        Step::SetTokenDecimals => x.token_decimals(&data, chain, &a.arg("a")?, &a.arg("d")?, now),
         Step::SetZkLink => x.set_zk_link(&data, &env, on_off(a, "v")?, now, &w(crate::house::i18n::Key::SettingSaved)),
         Step::SetCompany => x.set_company(&data, &env, false, "", now, &w(crate::house::i18n::Key::CompanyOffSaid)),
         Step::SetTimeCheck => x.set_time_check(&data, &env, on_off(a, "v")?, now, &w(crate::house::i18n::Key::SettingSaved)),
@@ -160,27 +155,17 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
     Ok(format!("{} · {said}", step.name()))
 }
 
-pub(crate) fn choose_network(sh: &mut Shell, chain: &str) -> Result<u64, crate::house::seller::Said> {
-    sh.settings_written();
-    let mut failed: Option<crate::fault::Fault> = None;
-    eravon_cli::deskops::network::choose_by(chain, |c| {
-        if sh.settings.chain_id == Some(c) {
-            return Ok(());
+pub(crate) fn step_chain(sh: &Shell, a: &Act) -> Result<u64, String> {
+    match a.opt("c").or_else(|| a.opt("chain")) {
+        None => Ok(eravon_vault::store::chain_of(&sh.settings)),
+        Some(c) => {
+            let n = c.trim().parse::<u64>().map_err(|_| format!("链号不是整数:{c}"))?;
+            if sh.settings.chain(n).is_none() {
+                return Err(format!("{}:{n}", crate::fault::Known::ChainNotAdded.as_str()));
+            }
+            Ok(n)
         }
-        sh.commit_settings(|s| s.chain_id = Some(c)).map_err(|f| {
-            let n = eravon_cli::deskops::No::new(f.which().map_or(f.class().as_str(), |k| k.as_str()), vec![f.tail().to_string()]);
-            failed = Some(f);
-            n
-        })
-    })
-    .map(|n| {
-        crate::chainx::forget_serving();
-        n.standard.chain_id
-    })
-    .map_err(|n| match failed.take() {
-        Some(f) => crate::house::said_fault(&f),
-        None => crate::house::seller::Said::bad(E_NETWORK_UNKNOWN, format!("链 {} 不是已知的网", n.detail())),
-    })
+    }
 }
 
 fn settings_said(sh: &mut Shell, e: crate::house::seller::Said) -> String {
@@ -193,12 +178,16 @@ fn settings_said(sh: &mut Shell, e: crate::house::seller::Said) -> String {
 }
 
 fn set_after(sh: &mut Shell, step: Step) {
+    set_after_on(sh, step, &[]);
+}
+
+fn set_after_on(sh: &mut Shell, step: Step, chains: &[u64]) {
     let writes = !matches!(step, Step::SetToken | Step::SetTokenClose);
     if writes && crate::house::settings::took(sh.desk.sh.seller.settings.as_ref().and_then(|s| s.said.as_ref())) {
         sh.moved();
     }
-    if matches!(step, Step::SetEndpoints | Step::SetNetwork | Step::SetPastCases) {
-        sh.endpoints_landed();
+    if matches!(step, Step::SetEndpoints | Step::SetPastCases) {
+        sh.endpoints_landed_on(chains);
     }
     let said = sh.desk.sh.seller.settings.as_ref().and_then(|s| s.said.clone());
     if let Some(x) = said {

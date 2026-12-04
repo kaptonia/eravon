@@ -13,7 +13,7 @@ fn args_of(register: &eravon::json::Value, verb: &str) -> Vec<String> {
 #[test]
 fn drive_and_page_frames_take_one_scene() {
     let out = Command::new(env!("CARGO_BIN_EXE_eravon-app")).arg("schema").output().expect("the binary runs");
-    let v = eravon::json::parse(&out.stdout).expect("the schema is JSON");
+    let v = eravon::json::parse_tests_1_3(&out.stdout).expect("the schema is JSON");
     let drive = args_of(&v, "drive");
     let frames = args_of(&v, "page-frames");
     assert!(drive.iter().any(|a| a == "--registry"), "{drive:?}");

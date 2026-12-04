@@ -91,16 +91,20 @@ impl Endpoint {
 }
 
 pub fn nodes_of(g: &eravon_seal::ground::Ground, chain: u64) -> Vec<Endpoint> {
-    let mut out: Vec<Endpoint> = g.endpoints.iter().filter_map(|spec| Endpoint::parse(spec)).filter(|e| e.chain == chain).collect();
-    out.extend(g.rest_asked().iter().map(|b| Endpoint { chain, url: NodeAddr::rest(b, chain) }));
+    let mut out: Vec<Endpoint> = g.of(chain).map(|c| c.specs().iter().filter_map(|spec| Endpoint::parse(spec)).collect()).unwrap_or_default();
+    out.extend(g.rest_asked(chain).iter().map(|b| Endpoint { chain, url: NodeAddr::rest(b, chain) }));
     out
+}
+
+pub fn written_of(g: &eravon_seal::ground::Ground, chain: u64) -> Vec<String> {
+    nodes_of(g, chain).into_iter().map(|e| e.url.for_transport().to_string()).collect()
 }
 
 pub fn settings_nodes(g: &eravon_seal::ground::Ground) -> Vec<Endpoint> {
     eravon_chain::action::take_asks_cap(g.log_asks.unwrap_or(eravon_chain::action::ASKS_DEFAULT));
-    let mut out: Vec<Endpoint> = g.endpoints.iter().filter_map(|spec| Endpoint::parse(spec)).collect();
-    if let Some(chain) = g.chain_id {
-        out.extend(g.rest_asked().iter().map(|b| Endpoint { chain, url: NodeAddr::rest(b, chain) }));
+    let mut out: Vec<Endpoint> = g.endpoints().iter().filter_map(|spec| Endpoint::parse(spec)).collect();
+    for chain in g.chains() {
+        out.extend(g.rest_asked(chain).iter().map(|b| Endpoint { chain, url: NodeAddr::rest(b, chain) }));
     }
     out
 }
@@ -179,7 +183,7 @@ pub fn already_taken(t: &Trouble) -> bool {
 pub fn tx_known(urls: &[NodeAddr], chain: u64, hash: &[u8; 32]) -> bool {
     let _ = chain;
     let q = Value::Arr(vec![Value::Str(eravon::hexfmt::encode(hash))]);
-    each_node(urls, &endpoint_at, move |_, ep| ep.and_then(|ep| ep.call_within("eth_getTransactionByHash", &q, ONE_ASK).ok()).map(|w| !w.is_null()), |view| view.iter().any(|k| k.is_some_and(|k| *k == Some(true))))
+    each_node(urls, &endpoint_at, move |_, ep| ep.and_then(|ep| ep.call_within("eth_getTransactionByHash", &q, ONE_ASK).ok()).map(|w| !w.is_null()), |view| view.iter().any(|k| k.is_some_and(|k| *k == Some(true))), |k: &Option<bool>| k.is_some())
         .into_iter()
         .flatten()
         .any(|known| known == Some(true))
@@ -435,12 +439,12 @@ fn ask_all(eps: &[Endpoint], method: &str, params: &Value) -> (Vec<(String, Resu
 
 pub(crate) type Open<'a> = dyn Fn(&str) -> Option<Box<dyn rpc::Endpoint + Send>> + 'a;
 
-pub(crate) fn each_node<R: Send + 'static>(urls: &[NodeAddr], open: &Open<'_>, ask: impl Fn(&NodeAddr, Option<&mut dyn rpc::Endpoint>) -> R + Send + Sync + 'static, mut enough: impl FnMut(&[Option<&R>]) -> bool) -> Vec<Option<R>> {
+pub(crate) fn each_node<R: Send + 'static>(urls: &[NodeAddr], open: &Open<'_>, ask: impl Fn(&NodeAddr, Option<&mut dyn rpc::Endpoint>) -> R + Send + Sync + 'static, mut enough: impl FnMut(&[Option<&R>]) -> bool, answered: impl Fn(&R) -> bool) -> Vec<Option<R>> {
     let opened: Vec<(NodeAddr, Option<Box<dyn rpc::Endpoint + Send>>)> = urls.iter().map(|u| (u.clone(), open(u.for_transport()))).collect();
     endpoints::until_enough(opened, move |(u, mut h)| Some(ask(&u, h.as_deref_mut().map(|e| e as &mut dyn rpc::Endpoint))), || None, |slots: &[Option<Option<R>>]| {
         let view: Vec<Option<&R>> = slots.iter().map(|x| x.as_ref().and_then(Option::as_ref)).collect();
         enough(&view)
-    })
+    }, |x: &Option<R>| x.as_ref().is_some_and(&answered))
     .into_iter()
     .map(Option::flatten)
     .collect()
@@ -663,6 +667,7 @@ struct Heads {
 
 fn lowest_head(eps: &[Endpoint], chain: u64, floor: Option<u64>) -> Result<Heads, Trouble> {
     let _read = OneRead::open();
+    let _all = endpoints::all_answers();
     use eravon_chain::judge::{self, NoReading};
     let eps: Vec<Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
     if eps.is_empty() {
@@ -859,6 +864,7 @@ pub fn ask_ahead(eps: &[Endpoint], chain: u64, asks: &(dyn Fn(&mut dyn rpc::Endp
         },
         || None,
         |slots: &[Option<Came>]| endpoints::distinct_places(slots.iter().filter_map(|s| s.as_ref().and_then(Option::as_ref)).filter(|(_, _, serves, head)| *serves && head.is_some()).map(|(u, _, _, _)| u.as_str())) >= 2,
+        |c: &Came| c.as_ref().is_some_and(|(_, _, serves, head)| *serves && head.is_some()),
     );
     let here: Vec<(String, Box<dyn rpc::Endpoint + Send>, u64)> = first.into_iter().flatten().flatten().filter(|(_, _, serves, _)| *serves).filter_map(|(u, ep, _, head)| head.map(|h| (u, ep, h))).collect();
     let here: Vec<(String, Box<dyn rpc::Endpoint + Send>, u64)> = match floor_of(&mine, chain) {
@@ -888,6 +894,7 @@ pub fn ask_ahead(eps: &[Endpoint], chain: u64, asks: &(dyn Fn(&mut dyn rpc::Endp
         },
         String::new,
         |slots: &[Option<String>]| endpoints::distinct_places(slots.iter().flatten().filter(|u| !u.is_empty()).map(String::as_str)) >= 2,
+        |u: &String| !u.is_empty(),
     );
 }
 
@@ -917,7 +924,7 @@ pub fn tx_as_held(urls: &[NodeAddr], chain: u64, tx: &str) -> AsHeld {
     let q = Value::Arr(vec![Value::Str(tx.to_string())]);
     let addrs: Vec<NodeAddr> = eps.iter().map(|e| e.url.clone()).collect();
     let held = |w: &wire::W| !w.is_null() && matches!(wire::to_core(w), Some(Value::Obj(_)));
-    let came = each_node(&addrs, &endpoint_at, move |_, ep| ep.map(|ep| ep.call_within("eth_getTransactionByHash", &q, ONE_ASK)), |view| view.iter().any(|g| matches!(g, Some(Some(Ok(w))) if held(w))));
+    let came = each_node(&addrs, &endpoint_at, move |_, ep| ep.map(|ep| ep.call_within("eth_getTransactionByHash", &q, ONE_ASK)), |view| view.iter().any(|g| matches!(g, Some(Some(Ok(w))) if held(w))), |g: &Option<Result<wire::W, rpc::Trouble>>| matches!(g, Some(Ok(_))));
     let mut every_said = true;
     for g in came {
         match g.flatten() {
@@ -1307,7 +1314,7 @@ mod tests {
         }
         let (eps, _, open) = chans(&["up-e", row, "up-f"], answer);
         let urls: Vec<NodeAddr> = eps.iter().map(|e| e.url.clone()).collect();
-        let handed: Vec<String> = each_node(&urls, &*open, |u, ep| format!("{} {}", u.for_transport(), ep.is_some()), |_| false).into_iter().flatten().collect();
+        let handed: Vec<String> = each_node(&urls, &*open, |u, ep| format!("{} {}", u.for_transport(), ep.is_some()), |_| false, |_: &String| false).into_iter().flatten().collect();
         assert_eq!(handed, ["up-e true", format!("{row} true").as_str(), "up-f true"], "every node, in the table's order");
     }
 

@@ -48,3 +48,44 @@ fn the_deb_is_summed_before_the_appimage_is_tried() {
     assert!(deb < deb_sum && deb_sum < runtime, "summed after it is built and before the AppImage step");
     assert!(text.contains("set -euo pipefail"), "a refused step stops the build non-zero");
 }
+
+fn jobs(workflow: &str) -> Vec<(String, String)> {
+    let body = workflow.split("\njobs:\n").nth(1).expect("the workflow has jobs");
+    let mut v: Vec<(String, String)> = Vec::new();
+    for line in body.lines() {
+        match line.strip_prefix("  ").and_then(|l| l.strip_suffix(':')).filter(|l| !l.starts_with(' ')) {
+            Some(name) => v.push((name.to_string(), String::new())),
+            None => {
+                if let Some((_, b)) = v.last_mut() {
+                    b.push_str(line);
+                    b.push('\n');
+                }
+            }
+        }
+    }
+    v
+}
+
+#[test]
+fn the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise() {
+    let w = read(".github/workflows/test.yml");
+    let jobs = jobs(&w);
+    let job = |n: &str| jobs.iter().find(|(k, _)| k == n).map(|(_, b)| b.as_str()).unwrap_or_else(|| panic!("no job {n}"));
+    assert!(w.contains("  workflow_dispatch:\n") && w.contains("options: [macos, linux, windows]"), "started by hand with a cell of three");
+    assert!(job("test").contains("if: github.event_name != 'workflow_dispatch'"), "test runs on push and pull request, not by hand");
+    let one = job("one");
+    assert!(one.contains("if: github.event_name == 'workflow_dispatch'"), "one runs only by hand");
+    assert_eq!(jobs.len(), 2, "two jobs: test, one");
+    let cells: Vec<(&str, &str)> = job("test").lines().filter_map(|l| l.trim().strip_prefix("- name: ")).zip(job("test").lines().filter_map(|l| l.trim().strip_prefix("os: "))).collect();
+    assert_eq!(cells.len(), 3, "three cells");
+    let runs_on = one.lines().find_map(|l| l.trim().strip_prefix("runs-on: ")).expect("one names its image");
+    for (cell, os) in &cells {
+        assert!(runs_on.contains(&format!("'{os}'")), "one runs {cell} on the cell's own image {os}");
+    }
+    for (cell, os) in &cells[..2] {
+        assert!(runs_on.contains(&format!("inputs.cell == '{cell}' && '{os}'")), "one picks {os} for {cell}");
+    }
+    let only: Vec<&str> = w.lines().filter(|l| l.contains("inputs.only")).collect();
+    assert_eq!(only, ["          ONLY: ${{ inputs.only }}"], "the arguments reach the shell only through the environment");
+    assert!(one.contains("cargo test --locked --release \"${only[@]}\""), "one tests as the cells test, with the arguments as given");
+}

@@ -142,7 +142,7 @@ pub fn sender_current<T: Transport>(t: &T, table: &Table, sender: &str, call: &C
         Gate::Keys(k) => (k, false),
         Gate::Raw(k) => (k, true),
         Gate::Case(roles) => {
-            if past_open(&call.data) && chain::code_generation(t, table, &call.to, k7::active_standard().logic)?.value.is_past() {
+            if past_open(&call.data) && chain::code_generation(t, table, &call.to, k7::STANDARD_TABLE.logic)?.value.is_past() {
                 return Ok(());
             }
             case_keys(t, table, &call.to, roles)?

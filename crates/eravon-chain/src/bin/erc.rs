@@ -93,17 +93,21 @@ fn need(f: &Flags, k: &str) -> Result<String, Misuse> {
     f.one(k).map(str::to_string).ok_or_else(|| Misuse::missing(k))
 }
 
+fn table_chain(f: &Flags) -> u64 {
+    f.one("--chain").and_then(|s| s.parse().ok()).unwrap_or(eravon_literals::constants::default_network().chain_id)
+}
+
 fn table(f: &Flags) -> Result<Result<Table, Fault>, Misuse> {
     let inline = f.many("--endpoint");
     match (inline.is_empty(), f.one("--table")) {
-        (false, None) => Ok(Table::new(inline.iter().map(|x| x.to_string()).collect())),
+        (false, None) => Ok(Table::new(table_chain(f), inline.iter().map(|x| x.to_string()).collect())),
         (true, Some(path)) => {
             let m = std::fs::metadata(path).map_err(|_| Misuse::unreadable(path, eravon_literals::misuse::UNREADABLE))?;
             if !m.is_file() || m.len() > FILE_BOUND {
                 return Err(Misuse::unreadable(path, eravon_literals::misuse::TOO_BIG));
             }
             let bytes = std::fs::read(path).map_err(|_| Misuse::unreadable(path, eravon_literals::misuse::UNREADABLE))?;
-            Ok(Table::open(&bytes))
+            Ok(Table::open(table_chain(f), &bytes))
         }
         (false, Some(_)) => Err(Misuse::both(&["--endpoint", "--table"], eravon_literals::misuse::ONE_FORM)),
         (true, None) => Err(Misuse::args(eravon_literals::misuse::NEED_ENDPOINTS)),
@@ -259,7 +263,7 @@ fn receipt(f: &Flags) -> Result<Out, Misuse> {
 
 fn expect_chain(f: &Flags) -> Result<u64, Misuse> {
     match f.one("--chain") {
-        None => Ok(a2::seam::home_chain_id()),
+        None => Ok(eravon_literals::constants::default_network().chain_id),
         Some(s) => s.parse().map_err(|_| Misuse::not_int("--chain", s)),
     }
 }
@@ -387,7 +391,7 @@ fn logs(f: &Flags) -> Result<Out, Misuse> {
     ans((|| {
         let (t, w) = (t?, wire(f)?);
         a2::read::chain_guard(&w, &t, expect)?;
-        let (rows, r) = a2::read::logs(&w, &t, &addr, from, to)?;
+        let (rows, r) = a2::read::logs_asked(&w, &t, &a2::read::LogAsk::instance(&addr, from, to))?;
         let mut m = r.rows();
         m.push(("count", Out::N(rows.len() as u64)));
         Ok(ok(m))

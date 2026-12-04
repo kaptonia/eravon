@@ -20,7 +20,7 @@ impl Nodes {
         let method = b.split("\"method\":\"").nth(1).and_then(|x| x.split('"').next()).unwrap_or("");
         let addr = b.split("\"params\":[\"").nth(1).and_then(|x| x.split('"').next()).unwrap_or("").to_ascii_lowercase();
         let result = match method {
-            "eth_chainId" => format!("\"0x{:x}\"", k7::active_standard().chain_id),
+            "eth_chainId" => format!("\"0x{:x}\"", k7::TRIAL_SEPOLIA.chain_id),
             "eth_blockNumber" => "\"0x40\"".to_string(),
             "eth_getBlockByNumber" => "{\"number\":\"0x40\",\"timestamp\":\"0x64\",\"baseFeePerGas\":\"0x1\"}".to_string(),
             "eth_getCode" => format!("\"{}\"", (self.code)(&addr).unwrap_or_else(|| "0x".into())),
@@ -38,7 +38,7 @@ impl Transport for Nodes {
 }
 
 fn table() -> Table {
-    Table::new(vec!["http://127.0.0.1:8001".into(), "http://127.0.0.1:8002".into()]).expect("两个端点")
+    Table::new(k7::TRIAL_SEPOLIA.chain_id, vec!["http://127.0.0.1:8001".into(), "http://127.0.0.1:8002".into()]).expect("两个端点")
 }
 
 fn hex(b: &[u8]) -> String {
@@ -51,7 +51,7 @@ const FOREIGN_AT: &str = "0x3000000000000000000000000000000000000003";
 
 fn code_of(addr: &str) -> Option<String> {
     match addr {
-        CURRENT_AT => Some(hex(&eravon_terms::derive::runtime(k7::active_standard().logic))),
+        CURRENT_AT => Some(hex(&eravon_terms::derive::runtime(k7::STANDARD_TABLE.logic))),
         TRIAL_AT => Some(hex(&eravon_terms::derive::runtime(k7::TRIAL_SEPOLIA.logic))),
         FOREIGN_AT => Some("0x6000".into()),
         _ => None,
@@ -60,12 +60,12 @@ fn code_of(addr: &str) -> Option<String> {
 
 #[test]
 fn a_cases_generation_is_its_instances_code() {
-    assert!(k7::select_chain(k7::TRIAL_SEPOLIA.chain_id), "Sepolia carries the trial row");
+    assert!(!k7::past_rows(k7::TRIAL_SEPOLIA.chain_id).is_empty(), "Sepolia carries the trial row");
     let n = Nodes { code: code_of, seen: std::sync::Arc::new(Mutex::new(Vec::new())) };
     let t = table();
     let trial = Some(k7::TRIAL_SEPOLIA.logic);
-    let current = Some(k7::active_standard().logic);
-    let here = k7::active_standard().logic;
+    let current = Some(k7::STANDARD_TABLE.logic);
+    let here = k7::STANDARD_TABLE.logic;
     assert!(!chain::case_generation(&n, &t, CURRENT_AT, here, trial).expect("current code").is_past());
     for listing in [None, current, trial] {
         let g = chain::case_generation(&n, &t, TRIAL_AT, here, listing).expect("trial code");

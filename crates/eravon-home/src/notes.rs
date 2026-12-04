@@ -53,6 +53,7 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
     pub kind: Kind,
+    pub chain: u64,
     pub key: String,
     pub subject: String,
     pub instance: String,
@@ -69,8 +70,12 @@ pub struct Goods {
     pub expiry: u64,
 }
 
-fn key(kind: Kind, subject: &str, deadline: u64) -> String {
-    format!("{}-{}-{deadline}", kind.word(), subject.to_ascii_lowercase())
+fn key(kind: Kind, subject: &str, deadline: u64, chain: u64) -> String {
+    if chain == eravon_literals::constants::NETWORK_MAINNET.chain_id || chain == 0 {
+        format!("{}-{}-{deadline}", kind.word(), subject.to_ascii_lowercase())
+    } else {
+        format!("{}-{chain}-{}-{deadline}", kind.word(), subject.to_ascii_lowercase())
+    }
 }
 
 fn stale_said(name: &str, o: &eravon_watch::order::Order) -> String {
@@ -87,11 +92,16 @@ fn stale_said(name: &str, o: &eravon_watch::order::Order) -> String {
 }
 
 pub fn note(kind: Kind, subject: &str, instance: &str, say: String, deadline: u64) -> Note {
-    Note { kind, key: key(kind, if instance.is_empty() { subject } else { instance }, deadline), subject: subject.to_string(), instance: instance.to_string(), say, deadline, items: Vec::new() }
+    note_on(0, kind, subject, instance, say, deadline)
 }
 
-fn gather(_w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Result<Vec<Note>, Why> {
+pub fn note_on(chain: u64, kind: Kind, subject: &str, instance: &str, say: String, deadline: u64) -> Note {
+    Note { kind, chain, key: key(kind, if instance.is_empty() { subject } else { instance }, deadline, chain), subject: subject.to_string(), instance: instance.to_string(), say, deadline, items: Vec::new() }
+}
+
+fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Result<Vec<Note>, Why> {
     let mut out = Vec::new();
+    let note = |kind: Kind, subject: &str, instance: &str, say: String, deadline: u64| note_on(w.chain_id, kind, subject, instance, say, deadline);
     for r in &t.rows {
         let name = table::name(r);
         let word = r.status.as_ref().ok().map(|s| s.word);
@@ -124,7 +134,7 @@ fn gather(_w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Re
             "expiring" => fill2(Key::HomeNoteLinkExpiring, &g.name, &eravon_orders::when::day(g.expiry)),
             _ => fill1(Key::HomeNoteLinkResign, &g.name),
         };
-        out.push(note(Kind::Link, &g.id, "", say, g.expiry));
+        out.push(note_on(0, Kind::Link, &g.id, "", say, g.expiry));
     }
     if let Some(n) = backup_lag(data)? {
         out.push(n);
@@ -139,7 +149,7 @@ pub fn backup_lag(data: &str) -> Result<Option<Note>, Why> {
     if let Some(t) = m.backup_failed {
         let say = fill1(Key::HomeNoteBackupFailed, &eravon_orders::when::minute(t));
         let mut out = note(Kind::Backup, BACKUP_SUBJECT, "", say, 0);
-        out.key = key(Kind::Backup, BACKUP_SUBJECT, t);
+        out.key = key(Kind::Backup, BACKUP_SUBJECT, t, 0);
         return Ok(Some(out));
     }
     let now = eravon_vault::backup::measured(m.backup.as_ref()).map_err(fam)?;
@@ -152,7 +162,7 @@ pub fn backup_lag(data: &str) -> Result<Option<Note>, Why> {
     };
     let at = m.backup.as_ref().map_or(0, |b| b.at);
     let mut out = note(Kind::Backup, BACKUP_SUBJECT, "", say, 0);
-    out.key = key(Kind::Backup, BACKUP_SUBJECT, at);
+    out.key = key(Kind::Backup, BACKUP_SUBJECT, at, 0);
     Ok(Some(out))
 }
 
@@ -160,7 +170,7 @@ pub fn backup_lag(data: &str) -> Result<Option<Note>, Why> {
 pub const BACKUP_SUBJECT: &str = "backup";
 
 fn disputed(out: &mut Vec<Note>, name: &str, r: &table::Row) {
-    out.push(note(Kind::Disputed, name, &r.instance, fill2(Key::HomeNoteDisputed, name, &eravon_orders::when::day(r.deadline)), r.deadline));
+    out.push(note_on(r.chain_id, Kind::Disputed, name, &r.instance, fill2(Key::HomeNoteDisputed, name, &eravon_orders::when::day(r.deadline)), r.deadline));
 }
 
 
@@ -241,10 +251,10 @@ pub fn badge(notes: &[Note], marks: &[(String, bool, bool)]) -> u64 {
 
 
 pub fn orders_to_handle(notes: &[Note], marks: &[(String, bool, bool)]) -> u64 {
-    let mut orders: Vec<&str> = Vec::new();
+    let mut orders: Vec<(u64, &str)> = Vec::new();
     for n in notes.iter().filter(|n| !n.instance.is_empty() && !marks.iter().any(|(k, h, _)| *k == n.key && *h)) {
-        if !orders.iter().any(|o| o.eq_ignore_ascii_case(&n.instance)) {
-            orders.push(&n.instance);
+        if !orders.iter().any(|(c, o)| *c == n.chain && o.eq_ignore_ascii_case(&n.instance)) {
+            orders.push((n.chain, &n.instance));
         }
     }
     orders.len() as u64
@@ -279,8 +289,8 @@ mod tests {
 
     #[test]
     fn record_ids_fit_the_store_name_gate() {
-        let long = key(Kind::Disputed, &format!("0x{}", "ab".repeat(20)), u64::MAX);
-        let goods = key(Kind::Link, &"g".repeat(200), 1_790_919_534);
+        let long = key(Kind::Disputed, &format!("0x{}", "ab".repeat(20)), u64::MAX, u64::MAX);
+        let goods = key(Kind::Link, &"g".repeat(200), 1_790_919_534, 0);
         for k in [long, goods] {
             let id = record_id(&k);
             assert!(eravon_store::seam::name_ok(&id), "{id}");
@@ -344,4 +354,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_note_on_another_chain_carries_its_chain_and_handling_one_leaves_the_other() {
+        let a = format!("0x{}", "aa".repeat(20));
+        let main = note_on(1, Kind::Deliver, "1", &a, String::new(), 10);
+        assert_eq!(main.key, note(Kind::Deliver, "1", &a, String::new(), 10).key, "a mainnet key reads as it always did");
+        let op = note_on(10, Kind::Deliver, "1", &a, String::new(), 10);
+        assert_ne!(main.key, op.key);
+        let both = dedupe(vec![main.clone(), op.clone(), op.clone()]);
+        assert_eq!(both.len(), 2, "one note a chain");
+        let handled = vec![(main.key.clone(), true, false)];
+        assert_eq!((orders_to_handle(&both, &handled), badge(&both, &handled)), (1, 1), "victim: a seller who handles one chain's alert and loses the other chain's");
+    }
 }

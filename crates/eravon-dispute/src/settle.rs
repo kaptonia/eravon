@@ -263,7 +263,7 @@ pub fn parties(w: &Wire<'_>, instance: &str) -> Result<(String, String), Why> {
 }
 
 pub fn opened(w: &Wire<'_>, instance: &str) -> Result<(String, String, String, u64), Why> {
-    let (rows, _) = eravon_chain::read::logs(w.t, w.table, instance, 0, eravon_chain::seam::Upto::Latest)
+    let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, 0, eravon_chain::seam::Upto::Latest))
         .map_err(|e| why(e.name(), e.detail()))?;
     let t0 = a1::sol::OPENED.topic0();
     for row in &rows {

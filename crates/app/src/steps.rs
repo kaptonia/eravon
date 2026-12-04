@@ -57,6 +57,7 @@ impl Step {
 pub enum Sub {
     First,
     Check,
+    Own,
 }
 
 pub fn prev(step: Step, sub: Sub, role: Role) -> Option<(Step, Sub)> {

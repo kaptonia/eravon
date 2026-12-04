@@ -62,6 +62,10 @@ impl GuildView {
     pub fn unpaced(&self) -> bool {
         self.pool && self.quotes.iter().any(|q| q.usable) && !self.selectable()
     }
+
+    pub fn unlaned(&self) -> bool {
+        self.pool && self.quotes.iter().any(|q| q.usable && !q.laned)
+    }
 }
 
 fn card_word(r: &adapter::CardReading) -> (Option<&adapter::GuildCard>, &'static str) {
@@ -93,9 +97,9 @@ impl Card {
     }
 }
 
-pub fn card_of(logs: &Logs, addr: &str) -> Card {
+pub fn card_of(logs: &Logs, chain: u64, addr: &str) -> Card {
     let addr = addr.to_ascii_lowercase();
-    let (at, reading) = match adapter::guild_of(logs, eravon_roster::pool::standard_chain_id(), &addr) {
+    let (at, reading) = match adapter::guild_of(logs, chain, &addr) {
         Ok(g) => (g.guild.clone(), g.card),
         Err(_) => (addr.clone(), adapter::guild_card_of(logs, &addr)),
     };
@@ -117,7 +121,7 @@ pub fn guild_due(signed_word: &str, signed_quote: &str, bound: &str, now_quote: 
 
 pub fn open(w: &Wire, logs: &Logs, addr: &str) -> Result<GuildView, Absent> {
     crate::mark::mark(crate::mark::FEATURE);
-    let chain = eravon_roster::pool::standard_chain_id();
+    let chain = w.table.on;
     let g = adapter::guild_of(logs, chain, addr).map_err(absent_of)?;
     let p = adapter::pubs(logs, &g.guild).last().copied().ok_or(Absent::NoDocument)?;
     let r = &g.roster;
@@ -125,10 +129,10 @@ pub fn open(w: &Wire, logs: &Logs, addr: &str) -> Result<GuildView, Absent> {
     let bound = terms.as_ref().map(|t| t.sha256.clone()).unwrap_or_default();
     let covenant = g.current_covenant().map(|c| &c.covenant);
     let (card, card_word) = card_word(&g.card);
-    let quotes = quote::rows(covenant.and_then(|c| c.quotes.as_ref()));
+    let quotes = quote::rows(covenant.and_then(|c| c.quotes.as_ref()), chain, w.table.facts.pace_ms);
     let decimals = judge::decimals_list(w, &quotes);
     Ok(GuildView {
-        pointer: crate::table::pointer_of(&g.guild),
+        pointer: crate::table::pointer_of(chain, &g.guild),
         address: g.guild.clone(),
         word: p.word.clone(),
         published: law_block(&g).and_then(|b| registry::stamp(w, b)),
@@ -217,7 +221,7 @@ mod tests {
     fn three_more_kinds_from_a_guild_change_nothing_its_candidates_read() {
         let g = format!("0x{}", "a1".repeat(20));
         let j1 = format!("0x{}", "f6".repeat(20));
-        let chain = eravon_roster::pool::standard_chain_id();
+        let chain = 1;
         let roster = format!(r#"{{"chainId":{chain},"guild":"{g}","issued":1790000000,"judges":["{j1}"],"kind":"galeed.roster/1"}}"#);
         let covenant = format!(r#"{{"chainId":{chain},"guild":"{g}","issued":1790000000,"kind":"galeed.guildamanah/1","text_md":"行会约法","version":3}}"#);
         let card = format!(r#"{{"guild":"{g}","issued":1790000000,"kind":"galeed.guildcard/1","name":"一号行会"}}"#);

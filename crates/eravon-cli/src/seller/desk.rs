@@ -32,10 +32,6 @@ pub(super) fn candidate_rename(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(vec![("candidate", Out::S(at.to_ascii_lowercase())), ("label", Out::S(label))]))
 }
 
-fn goods_at<'a>(c: &'a Ctx, f: &Flags, who: &'a str, signer: &'a eravon_goods::sign::Signer, registries: &'a [String]) -> eravon_goods::goods::Ctx<'a> {
-    eravon_goods::goods::Ctx { data: &c.data, writer: &c.writer, now: c.now, me: who, registries, signer, route: shared::route(f, c, Some(who)) }
-}
-
 pub(super) fn product_listed(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let id = f.opt("--id").ok_or_else(|| Fault::Arg("要 --id".into()))?;
@@ -44,22 +40,54 @@ pub(super) fn product_listed(c: &Ctx, f: &Flags) -> R<Out> {
         Some("false") => false,
         x => return Err(Fault::Arg(format!("--on 只收 true 或 false,给的是 {x:?}"))),
     };
+    let pieces = super::goods::group_pieces(c, &who, &id)?;
+    let chosen = match c.asked {
+        Some(ch) => vec![super::goods::on_chain(&pieces, ch)?],
+        None => {
+            let live: Vec<eravon_goods::goods::Row> = pieces.iter().filter(|r| !r.draft).cloned().collect();
+            if live.is_empty() { pieces.into_iter().filter(|r| r.id == id).collect() } else { live }
+        }
+    };
     let k = eravon_goods::sign::Signer::locked();
-    eravon_goods::goods::set_listed(&goods_at(c, f, &who, &k, &[]), &id, on).map_err(goods_down)?;
-    Ok(ok(vec![("id", Out::S(id)), ("listed", Out::B(on))]))
+    let mut chains: Vec<Out> = Vec::new();
+    let mut stop: Option<Fault> = None;
+    for r in &chosen {
+        let g = super::goods::goods_ctx_on(c, f, &who, &k, &[], r.chain);
+        match eravon_goods::goods::set_listed(&g, &r.id, on) {
+            Ok(()) => chains.push(Out::O(vec![("chainId", Out::N(r.chain)), ("id", Out::S(r.id.clone())), ("listed", Out::B(on))])),
+            Err(e) => {
+                let e = goods_down(e);
+                chains.push(Out::O(vec![("chainId", Out::N(r.chain)), ("id", Out::S(r.id.clone())), ("listed", Out::B(!on)), ("why", Out::O(e.extra().into_iter().chain([("detail", Out::S(e.detail()))]).collect::<Vec<_>>()))]));
+                if stop.is_none() || r.id == id {
+                    stop = Some(e);
+                }
+            }
+        }
+    }
+    if let Some(e) = stop {
+        return Err(Fault::Group { stop: Box::new(e), chains: crate::fault::Rows(chains) });
+    }
+    Ok(ok(vec![("chains", Out::A(chains)), ("id", Out::S(id)), ("listed", Out::B(on))]))
 }
 
 pub(super) fn product_delete(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let id = f.opt("--id").ok_or_else(|| Fault::Arg("要 --id".into()))?;
+    let pieces = super::goods::group_pieces(c, &who, &id)?;
+    if let Some(live) = pieces.iter().find(|r| !r.draft) {
+        return Err(goods_down(eravon_goods::goods::Fault::NotDraft(live.id.clone())));
+    }
     let k = eravon_goods::sign::Signer::locked();
-    eravon_goods::goods::delete(&goods_at(c, f, &who, &k, &[]), &id).map_err(goods_down)?;
-    Ok(ok(vec![("removed", Out::S(id))]))
+    for r in &pieces {
+        eravon_goods::goods::delete(&super::goods::goods_ctx_on(c, f, &who, &k, &[], r.chain), &r.id).map_err(goods_down)?;
+    }
+    Ok(ok(vec![("removed", Out::S(id)), ("removedAll", strs(pieces.iter().map(|r| r.id.clone())))]))
 }
 
 pub(super) fn product_export_proposal(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
-    let id = f.opt("--id").ok_or_else(|| Fault::Arg("要 --id".into()))?;
+    let asked = f.opt("--id").ok_or_else(|| Fault::Arg("要 --id".into()))?;
+    let id = super::goods::one_piece(c, &who, &asked)?.id;
     let dir = f.opt("--out").ok_or_else(|| Fault::Arg("要 --out".into()))?;
     let short = eravon_goods::goods::proposal_time(&c.data, &who, &id).map_err(goods_down)?;
     let path = eravon_goods::goods::export_proposal(&c.data, &who, &id, &dir).map_err(goods_down)?;

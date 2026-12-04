@@ -72,7 +72,7 @@ pub fn expire_init(o: &Order, instance: &str) -> R<Call> {
 }
 
 fn shape_at(logic: &str) -> k7::Shape {
-    k7::generation_of_logic(logic).map_or(k7::Shape::Current, |g| g.shape())
+    k7::shape_of_logic(logic)
 }
 
 pub fn expire_init_at(o: &Order, instance: &str, logic: &str) -> R<Call> {

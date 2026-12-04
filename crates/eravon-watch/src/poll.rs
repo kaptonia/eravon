@@ -40,11 +40,24 @@ pub fn listed_logic(data: &str, me: &str, o: &Order) -> Option<String> {
     order::part(data, me, &o.id, &order::part_listing()).ok().and_then(|b| k3::listing::listing(&b).ok()).map(|p| p.logic)
 }
 
+pub fn listed_chain(data: &str, me: &str, o: &Order) -> Option<u64> {
+    order::part(data, me, &o.id, &order::part_listing()).ok().and_then(|b| k3::listing::listing(&b).ok()).map(|p| p.chain_id)
+}
+
+pub fn order_chain(data: &str, me: &str, o: &Order) -> u64 {
+    known_chain(data, me, o).or_else(|| eravon_vault::store::network(data, me).ok()).unwrap_or(eravon_literals::constants::default_network().chain_id)
+}
+
+pub fn known_chain(data: &str, me: &str, o: &Order) -> Option<u64> {
+    o.chain().or_else(|| listed_chain(data, me, o))
+}
+
 pub fn made_past(data: &str, me: &str, o: &Order) -> bool {
-    if eravon_literals::constants::past_rows().is_empty() {
+    let chain = order_chain(data, me, o);
+    if eravon_literals::constants::past_rows(chain).is_empty() {
         return false;
     }
-    listed_logic(data, me, o).is_some_and(|l| made_under(&l, "").1)
+    listed_logic(data, me, o).is_some_and(|l| made_under(chain, &l, "").1)
 }
 
 fn hex_bytes(what: &str, s: &str) -> Result<Vec<u8>, Why> {
@@ -81,7 +94,7 @@ pub fn deal(data: &str, me: &str, o: &Order, w: &Wire<'_>) -> Result<Deal, Why> 
         .flatten()
         .and_then(|v| v.into_iter().find(|x| x.instance.eq_ignore_ascii_case(&ao.prev)))
         .map(|x| x.expiry.min(x.open_by));
-    let (logic, past) = made_under(&p.logic, w.logic);
+    let (logic, past) = made_under(p.chain_id, &p.logic, w.logic);
     let derived = ao.derive(w.chain_id, &logic).map_err(a1w)?;
     Ok(Deal {
         o: ao,
@@ -97,8 +110,8 @@ pub fn deal(data: &str, me: &str, o: &Order, w: &Wire<'_>) -> Result<Deal, Why> 
     })
 }
 
-pub fn made_under(listing_logic: &str, current: &str) -> (String, bool) {
-    match eravon_literals::constants::generation_of_logic(listing_logic).filter(|g| g.is_past()) {
+pub fn made_under(chain: u64, listing_logic: &str, current: &str) -> (String, bool) {
+    match eravon_literals::constants::generation_of_logic(chain, listing_logic).filter(|g| g.is_past()) {
         Some(g) => (g.row().logic.to_string(), true),
         None => (current.to_string(), false),
     }
@@ -123,11 +136,11 @@ pub struct Reading {
 pub fn stage_waits(prev: &Option<(String, Result<a1::chain::Stage, Why>)>, lapsed: bool) -> Option<(State, String)> {
     let (at, got) = prev.as_ref()?;
     match got {
-        Ok(s) if s.ended && s.buyer_bps == 0 => None,
-        Ok(s) if !s.ended => Some((State::AwaitPrev, format!("待前段:前段 {at} 还没结束"))),
-        Ok(s) => Some((State::Blocked, format!("前段 {at} 结束时买家得 {} 基点:这一段不会开案,买家可撤单", s.buyer_bps))),
-        Err(_) if lapsed => Some((State::Blocked, format!("前段 {at} {STAGE_LAPSED}:这一段不会开案,买家可撤单"))),
-        Err((n, d)) => Some((State::AwaitPrev, format!("待前段:前段 {at} 还读不成本标准已开的实例:{n}:{d}"))),
+        Ok(s) if s.ended && !s.later_cancellable() => None,
+        Ok(s) if !s.ended => Some((State::AwaitPrev, format!("待前一期:前一期 {at} 还没结束"))),
+        Ok(s) => Some((State::Blocked, format!("前一期 {at} 结束时买家得 {} 基点:这一期不会开案,买家可撤单", s.buyer_bps))),
+        Err(_) if lapsed => Some((State::Blocked, format!("前一期 {at} {STAGE_LAPSED}:这一期不会开案,买家可撤单"))),
+        Err((n, d)) => Some((State::AwaitPrev, format!("待前一期:前一期 {at} 还读不成本标准已开的实例:{n}:{d}"))),
     }
 }
 

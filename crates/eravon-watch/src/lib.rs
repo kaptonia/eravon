@@ -59,6 +59,7 @@ pub const E_NO_ENDPOINT: &str = "E_WATCH_NO_ENDPOINT";
 pub fn wire_parts(
     data: &str,
     me: &str,
+    chain: u64,
 ) -> Result<
     (
         eravon_chain::transport::Auto,
@@ -66,18 +67,16 @@ pub fn wire_parts(
     ),
     Why,
 > {
-    let nodes =
-        eravon_vault::store::endpoints(data, me).map_err(|e| why(e.name(), e.detail()))?;
+    let (nodes, facts) =
+        eravon_vault::store::reach(data, me, chain).map_err(|e| why(e.name(), e.detail()))?;
     if nodes.is_empty() {
         return Err(why(E_NO_ENDPOINT, "未配置节点"));
     }
-    let table = eravon_chain::endpoints::Table::new(nodes)
-        .map_err(|e| why(e.name(), e.detail()))?;
+    let table = eravon_chain::endpoints::Table::new(chain, nodes)
+        .map_err(|e| why(e.name(), e.detail()))?
+        .with_facts(facts)
+        .with_kin(eravon_vault::store::kin(data, me));
     let t = eravon_chain::transport::Auto::web_roots().map_err(|e| why(e.name(), e.detail()))?;
     Ok((t, table))
 }
 
-pub fn standard() -> (u64, &'static str) {
-    let (c, l, _) = eravon_standard::chain::standard_table();
-    (c, l)
-}

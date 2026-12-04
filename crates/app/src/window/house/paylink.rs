@@ -85,6 +85,11 @@ impl Win {
             None => return,
             Some(Err(s)) => {
                 states::err_box(ui, "pl-open", &t(crate::house::i18n::Key::PlOpenFailed), &crate::house::refusal::line(lang, &s.name, &s.detail), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail));
+                if let (true, Some(chain)) = (s.name == eravon_cli::deskops::chain::E_CHAIN_NOT_ADDED, pl.chain) {
+                    if card_keys(ui, |ui| key::key(ui, &t(crate::house::i18n::Key::PlAddChain), Role::Primary, true).clicked()) {
+                        self.open_add_chain(chain, ui.input(|i| i.time));
+                    }
+                }
                 return;
             }
             Some(Ok(o)) => o.clone(),
@@ -112,12 +117,12 @@ impl Win {
         });
         let mut history_of: Option<String> = None;
         let mut seller_copied = None;
-        let money = |v: &str| crate::house::coin::amount(lang, v, o.decimals, &o.token, crate::house::coin::Form::Full);
+        let money = |v: &str| crate::house::coin::amount(o.chain_id, lang, v, o.decimals, &o.token, crate::house::coin::Form::Full);
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
             card::form(ui, |ui, f| {
                 f.info(ui, &t(crate::house::i18n::Key::PlTitle), card::Show::Text(&o.title));
                 f.info(ui, &t(crate::house::i18n::Key::OrdersAmount), card::Show::Text(&money(&o.amount)));
-                let _ = f.row(ui, &t(crate::house::i18n::Key::GoodsT1), &t(crate::house::i18n::Key::GoodsT1From), card::Value::Text(&span_text(o.t1)));
+                let _ = f.row(ui, &t(crate::house::i18n::Key::GoodsT1), "", card::Value::Text(&span_text(o.t1)));
                 f.info(ui, &t(crate::house::i18n::Key::GoodsT2), card::Show::Text(&span_text(o.t2)));
                 f.info(ui, &t(crate::house::i18n::Key::PlSource), card::Show::Short(&o.source));
                 let balance = o.balance.as_deref().map(money);
@@ -174,20 +179,28 @@ impl Win {
             });
         }
         let mut picked: Option<usize> = None;
+        let mut add_chain: Option<u64> = None;
         card::section(ui, &t(crate::house::i18n::Key::PlCands), "", |ui| {
             card::form(ui, |ui, f| {
                 for c in &o.cands {
                     let on = pl.pick == Some(c.n);
                     let who = format!("{} · {}", t(if c.kind == "guild" { crate::house::i18n::Key::CandsGuild } else { crate::house::i18n::Key::PlCands }), c.label());
-                    let m = |v: &str| crate::house::coin::amount(lang, v, o.decimals, &o.token, crate::house::coin::Form::Short);
-                    let fees = if c.lf.is_empty() {
-                        let why = if c.priced_why.0.is_empty() { String::new() } else { format!(" · {}", crate::house::refusal::line(lang, &c.priced_why.0, &c.priced_why.1)) };
-                        format!("{} {} · {}{why}", t(crate::house::i18n::Key::CandsQPremium), m(&c.premium), t(crate::house::i18n::Key::CasePricedAtOpen))
-                    } else {
-                        let at_open = if c.priced_at_open { format!(" · {}", t(crate::house::i18n::Key::CasePricedAtOpen)) } else { String::new() };
-                        format!("{} {} · {} · {} {}{at_open}", t(crate::house::i18n::Key::CandsQPremium), m(&c.premium), crate::house::i18n::filln(crate::house::i18n::Key::PlFeeLfNote, &[&m(&c.lf)]), t(crate::house::i18n::Key::PlSellerDeposit), m(&c.deposit))
+                    let fees_in = |whole: bool| {
+                        let m = |v: &str| {
+                            let (shown, full) = crate::house::coin::pair(o.chain_id, lang, v, o.decimals, &o.token);
+                            if whole { full } else { shown }
+                        };
+                        if c.lf.is_empty() {
+                            let why = if c.priced_why.0.is_empty() { String::new() } else { format!(" · {}", crate::house::refusal::line(lang, &c.priced_why.0, &c.priced_why.1)) };
+                            format!("{} {} · {}{why}", t(crate::house::i18n::Key::CandsQPremium), m(&c.premium), t(crate::house::i18n::Key::CasePricedAtOpen))
+                        } else {
+                            let at_open = if c.priced_at_open { format!(" · {}", t(crate::house::i18n::Key::CasePricedAtOpen)) } else { String::new() };
+                            format!("{} {} · {} · {} {}{at_open}", t(crate::house::i18n::Key::CandsQPremium), m(&c.premium), crate::house::i18n::filln(crate::house::i18n::Key::PlFeeLfNote, &[&m(&c.lf)]), t(crate::house::i18n::Key::PlSellerDeposit), m(&c.deposit))
+                        }
                     };
+                    let (fees, fees_whole) = (fees_in(false), fees_in(true));
                     let mut note = if c.note.is_empty() { format!("{} {} · {fees}", t(crate::house::i18n::Key::CandsQRuling), span_text(c.ruling_window)) } else { crate::house::paylink::cand_why(c, lang) };
+                    let note_whole = if c.note.is_empty() { format!("{} {} · {fees_whole}", t(crate::house::i18n::Key::CandsQRuling), span_text(c.ruling_window)) } else { note.clone() };
                     if let Some((_, name, why)) = o.deposit_short.iter().find(|(n, ..)| *n == c.n) {
                         let gap = match crate::house::paylink::deposit_gap(why) {
                             Some((vault, have, need)) => crate::house::i18n::filln(crate::house::i18n::Key::PlDepositGap, &[&short(&vault), &have, &need]),
@@ -195,8 +208,40 @@ impl Win {
                         };
                         note = format!("{} · {gap}", t(crate::house::i18n::Key::PlDepositShort));
                     }
+                    let undecided = (c.refusal == eravon_cands::judge::E_LEDGER_UNDECIDED).then(|| eravon_cands::judge::Undecided::of_said(&c.note)).flatten();
+                    if let Some(u) = &undecided {
+                        note = format!("{} · {}", crate::house::refusal::line(lang, &c.refusal, &c.note), super::cands::undecided_word(lang, u));
+                    } else if !c.unadded.is_empty() {
+                        note = format!("{note} · {}", super::cands::undecided_word(lang, &eravon_cands::judge::Undecided::Unadded(c.unadded.clone())));
+                    }
+                    let unadded: Vec<u64> = match &undecided {
+                        Some(eravon_cands::judge::Undecided::Unadded(cs)) => cs.clone(),
+                        _ => Vec::new(),
+                    };
                     let ink = if c.choosable { eravon_ui::palette::c(C::Ink) } else { eravon_ui::palette::c(C::Ink3) };
-                    let (resp, _) = f.line(ui, None, &who, &note, false, false, ink, |ui| eravon_ui::sheetparts::radio(ui, &format!("pl-pick-{}", c.n), on));
+                    let tip = (note != note_whole && c.note.is_empty() && undecided.is_none() && c.unadded.is_empty() && !o.deposit_short.iter().any(|(n, ..)| *n == c.n)).then(|| note_whole.clone());
+                    let (resp, _) = f.line(ui, None, &who, &note, false, false, ink, |ui| match unadded.as_slice() {
+                        [] => {
+                            let _ = eravon_ui::sheetparts::radio(ui, &format!("pl-pick-{}", c.n), on);
+                        }
+                        [ch] => {
+                            if key::key(ui, &t(crate::house::i18n::Key::PlAddChain), Role::Secondary, true).clicked() {
+                                add_chain = Some(*ch);
+                            }
+                        }
+                        many => {
+                            for ch in many {
+                                let label = crate::house::i18n::filln_in(lang, crate::house::i18n::Key::LedgerAddChain, &[&crate::house::coin::chain_name_in(lang, *ch, None)]);
+                                if key::key(ui, &label, Role::Secondary, true).clicked() {
+                                    add_chain = Some(*ch);
+                                }
+                            }
+                        }
+                    });
+                    let resp = match tip {
+                        Some(whole) => eravon_ui::layer::tip(resp, whole),
+                        None => resp,
+                    };
                     if c.choosable {
                         let hit = ui.interact(resp.rect, egui::Id::new(("eravon-pl-pick", c.n)), egui::Sense::click());
                         if hit.clicked() && !on {
@@ -205,13 +250,14 @@ impl Win {
                         let _ = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
                     }
                 }
-                if o.cands.iter().any(|c| c.note.is_empty() && (c.lf.is_empty() || c.priced_at_open)) {
-                    f.note(ui, &t(crate::house::i18n::Key::PlPricedAtOpen));
-                }
             });
         });
         if let Some(n) = picked {
             self.step(Step::PlPick, &[("n", &n.to_string())]);
+        }
+        if let Some(ch) = add_chain {
+            self.open_add_chain(ch, ui.input(|i| i.time));
+            return;
         }
         let mut cand_history: Option<String> = None;
         card::section(ui, &t(crate::house::i18n::Key::PlHistory), "", |ui| {
@@ -250,9 +296,6 @@ impl Win {
             self.step(Step::PlPayout, &[("a", &payout)]);
         }
         let key = pl.pay_key();
-        if o.stage_waits && pl.paid.is_none() {
-            states::hint(ui, &t(crate::house::i18n::Key::PlStageWaits));
-        }
         let can = self.write_banner(ui, crate::house::shell::Write::Chain);
         let mut go = false;
         let why = match &key {
@@ -269,7 +312,7 @@ impl Win {
                         });
                     }
                     "awaitStage" => states::hint(ui, &t(crate::house::i18n::Key::PlPaidStage)),
-                    "short" => states::hint_ex(ui, &format!("{} {} · {} {}", t(crate::house::i18n::Key::PlGapTo), p.short_address, t(crate::house::i18n::Key::PlGapShort), crate::house::coin::amount(lang, &p.gap, p.decimals, &o.token, crate::house::coin::Form::Full)), true),
+                    "short" => states::hint_ex(ui, &format!("{} {} · {} {}", t(crate::house::i18n::Key::PlGapTo), p.short_address, t(crate::house::i18n::Key::PlGapShort), crate::house::coin::amount(crate::house::coin::home(&self.shell.settings), lang, &p.gap, p.decimals, &o.token, crate::house::coin::Form::Full)), true),
                     "locked" => {
                         if let Some(s) = &p.stale {
                             said_hint(ui, "pl-paid-locked", lang, &s.name, &s.detail, true);
@@ -302,7 +345,6 @@ impl Win {
         let form = pl.form_of();
         let mut chose: Option<eravon_pay::company::Form> = None;
         card::section(ui, &t(crate::house::i18n::Key::SetCompanyMode), "", |ui| card::card(ui, |ui| {
-            states::note_box(ui, &t(crate::house::i18n::Key::PlCompanyNote));
             let at = match form {
                 Some(eravon_pay::company::Form::Direct) => 1,
                 _ => 0,
@@ -444,7 +486,7 @@ fn covenant_block(ui: &mut egui::Ui, o: &crate::house::paylink::Opened, c: &crat
     let lang = crate::lang::lang();
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     if let Some(Some(q)) = o.quotes.get(c.n) {
-        let x = eravon_cands::quote::cells(q, &o.token, &[(o.token.clone(), o.decimals)], lang);
+        let x = eravon_cands::quote::cells(o.chain_id, q, &o.token, &[(o.token.clone(), o.decimals)], lang);
         let rows = [
             (t(crate::house::i18n::Key::CandsQPremium), x.premium),
             (t(crate::house::i18n::Key::OrdersKvLf), x.lawsuit),
@@ -455,14 +497,10 @@ fn covenant_block(ui: &mut egui::Ui, o: &crate::house::paylink::Opened, c: &crat
         ];
         let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), kv::Val::Text(v.clone()))).collect();
         kv::kv(ui, &refs);
-        if !x.reference.is_empty() {
-            states::hint(ui, &x.reference);
-        }
     }
     match &c.covenant {
         Some(Ok(text)) => {
             desc_block(ui, text);
-            states::hint(ui, &t(crate::house::i18n::Key::PlCovenantSay));
         }
         Some(Err(why)) => states::hint_ex(ui, &format!("{} · {}", t(crate::house::i18n::Key::PlCovenantUnread), crate::house::i18n::library(lang, why)), true),
         None => eravon_ui::states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO),
@@ -478,8 +516,12 @@ impl Win {
     fn pay_card(&mut self, ctx: &egui::Context, o: &crate::house::paylink::Opened, go_word: &str) -> bool {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let money = |v: &str| crate::house::coin::amount(lang, v, o.decimals, &o.token, crate::house::coin::Form::Short);
-        let full = crate::house::coin::amount(lang, &o.amount, o.decimals, &o.token, crate::house::coin::Form::Full);
+        let money_tip = |v: &str| crate::house::coin::amount_tip(o.chain_id, lang, v, o.decimals, &o.token);
+        let said_tip = |k: crate::house::i18n::Key, v: &str| {
+            let a = money_tip(v);
+            eravon_ui::layer::Amount::new(crate::house::i18n::filln(k, &[&a.shown]), crate::house::i18n::filln(k, &[&a.whole]))
+        };
+        let full = crate::house::coin::amount(o.chain_id, lang, &o.amount, o.decimals, &o.token, crate::house::coin::Form::Full);
         let chosen = self.shell.desk.sh.paylink.as_ref().and_then(|p| p.pick).and_then(|n| o.cands.iter().find(|c| c.n == n)).cloned();
         let held: Vec<&'static str> = self.shell.desk.sh.paylink.as_ref().map(|p| p.held.iter().map(|(s, _)| *s).collect()).unwrap_or_default();
         let missing: Vec<String> = o.segments.iter().filter(|(s, _)| !held.contains(s)).map(|(s, _)| seg_name(lang, s)).collect();
@@ -494,13 +536,14 @@ impl Win {
             })
             .unwrap_or_default();
         let fees: Vec<(String, kv::Val)> = match &chosen {
-            Some(c) if c.lf.is_empty() => vec![(t(crate::house::i18n::Key::CandsQPremium), kv::Val::Text(money(&c.premium))), (t(crate::house::i18n::Key::OrdersKvLf), kv::Val::Text(t(crate::house::i18n::Key::PlPricedAtOpen)))],
+            Some(c) if c.lf.is_empty() => vec![(t(crate::house::i18n::Key::CandsQPremium), kv::Val::Amount(money_tip(&c.premium))), (t(crate::house::i18n::Key::OrdersKvLf), kv::Val::Text(t(crate::house::i18n::Key::PlPricedAtOpen)))],
             Some(c) => {
-                let lf = crate::house::i18n::filln(crate::house::i18n::Key::PlFeeLfNote, &[&money(&c.lf)]);
+                let lf = said_tip(crate::house::i18n::Key::PlFeeLfNote, &c.lf);
+                let at_open = |x: String| if c.priced_at_open { format!("{x} · {}", t(crate::house::i18n::Key::PlPricedAtOpen)) } else { x };
                 vec![
-                    (t(crate::house::i18n::Key::CandsQPremium), kv::Val::Text(money(&c.premium))),
-                    (t(crate::house::i18n::Key::OrdersKvLf), kv::Val::Text(if c.priced_at_open { format!("{lf} · {}", t(crate::house::i18n::Key::PlPricedAtOpen)) } else { lf })),
-                    (t(crate::house::i18n::Key::PlSellerDeposit), kv::Val::Text(crate::house::i18n::filln(crate::house::i18n::Key::PlDepositSay, &[&money(&c.deposit)]))),
+                    (t(crate::house::i18n::Key::CandsQPremium), kv::Val::Amount(money_tip(&c.premium))),
+                    (t(crate::house::i18n::Key::OrdersKvLf), kv::Val::Amount(eravon_ui::layer::Amount::new(at_open(lf.shown), at_open(lf.whole)))),
+                    (t(crate::house::i18n::Key::PlSellerDeposit), kv::Val::Amount(said_tip(crate::house::i18n::Key::PlDepositSay, &c.deposit))),
                 ]
             }
             None => Vec::new(),
@@ -510,7 +553,7 @@ impl Win {
             ui.add_space(eravon_ui::metrics::CARD_GAP);
             kv::kv(ui, &[
                 (&t(crate::house::i18n::Key::PlTitle), kv::Val::Text(o.title.clone())),
-                (&t(crate::house::i18n::Key::OrdersAmount), kv::Val::Text(money(&o.amount))),
+                (&t(crate::house::i18n::Key::OrdersAmount), kv::Val::Amount(money_tip(&o.amount))),
                 (&t(crate::house::i18n::Key::GoodsT1), kv::Val::Text(format!("{} · {} {}", span_text(o.t1), t(crate::house::i18n::Key::GoodsT2), span_text(o.t2)))),
                 (&t(crate::house::i18n::Key::PlPickedCand), kv::Val::Text(pick.clone())),
                 (&t(crate::house::i18n::Key::CandsQLapse), kv::Val::Text(lapse.clone())),
@@ -665,5 +708,17 @@ mod refund_cell {
         assert_eq!(cut.rows, 1);
         assert!(cut.rect.left() > name.rect.right(), "it does not run over the name");
         assert!((cut.rect.center().y - name.rect.center().y).abs() <= slack());
+    }
+}
+
+impl Win {
+    pub(super) fn open_add_chain(&mut self, chain: u64, now: f64) {
+        self.go(crate::nav::Place::Settings(crate::nav::Section::Network), now);
+        let preset = eravon_literals::constants::network_of(chain).is_some_and(|n| n.kind == eravon_literals::constants::PresetKind::Sheet) && !self.own_chain_presets().is_empty();
+        let mut cells = eravon_vault::chains::blank_cells();
+        if let Some(c) = cells.get_mut(eravon_vault::chains::CELL_CHAIN) {
+            *c = chain.to_string();
+        }
+        self.chain_sheet_open(if preset { None } else { Some(cells) });
     }
 }

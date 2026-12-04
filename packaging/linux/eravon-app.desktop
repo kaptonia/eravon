@@ -1,7 +1,7 @@
 # packaging-release · family version 4
 [Desktop Entry]
 Type=Application
-Name=ERAVON
+Name=Eravon
 Comment=Payment links with funds held on chain until the order completes
 Exec=eravon-app window
 Icon=eravon-app

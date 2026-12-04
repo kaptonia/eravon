@@ -75,7 +75,7 @@ struct Room {
 
 fn eth_room(w: &Wire, me: &str, call: &a1::call::Call, have: &U256, probe: &U256) -> R<Room> {
     let gas = gas_for(w, me, call, probe)?;
-    let eravon_cli::former::Room { cap, tip, avail } = eravon_cli::former::eth_room(w, gas, have).map_err(crate::fault::lift)?;
+    let eravon_cli::former::Room { cap, tip, avail, .. } = eravon_cli::former::eth_room(w, gas, have, None).map_err(crate::fault::lift)?;
     Ok(Room { gas, price_dec: cap, tip_dec: tip, avail })
 }
 

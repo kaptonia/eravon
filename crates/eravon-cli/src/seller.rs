@@ -46,20 +46,12 @@ const SEAT: Seat = Seat::Seller;
 
 pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
     if crate::vaultverbs::VERBS.contains(&verb) {
-        let c = shared::ctx(f, SEAT)?;
-        return Ok(match crate::vaultverbs::run(verb, &c, f) {
-            Some(Ok(v)) => v,
-            Some(Err(e)) => crate::answer::refuse(&c.why_locked(e)),
-            None => return Err(Misuse::verb(Some(verb))),
-        });
+        let mut c = shared::ctx(f, SEAT)?;
+        return Ok(shared::per_chain(&mut c, f, |c, f| crate::vaultverbs::run(verb, c, f).unwrap_or_else(|| Err(crate::fault::Fault::Arg(verb.to_string())))));
     }
     if crate::deskverbs::VERBS.contains(&verb) {
-        let c = shared::ctx(f, SEAT)?;
-        return Ok(match crate::deskverbs::run(verb, &c, f) {
-            Some(Ok(v)) => v,
-            Some(Err(e)) => crate::answer::refuse(&c.why_locked(e)),
-            None => return Err(Misuse::verb(Some(verb))),
-        });
+        let mut c = shared::ctx(f, SEAT)?;
+        return Ok(shared::per_chain(&mut c, f, |c, f| crate::deskverbs::run(verb, c, f).unwrap_or_else(|| Err(crate::fault::Fault::Arg(verb.to_string())))));
     }
     match verb {
         "vault-init" => Ok(one(f, vault_init)?),
@@ -129,12 +121,9 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
     }
 }
 
-fn one(f: &Flags, g: impl FnOnce(&Ctx, &Flags) -> R<Out>) -> Result<Out, Misuse> {
-    let c = shared::ctx(f, Seat::Seller)?;
-    Ok(match g(&c, f) {
-        Ok(v) => v,
-        Err(e) => crate::answer::refuse(&c.why_locked(e)),
-    })
+fn one(f: &Flags, g: impl Fn(&Ctx, &Flags) -> R<Out>) -> Result<Out, Misuse> {
+    let mut c = shared::ctx(f, Seat::Seller)?;
+    Ok(shared::per_chain(&mut c, f, g))
 }
 
-const NOT_SENT: &str = "E_V_NOT_SENT";
+const NOT_SENT: &str = eravon_goods::goods::HELD;

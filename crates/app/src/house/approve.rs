@@ -56,7 +56,7 @@ fn queue(shell: &mut Shell, a: Asked) {
 }
 
 pub fn holding(shell: &Shell) -> bool {
-    shell.desk.door_held.iter().any(|h| h.open_until.is_some())
+    shell.desk.door_held.iter().any(|h| h.open_until.is_some()) || shell.desk.door_local.is_some()
 }
 
 fn front(shell: &Shell) -> Option<usize> {

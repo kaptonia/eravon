@@ -52,7 +52,7 @@ fn arg(v: &a1::abi::Val) -> String {
 }
 
 pub fn events(w: &Wire<'_>, instance: &str, opened: u64) -> Result<Vec<Ev>, Why> {
-    let (rows, _) = eravon_chain::read::logs(w.t, w.table, instance, eravon_chain::read::instance_from(opened), eravon_chain::seam::Upto::Latest)
+    let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, eravon_chain::read::instance_from(opened), eravon_chain::seam::Upto::Latest))
         .map_err(|e| why(e.name(), e.detail()))?;
     let mut out = Vec::new();
     for row in &rows {
@@ -97,7 +97,7 @@ fn deployed(w: &Wire<'_>, instance: &str, case_id: &str, opened: u64, with_event
         return Ok(None);
     }
     crate::mark::mark(crate::mark::FEATURE);
-    let g = a1::chain::generation_of_code(&code, w.logic).map_err(a1w)?;
+    let g = a1::chain::generation_of_code(w.table.on, &code, w.logic).map_err(a1w)?;
     case_of(w, instance, case_id, opened, with_events, g).map(Some)
 }
 
@@ -106,15 +106,15 @@ pub fn events_of_many(w: &Wire<'_>, instances: &[(String, u64)]) -> Result<Vec<V
     let mut out: Vec<Vec<Ev>> = vec![Vec::new(); instances.len()];
     let mut order: Vec<usize> = (0..instances.len()).collect();
     order.sort_by(|a, b| instances[*a].1.cmp(&instances[*b].1).then_with(|| instances[*a].0.to_ascii_lowercase().cmp(&instances[*b].0.to_ascii_lowercase())));
-    let reads: Vec<(Vec<String>, u64, eravon_chain::seam::Upto)> = order
+    let reads: Vec<eravon_chain::read::LogAsk> = order
         .chunks(eravon_chain::seam::FILTER_FAN)
-        .map(|part| (part.iter().map(|i| instances[*i].0.to_ascii_lowercase()).collect(), part.iter().map(|i| eravon_chain::read::instance_from(instances[*i].1)).min().unwrap_or(0), eravon_chain::seam::Upto::Latest))
+        .map(|part| eravon_chain::read::LogAsk::instances(&part.iter().map(|i| instances[*i].0.to_ascii_lowercase()).collect::<Vec<_>>(), part.iter().map(|i| eravon_chain::read::instance_from(instances[*i].1)).min().unwrap_or(0), eravon_chain::seam::Upto::Latest))
         .collect();
-    eravon_chain::read::logs_at_any_ahead(w.t, w.table, &reads);
+    eravon_chain::read::logs_asked_ahead(w.t, w.table, &reads, false);
     for part in order.chunks(eravon_chain::seam::FILTER_FAN) {
         let addrs: Vec<String> = part.iter().map(|i| instances[*i].0.to_ascii_lowercase()).collect();
         let from = part.iter().map(|i| eravon_chain::read::instance_from(instances[*i].1)).min().unwrap_or(0);
-        let (rows, _) = eravon_chain::read::logs_at_any(w.t, w.table, &addrs, from, eravon_chain::seam::Upto::Latest).map_err(|e| why(e.name(), e.detail()))?;
+        let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instances(&addrs, from, eravon_chain::seam::Upto::Latest)).map_err(|e| why(e.name(), e.detail()))?;
         for row in &rows {
             let l = eravon_scan::log::Log::read(row).map_err(|e| why(&e.name(), e.detail()))?;
             let Some(i) = part.iter().copied().find(|i| instances[*i].0.eq_ignore_ascii_case(&l.address) && l.block >= eravon_chain::read::instance_from(instances[*i].1)) else {

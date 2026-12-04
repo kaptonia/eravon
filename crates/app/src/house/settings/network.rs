@@ -1,11 +1,15 @@
 use super::*;
 
 pub(super) fn wire(data: &str, me: &str) -> Result<(Auto, Table), Said> {
-    let nodes = eravon_vault::store::endpoints(data, me).map_err(|e| bad(e.name(), e.detail()))?;
+    wire_on(data, me, crate::house::coin::here(data, me))
+}
+
+pub(super) fn wire_on(data: &str, me: &str, chain: u64) -> Result<(Auto, Table), Said> {
+    let (nodes, facts) = eravon_vault::store::reach(data, me, chain).map_err(|e| bad(e.name(), e.detail()))?;
     if nodes.is_empty() {
         return Err(bad("E_S9_NO_ENDPOINTS", crate::house::i18n::t(crate::house::i18n::Key::SetNoEndpoints)));
     }
-    let table = Table::new(nodes).map_err(|e| bad(e.name(), e.detail()))?;
+    let table = Table::new(chain, nodes).map_err(|e| bad(e.name(), e.detail()))?.with_facts(facts);
     let t = Auto::web_roots().map_err(|e| bad(e.name(), e.detail()))?;
     Ok((t, table))
 }

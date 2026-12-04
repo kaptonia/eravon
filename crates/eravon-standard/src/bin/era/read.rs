@@ -7,7 +7,16 @@ pub(super) fn table(f: &Flags) -> Result<Result<Table, a2::fault::Fault>, Misuse
     if inline.is_empty() {
         return Err(Misuse::missing("--endpoint"));
     }
-    Ok(Table::new(inline.iter().map(|x| (*x).to_string()).collect()))
+    Ok(Table::new(era_chain(f), inline.iter().map(|x| (*x).to_string()).collect()))
+}
+
+pub(super) fn era_chain(f: &Flags) -> u64 {
+    f.one("--chain").and_then(|s| s.parse().ok()).unwrap_or(eravon_literals::constants::default_network().chain_id)
+}
+
+pub(super) fn standard_of(f: &Flags) -> (u64, &'static str, &'static str) {
+    let t = eravon_literals::constants::STANDARD_TABLE;
+    (era_chain(f), t.logic, t.proxy_code_hash)
 }
 
 pub(super) fn wire(f: &Flags) -> a2::fault::R<Auto> {

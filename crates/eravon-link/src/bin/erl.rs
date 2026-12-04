@@ -74,22 +74,7 @@ fn read_file(path: &str) -> Result<Vec<u8>, Misuse> {
         return Err(Misuse::unreadable(path, eravon_literals::misuse::TOO_BIG));
     }
     let b = std::fs::read(path).map_err(|_| Misuse::unreadable(path, eravon_literals::misuse::UNREADABLE))?;
-    on_its_chain(&b);
     Ok(b)
-}
-
-fn on_its_chain(b: &[u8]) {
-    use eravon_literals::json::In;
-    let Ok(v) = eravon_literals::json::read(b) else { return };
-    let id = |v: &In| match v.get("chainId") {
-        Some(In::Int(n)) if *n > 0 => Some(*n as u64),
-        _ => None,
-    };
-    if let Some(c) = id(&v).or_else(|| v.get("listing").and_then(id)) {
-        if eravon_literals::constants::network_of(c).is_some() {
-            eravon_literals::constants::select_chain(c);
-        }
-    }
 }
 
 fn read_records(path: &str) -> Result<Records, Misuse> {

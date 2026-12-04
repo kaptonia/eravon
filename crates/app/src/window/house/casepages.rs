@@ -294,7 +294,9 @@ pub(in crate::window) fn bench_page(
                             if let Some(g) = &gname {
                                 f.info(ui, &w(K::CandsGuild), Show::Text(g));
                             }
-                            f.info(ui, &w(K::JudgeRecipient), Show::Text(&crate::house::judge_card::pick_said(c)));
+                            if let Some(p) = crate::house::judge_card::pick_said(c) {
+                                f.info(ui, &w(K::JudgeRecipient), Show::Text(&p));
+                            }
                         }
                         None if sat.is_some() => {
                             copied = f.info(ui, &w(K::OrdersKvJudgeAddr), Show::Short(sat.unwrap_or_default()));

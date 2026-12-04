@@ -35,7 +35,7 @@ fn enroll_one(
     w: &Wire<'_>,
     c: &a3::scan::Case,
 ) -> Result<String, Why> {
-    let id = c.case_id[2..18].to_string();
+    let id = order::record_id(data, me, &c.case_id, w.chain_id);
     let mut o = Order {
         id: id.clone(),
         case_id: c.case_id.clone(),
@@ -60,6 +60,7 @@ fn enroll_one(
         opened: c.block,
         extra: Vec::new(),
     };
+    o.set_chain(w.chain_id);
     let r = match a3::scan::rebuild(w.t, w.table, &c.tx, w.chain_id, w.logic, &c.case_id)
         .map_err(a3w)?
     {
@@ -172,7 +173,8 @@ fn catch_up(
     mut post: Option<&mut dyn Post>,
     out: &mut Swept,
 ) -> Result<(), Why> {
-    let all = order::all(data, me)?;
+    let mut all = order::all(data, me)?;
+    all.retain(|o| crate::poll::order_chain(data, me, o) == w.chain_id);
     let polled = |o: &order::Order| o.state.open() || (matches!(o.state, State::Expired | State::Revoked) && o.expire_tx.is_empty());
     let deals: Vec<(&order::Order, crate::poll::Deal)> = all.iter().filter(|o| polled(o)).filter_map(|o| crate::poll::deal(data, me, o, w).ok().map(|d| (o, d))).collect();
     crate::poll::ahead_rounds(w, &deals.iter().map(|(o, d)| (*o, d)).collect::<Vec<_>>());
@@ -205,7 +207,7 @@ fn catch_up(
 }
 
 
-pub(crate) fn party_keys(data: &str, me: &str) -> Result<Vec<String>, Why> {
+pub fn party_keys(data: &str, me: &str) -> Result<Vec<String>, Why> {
     eravon_vault::keyset::seller(data, me).map_err(|e| why(e.name(), e.detail()))
 }
 
@@ -237,7 +239,8 @@ pub fn startup(
         foreign,
         ..Swept::default()
     };
-    let known = order::all(data, me)?;
+    let mut known = order::all(data, me)?;
+    known.retain(|o| crate::poll::order_chain(data, me, o) == w.chain_id);
     let enrolling: Vec<String> = cases
         .iter()
         .filter(|c| match known.iter().find(|o| o.instance.eq_ignore_ascii_case(&c.instance)) {

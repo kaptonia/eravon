@@ -94,10 +94,13 @@ impl Win {
         let active_unread = h.cards.active.as_ref().err().is_some_and(|e| super::unread(&e.0));
         let income_unread = h.cards.income.as_ref().err().is_some_and(|e| super::unread(&e.0));
         let active = h.cards.active.as_ref().map(|n| n.to_string()).unwrap_or_else(|e| fig_of(&e.0));
+        let many_chains = self.shell.settings.chains.len() > 1;
+        let names: Vec<(u64, String)> = self.shell.settings.chains.iter().map(|c| (c.chain_id, crate::house::coin::chain_name(c.chain_id, c.name.as_deref()))).collect();
+        let on_chain = |chain: u64, word: String| if many_chains { format!("{word} · {}", names.iter().find(|(c, _)| *c == chain).map_or_else(|| crate::house::coin::chain_name(chain, None), |(_, n)| n.clone())) } else { word };
         let (whole, cut): (Vec<String>, bool) = match &h.cards.income {
             Ok(v) => (
-                v.iter().map(|x| crate::house::coin::amount(lang, &x.total, x.decimals, &x.token, crate::house::coin::Form::Full)).collect(),
-                v.iter().any(|x| crate::house::coin::cut(lang, &x.total, x.decimals, &x.token).is_some()),
+                v.iter().map(|x| on_chain(x.chain, crate::house::coin::amount(x.chain, lang, &x.total, x.decimals, &x.token, crate::house::coin::Form::Full))).collect(),
+                v.iter().any(|x| crate::house::coin::cut(x.chain, lang, &x.total, x.decimals, &x.token).is_some()),
             ),
             Err(_) => (Vec::new(), false),
         };
@@ -105,13 +108,17 @@ impl Win {
             Ok(v) if v.is_empty() => (vec![("0".to_string(), String::new())], 0),
             Ok(v) => {
                 let split = match v.as_slice() {
-                    [one] => vec![crate::house::coin::parts(lang, &one.total, one.decimals, &one.token, crate::house::coin::Form::Short)],
-                    many => many.iter().map(|x| (crate::house::coin::amount(lang, &x.total, x.decimals, &x.token, crate::house::coin::Form::Short), String::new())).collect(),
+                    [one] => {
+                        let ((fig, _), unit) = crate::house::coin::parts(one.chain, lang, &one.total, one.decimals, &one.token);
+                        vec![(fig, on_chain(one.chain, unit))]
+                    }
+                    many => many.iter().map(|x| (on_chain(x.chain, crate::house::coin::pair(x.chain, lang, &x.total, x.decimals, &x.token).0), String::new())).collect(),
                 };
                 (split, v.iter().map(|x| x.count).sum())
             }
             Err(e) => (vec![(fig_of(&e.0), String::new())], 0),
         };
+        let short = (!h.short.is_empty()).then(|| crate::house::i18n::filln(crate::house::i18n::Key::HomeChainsShort, &[&h.short.iter().map(|c| names.iter().find(|(x, _)| x == c).map_or_else(|| crate::house::coin::chain_name(*c, None), |(_, n)| n.clone())).collect::<Vec<_>>().join("、")]));
         let goods = h.goods.as_ref().map(|n| n.to_string()).unwrap_or_else(|_| unsynced.clone());
         let cands = h.cands.as_ref().map(|n| n.to_string()).unwrap_or_else(|_| unsynced.clone());
         let mut go: Option<Option<Page>> = None;
@@ -120,10 +127,10 @@ impl Win {
         eravon_ui::motion::stagger(ui, egui::Id::new(("eravon-stagger", 0)), since.to_bits(), 0, |ui| {
             eravon_ui::grid::tiles(ui, "tiles-1", 4, |ui, i| {
                 let hit = match i {
-                    0 => card::tile(ui, &card::Tile { title: &t(crate::house::i18n::Key::OrdersActive), figure: &active, mark: None, figure_colour: None, sub: &if active_unread { super::unread_word(syncing) } else { format!("{} {}", eravon_home::notes::orders_to_handle(h.notes.as_deref().unwrap_or_default(), &h.marks), t(crate::house::i18n::Key::HomeTodo)) }, mono_figure: false, clickable: true }).clicked(),
+                    0 => card::tile(ui, &card::Tile { title: &t(crate::house::i18n::Key::OrdersActive), figure: &active, mark: None, figure_colour: None, sub: &if active_unread { super::unread_word(syncing) } else if let Some(s) = &short { s.clone() } else { format!("{} {}", eravon_home::notes::orders_to_handle(h.notes.as_deref().unwrap_or_default(), &h.marks), t(crate::house::i18n::Key::HomeTodo)) }, mono_figure: false, clickable: true }).clicked(),
                     1 => {
                         let (title, figure) = super::money_tile(ui, &t(crate::house::i18n::Key::HomeIncome), &income);
-                        let r = card::tile(ui, &card::Tile { title: &title, figure: &figure, mark: None, figure_colour: None, sub: &if income_unread { super::unread_word(syncing) } else { crate::house::i18n::filln(crate::house::i18n::Key::HomeCount, &[&count.to_string()]) }, mono_figure: false, clickable: true });
+                        let r = card::tile(ui, &card::Tile { title: &title, figure: &figure, mark: None, figure_colour: None, sub: &if income_unread { super::unread_word(syncing) } else if let Some(s) = &short { s.clone() } else { crate::house::i18n::filln(crate::house::i18n::Key::HomeCount, &[&count.to_string()]) }, mono_figure: false, clickable: true });
                         if cut || figure.ends_with('…') { eravon_ui::layer::tip(r, whole.join("\n")) } else { r }.clicked()
                     }
                     2 => card::tile(ui, &card::Tile { title: &t(crate::house::i18n::Key::NavGoods), figure: &goods, mark: None, figure_colour: None, sub: &t(crate::house::i18n::Key::HomeOnSale), mono_figure: false, clickable: true }).clicked(),

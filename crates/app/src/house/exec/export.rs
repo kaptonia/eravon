@@ -42,7 +42,8 @@ fn local(sh: &mut Shell, a: &Act) -> Said {
         }
         Step::ExPick => {
             let i = a.arg("instance")?;
-            if let Err(e) = ex.choose(&i) {
+            let chain = a.opt("chain").and_then(|x| x.trim().parse::<u64>().ok());
+            if let Err(e) = ex.choose(&i, chain) {
                 ex.said = Some(e);
             }
             i

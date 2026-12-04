@@ -6,16 +6,145 @@ use crate::quote;
 use crate::registry;
 use crate::wire::Wire;
 
+pub const E_LEDGER_UNDECIDED: &str = "E_ACT_LEDGER_UNDECIDED";
+pub const E_LEDGER_BROKEN: &str = "E_ACT_LEDGER_BROKEN";
+pub const E_JUDGE_LINEAGE: &str = "E_ACT_JUDGE_LINEAGE";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Undecided {
+    Unadded(Vec<u64>),
+    Unread(Vec<u64>),
+    Unproved(usize),
+    Stopped(usize),
+    Absent,
+}
+
+impl Undecided {
+    pub fn word(&self) -> &'static str {
+        match self {
+            Undecided::Unadded(_) => "unadded",
+            Undecided::Unread(_) => "unread",
+            Undecided::Unproved(_) => "unproved",
+            Undecided::Stopped(_) => "stopped",
+            Undecided::Absent => "absent",
+        }
+    }
+
+    pub fn says(&self) -> String {
+        match self {
+            Undecided::Unadded(cs) => format!("{UNADDED_SAYS}{}", cs.iter().map(|c| chain_said(*c)).collect::<Vec<_>>().join(CHAINS_JOIN)),
+            Undecided::Unread(cs) => format!("{UNREAD_SAYS}{}", cs.iter().map(|c| chain_said(*c)).collect::<Vec<_>>().join(CHAINS_JOIN)),
+            Undecided::Unproved(n) => format!("{}{n}{}", UNPROVED_SAYS.0, UNPROVED_SAYS.1),
+            Undecided::Stopped(n) => format!("{}{n}{}", STOPPED_SAYS.0, STOPPED_SAYS.1),
+            Undecided::Absent => ABSENT_SAYS.to_string(),
+        }
+    }
+
+    pub fn of_said(detail: &str) -> Option<Undecided> {
+        let count = |(head, tail): (&str, &str)| -> Option<usize> { detail[detail.find(head)? + head.len()..].split_once(tail)?.0.parse().ok() };
+        let chains_after = |says: &str| -> Option<Vec<u64>> {
+            let at = detail.find(says)?;
+            let chains: Option<Vec<u64>> = detail[at + says.len()..].split(CHAINS_JOIN).map(|one| one.rsplit(CHAIN_WORD).next().map(|n| n.trim_end_matches(')')).and_then(|n| n.parse().ok())).collect();
+            chains.filter(|c| !c.is_empty())
+        };
+        if detail.contains(UNADDED_SAYS) {
+            return chains_after(UNADDED_SAYS).map(Undecided::Unadded);
+        }
+        if detail.contains(UNREAD_SAYS) {
+            return chains_after(UNREAD_SAYS).map(Undecided::Unread);
+        }
+        if let Some(n) = count(UNPROVED_SAYS) {
+            return Some(Undecided::Unproved(n));
+        }
+        if let Some(n) = count(STOPPED_SAYS) {
+            return Some(Undecided::Stopped(n));
+        }
+        detail.contains(ABSENT_SAYS).then_some(Undecided::Absent)
+    }
+}
+
+const UNADDED_SAYS: &str = "判官声明的基底里有这个家没添的链:";
+const UNREAD_SAYS: &str = "判官声明的基底里有这个家读不到的链:";
+const CHAINS_JOIN: &str = "、";
+const CHAIN_WORD: &str = "链 ";
+const UNPROVED_SAYS: (&str, &str) = ("决定这一判的 ", " 条锚取不到证据");
+const STOPPED_SAYS: (&str, &str) = ("结构核要补证的 ", " 条锚补不完");
+const ABSENT_SAYS: &str = "日志里没有一条带着这一判法条目且算数的锚";
+
+pub fn unadded_out(chain: u64) -> eravon_literals::json::Out {
+    use eravon_literals::json::Out;
+    let mut m = vec![("chainId", Out::N(chain))];
+    if let Some(n) = eravon_literals::constants::network_of(chain) {
+        m.push(("name", Out::S(n.name.to_string())));
+    }
+    Out::O(m)
+}
+
+pub fn chain_said(chain: u64) -> String {
+    match eravon_literals::constants::network_of(chain) {
+        Some(n) => format!("{}({CHAIN_WORD}{chain})", n.name),
+        None => format!("{CHAIN_WORD}{chain}"),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LedgerState {
-    pub label: String,
-    pub narrow: Vec<String>,
-    pub entries: usize,
     pub in_lineage: bool,
     pub amanah_found: bool,
     pub amanah_discarded: bool,
-    pub discarded: Vec<String>,
-    pub unchecked: Vec<String>,
+    pub broken: bool,
+    pub undecided: Option<Undecided>,
+    pub unadded: Vec<u64>,
+    pub unread: Vec<u64>,
+}
+
+impl LedgerState {
+    pub fn of(f: &eravon_scan::fast::Fast, judge: &str, want: &str) -> LedgerState {
+        let l = f.ledger();
+        let lineage = in_lineage(l, judge);
+        let found = l.entry(want).is_some_and(|e| e.value.get("entryType").and_then(Value::as_str) == Some(eravon_galeed::body::AMANAH));
+        let discarded = !found && l.discarded_entry(want).is_some();
+        let unadded = l.unadded.clone();
+        let unread = l.unread.clone();
+        let fast = f.undecided();
+        let undecided = match fast {
+            Some(eravon_scan::fast::Undecided::Unproved(h)) => Some(Undecided::Unproved(h.len())),
+            Some(eravon_scan::fast::Undecided::Stopped(h)) => Some(Undecided::Stopped(h.len())),
+            None if (!lineage || (!found && !discarded)) && !unadded.is_empty() => Some(Undecided::Unadded(unadded.clone())),
+            None if (!lineage || (!found && !discarded)) && !unread.is_empty() => Some(Undecided::Unread(unread.clone())),
+            None if lineage && !found && !discarded => Some(Undecided::Absent),
+            None => None,
+        };
+        let broken = f.undecided().is_none() && l.broken();
+        LedgerState { in_lineage: lineage, amanah_found: found, amanah_discarded: discarded, broken, undecided, unadded, unread }
+    }
+
+    pub fn offers(&self) -> bool {
+        !self.broken && self.undecided.is_none() && self.in_lineage && self.amanah_found
+    }
+
+    pub fn gate(&self, judge: &str, want: &str) -> Result<(), (&'static str, String)> {
+        if self.broken {
+            return Err((E_LEDGER_BROKEN, format!("判官 {judge} 的账本有硬伤(结构核坐实):不过")));
+        }
+        if let Some(u @ (Undecided::Unproved(_) | Undecided::Stopped(_))) = &self.undecided {
+            return Err((E_LEDGER_UNDECIDED, format!("判官 {judge} 的账本未能判定:{}", u.says())));
+        }
+        if !self.in_lineage {
+            return match &self.undecided {
+                Some(u) => Err((E_LEDGER_UNDECIDED, format!("判官 {judge} 的账本未能判定:{}", u.says()))),
+                None => Err((E_JUDGE_LINEAGE, format!("账本世系里没有 {judge}:这张资料不是此账本主人的"))),
+            };
+        }
+        if !self.amanah_found && self.amanah_discarded {
+            return Err((crate::act::E_ACT_AMANAH_DISCARDED, format!("判法条目 {want} {}", eravon_scan::ledger::DISCARDED_SAYS)));
+        }
+        if !self.amanah_found {
+            let u = self.undecided.clone().unwrap_or(Undecided::Absent);
+            return Err((E_LEDGER_UNDECIDED, format!("判法条目 {want} 未能判定:{}", u.says())));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +186,7 @@ pub struct JudgeView {
     pub beyond: Vec<(String, String)>,
     pub amanah: String,
     pub root: String,
+    pub basis: Value,
     pub version: Option<u64>,
     pub text: Option<String>,
     pub accepting: bool,
@@ -70,7 +200,7 @@ pub struct JudgeView {
 
 impl JudgeView {
     pub fn offers(&self) -> bool {
-        self.ledger.as_ref().is_ok_and(|l| l.in_lineage && l.amanah_found)
+        self.ledger.as_ref().is_ok_and(LedgerState::offers)
     }
 
     pub fn selectable(&self) -> bool {
@@ -79,11 +209,17 @@ impl JudgeView {
 
     pub fn law(&self) -> Result<u64, Unread> {
         let l = self.ledger.as_ref().map_err(|e| Unread::Ledger(e.clone()))?;
+        if l.broken {
+            return Err(Unread::Broken);
+        }
+        if matches!(l.undecided, Some(Undecided::Unproved(_) | Undecided::Stopped(_))) {
+            return Err(Unread::Undecided);
+        }
         if !l.in_lineage {
-            return Err(Unread::Stranger);
+            return Err(if l.undecided.is_some() { Unread::Undecided } else { Unread::Stranger });
         }
         if !l.amanah_found {
-            return Err(if l.amanah_discarded { Unread::Discarded } else { Unread::NotInLedger });
+            return Err(if l.amanah_discarded { Unread::Discarded } else { Unread::Undecided });
         }
         self.version.ok_or(Unread::NoVersion)
     }
@@ -93,7 +229,8 @@ impl JudgeView {
 pub enum Unread {
     Ledger(String),
     Stranger,
-    NotInLedger,
+    Undecided,
+    Broken,
     Discarded,
     NoVersion,
 }
@@ -103,7 +240,8 @@ impl Unread {
         match self {
             Unread::Ledger(_) => "ledger",
             Unread::Stranger => "stranger",
-            Unread::NotInLedger => "notInLedger",
+            Unread::Undecided => "undecided",
+            Unread::Broken => "broken",
             Unread::Discarded => "discarded",
             Unread::NoVersion => "noVersion",
         }
@@ -121,7 +259,7 @@ pub fn resign_due(signed: &str, fresh: &str) -> bool {
 
 
 pub fn open(w: &Wire, logs: &Logs, addr: &str, seen: &str) -> Result<JudgeView, Absent> {
-    open_read(w, logs, addr, seen).map(|(v, _)| v)
+    open_read(w, logs, addr, seen, None).map(|(v, _)| v)
 }
 
 pub fn name_of(logs: &Logs, addr: &str) -> Option<String> {
@@ -153,11 +291,17 @@ pub struct InCase {
     pub frozen_version: Option<u64>,
     pub frozen_text: Option<String>,
     pub frozen_discarded: bool,
-    pub ledger: Result<eravon_scan::ledger::Ledger, String>,
+}
+
+fn is_amanah(v: &Value) -> bool {
+    v.get("entryType").and_then(Value::as_str) == Some(eravon_galeed::body::AMANAH)
+}
+
+fn text_sha(t: &str) -> String {
+    eravon_galeed::hash::sha256(t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>()
 }
 
 pub fn frozen_in(l: &eravon_scan::ledger::Ledger, amanah_hash: &str) -> Option<(Option<u64>, Option<String>)> {
-    let is_amanah = |v: &Value| v.get("entryType").and_then(Value::as_str) == Some(eravon_galeed::body::AMANAH);
     let of = |v: &Value| {
         let body = v.get("body");
         let version = body.and_then(|b| b.get("version")).and_then(|x| match x {
@@ -171,54 +315,49 @@ pub fn frozen_in(l: &eravon_scan::ledger::Ledger, amanah_hash: &str) -> Option<(
         return Some(of(&e.value));
     }
     let want = amanah_hash.trim_start_matches("0x").to_ascii_lowercase();
-    l.entries.iter().rev().filter(|e| is_amanah(&e.value)).map(|e| of(&e.value)).find(|(_, text)| {
-        text.as_deref().is_some_and(|t| eravon_galeed::hash::sha256(t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>() == want)
-    })
+    l.entries.iter().rev().filter(|e| is_amanah(&e.value)).map(|e| of(&e.value)).find(|(_, text)| text.as_deref().is_some_and(|t| text_sha(t) == want))
+}
+
+pub fn frozen_wants(amanah_hash: &str) -> impl Fn(&eravon_scan::ledger::Untested) -> bool + '_ {
+    let want = amanah_hash.trim_start_matches("0x").to_ascii_lowercase();
+    move |u: &eravon_scan::ledger::Untested| {
+        u.hash.eq_ignore_ascii_case(amanah_hash)
+            || u.bytes.as_deref().and_then(|b| eravon_galeed::entry::accept(b).ok()).is_some_and(|e| is_amanah(&e.value) && e.value.get("body").and_then(|b| b.get("text_md")).and_then(Value::as_str).is_some_and(|t| text_sha(t) == want))
+    }
 }
 
 pub fn in_case(w: &Wire, logs: &Logs, addr: &str, amanah_hash: &str) -> Result<InCase, Absent> {
-    let (view, ledger) = open_read(w, logs, addr, "")?;
-    let (frozen_version, frozen_text) = ledger.as_ref().ok().and_then(|l| frozen_in(l, amanah_hash)).unwrap_or((None, None));
-    let frozen_discarded = frozen_text.is_none() && ledger.as_ref().is_ok_and(|l| l.discarded_entry(amanah_hash).is_some());
-    Ok(InCase { view, frozen: amanah_hash.to_ascii_lowercase(), frozen_version, frozen_text, frozen_discarded, ledger })
+    let wants = frozen_wants(amanah_hash);
+    let (view, read) = open_read(w, logs, addr, "", Some(&wants))?;
+    let decided = read.as_ref().ok().filter(|f| f.undecided().is_none()).map(|f| f.ledger());
+    let (frozen_version, frozen_text) = decided.and_then(|l| frozen_in(l, amanah_hash)).unwrap_or((None, None));
+    let frozen_discarded = frozen_text.is_none() && decided.is_some_and(|l| l.discarded_entry(amanah_hash).is_some());
+    Ok(InCase { view, frozen: amanah_hash.to_ascii_lowercase(), frozen_version, frozen_text, frozen_discarded })
 }
 
-fn open_read(w: &Wire, logs: &Logs, addr: &str, seen: &str) -> Result<(JudgeView, Result<eravon_scan::ledger::Ledger, String>), Absent> {
+type Wants<'a> = &'a dyn Fn(&eravon_scan::ledger::Untested) -> bool;
+
+fn open_read(w: &Wire, logs: &Logs, addr: &str, seen: &str, extra: Option<Wants<'_>>) -> Result<(JudgeView, Result<eravon_scan::fast::Fast, String>), Absent> {
     crate::mark::mark(crate::mark::FEATURE);
-    let chain = eravon_roster::pool::standard_chain_id();
+    let chain = w.table.on;
     let r = adapter::resolve_judge(logs, &addr.to_ascii_lowercase());
     let identity = adapter::resolve_identity(logs, &addr.to_ascii_lowercase());
     let (block, word, doc) = handed_or_latest(logs, &r)?;
-    let read = read_ledger(w, chain, &doc.root, &doc.basis);
-    let amanah = read.as_ref().ok().and_then(|l| l.entry(bound_of(&doc.entry_id, seen))).filter(|e| e.value.get("entryType").and_then(Value::as_str) == Some(eravon_galeed::body::AMANAH));
+    let want = bound_of(&doc.entry_id, seen).to_string();
+    let wants = |u: &eravon_scan::ledger::Untested| u.hash.eq_ignore_ascii_case(&want) || extra.is_some_and(|f| f(u));
+    let read = read_ledger(w, &doc.root, &doc.basis, &wants);
+    let decided = read.as_ref().ok().filter(|f| f.undecided().is_none()).map(|f| f.ledger());
+    let amanah = decided.and_then(|l| l.entry(&want)).filter(|e| is_amanah(&e.value));
     let body = amanah.and_then(|e| e.value.get("body"));
     let version = body.and_then(|b| b.get("version")).and_then(|x| match x {
         Value::Int(n) => Some(*n),
         _ => None,
     });
     let text = body.and_then(|b| b.get("text_md")).and_then(Value::as_str).map(str::to_string);
-    let quotes = if amanah.is_some() { quote::rows(body.and_then(|b| b.get("quotes"))) } else { Vec::new() };
+    let quotes = if amanah.is_some() { quote::rows(body.and_then(|b| b.get("quotes")), chain, w.table.facts.pace_ms) } else { Vec::new() };
     let decimals = decimals_list(w, &quotes);
-    let ledger = read.as_ref().map(|l| LedgerState {
-        label: l.label(),
-        narrow: l.narrow.clone(),
-        entries: l.entries.len(),
-        in_lineage: in_lineage(l, &doc.judge),
-        amanah_found: amanah.is_some(),
-        amanah_discarded: amanah.is_none() && l.discarded_entry(bound_of(&doc.entry_id, seen)).is_some(),
-        discarded: l.discarded.iter().map(|d| format!("{} · {}", d.entry_id, d.tx)).collect(),
-        unchecked: l.unchecked.iter().map(|n| format!("{} #{}:{}", n.tx, n.log_index, n.reason)).collect(),
-    }).map_err(|e| e.clone());
-    let dated = |l: &eravon_scan::ledger::Ledger| {
-        l.entries
-            .iter()
-            .filter(|e| matches!(e.value.get("entryType").and_then(Value::as_str), Some(t) if t == eravon_galeed::body::JUDGMENT || t == eravon_galeed::body::RESIGNATION))
-            .filter(|e| !l.records.iter().any(|r| r.block_number == e.block && r.tx.eq_ignore_ascii_case(&e.tx)))
-            .map(|e| e.block)
-            .collect::<Vec<u64>>()
-    };
-    eravon_scan::scan::ahead_stamps(&w.t, &w.table, &std::iter::once(block).chain(read.as_ref().map(dated).unwrap_or_default()).collect::<Vec<u64>>());
-    let records = Some(read.as_ref().map(|l| records_of(w, l)).map_err(|e| e.clone()));
+    let ledger = read.as_ref().map(|f| LedgerState::of(f, &doc.judge, &want)).map_err(|e| e.clone());
+    let records = Some(read.as_ref().map(|f| records_of(w, f.ledger())).map_err(|e| e.clone()));
     let view = JudgeView {
         listed: addr.to_ascii_lowercase(),
         address: r.final_addr.clone(),
@@ -234,6 +373,7 @@ fn open_read(w: &Wire, logs: &Logs, addr: &str, seen: &str) -> Result<(JudgeView
         amanah: doc.entry_id.clone(),
         bound: doc.entry_id.clone(),
         root: doc.root.clone(),
+        basis: doc.basis.clone(),
         version,
         text,
         accepting: r.active,
@@ -247,12 +387,35 @@ fn open_read(w: &Wire, logs: &Logs, addr: &str, seen: &str) -> Result<(JudgeView
     Ok((view, read))
 }
 
-fn read_ledger(w: &Wire, chain: u64, root: &str, basis: &Value) -> Result<eravon_scan::ledger::Ledger, String> {
+fn read_ledger(w: &Wire, root: &str, basis: &Value, wants: Wants<'_>) -> Result<eravon_scan::fast::Fast, String> {
     let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
     let ev = eravon_scan::evidence::OnChain { t: &w.t, table: &w.table };
-    eravon_scan::ledger::read(&w.t, &w.table, &ev, chain, root, basis, head).map_err(|e| format!("{}:{}", e.name(), e.detail()))
+    eravon_scan::fast::read(&w.t, &w.table, &ev, head, root, basis, wants).map_err(|e| format!("{}:{}", e.name(), e.detail()))
 }
 
+
+pub fn fast(w: &Wire, root: &str, basis: &Value, wants: Wants<'_>) -> Result<eravon_scan::fast::Fast, String> {
+    let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
+    let ev = eravon_scan::evidence::OnChain { t: &w.t, table: &w.table };
+    eravon_scan::fast::read(&w.t, &w.table, &ev, head, root, basis, wants).map_err(|e| format!("{}:{}", e.name(), e.detail()))
+}
+
+pub fn whole(w: &Wire, root: &str, basis: &Value, progress: Option<&dyn Fn(u64, u64)>) -> Result<eravon_scan::ledger::Ledger, String> {
+    let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
+    let ev = eravon_scan::evidence::OnChain { t: &w.t, table: &w.table };
+    eravon_scan::ledger::Reader::over(&w.t, &w.table, &ev, head, root, basis).and_then(|mut r| r.judge(None, progress)).map_err(|e| format!("{}:{}", e.name(), e.detail()))
+}
+
+pub fn offered_word(logs: &Logs, addr: &str) -> Result<String, Absent> {
+    let r = adapter::resolve_judge(logs, &addr.to_ascii_lowercase());
+    handed_or_latest(logs, &r).map(|(_, _, doc)| doc.entry_id.clone())
+}
+
+pub fn doc_of(logs: &Logs, addr: &str) -> Result<(String, Value), Absent> {
+    let r = adapter::resolve_judge(logs, &addr.to_ascii_lowercase());
+    let (_, _, doc) = handed_or_latest(logs, &r)?;
+    Ok((doc.root.clone(), doc.basis.clone()))
+}
 
 fn bound_of<'a>(offered: &'a str, _seen: &'a str) -> &'a str {
     offered
@@ -264,29 +427,58 @@ pub fn in_lineage(l: &eravon_scan::ledger::Ledger, judge: &str) -> bool {
 }
 
 
+pub struct Row {
+    pub seq: u64,
+    pub record: Record,
+    pub chain: u64,
+    pub block: u64,
+}
+
+pub fn record_rows(l: &eravon_scan::ledger::Ledger) -> Vec<Row> {
+    let kind = |v: &Value| match v.get("entryType").and_then(Value::as_str) {
+        Some(t) if t == eravon_galeed::body::JUDGMENT => Some("裁决".to_string()),
+        Some(t) if t == eravon_galeed::body::RESIGNATION => Some("辞任".to_string()),
+        _ => None,
+    };
+    let seq = |v: &Value| match v.get("seq") {
+        Some(Value::Int(n)) => *n,
+        _ => 0,
+    };
+    let in_line = |v: &Value| v.get("judge").and_then(Value::as_str).is_some_and(|j| l.lineage.iter().any(|k| k.eq_ignore_ascii_case(j)));
+    let mut rows: Vec<Row> = Vec::new();
+    let carried = l.records.iter().filter_map(|r| r.entry.as_ref().map(|b| (b.clone(), r.chain_id, r.block_number, r.tx.clone(), Some(r.block_timestamp), l.emitter_of(&r.tx).unwrap_or_default().to_string())));
+    let left = l.untested.iter().filter_map(|u| u.bytes.as_ref().map(|b| (b.clone(), u.chain_id, u.block_number, u.tx.clone(), None, u.emitter.clone())));
+    for (b, chain, block, tx, at, instance) in carried.chain(left) {
+        let Ok(e) = eravon_galeed::entry::accept(&b) else { continue };
+        let Some(label) = kind(&e.value) else { continue };
+        if !in_line(&e.value) || rows.iter().any(|r| r.record.tx.eq_ignore_ascii_case(&tx)) {
+            continue;
+        }
+        rows.push(Row { seq: seq(&e.value), record: Record { at, label, instance, tx, red: None }, chain, block });
+    }
+    rows.sort_by(|a, b| (a.seq, a.block).cmp(&(b.seq, b.block)));
+    rows
+}
+
 fn records_of(w: &Wire, l: &eravon_scan::ledger::Ledger) -> Vec<Record> {
-    let mut out: Vec<Record> = l
-        .entries
-        .iter()
-        .filter_map(|e| {
-            let t = e.value.get("entryType").and_then(Value::as_str)?;
-            let label = match t {
-                t if t == eravon_galeed::body::JUDGMENT => "裁决".to_string(),
-                t if t == eravon_galeed::body::RESIGNATION => "辞任".to_string(),
-                _ => return None,
-            };
-            let held = l.records.iter().find(|r| r.block_number == e.block && r.tx.eq_ignore_ascii_case(&e.tx)).map(|r| r.block_timestamp);
-            Some(Record { at: held.or_else(|| registry::stamp(w, e.block)), label, instance: l.emitter_of(&e.tx).unwrap_or_default().to_string(), tx: e.tx.clone(), red: None })
-        })
-        .collect();
-    out.extend(l.not_anchors.iter().map(|n| Record { at: None, label: "(不是锚)".into(), instance: String::new(), tx: n.tx.clone(), red: Some(format!("核不认这条为锚:{}", n.reason)) }));
-    out.extend(l.discarded.iter().map(|d| Record { at: registry::stamp(w, d.block), label: "(已丢弃)".into(), instance: l.emitter_of(&d.tx).unwrap_or_default().to_string(), tx: d.tx.clone(), red: Some(format!("{}:{}", d.entry_id, eravon_scan::ledger::DISCARDED_SAYS)) }));
-    out
+    let mut rows = record_rows(l);
+    let mut chains: Vec<u64> = rows.iter().filter(|r| r.record.at.is_none()).map(|r| r.chain).collect();
+    chains.sort_unstable();
+    chains.dedup();
+    for c in chains {
+        let Some(table) = w.table.on_chain(c) else { continue };
+        let blocks: Vec<u64> = rows.iter().filter(|r| r.record.at.is_none() && r.chain == c).map(|r| r.block).collect();
+        eravon_scan::scan::ahead_stamps(&w.t, &table, &blocks);
+        for r in rows.iter_mut().filter(|r| r.record.at.is_none() && r.chain == c) {
+            r.record.at = eravon_scan::scan::block_stamp(&w.t, &table, r.block).ok();
+        }
+    }
+    rows.into_iter().map(|r| r.record).collect()
 }
 
 pub fn decimals_of(w: &Wire, token: &str) -> Option<u64> {
     let rows = eravon_vault::tokens::current();
-    eravon_vault::tokens::decimals_of(&rows, eravon_vault::tokens::chain(), token, None)
+    eravon_vault::tokens::decimals_of(&rows, w.table.on, token, None)
         .map(u64::from)
         .or_else(|| eravon_standard::chain::erc20_decimals(&w.t, &w.table, token))
 }
@@ -299,7 +491,7 @@ pub fn decimals_list(w: &Wire, quotes: &[crate::quote::Row]) -> Vec<(String, Opt
         .iter()
         .map(|q| q.token.clone())
         .chain(units.clone())
-        .filter(|k| eravon_vault::tokens::decimals_of(&rows, eravon_vault::tokens::chain(), k, None).is_none())
+        .filter(|k| eravon_vault::tokens::decimals_of(&rows, w.table.on, k, None).is_none())
         .collect();
     eravon_standard::chain::ahead_decimals(&w.t, &w.table, &unknown);
     for t in quotes.iter().map(|q| q.token.clone()).chain(units) {
@@ -332,6 +524,10 @@ mod frozen_tests {
             entries,
             lineage: Default::default(),
             discarded: vec![],
+            untested: vec![],
+            unadded: vec![],
+            unread: vec![],
+            unproved: vec![],
         }
     }
 
@@ -372,6 +568,20 @@ mod frozen_tests {
 }
 
 #[cfg(test)]
+mod said_tests {
+    use super::*;
+
+    #[test]
+    fn each_undecided_cause_reads_back_from_the_refusal_it_was_said_in() {
+        for u in [Undecided::Unadded(vec![10]), Undecided::Unadded(vec![10, 424_242]), Undecided::Unread(vec![10]), Undecided::Unproved(3), Undecided::Stopped(12), Undecided::Absent] {
+            let said = format!("判官 0x{} 的账本未能判定:{}", "ab".repeat(20), u.says());
+            assert_eq!(Undecided::of_said(&said), Some(u.clone()), "victim: a buyer told a candidate is undecided without the cause or the chain to add: {said}");
+        }
+        assert_eq!(Undecided::of_said("判官账本有硬伤"), None);
+    }
+}
+
+#[cfg(test)]
 mod law_tests {
     use super::*;
 
@@ -391,6 +601,7 @@ mod law_tests {
             beyond: vec![],
             amanah: String::new(),
             root: String::new(),
+            basis: Value::Null,
             version,
             text: None,
             accepting: true,
@@ -404,7 +615,8 @@ mod law_tests {
     }
 
     fn state(in_lineage: bool, amanah_found: bool) -> LedgerState {
-        LedgerState { label: "COMPLETE".into(), narrow: vec![], entries: 1, in_lineage, amanah_found, amanah_discarded: false, discarded: vec![], unchecked: vec![] }
+        let undecided = (in_lineage && !amanah_found).then_some(Undecided::Absent);
+        LedgerState { in_lineage, amanah_found, amanah_discarded: false, broken: false, undecided, unadded: vec![], unread: vec![] }
     }
 
     #[test]
@@ -412,7 +624,16 @@ mod law_tests {
         assert_eq!(view(Ok(state(true, true)), Some(4)).law(), Ok(4));
         assert_eq!(view(Err("E_CHAIN_TRANSPORT:x".into()), None).law(), Err(Unread::Ledger("E_CHAIN_TRANSPORT:x".into())));
         assert_eq!(view(Ok(state(false, true)), Some(4)).law(), Err(Unread::Stranger), "a stranger's card offers nothing, its version included");
-        assert_eq!(view(Ok(state(true, false)), None).law(), Err(Unread::NotInLedger));
+        assert_eq!(view(Ok(state(true, false)), None).law(), Err(Unread::Undecided), "the entry not found is undecided, never absent");
         assert_eq!(view(Ok(state(true, true)), None).law(), Err(Unread::NoVersion));
+        let unadded = LedgerState { in_lineage: false, amanah_found: false, amanah_discarded: false, broken: false, undecided: Some(Undecided::Unadded(vec![10])), unadded: vec![10], unread: vec![] };
+        assert_eq!(view(Ok(unadded.clone()), None).law(), Err(Unread::Undecided), "a key the unadded chain may hand on to is not a stranger");
+        assert_eq!(unadded.gate("0xj", "0xa").map_err(|e| e.0), Err(E_LEDGER_UNDECIDED));
+        let broken = LedgerState { broken: true, ..state(true, true) };
+        assert_eq!(view(Ok(broken.clone()), Some(4)).law(), Err(Unread::Broken));
+        assert_eq!(broken.gate("0xj", "0xa").map_err(|e| e.0), Err(E_LEDGER_BROKEN));
+        assert_eq!(state(false, true).gate("0xj", "0xa").map_err(|e| e.0), Err(E_JUDGE_LINEAGE));
+        assert_eq!(state(true, false).gate("0xj", "0xa").map_err(|e| e.0), Err(E_LEDGER_UNDECIDED));
+        assert!(state(true, true).gate("0xj", "0xa").is_ok());
     }
 }

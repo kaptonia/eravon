@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>
-  <string>ERAVON</string>
+  <string>Eravon</string>
   <key>CFBundleDisplayName</key>
-  <string>ERAVON</string>
+  <string>Eravon</string>
   <key>CFBundleIdentifier</key>
   <string>com.kaptonia.eravon.app</string>
   <key>CFBundleExecutable</key>

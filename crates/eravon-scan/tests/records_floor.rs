@@ -25,7 +25,7 @@ impl Tally {
         let result = match method.as_str() {
             "eth_chainId" => format!("\"0x{:x}\"", self.chain),
             "eth_blockNumber" => format!("\"0x{:x}\"", self.head),
-            "eth_getCode" => "\"0x\"".into(),
+            "eth_getCode" | "eth_call" => "\"0x\"".into(),
             "eth_getLogs" => {
                 let q = &req.get("params").and_then(In::as_arr).expect("params")[0];
                 let from = u64::from_str_radix(q.get("fromBlock").and_then(In::as_str).expect("fromBlock").trim_start_matches("0x"), 16).expect("块号");
@@ -52,29 +52,29 @@ fn word(b: u8) -> String {
 #[test]
 fn every_record_read_starts_at_the_network_floor() {
     for (n, (chain, floor)) in [(11_155_111u64, 11_998_635u64), (1, 0)].into_iter().enumerate() {
-        assert!(k7::select_chain(chain), "链 {chain} 在网络表里");
-        assert_eq!(k7::records_floor(), floor);
+        assert!(k7::network_of(chain).is_some(), "链 {chain} 在网络表里");
+        assert_eq!(k7::Facts::known(chain).floor, floor);
         let t = Tally { chain, head: 12_100_000, asked: std::sync::Arc::new(Mutex::new(Vec::new())) };
-        let table = Table::new((1..=2).map(|i| format!("http://127.0.{}.{i}:1", 7 + n)).collect()).expect("端点表");
-        let logic = k7::active_standard().logic;
+        let table = Table::new(chain, (1..=2).map(|i| format!("http://127.0.{}.{i}:1", 7 + n)).collect()).expect("端点表");
+        let logic = k7::STANDARD_TABLE.logic;
         eravon_scan::records::for_listing(&t, &table, chain, &[7u8; 32]).expect("付款前核的记录集");
         eravon_scan::records::for_record(&t, &table, chain, logic, &word(0xa1)).expect("一把钥的记录集");
-        eravon_chain::read::logs(&t, &table, &word(0xc1), 0, Upto::Latest).expect("实例的日志");
+        eravon_chain::read::logs_asked(&t, &table, &eravon_chain::read::LogAsk::instance(&word(0xc1), 0, Upto::Latest)).expect("实例的日志");
         let mut first: Vec<(String, u64)> = Vec::new();
         for (f, from) in t.asked.lock().unwrap().iter() {
             if !first.iter().any(|(g, _)| g == f) {
                 first.push((f.clone(), *from));
             }
         }
-        assert_eq!(first.len(), 7, "七种读各问到:{first:#?}");
+        assert_eq!(first.len(), 8, "八种读各问到(换钥簿按根取接任、按钥取声明,各一问):{first:#?}");
         assert!(first.iter().all(|(_, from)| *from == floor), "链 {chain} 每种读自 {floor} 起:{first:#?}");
 
         t.asked.lock().unwrap().clear();
-        let class = eravon_scan::ledger::Emitter::Class(k7::active_standard().proxy_code_hash.to_ascii_lowercase());
-        let w = eravon_scan::ledger::Window::to_head(chain, t.head, vec![class.clone()], vec![word(0xd1)]);
+        let class = eravon_scan::ledger::Emitter::Class(k7::STANDARD_TABLE.proxy_code_hash.to_ascii_lowercase());
+        let w = eravon_scan::ledger::Window::to_head(chain, table.facts.floor, t.head, vec![class.clone()], vec![word(0xd1)]);
         assert_eq!((w.from, w.to), (floor, t.head));
-        assert_eq!(eravon_scan::ledger::Window::to_head(chain, 5, vec![class], vec![word(0xd1)]).from, if floor > 5 { 0 } else { floor }, "链头低于下界即不抬");
-        let registry_from = k7::judge_registries().get().and_then(|rs| rs.iter().map(|r| r.from_block).min()).expect("这一网的登记簿");
+        assert_eq!(eravon_scan::ledger::Window::to_head(chain, table.facts.floor, 5, vec![class], vec![word(0xd1)]).from, if floor > 5 { 0 } else { floor }, "链头低于下界即不抬");
+        let registry_from = k7::network_of(chain).and_then(|n| n.registries.get().copied()).and_then(|rs| rs.iter().map(|r| r.from_block).min()).expect("这一网的登记簿");
         let ledger_from = floor.max(registry_from);
         let tall = Tally { chain, head: t.head.max(ledger_from + 1_000), asked: t.asked.clone() };
         let w = eravon_scan::ledger::Window { to: tall.head, ..w };
@@ -90,8 +90,8 @@ fn every_record_read_starts_at_the_network_floor() {
         let rec = Recall::over(std::sync::Arc::new(store.clone()));
         let topic = format!("0x{}", "ab".repeat(32));
         recall::within(&rec, || {
-            let _ = eravon_chain::read::logs_any_whole(&t, &table, Some(&word(0xe1)), &[vec![topic.clone()]], 5, Upto::Latest);
-            let _ = eravon_chain::read::logs(&t, &table, &word(0xe2), 0, Upto::Latest);
+            let _ = eravon_chain::read::logs_asked_whole(&t, &table, &eravon_chain::read::LogAsk { topics: vec![vec![topic.clone()]], ..eravon_chain::read::LogAsk::instance(&word(0xe1), 5, Upto::Latest) });
+            let _ = eravon_chain::read::logs_asked(&t, &table, &eravon_chain::read::LogAsk::instance(&word(0xe2), 0, Upto::Latest));
         });
         let wanted = rec.take_wanted();
         let froms: Vec<u64> = wanted.iter().map(|w| if let Want::Logs(_, f) = w { *f } else { u64::MAX }).collect();

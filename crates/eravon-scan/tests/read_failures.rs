@@ -31,7 +31,7 @@ impl<F: Fn(&str, &str) -> Option<String> + Sync + Send + Clone + 'static> Transp
 }
 
 fn table(n: usize) -> Table {
-    Table::new((1..=n).map(|i| format!("http://127.0.0.{i}:1")).collect()).expect("端点表")
+    Table::new(1, (1..=n).map(|i| format!("http://127.0.0.{i}:1")).collect()).expect("端点表")
 }
 
 const TX: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";

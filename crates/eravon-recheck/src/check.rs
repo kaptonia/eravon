@@ -132,6 +132,7 @@ pub fn run<T: Transport>(t: &T, table: &Table, c: &Case, o: &Opts) -> R<Vec<Item
         },
         lost,
         a2::endpoints::every,
+        |_: &R<Got>| false,
     )
     .into_iter()
     .map(|g| g.unwrap_or_else(lost))
@@ -160,7 +161,7 @@ fn seen<T: Transport>(t: &T, table: &Table, c: &Case, from: u64) -> R<(Seen, Ite
     let evs = read::instance_events(t, table, &c.instance, from)?;
     let opened = evs.iter().find(|e| e.ev.name == "Opened").cloned();
     let generation = generation_of(t, table, c)?;
-    let book = a3::succession::logs(t, table)?;
+    let book = a3::succession::lines(t, table, &book_keys(c, &evs))?;
     let mut s = Seen { evs, opened, init: None, settle: None, post: None, book, generation };
     if let Some(e) = s.opened.clone() {
         s.init = Some(call_of(t, table, c, &e.log.tx, &s.fun(a1::sol::INIT), (e.log.block, e.log.log_index))?);
@@ -171,9 +172,17 @@ fn seen<T: Transport>(t: &T, table: &Table, c: &Case, from: u64) -> R<(Seen, Ite
     Ok((s, posted))
 }
 
+fn book_keys(c: &Case, evs: &[Event]) -> Vec<String> {
+    let mut keys = vec![c.listing.order.seller_key.clone(), c.receipt.buyer_key.clone()];
+    keys.extend(c.listing.judges.iter().map(|j| j.judge.clone()));
+    keys.extend(c.listing.guilds.iter().map(|g| g.address.clone()));
+    keys.extend(evs.iter().filter(|e| e.ev.name == "Seated").filter_map(|e| e.ev.at(0).and_then(|v| v.addr()).ok().map(|a| hex(&a))));
+    keys
+}
+
 fn generation_of<T: Transport>(t: &T, table: &Table, c: &Case) -> R<eravon_literals::constants::Generation> {
     match a1::chain::case_generation(t, table, &c.instance, &c.logic, Some(&c.logic)) {
-        Err(eravon_standard::fault::Fault::CodeHash { .. }) => Ok(eravon_literals::constants::generation_of_logic(&c.logic).unwrap_or(eravon_literals::constants::Generation::Current)),
+        Err(eravon_standard::fault::Fault::CodeHash { .. }) => Ok(eravon_literals::constants::generation_of_logic(table.on, &c.logic).unwrap_or(eravon_literals::constants::Generation::Current)),
         g => g.map_err(Into::into),
     }
 }
@@ -413,8 +422,8 @@ fn fund_word(c: &Case, raw: &str) -> String {
     use eravon_literals::units;
     let factory = eravon_literals::constants::network_of(c.chain_id).and_then(|n| n.tokens.iter().find(|x| same(x.address, &c.listing.token)));
     match factory {
-        Some(t) => units::amount(raw, Some(t.decimals), t.symbol, units::Form::Full, &units::ZH),
-        None => units::amount(raw, None, &units::short(&c.listing.token), units::Form::Full, &units::ZH),
+        Some(t) => units::amount(raw, Some(t.decimals), t.symbol, units::Form::Full, &eravon_literals::constants::UNITS_ZH),
+        None => units::amount(raw, None, &units::short(&c.listing.token), units::Form::Full, &eravon_literals::constants::UNITS_ZH),
     }
 }
 
@@ -1127,7 +1136,7 @@ fn complete<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<Item> {
 fn owed<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<BTreeSet<String>> {
     let mut owed: BTreeSet<String> = s.evs.iter().map(|e| e.log.tx.to_ascii_lowercase()).collect();
     let transfer = [Some(hex(&a1::sol::ERC20_TRANSFER_EV.topic0())), None, Some(topic(&c.instance)?)];
-    owed.extend(read::logs_of(t, table, &c.listing.token, &transfer, 0)?.into_iter().map(|l| l.tx.to_ascii_lowercase()));
+    owed.extend(read::logs_of(t, table, &c.listing.token, &transfer, 2, 0)?.into_iter().map(|l| l.tx.to_ascii_lowercase()));
     owed.insert(c.posted.tx.to_ascii_lowercase());
     let buyer = c.receipt.buyer_key.as_str();
     let seller = c.listing.order.seller_key.as_str();

@@ -162,7 +162,93 @@ fn under<R>(marks: Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>, work: imp
     work()
 }
 
-pub fn until_enough<T, R>(items: Vec<T>, work: impl Fn(T) -> R + Send + Sync + 'static, lost: impl Fn() -> R, mut enough: impl FnMut(&[Option<R>]) -> bool) -> Vec<Option<R>>
+pub use eravon_together::{Each, Got};
+
+pub fn each_chain<P, R, E>(chains: Vec<Each<P>>, work: impl Fn(u64, P) -> Result<R, E> + Send + Sync + 'static, land: impl FnMut(u64, &Got<R, E>)) -> Vec<(u64, Got<R, E>)>
+where
+    P: Send + 'static,
+    R: Send + 'static,
+    E: Send + 'static,
+{
+    let action = crate::action::current().map(|a| a.worker());
+    let marks = STOPS.with(|s| s.borrow().clone());
+    let reading = crate::oneread::is_open();
+    let one = one_answer_here();
+    let carried = std::sync::Mutex::new((action, marks));
+    eravon_together::read(
+        chains,
+        move |chain, part, stop| {
+            let (action, mut marks) = carried.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            marks.push(stop.flag());
+            crate::action::within(action, || under(marks, || carrying(one, || if reading { crate::oneread::one_read(|| work(chain, part)) } else { work(chain, part) })))
+        },
+        land,
+    )
+}
+
+pub fn each_chain_here<P, R, E>(chains: Vec<(u64, P)>, work: impl Fn(u64, P) -> Result<R, E> + Sync, land: impl FnMut(u64, &Got<R, E>)) -> Vec<(u64, Got<R, E>)>
+where
+    P: Send,
+    R: Send,
+    E: Send,
+{
+    let action = crate::action::current().map(|a| a.worker());
+    let marks = STOPS.with(|s| s.borrow().clone());
+    let reading = crate::oneread::is_open();
+    let one = one_answer_here();
+    let carried = std::sync::Mutex::new((action, marks));
+    eravon_together::read_here(
+        chains,
+        |chain, part| {
+            let (action, marks) = carried.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            crate::action::within(action, || under(marks, || carrying(one, || if reading { crate::oneread::one_read(|| work(chain, part)) } else { work(chain, part) })))
+        },
+        land,
+    )
+}
+
+thread_local! {
+    static ONE_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub struct OneAnswer(bool);
+
+pub fn one_answer() -> OneAnswer {
+    OneAnswer(ONE_ANSWER.with(|c| c.replace(true)))
+}
+
+pub fn all_answers() -> OneAnswer {
+    OneAnswer(ONE_ANSWER.with(|c| c.replace(false)))
+}
+
+impl Drop for OneAnswer {
+    fn drop(&mut self) {
+        ONE_ANSWER.with(|c| c.set(self.0));
+    }
+}
+
+fn one_answer_here() -> bool {
+    ONE_ANSWER.with(|c| c.get())
+}
+
+fn carrying<R>(one: bool, work: impl FnOnce() -> R) -> R {
+    let was = ONE_ANSWER.with(|c| c.replace(one));
+    let got = work();
+    ONE_ANSWER.with(|c| c.set(was));
+    got
+}
+
+pub const GRACE_LEAST: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub fn grace_after(first: std::time::Duration, one: bool) -> std::time::Duration {
+    if one {
+        std::time::Duration::ZERO
+    } else {
+        (first * 2).max(GRACE_LEAST)
+    }
+}
+
+pub fn until_enough<T, R>(items: Vec<T>, work: impl Fn(T) -> R + Send + Sync + 'static, lost: impl Fn() -> R, mut enough: impl FnMut(&[Option<R>]) -> bool, answered: impl Fn(&R) -> bool) -> Vec<Option<R>>
 where
     T: Send + 'static,
     R: Send + 'static,
@@ -180,6 +266,8 @@ where
     let mark = Arc::new(AtomicBool::new(false));
     let mut marks = STOPS.with(|s| s.borrow().clone());
     marks.push(mark.clone());
+    let one = one_answer_here();
+    let began = std::time::Instant::now();
     let work = Arc::new(work);
     let action = crate::action::current().map(|a| a.worker());
     let (tx, rx) = mpsc::channel::<(usize, Option<R>)>();
@@ -191,7 +279,7 @@ where
         let (work, action, marks, tx, taken) = (work.clone(), action.clone(), marks.clone(), tx.clone(), slot.clone());
         let thread = std::thread::Builder::new().name(format!("eravon-ask-{i}")).spawn(move || {
             let item = taken.lock().unwrap_or_else(|e| e.into_inner()).take();
-            let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::action::within(action, || under(marks, || item.map(|t| work(t))))));
+            let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::action::within(action, || under(marks, || carrying(one, || item.map(|t| work(t)))))));
             let _ = tx.send((i, got.ok().flatten()));
         });
         match thread {
@@ -215,12 +303,23 @@ where
             return stop(slots);
         }
     }
+    let mut until: Option<std::time::Instant> = slots.iter().flatten().any(&answered).then(|| std::time::Instant::now() + grace_after(began.elapsed(), one));
     for _ in 0..started {
-        let Ok((i, got)) = rx.recv() else { break };
+        let came = match until {
+            None => rx.recv().ok(),
+            Some(at) => rx.recv_timeout(at.saturating_duration_since(std::time::Instant::now())).ok(),
+        };
+        let Some((i, got)) = came else { break };
         slots[i] = Some(got.unwrap_or_else(&lost));
         if enough(&slots) {
             return stop(slots);
         }
+        if until.is_none() && slots[i].as_ref().is_some_and(&answered) {
+            until = Some(std::time::Instant::now() + grace_after(began.elapsed(), one));
+        }
+    }
+    for s in slots.iter_mut().filter(|s| s.is_none()) {
+        *s = Some(lost());
     }
     stop(slots)
 }
@@ -238,6 +337,7 @@ pub fn ask_each(nodes: Vec<(String, Box<dyn crate::rpc::Endpoint + Send>)>, meth
             let view: Vec<(String, Option<&Result<crate::wire::W, crate::rpc::Trouble>>)> = seen.iter().cloned().zip(slots.iter().map(Option::as_ref)).collect();
             enough(&view)
         },
+        |got: &Result<crate::wire::W, crate::rpc::Trouble>| got.is_ok(),
     )
     .into_iter()
     .zip(names)
@@ -389,7 +489,14 @@ fn heard_in(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::
                 x.run = None;
             }
         }
-        Err(t) if crate::patience::class_of(t) == crate::patience::Class::RateLimited => {
+        Err(t @ crate::rpc::Trouble::Transport(crate::rpc::Broke::Late { deadline, .. })) if !probe && *deadline >= eravon_net::Limits::from_env().deadline => {
+            note_limited(place, method, t);
+            let now = limit_clock();
+            if let Some(x) = limits().get_mut(&key(place, method)) {
+                begin_rest(x, now);
+            }
+        }
+        Err(t) if crate::patience::class_of(t) == crate::patience::Class::RateLimited || (probe && crate::patience::class_of(t) == crate::patience::Class::Timeout) => {
             if probe {
                 note_limited(place, method, t);
                 let now = limit_clock();

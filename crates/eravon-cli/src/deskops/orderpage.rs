@@ -14,6 +14,7 @@ pub fn row_cells(r: &Row) -> Vec<(&'static str, Out)> {
         ("bad", Out::S(bad)),
         ("buyer", s(&r.buyer)),
         ("caseId", s(&r.case_id)),
+        ("chainId", Out::N(r.chain_id)),
         ("ended", ended_out(r)),
         ("instance", s(&r.instance)),
         ("label", s(&r.label)),
@@ -138,7 +139,7 @@ pub fn read_detail(data: &str, addr: &str, w: &eravon_watch::Wire<'_>, r: &Row) 
 }
 
 fn day(t: u64) -> Out {
-    Out::S(if t == 0 { String::new() } else { eravon_orders::day::of(t) })
+    Out::S(if t == 0 { String::new() } else { eravon_orders::when::day(t) })
 }
 
 fn at(t: u64) -> Out {
@@ -153,11 +154,11 @@ pub fn page_row(r: &Row, tokens: &[eravon_store::settings::TokenRow]) -> Out {
     };
     let mut m = row_cells(r);
     m.extend(vec![
-        ("amountWord", s(&eravon_orders::table::amount_in(tokens, &eravon_vault::tokens::ZH, &r.amount, r.decimals, &r.token, eravon_vault::tokens::Form::Short))),
+        ("amountWord", s(&eravon_orders::table::amount_pair_in(tokens, r.chain_id, &eravon_vault::tokens::ZH, &r.amount, r.decimals, &r.token).0)),
         ("deadline", day(r.deadline)),
         ("placed", day(r.placed)),
         ("say", Out::S(say)),
-        ("token", s(&eravon_vault::tokens::name(tokens, eravon_vault::tokens::chain(), &r.token, &eravon_vault::tokens::ZH))),
+        ("token", s(&eravon_vault::tokens::name(tokens, r.chain_id, &r.token, &eravon_vault::tokens::ZH))),
     ]);
     Out::O(m)
 }
@@ -222,7 +223,7 @@ pub fn detail_out(d: &Detail, r: &Row, order: Option<&eravon_watch::order::Order
             },
         ));
     }
-    let full = |raw: &str, decimals: Option<u64>, token: &str| eravon_orders::table::amount_in(tokens, &eravon_vault::tokens::ZH, raw, decimals, token, eravon_vault::tokens::Form::Full);
+    let full = |raw: &str, decimals: Option<u64>, token: &str| eravon_orders::table::amount_in(tokens, r.chain_id, &eravon_vault::tokens::ZH, raw, decimals, token, eravon_vault::tokens::Form::Full);
     if let Some(x) = &d.dispute {
         let evidence = x
             .evidence
@@ -280,6 +281,7 @@ mod unrecorded_tests {
     fn a_row_with_no_local_record_offers_no_write_action() {
         let st = Ok(eravon_orders::status::Status { word: eravon_orders::status::Word::AwaitDelivery, reason: String::new() });
         let mut r = eravon_orders::table::Row {
+            chain_id: 1,
             instance: "0xi".into(),
             case_id: String::new(),
             record: String::new(),

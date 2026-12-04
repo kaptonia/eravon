@@ -45,7 +45,7 @@ fn node(result: &'static str) -> String {
 }
 
 fn eps(urls: &[String]) -> Table {
-    Table::new(urls.to_vec()).expect("a table")
+    Table::new(1, urls.to_vec()).expect("a table")
 }
 
 fn t() -> Http {

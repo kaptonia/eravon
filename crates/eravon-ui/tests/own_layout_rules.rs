@@ -46,20 +46,16 @@ fn every_scroll_area_of_the_own_widgets_goes_in_through_scroll() {
         let code = code_only(&text);
         for (at, _) in code.match_indices("ScrollArea::") {
             let call = enclosing_call(&code, at);
-            let editor = call == "scrolled" && {
-                let body = code.split("fn scrolled<").nth(1).map(|b| b.split("\nfn ").next().unwrap_or(b)).unwrap_or("");
-                body.contains("crate::scroll::nested(") && body.contains("mouse_wheel: false")
-            };
-            assert!(editor || ["scroll::page", "scroll::nested", "scroll::nested_rows"].iter().any(|w| call.ends_with(w)), "own/{name}: a scroll area shown by `{call}`, not through `scroll` (nor the editor's focus split)");
+            assert!(["scroll::page", "scroll::nested", "scroll::nested_rows"].iter().any(|w| call.ends_with(w)), "own/{name}: a scroll area shown by `{call}`, not through `scroll`");
             seen += 1;
         }
     }
-    assert_eq!(seen, 1, "the scan reaches the own widgets' one scroll area");
+    assert_eq!(seen, 2, "the scan reaches the own widgets' scroll areas: the editor's text its two ways");
 }
 
 #[test]
 fn no_own_widget_opens_a_row_in_the_layout_it_was_handed() {
-    let owned = [("mdedit.rs", "md_editor")];
+    let owned = [("mdedit.rs", "md_editor_hinted")];
     let mut met = std::collections::BTreeSet::new();
     for (name, text) in files() {
         let code = code_only(&text);
@@ -117,4 +113,38 @@ fn the_tool_row_stays_inside_its_region_at_any_width() {
             }
         }
     }
+}
+
+#[test]
+fn an_editor_not_focused_leaves_the_wheel_to_the_page() {
+    use eravon_ui::egui::{self, pos2, vec2, Rect};
+    let ctx = egui::Context::default();
+    let _ = eravon_ui::fonts::install(&ctx, &eravon_ui::fonts::Found::none());
+    let mut src = (0..80).map(|k| format!("正文第 {k} 行")).collect::<Vec<_>>().join("\n\n");
+    let tools = ["h", "b", "i", "l", "n", "q", "c"];
+    let (mut at, mut page_y) = (Rect::NOTHING, 0.0);
+    for i in 0..120 {
+        let mut events = Vec::new();
+        if at.is_positive() {
+            events.push(egui::Event::PointerMoved(at.center()));
+            events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, -3.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE });
+        }
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))), time: Some(i as f64 / 60.0), events, ..Default::default() };
+        let _ = ctx.run_ui(raw, |root| {
+            let ctx = &root.ctx().clone();
+            egui::Area::new(egui::Id::new("window")).fixed_pos(pos2(0.0, 0.0)).show(ctx, |ui| {
+                let out = eravon_ui::scroll::page(ui, egui::ScrollArea::vertical().id_salt("page").max_height(560.0), |ui| {
+                    for k in 0..6 {
+                        ui.label(format!("页面行 {k}"));
+                    }
+                    at = ui.scope(|ui| eravon_ui::mdedit::md_editor(ui, "wheel", &mut src, tools, 200.0, |_| {})).response.rect;
+                    for k in 0..80 {
+                        ui.label(format!("页面下文 {k}"));
+                    }
+                });
+                page_y = out.state.offset.y;
+            });
+        });
+    }
+    assert!(page_y > 0.0, "编辑器没有焦点,滚轮归页面:页面偏移 {page_y}");
 }

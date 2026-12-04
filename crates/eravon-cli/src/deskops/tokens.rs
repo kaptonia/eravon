@@ -18,7 +18,7 @@ fn in_use(data: &str, token: &str) -> Result<Vec<(String, String)>, eravon_goods
 
 fn edit(data: &str, writer: &str, now: u64, change: impl FnOnce(&mut Vec<TokenRow>)) -> Result<(), No> {
     write_global(data, writer, now, |g| {
-        let mut rows = g.tokens.clone().unwrap_or_else(tokens::factory);
+        let mut rows = g.tokens.clone().map_or_else(tokens::factory, tokens::with_unseen_networks);
         change(&mut rows);
         if g.tokens.is_some() || rows != tokens::factory() {
             g.tokens = Some(rows);
@@ -26,8 +26,7 @@ fn edit(data: &str, writer: &str, now: u64, change: impl FnOnce(&mut Vec<TokenRo
     })
 }
 
-pub fn add(data: &str, writer: &str, now: u64, address: &str, label: &str, manual: Option<&str>, probe: impl FnOnce(&str) -> TokenProbe) -> Result<Added, No> {
-    let chain = tokens::chain();
+pub fn add(data: &str, writer: &str, now: u64, chain: u64, address: &str, label: &str, manual: Option<&str>, probe: impl FnOnce(&str) -> TokenProbe) -> Result<Added, No> {
     let (address, label) = tokens::admit(&tokens::list(data), chain, address, label).map_err(|name| No::new(name, Vec::new()))?;
     let row = |decimals: Option<u8>, source: &str| TokenRow { chain, address: address.clone(), label: label.clone(), decimals, source: source.to_string() };
     let made = match manual {
@@ -54,8 +53,22 @@ pub fn add(data: &str, writer: &str, now: u64, address: &str, label: &str, manua
     Ok(Added::Row(made))
 }
 
-pub fn remove(data: &str, writer: &str, now: u64, address: &str) -> Result<TokenRow, No> {
-    let chain = tokens::chain();
+pub fn put_rows(data: &str, writer: &str, now: u64, put: &[TokenRow]) -> Result<usize, No> {
+    let mut added = 0;
+    write_global(data, writer, now, |g| {
+        let mut rows = g.tokens.clone().map_or_else(tokens::factory, tokens::with_unseen_networks);
+        for r in put {
+            if !rows.iter().any(|x| x.chain == r.chain && x.address.eq_ignore_ascii_case(&r.address)) {
+                rows.push(r.clone());
+                added += 1;
+            }
+        }
+        g.tokens = Some(rows);
+    })?;
+    Ok(added)
+}
+
+pub fn remove(data: &str, writer: &str, now: u64, chain: u64, address: &str) -> Result<TokenRow, No> {
     let row = tokens::find(&tokens::list(data), chain, address).cloned().ok_or_else(|| No::new(tokens::R_UNKNOWN, vec![address.to_string()]))?;
     let used = in_use(data, &row.address).map_err(|e| No::new(e.name(), vec![e.detail()]))?;
     if !used.is_empty() {
@@ -67,8 +80,7 @@ pub fn remove(data: &str, writer: &str, now: u64, address: &str) -> Result<Token
     Ok(row)
 }
 
-pub fn decimals(data: &str, writer: &str, now: u64, address: &str, typed: &str) -> Result<u8, No> {
-    let chain = tokens::chain();
+pub fn decimals(data: &str, writer: &str, now: u64, chain: u64, address: &str, typed: &str) -> Result<u8, No> {
     let row = tokens::find(&tokens::list(data), chain, address.trim()).cloned().ok_or_else(|| No::new(tokens::R_UNKNOWN, vec![address.to_string()]))?;
     if !matches!(row.source.as_str(), tokens::FROM_MANUAL | tokens::FROM_PENDING) {
         return Err(No::new(R_FIXED, vec![row.address]));

@@ -1,1 +1,1 @@
-pub const APP_NAME: &str = "ERAVON";
+pub const APP_NAME: &str = "Eravon";

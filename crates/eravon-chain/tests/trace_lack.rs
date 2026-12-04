@@ -61,7 +61,7 @@ fn lack_child() {
     let Some(file) = std::env::var_os(CHILD) else { return };
     eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
     let t = Gate { asked: std::sync::Arc::new(Mutex::new(Vec::new())) };
-    let table = Table::new(vec![format!("http://127.0.0.1:{TRACES}"), format!("http://127.0.0.1:{LIMITED}")]).unwrap();
+    let table = Table::new(1, vec![format!("http://127.0.0.1:{TRACES}"), format!("http://127.0.0.1:{LIMITED}")]).unwrap();
     let _ = table.chain.set(1);
     let _a = eravon_chain::action::open(Some(std::sync::Arc::new(File(file.into())) as std::sync::Arc<dyn eravon_chain::settled::Keep>));
     let tx = format!("0x{}", "ab".repeat(32));

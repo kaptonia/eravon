@@ -24,6 +24,8 @@ pub enum Landed {
     FirstPayout(Result<Result<usize, Said>, Said>),
     Direct(crate::house::action::Action, Said),
     History(crate::house::history::Page, Option<String>, Result<(String, eravon_link::identity::Records), Said>),
+    ChainChecked(Box<crate::action::chain::Checked>),
+    SyncOn(u64, String, Option<Box<crate::house::sync::Tick>>, Option<eravon_chain::fault::Fault>, bool),
 }
 
 impl std::fmt::Debug for Landed {
@@ -45,6 +47,8 @@ impl std::fmt::Debug for Landed {
             Landed::FirstSeat(..) => "first-seat",
             Landed::FirstPayout(_) => "first-payout",
             Landed::Direct(..) => "direct",
+            Landed::ChainChecked(_) => "chain-checked",
+            Landed::SyncOn(..) => "sync-on",
         };
         write!(f, "Landed::{k}")
     }
@@ -66,6 +70,9 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         crate::house::remeasure(sh);
     }
     match got {
+        Landed::ChainChecked(c) => crate::action::chain::checked(sh, *c),
+        Landed::SyncOn(..) if stale => {}
+        Landed::SyncOn(chain, name, tick, fault, late) => land_sync_on(sh, chain, &name, tick, fault, late),
         Landed::FirstSeat(seat, got) => crate::house::exec::first::land_seat(sh, seat, got),
         Landed::FirstPayout(got) => crate::house::exec::first::land_payout(sh, got),
         Landed::History(page, on, got) => crate::house::history::land(sh, page, on, got),
@@ -139,7 +146,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Cands(c) => {
             if stale {
-                sh.land_stale(Kind::Cands, act, c.got.said.clone());
+                sh.land_stale(kind, act, c.got.said.clone());
                 return;
             }
             let mut c = *c;
@@ -163,7 +170,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Orders(o) => {
             if stale {
-                sh.land_stale(Kind::Orders, act, o.got.said.clone());
+                sh.land_stale(kind, act, o.got.said.clone());
                 return;
             }
             let mut c = *o;
@@ -187,7 +194,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         Landed::Goods(g) => {
             if stale {
                 sh.desk.goods_after_leave = None;
-                sh.land_stale(Kind::Goods, act, g.got.said.clone());
+                sh.land_stale(kind, act, g.got.said.clone());
                 return;
             }
             let mut g = *g;
@@ -220,10 +227,10 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
             }
             sh.desk.flush();
         }
-        Landed::PayLink(pl) => land_paylink(sh, *pl, stale, site, act, failed),
+        Landed::PayLink(pl) => land_paylink(sh, kind, *pl, stale, site, act, failed),
         Landed::Bo(b) => {
             if stale {
-                sh.land_stale(Kind::Bo, act, b.got.said.clone());
+                sh.land_stale(kind, act, b.got.said.clone());
                 return;
             }
             let mut b = *b;
@@ -257,7 +264,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Wallet(w) => {
             if stale {
-                sh.land_stale(Kind::Wallet, act, w.got.said.clone());
+                sh.land_stale(kind, act, w.got.said.clone());
                 return;
             }
             let mut p = *w;
@@ -286,7 +293,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Export(e) => {
             if stale {
-                sh.land_stale(Kind::Export, act, e.got.said.clone());
+                sh.land_stale(kind, act, e.got.said.clone());
                 return;
             }
             let mut p = *e;
@@ -310,7 +317,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Settings(s) => {
             if stale {
-                sh.land_stale(Kind::Settings, act, s.got.said.clone());
+                sh.land_stale(kind, act, s.got.said.clone());
                 return;
             }
             let p = *s;
@@ -366,27 +373,40 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
 }
 
 fn land_sync(sh: &mut Shell, stale: bool, got: Option<Box<crate::house::sync::Tick>>, failed: Option<eravon_chain::fault::Fault>) {
+    let _ = (got, failed);
+    sh.desk.refresh_cause = None;
     if stale {
         sh.refresh_for(crate::house::refresh::Cause::Key, None);
         return;
-    }
-    let fresh_book = got.as_ref().is_some_and(|t| t.pass.as_ref().is_some_and(|p| p.book.is_some()));
-    let cause = sh.desk.refresh_cause.take();
-    sh.desk.reshow_open = !matches!(cause, Some((crate::house::refresh::Cause::Landed, _)));
-    if let (None, Some(e), Some((cause, only))) = (&got, &failed, cause) {
-        crate::house::refresh::failed(&mut sh.desk.sh, cause, only, e);
-    }
-    let ok = crate::house::sync::land(&mut sh.desk.sh, got.map(|t| *t), failed.as_ref());
-    sh.desk.sync_done_at = sync_done(ok, sh.desk.pace_now());
-    if fresh_book {
-        sh.reshow();
     }
     if let Some((cause, only)) = sh.desk.refresh_again.take() {
         sh.refresh_for(cause, only);
     }
 }
 
+fn land_sync_on(sh: &mut Shell, chain: u64, name: &str, got: Option<Box<crate::house::sync::Tick>>, failed: Option<eravon_chain::fault::Fault>, late: bool) {
+    if late {
+        crate::house::sync::late(&mut sh.desk.sh, chain, name);
+        return;
+    }
+    let fresh_book = got.as_ref().is_some_and(|t| t.pass.as_ref().is_some_and(|p| p.book.is_some()));
+    let cause = sh.desk.refresh_cause.clone();
+    sh.desk.reshow_open = !matches!(cause, Some((crate::house::refresh::Cause::Landed, _)));
+    if let (None, Some(e), Some((cause, only))) = (&got, &failed, cause) {
+        crate::house::refresh::failed(&mut sh.desk.sh, chain, cause, only, e);
+    }
+    let data = sh.desk.data.clone();
+    let ok = crate::house::sync::land(&mut sh.desk.sh, &data, chain, name, got.map(|t| *t), failed.as_ref());
+    if ok || sh.desk.sync_done_at.is_none() {
+        sh.desk.sync_done_at = sync_done(ok, sh.desk.pace_now());
+    }
+    if fresh_book {
+        sh.reshow();
+    }
+}
+
 fn land_remind(sh: &mut Shell, sent: Vec<(Remind, Option<String>)>, failed: Option<eravon_chain::fault::Fault>) {
+    sh.desk.remind_landed(&sent);
     let mut bad: Vec<String> = Vec::new();
     let mut owners: Vec<(String, Vec<String>)> = Vec::new();
     for (r, e) in sent {
@@ -410,7 +430,7 @@ fn land_remind(sh: &mut Shell, sent: Vec<(Remind, Option<String>)>, failed: Opti
     }
 }
 
-fn land_paylink(sh: &mut Shell, pass: Pass<crate::house::paylink::PayLink>, stale: bool, site: Site, act: bool, failed: Option<eravon_chain::fault::Fault>) {
+fn land_paylink(sh: &mut Shell, kind: Kind, pass: Pass<crate::house::paylink::PayLink>, stale: bool, site: Site, act: bool, failed: Option<eravon_chain::fault::Fault>) {
     let pl = &pass.got;
     if stale {
         fn ok_of<T>(r: &Result<T, Said>) -> Said {
@@ -426,7 +446,7 @@ fn land_paylink(sh: &mut Shell, pass: Pass<crate::house::paylink::PayLink>, stal
         if said.as_ref().is_some_and(|s| s.tone == Tone::Ok) && sh.unlocked() {
             merge_in(&mut sh.desk.sh.paylink, pass);
         }
-        sh.land_stale(Kind::PayLink, act, said);
+        sh.land_stale(kind, act, said);
         return;
     }
     let wrote = |p: &crate::house::paylink::PayLink| matches!(p.paid, Some(Ok(_))) || matches!(p.co_open, Some(Ok(_)));
@@ -467,5 +487,31 @@ fn land_paylink(sh: &mut Shell, pass: Pass<crate::house::paylink::PayLink>, stal
     }
     if let Some(e) = failed {
         sh.desk.sh.toast(crate::house::sync::fault_toast(&e));
+    }
+}
+
+#[cfg(test)]
+mod late_tests {
+    use super::*;
+
+    fn tick(book: crate::house::book::Book) -> Box<crate::house::sync::Tick> {
+        let pass = crate::house::refresh::Pass { cause: crate::house::refresh::Cause::Start, keep: true, left: None, book: Some(book), tick: None, failed: None, stored: false, filled: 0, from: None, only: None, ms: 0 };
+        Box::new(crate::house::sync::Tick { block: 9, chain_time: 100, agreement: "agreed", endpoints: 1, at: 1, pass: Some(Box::new(pass)) })
+    }
+
+    #[test]
+    fn a_part_judged_late_replaces_no_book_and_one_on_time_replaces_only_its_chain() {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.data = std::env::temp_dir().join(format!("ev-late-{}", std::process::id())).display().to_string();
+        let kept = crate::house::book::Book { cursor: Some(500), ..crate::house::book::Book::fresh("0x00000000000000000000000000000000000000a1", 1, "0xb2") };
+        let other = crate::house::book::Book { cursor: Some(70), ..crate::house::book::Book::fresh("0x00000000000000000000000000000000000000a1", 10, "0xb2") };
+        sh.desk.sh.on_mut(1).book = Some(kept.clone());
+        let behind = crate::house::book::Book { cursor: Some(300), ..kept.clone() };
+        land_sync_on(&mut sh, 1, "Ethereum", Some(tick(behind)), None, true);
+        assert_eq!(sh.desk.sh.on(1).and_then(|o| o.book.as_ref()).and_then(|b| b.cursor), Some(500), "victim: a seller whose book would go back to an older cursor and scan again");
+        assert!(sh.desk.sh.on(1).is_some_and(|o| o.late), "the late chain is marked late");
+        land_sync_on(&mut sh, 10, "OP Mainnet", Some(tick(other)), None, false);
+        assert_eq!(sh.desk.sh.on(10).and_then(|o| o.book.as_ref()).and_then(|b| b.cursor), Some(70), "the chain read on time lands its book");
+        assert_eq!(sh.desk.sh.on(1).and_then(|o| o.book.as_ref()).and_then(|b| b.cursor), Some(500), "and leaves the other chain's book as it was");
     }
 }

@@ -190,13 +190,16 @@ pub(super) fn opening(root: &str, pointer: bool, ask: &OpeningAsk) -> Result<Ope
     let lock = if crate::lock::holds_writer_at(ask.held.as_deref(), &home) { None } else { Some(crate::lock::take(&home)?) };
     let mode = lock.as_ref().map(|l| l.mode()).unwrap_or(crate::lock::Mode::Writer);
     crate::local::check_label(home.root(), opened_as(home.root()).as_ref().map(|(i, s)| (i.as_str(), *s)), mode.writable())?;
-    let read = crate::shell::Hydrated::read(&home)?;
+    let mut read = crate::shell::Hydrated::read(&home)?;
     if pointer && !crate::home::named_by_env(home.root()) {
         crate::home::write_pointer(home.root())?;
     }
     let writes = mode.writable();
     if writes {
         crate::home::sweep_temps(home.root());
+        if let Err(f) = settle_old_form(&home, &mut read) {
+            read.troubles.push(f);
+        }
     }
     Ok(Opening { home, lock, mode, read })
 }
@@ -216,6 +219,15 @@ pub(super) fn opened(shell: &mut Shell, o: Opening) -> crate::lock::Mode {
         shell.tasks.spawn(Kind::Archive, move || crate::house::measure(&root));
     }
     mode
+}
+
+fn settle_old_form(home: &crate::home::Home, read: &mut crate::shell::Hydrated) -> Result<(), crate::fault::Fault> {
+    if !read.settings.old_form {
+        return Ok(());
+    }
+    read.settings.write(home)?;
+    read.settings.old_form = false;
+    Ok(())
 }
 
 pub(super) fn now_secs() -> u64 {

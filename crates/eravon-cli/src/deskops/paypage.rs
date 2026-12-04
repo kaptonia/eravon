@@ -96,6 +96,7 @@ pub struct Cand {
     pub joined: bool,
     pub covenant: Option<Result<String, String>>,
     pub name: String,
+    pub unadded: Vec<u64>,
 }
 
 impl Cand {
@@ -172,12 +173,12 @@ pub fn candidates(c: &PayChain, p: &k3::listing::Listing) -> Each {
     eravon_chain::read::side_by_side((0..p.candidate_count()).collect(), move |n| (n, quote_bytes_of(&held.0.chain(), &held.1, n)))
 }
 pub fn standard(c: &PayChain, p: &k3::listing::Listing) -> Result<(), Fail> {
-    let (chain_id, logic, _) = a1::chain::standard_table();
+    let (chain_id, logic) = (c.w.table.on, eravon_literals::constants::STANDARD_TABLE.logic);
     if p.chain_id != chain_id {
         return Err(("E_P3_STANDARD_CHAIN".to_string(), format!("网络不匹配({} ≠ {chain_id})", p.chain_id)));
     }
     if !p.logic.eq_ignore_ascii_case(logic) {
-        a1::chain::listing_payable(&p.logic).map_err(|f| (f.name().to_string(), f.detail()))?;
+        a1::chain::listing_payable(p.chain_id, &p.logic).map_err(|f| (f.name().to_string(), f.detail()))?;
         return Err(("E_P3_STANDARD_LOGIC".to_string(), format!("清单的逻辑地址 {} 不是标准表那一枚", p.logic)));
     }
     let (code, _) = a2::read::code(&c.w.t, &c.w.table, &p.logic, a2::seam::TAG_LATEST).map_err(|f| (f.name().to_string(), f.detail()))?;
@@ -330,6 +331,7 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
     steps.push((PL_STEP_CURRENT, all_hidden(&p, &notes, "E_P3_OFFER_RETIRED", h.words.all_hidden_retired)));
     let mut short: Vec<(usize, String, String)> = Vec::new();
     let mut acted: Vec<Note> = Vec::new();
+    let mut unread: Vec<(usize, Vec<u64>)> = Vec::new();
     let open: Vec<usize> = (0..p.candidate_count()).filter(|n| !notes.iter().any(|(m, ..)| m == n)).collect();
     let held = std::sync::Arc::new((sw.held(), p.terms_text.clone(), buyer.to_string()));
     let gated = eravon_chain::read::side_by_side(open.clone(), move |n| {
@@ -337,6 +339,9 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
     });
     for (&n, gate) in open.iter().zip(gated) {
         let Some(gate) = gate else { continue };
+        if !gate.unadded().is_empty() {
+            unread.push((n, gate.unadded().to_vec()));
+        }
         match act_note(n, &gate) {
             Some((note, true)) => {
                 short.push((n, note.1.clone(), note.2.split_once(':').map_or(String::new(), |(_, w)| w.to_string())));
@@ -352,6 +357,11 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
     steps.push(act_step(&rest, &notes, h));
     let mut o = page(&p, link, steps, buyer, Some((&notes, &quotes)), h);
     o.deposit_short = short;
+    for (n, chains) in unread {
+        if let Some(x) = o.cands.iter_mut().find(|x| x.n == n) {
+            x.unadded = chains;
+        }
+    }
     if o.steps.iter().any(|(n, s)| *n == PL_STEP_SERIES && matches!(s, State::Fail(..))) {
         o.series_held = crate::buyer::series_held_order(c.data, buyer, &p, &live);
     }
@@ -420,7 +430,7 @@ pub fn deposit_step(open: &[usize], notes: &[Note], h: &PayHooks) -> (&'static s
 
 pub fn act_note(n: usize, gate: &crate::buyer::Gate) -> Option<(Note, bool)> {
     let r = gate.refusal().filter(|_| !gate.pays())?;
-    Some(((n, r.name.clone(), format!("{}:{}", r.gate, r.why), true), matches!(gate, crate::buyer::Gate::DepositShort(_))))
+    Some(((n, r.name.clone(), format!("{}:{}", r.gate, r.why), true), matches!(gate, crate::buyer::Gate::DepositShort(..))))
 }
 
 pub fn act_step(rest: &[usize], notes: &[Note], h: &PayHooks) -> (&'static str, State) {
@@ -474,6 +484,7 @@ pub fn page(p: &k3::listing::Listing, link: &[u8], steps: Vec<(&'static str, Sta
                 joined,
                 covenant: None,
                 name: String::new(),
+                unadded: Vec::new(),
             });
         }
     }
@@ -545,7 +556,7 @@ pub fn opened_rows(o: &Opened) -> Out {
         .cands
         .iter()
         .map(|c| {
-            Out::O(vec![
+            let mut m = vec![
                 ("address", Out::S(c.address.clone())),
                 ("amanahHash", Out::S(c.amanah.clone())),
                 ("byCall", Out::B(c.by_call)),
@@ -560,7 +571,11 @@ pub fn opened_rows(o: &Opened) -> Out {
                 ("pricedAtOpen", Out::B(c.priced_at_open)),
                 ("pricedWhy", Out::S(joined(&c.priced_why.0, &c.priced_why.1))),
                 ("rulingWindow", Out::N(c.ruling_window)),
-            ])
+            ];
+            if !c.unadded.is_empty() {
+                m.push(("unadded", Out::A(c.unadded.iter().map(|ch| eravon_cands::judge::unadded_out(*ch)).collect())));
+            }
+            Out::O(m)
         })
         .collect();
     let mut m = vec![
@@ -600,12 +615,42 @@ mod page_tests {
 
     #[test]
     fn a_candidate_row_says_it_is_priced_at_opening() {
-        let cand = Cand { n: 0, kind: "judge", address: "0x00000000000000000000000000000000000000f1".into(), amanah: String::new(), ruling_window: 0, premium: "1".into(), lf: String::new(), deposit: String::new(), priced_at_open: true, priced_why: (String::new(), String::new()), by_call: false, choosable: true, refusal: String::new(), note: String::new(), joined: false, covenant: None, name: String::new() };
+        let cand = Cand { n: 0, kind: "judge", address: "0x00000000000000000000000000000000000000f1".into(), amanah: String::new(), ruling_window: 0, premium: "1".into(), lf: String::new(), deposit: String::new(), priced_at_open: true, priced_why: (String::new(), String::new()), by_call: false, choosable: true, refusal: String::new(), note: String::new(), joined: false, covenant: None, name: String::new(), unadded: Vec::new() };
         let o = Opened { steps: Vec::new(), title: String::new(), amount: "10".into(), token: String::new(), seller_key: String::new(), t1: 0, t2: 0, rungs: Vec::new(), terms_text: None, expiry: 0, cands: vec![cand], quotes: Vec::new(), chain_id: 1, logic: String::new(), open_window: 0, link: Vec::new(), listing: Vec::new(), source: String::new(), balance: None, decimals: None, gap: None, segments: Vec::new(), deposit_short: Vec::new(), stage_waits: false, series_held: None };
         let Out::O(m) = opened_rows(&o) else { panic!("页答面是一个对象") };
         let Some((_, Out::A(cands))) = m.iter().find(|(k, _)| *k == "candidates") else { panic!("有 candidates") };
         let Out::O(c) = &cands[0] else { panic!("候选行是对象") };
         assert!(c.iter().any(|(k, v)| *k == "pricedAtOpen" && matches!(v, Out::B(true))));
         assert!(c.iter().any(|(k, v)| *k == "choosable" && matches!(v, Out::B(true))));
+        assert!(!c.iter().any(|(k, _)| *k == "unadded"), "a judge read whole names no chain");
+    }
+
+    #[test]
+    fn a_passing_candidate_whose_basis_holds_a_chain_the_home_never_added_says_so() {
+        let cand = Cand { n: 0, kind: "judge", address: "0x00000000000000000000000000000000000000f1".into(), amanah: String::new(), ruling_window: 0, premium: "1".into(), lf: String::new(), deposit: String::new(), priced_at_open: false, priced_why: (String::new(), String::new()), by_call: false, choosable: true, refusal: String::new(), note: String::new(), joined: false, covenant: None, name: String::new(), unadded: vec![10, 777] };
+        let o = Opened { steps: Vec::new(), title: String::new(), amount: "10".into(), token: String::new(), seller_key: String::new(), t1: 0, t2: 0, rungs: Vec::new(), terms_text: None, expiry: 0, cands: vec![cand], quotes: Vec::new(), chain_id: 1, logic: String::new(), open_window: 0, link: Vec::new(), listing: Vec::new(), source: String::new(), balance: None, decimals: None, gap: None, segments: Vec::new(), deposit_short: Vec::new(), stage_waits: false, series_held: None };
+        let Out::O(m) = opened_rows(&o) else { panic!("页答面是一个对象") };
+        let Some((_, Out::A(cands))) = m.iter().find(|(k, _)| *k == "candidates") else { panic!("有 candidates") };
+        let Out::O(c) = &cands[0] else { panic!("候选行是对象") };
+        let Some((_, Out::A(un))) = c.iter().find(|(k, _)| *k == "unadded") else { panic!("victim: a buyer paying on half a ledger that looks whole: {c:?}") };
+        let ids: Vec<u64> = un.iter().filter_map(|x| match x { Out::O(m) => m.iter().find_map(|(k, v)| match (k, v) { (&"chainId", Out::N(n)) => Some(*n), _ => None }), _ => None }).collect();
+        assert_eq!(ids, vec![10, 777], "every chain left out, by its id");
+        assert!(c.iter().any(|(k, v)| *k == "choosable" && matches!(v, Out::B(true))), "still choosable: the decision set held on the chains read");
+    }
+
+    #[test]
+    fn the_pay_gate_carries_the_chains_left_out_in_every_form_that_lets_the_order_be_signed() {
+        let r = |gate: &'static str| eravon_cands::act::Refused { gate, name: "E_A1_PRECHECK".into(), why: String::new() };
+        let go = crate::buyer::Gate::Go { unadded: vec![10] };
+        assert!(go.pays() && go.signs() && go.refusal().is_none());
+        assert_eq!(go.unadded(), &[10]);
+        let stage = crate::buyer::Gate::AwaitStage(r(eravon_standard::precheck::GATE_STAGE), vec![10]);
+        assert!(stage.pays(), "a later stage is paid now");
+        assert_eq!(stage.unadded(), &[10], "victim: the buyer of a later stage who pays on half a ledger that reads whole");
+        let short = crate::buyer::Gate::DepositShort(r(eravon_standard::precheck::GATE_FUNDS), vec![10, 777]);
+        assert!(short.signs() && !short.pays());
+        assert_eq!(short.unadded(), &[10, 777], "signed now, opened once the deposit is in: the same chains said");
+        let refused = eravon_cands::act::Refused { gate: "ledger", name: eravon_cands::judge::E_LEDGER_UNDECIDED.into(), why: String::new() };
+        assert!(crate::buyer::Gate::Refused(refused).unadded().is_empty(), "a refusal names its chains in its own words");
     }
 }

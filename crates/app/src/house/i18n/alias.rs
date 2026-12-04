@@ -1,6 +1,6 @@
 use crate::lang::Key;
 
-pub const ALIAS: [(&str, Key); 495] = [
+pub const ALIAS: [(&str, Key); 497] = [
     ("err.E_ACT_JUDGE_PARTY", Key::PlParty),
     ("err.E_ACT_JUDGE_PARTY.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("cands.add", Key::ReadNetAdd),
@@ -244,8 +244,8 @@ pub const ALIAS: [(&str, Key); 495] = [
     ("goods.copied", Key::SaidCopied),
     ("goods.qrSaved", Key::SettingSaved),
     ("goods.close", Key::ToastClose),
-    ("goods.cell.name", Key::GoodsName),
-    ("goods.cell.description", Key::GoodsDescription),
+    ("goods.cell.name", Key::GoodsProductName),
+    ("goods.cell.description", Key::PlSegGoods),
     ("goods.cell.price", Key::GoodsPrice),
     ("goods.cell.token", Key::GoodsToken),
     ("goods.cell.seriesId", Key::GoodsSeriesId),
@@ -346,7 +346,6 @@ pub const ALIAS: [(&str, Key); 495] = [
     ("err.E_CANDS_RETIRED.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("err.E_ACT_JUDGE_AMANAH.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("err.E_ACT_JUDGE_LINEAGE.next", Key::ErrEACTJUDGEPAUSEDNext),
-    ("err.E_ACT_AMANAH_UNANCHORED.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("err.E_ACT_AMANAH_DISCARDED.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("err.E_ACT_JUDGE_NONE.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("err.E_ACT_JUDGE_MISMATCH.next", Key::ErrEACTJUDGEPAUSEDNext),
@@ -392,6 +391,7 @@ pub const ALIAS: [(&str, Key); 495] = [
     ("set.neverBackedUp", Key::DataBackupNever),
     ("date.clear", Key::PickClear),
     ("set.chainMain", Key::DeployMainnet),
+    ("set.chainOp", Key::ChainOpMainnet),
     ("set.backupExport", Key::BackupExportTitle),
     ("first.fromBackup", Key::BackupRestoreTitle),
     ("set.resetup", Key::DoWizardAgain),
@@ -496,4 +496,6 @@ pub const ALIAS: [(&str, Key); 495] = [
     ("seat.buyer", Key::IdSeatGrantee),
     ("orders.bumpKey", Key::U3BumpKey),
     ("orders.txSheet", Key::SendTx),
+    ("err.E_ACT_LEDGER_BROKEN.next", Key::ErrEACTJUDGEPAUSEDNext),
+    ("err.E_POOL_NO_LANE.next", Key::ErrEPOOLNOGUILDTERMSNext),
 ];

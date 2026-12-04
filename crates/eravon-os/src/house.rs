@@ -3,6 +3,12 @@ use std::path::Path;
 
 pub const APP_FOLDER: &str = "ERAVON";
 
+pub const CLI_EXE_WINDOWS: &str = "eravon-cli.exe";
+
+pub fn cli_file_name() -> String {
+    if cfg!(windows) { CLI_EXE_WINDOWS.to_string() } else { format!("{}{}", crate::cli_path::NAME, std::env::consts::EXE_SUFFIX) }
+}
+
 pub const DATA_FOLDER: &str = "ERAVON";
 
 pub const BUNDLE_CONTENTS: &str = "Contents";

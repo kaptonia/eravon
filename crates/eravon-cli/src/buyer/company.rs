@@ -116,7 +116,7 @@ pub fn co_draft(i: &CoOrder<'_>) -> R<CoDraft> {
     if p.chain_id != i.chain {
         return Err(Fault::Precheck { gate: crate::fault::GATE_COMPANY.into(), why: format!("清单的 chainId 是 {},连线的链是 {}:提案与订单摘要不在同一条链上", p.chain_id, i.chain) });
     }
-    crate::buyer::new_order_under(&p.logic)?;
+    crate::buyer::new_order_under(p.chain_id, &p.logic)?;
     super::stands(i.w, i.listing, p, i.buyer, i.candidate)?;
     let o = shared::order_of(p.terms_text.as_bytes(), i.candidate, i.buyer, i.payout, i.open_by, i.prev)?;
     super::standing::must_pay(i.w, &o)?;

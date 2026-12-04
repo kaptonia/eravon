@@ -1,34 +1,32 @@
 use eravon_chain::endpoints::Table;
 use eravon_chain::seam::Url;
 use eravon_chain::transport::{Answer, Transport};
-use eravon_literals::constants::{current_network, pretend_chain, StandardTable, NETWORKS};
+use eravon_literals::constants::{StandardTable, PRESETS, STANDARD_TABLE};
 use eravon_scan::scan::{rebuild, rebuild_among, Rebuild};
 use eravon_standard::{call, order};
 use eravon_terms as k2;
 
-fn past() -> StandardTable {
-    StandardTable { logic: "0x00000000000000000000000000000000000f1a57", ..current_network().standard }
+fn past(chain: u64) -> StandardTable {
+    StandardTable { chain_id: chain, logic: "0x00000000000000000000000000000000000f1a57", ..STANDARD_TABLE }
 }
 
-fn each_row(t: impl Fn()) {
-    for n in NETWORKS {
-        pretend_chain(Some(n.standard.chain_id));
-        t();
+fn each_row(t: impl Fn(u64)) {
+    for n in PRESETS {
+        t(n.chain_id);
     }
-    pretend_chain(None);
 }
 
 const TX: &str = "0x2222222222222222222222222222222222222222222222222222222222222222";
 
 #[derive(Clone)]
-struct Chain(String, String);
+struct Chain(String, String, u64);
 
 impl Chain {
     fn answer_one(&self, _url: &Url, body: &[u8]) -> eravon_chain::fault::R<Answer> {
         let b = String::from_utf8_lossy(body).to_string();
         let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
         let result = if b.contains("eth_chainId") {
-            format!("\"0x{:x}\"", current_network().standard.chain_id)
+            format!("\"0x{:x}\"", self.2)
         } else if b.contains("eth_blockNumber") {
             "\"0x10\"".to_string()
         } else if b.contains("eth_getTransactionByHash") {
@@ -46,8 +44,8 @@ impl Transport for Chain {
     }
 }
 
-fn table() -> Table {
-    Table::new(vec!["http://127.0.0.1:1".to_string()]).expect("端点表")
+fn table(chain: u64) -> Table {
+    Table::new(chain, vec!["http://127.0.0.1:1".to_string()]).expect("端点表")
 }
 
 fn the_order() -> order::Order {
@@ -79,25 +77,23 @@ fn the_order() -> order::Order {
     }
 }
 
-fn case_under(logic: &str) -> (String, Chain) {
+fn case_under(chain: u64, logic: &str) -> (String, Chain) {
     let o = the_order();
-    let chain = current_network().standard.chain_id;
     let d = o.derive(chain, logic).expect("派生");
     let case_id = order::hex_of(&d.salt);
     let c = call::init(&o, &d.instance, &[0xab; 96], &[0xcd; 65], &[], &[], &[]).expect("写得出");
-    (case_id, Chain(order::hex_of(&c.data), d.instance))
+    (case_id, Chain(order::hex_of(&c.data), d.instance, chain))
 }
 
 #[test]
 fn a_case_made_under_a_past_row_is_rebuilt_under_that_row() {
-    each_row(|| {
-        let chain = current_network().standard.chain_id;
-        let current = current_network().standard.logic;
-        let (case_id, t) = case_under(past().logic);
-        let Rebuild::Done(r) = rebuild_among(&t, &table(), TX, chain, current, &[past()], &case_id).expect("往代行重建得出") else {
+    each_row(|chain| {
+        let current = STANDARD_TABLE.logic;
+        let (case_id, t) = case_under(chain, past(chain).logic);
+        let Rebuild::Done(r) = rebuild_among(&t, &table(chain), TX, chain, current, &[past(chain)], &case_id).expect("往代行重建得出") else {
             panic!("顶层 init,不该要追踪");
         };
-        assert!(r.past && r.logic.eq_ignore_ascii_case(past().logic), "{} {}", r.logic, r.past);
+        assert!(r.past && r.logic.eq_ignore_ascii_case(past(chain).logic), "{} {}", r.logic, r.past);
         assert!(r.case_id.eq_ignore_ascii_case(&case_id));
         let o = the_order();
         assert_eq!(r.init.order.buyer_payout, o.buyer_payout);
@@ -111,31 +107,29 @@ fn a_case_made_under_a_past_row_is_rebuilt_under_that_row() {
 
 #[test]
 fn a_case_made_under_the_current_row_is_rebuilt_as_before() {
-    each_row(|| {
-        let chain = current_network().standard.chain_id;
-        let current = current_network().standard.logic;
-        let (case_id, t) = case_under(current);
-        let Rebuild::Done(r) = rebuild_among(&t, &table(), TX, chain, current, &[past()], &case_id).expect("现行行重建得出") else {
+    each_row(|chain| {
+        let current = STANDARD_TABLE.logic;
+        let (case_id, t) = case_under(chain, current);
+        let Rebuild::Done(r) = rebuild_among(&t, &table(chain), TX, chain, current, &[past(chain)], &case_id).expect("现行行重建得出") else {
             panic!("顶层 init");
         };
         assert!(!r.past && r.logic.eq_ignore_ascii_case(current));
-        let Rebuild::Done(same) = rebuild(&t, &table(), TX, chain, current, &case_id).expect("本构建的表") else { panic!() };
+        let Rebuild::Done(same) = rebuild(&t, &table(chain), TX, chain, current, &case_id).expect("本构建的表") else { panic!() };
         assert!(!same.past && same.case_id.eq_ignore_ascii_case(&r.case_id));
     });
 }
 
 #[test]
 fn the_row_is_told_by_where_init_went_and_a_case_id_mismatch_is_refused() {
-    each_row(|| {
-        let chain = current_network().standard.chain_id;
-        let current = current_network().standard.logic;
-        let (case_id, t) = case_under(past().logic);
-        let Rebuild::Done(r) = rebuild(&t, &table(), TX, chain, current, &case_id).expect("本构建的表") else { panic!() };
+    each_row(|chain| {
+        let current = STANDARD_TABLE.logic;
+        let (case_id, t) = case_under(chain, past(chain).logic);
+        let Rebuild::Done(r) = rebuild(&t, &table(chain), TX, chain, current, &case_id).expect("本构建的表") else { panic!() };
         assert!(!r.past && r.logic.eq_ignore_ascii_case(current), "{} {}", r.logic, r.past);
-        let (stranger, t2) = case_under("0x00000000000000000000000000000000000beef1");
-        let Rebuild::Done(r) = rebuild_among(&t2, &table(), TX, chain, current, &[past()], &stranger).expect("照现行行读") else { panic!() };
+        let (stranger, t2) = case_under(chain, "0x00000000000000000000000000000000000beef1");
+        let Rebuild::Done(r) = rebuild_among(&t2, &table(chain), TX, chain, current, &[past(chain)], &stranger).expect("照现行行读") else { panic!() };
         assert!(!r.past);
-        let e = rebuild_among(&t, &table(), TX, chain, current, &[past()], &format!("0x{}", "9".repeat(64))).expect_err("案号对不上");
+        let e = rebuild_among(&t, &table(chain), TX, chain, current, &[past(chain)], &format!("0x{}", "9".repeat(64))).expect_err("案号对不上");
         assert_eq!(e.name(), "E_A3_REBUILD");
     });
 }

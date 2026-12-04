@@ -1,5 +1,5 @@
 pub mod rotate;
-mod rotateverb;
+pub mod rotateverb;
 
 use eravon_literals::json::Out;
 use eravon_store::vault::Seat;
@@ -69,7 +69,7 @@ fn new_key(c: &Ctx, f: &Flags) -> R<Out> {
     let (address, phrase) =
         h2::accounts::new_words_as(&session, c.seat, &label, named, c.now).map_err(home::down)?;
     let mut after = home::After::default();
-    let mut out = after.born(&s, &c.data, &address, c.now);
+    let mut out = after.born(&s, &c.data, &address, c.nodes_on, c.now);
     out.extend([
         ("address", Out::S(address)),
         ("label", Out::S(label)),
@@ -89,7 +89,7 @@ fn import_words(c: &Ctx, f: &Flags) -> R<Out> {
     let address = h2::accounts::import_words_as(&session, c.seat, &label, named, &phrase, c.now)
         .map_err(home::down)?;
     let mut after = home::After::default();
-    let born = after.born(&s, &c.data, &address, c.now);
+    let born = after.born(&s, &c.data, &address, c.nodes_on, c.now);
     let mut out = vec![
         ("address", Out::S(address)),
         ("kind", Out::S("words".into())),
@@ -174,7 +174,7 @@ fn restore(c: &Ctx, f: &Flags) -> R<Out> {
     let (address, kind) = h2::restore::add_as(&session, &bytes, &file_pass, c.seat, &label, named, c.now)
         .map_err(home::down)?;
     let mut after = home::After::default();
-    let born = after.born(&s, &c.data, &address, c.now);
+    let born = after.born(&s, &c.data, &address, c.nodes_on, c.now);
     let mut out = vec![
         ("address", Out::S(address)),
         ("kind", Out::S(kind.word().to_string())),
@@ -215,7 +215,7 @@ fn rebuild(c: &Ctx, f: &Flags) -> R<Out> {
         g.last_writer = c.writer.clone();
         after.note(eravon_vault::store::write_global(&c.data, &g).map_err(Fault::from));
     }
-    let mut out = after.born(&s, &c.data, &address, c.now);
+    let mut out = after.born(&s, &c.data, &address, c.nodes_on, c.now);
     out.extend([
         ("address", Out::S(address)),
         ("otherKeysCounted", Out::B(dropped.is_some())),
@@ -238,7 +238,29 @@ fn phrase(c: &Ctx, f: &Flags) -> R<Out> {
     ]))
 }
 
+pub const E_PAYOUT_OWN_SEAT: &str = "E_PAYOUT_OWN_SEAT";
+
+fn payout_own(c: &Ctx, f: &Flags, given: &str) -> R<Out> {
+    if c.seat != eravon_store::vault::Seat::Seller {
+        return Err(Fault::Down { layer: "H2", token: E_PAYOUT_OWN_SEAT.into(), why: "--own 只在卖家席:它让卖家钥收货款,买家席没有这一格".into() });
+    }
+    let on = match given {
+        "true" => true,
+        "false" => false,
+        other => return Err(Fault::Arg(format!("--own 只收 true 与 false,给的是 {other:?}"))),
+    };
+    let who = c.who(f.one("--who"))?;
+    let s = c.write()?;
+    let got = h2::payout::set_own(&c.data, &who, on).map_err(home::down)?;
+    drop(s);
+    let n = eravon_goods::goods::note_payout(&c.data, &c.writer, &who, c.now).map_err(|e| Fault::Down { layer: "S1", token: e.name().to_string(), why: e.detail() })?;
+    Ok(ok(vec![("key", Out::S(who)), ("payout", Out::S(got)), ("payoutOwn", Out::B(on)), ("resignsPending", Out::B(n > 0))]))
+}
+
 fn payout_set(c: &Ctx, f: &Flags) -> R<Out> {
+    if let Some(given) = f.one("--own") {
+        return payout_own(c, f, given);
+    }
     let addr = need(f, "--address")?;
     let again = need(f, "--again")?;
     let who = c.who(f.one("--who"))?;
@@ -256,8 +278,9 @@ fn payout_set(c: &Ctx, f: &Flags) -> R<Out> {
 
 fn payout_show(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--who"))?;
-    let got = h2::payout::get(&c.data, &who).map_err(home::down)?;
-    Ok(ok(vec![("key", Out::S(who)), ("payout", Out::S(got))]))
+    let got = h2::payout::effective(&c.data, &who).map_err(home::down)?;
+    let own = h2::payout::own(&c.data, &who).map_err(home::down)?;
+    Ok(ok(vec![("key", Out::S(who)), ("payout", Out::S(got)), ("payoutOwn", Out::B(own))]))
 }
 
 fn stand(c: &Ctx, _f: &Flags) -> R<Out> {

@@ -30,8 +30,9 @@ impl Win {
         if let Some(s) = &e.said {
             said_hint(ui, "export-said-1", lang, &s.name, &s.detail, s.tone == crate::house::seller::Tone::Bad);
         }
-        let busy = self.shell.house_acting(crate::task::Kind::Export);
-        let reading = self.shell.page_in_flight(crate::task::Kind::Export) && !busy;
+        let busy = self.shell.key_busy(crate::task::Kind::Export, Step::ExRun);
+        let picking = self.shell.tasks.in_flight(crate::task::Kind::Export);
+        let reading = self.shell.page_in_flight(crate::task::Kind::Export) && !self.shell.page_acting(crate::task::Kind::Export);
         let mut open_picker = false;
         let mut run = false;
         match &e.picks {
@@ -53,7 +54,7 @@ impl Win {
             card::form(ui, |ui, f| {
                 let keys = |ui: &mut egui::Ui, choose: &str, open_picker: &mut bool, run: &mut bool| {
                     *run = key::show(ui, key::Key::new(&t(crate::house::i18n::Key::IdExportGroup), Role::Guide).enabled(!busy && !reading && e.sel.is_some())).clicked();
-                    *open_picker = key::key(ui, choose, Role::Secondary, !busy).clicked();
+                    *open_picker = key::key(ui, choose, Role::Secondary, !picking).clicked();
                 };
                 match e.sel.as_deref().and_then(|i| e.pick(i)) {
                     Some(p) => {
@@ -113,7 +114,8 @@ impl Win {
         let (mut q, mut range) = (e.q.clone(), (e.from.clone(), e.to.clone()));
         let kept = eravon_export::pick::search(&picks, &q, &range.0, &range.1).unwrap_or_default();
         let id = egui::Id::new("ex-picker-choice");
-        let mut sel: Option<String> = ctx.data(|d| d.get_temp::<String>(id)).or_else(|| e.sel.clone());
+        let key_of = |chain: u64, instance: &str| format!("{chain}:{instance}");
+        let mut sel: Option<String> = ctx.data(|d| d.get_temp::<String>(id)).or_else(|| e.sel.as_ref().map(|i| key_of(e.sel_chain.unwrap_or_default(), i)));
         let mut pick_now: Option<String> = None;
         let (_, go, back) = Self::sheet_with(ctx, "ex-picker", PICK_WIDE_W, |ui, keys| {
             eravon_ui::sheet::title(ui, &t(crate::house::i18n::Key::ExChoose), "");
@@ -126,7 +128,7 @@ impl Win {
                         let p = &picks[*i];
                         let (no, name, at) = pick_cols(p, e.buyer, lang);
                         let why = (!p.ready()).then(|| format!("{} {}", t(crate::house::i18n::Key::ExMissing), p.missing.iter().map(|m| crate::house::i18n::library(lang, m)).collect::<Vec<_>>().join(&t(crate::house::i18n::Key::ListJoin))));
-                        let chosen = sel.as_deref() == Some(p.row.instance.as_str());
+                        let chosen = sel.as_deref() == Some(key_of(p.row.chain_id, &p.row.instance).as_str());
                         let (resp, _) = f.choice(ui, why.is_none(), chosen, |ui| {
                             ui.label(egui::RichText::new(&at).font(Type::MonoSmall.font()).color(c(C::Ink3)));
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -138,7 +140,7 @@ impl Win {
                             });
                         }, |_| ());
                         if resp.clicked() {
-                            sel = Some(p.row.instance.clone());
+                            sel = Some(key_of(p.row.chain_id, &p.row.instance));
                             if resp.double_clicked() {
                                 pick_now = sel.clone();
                             }
@@ -159,9 +161,10 @@ impl Win {
         if (q.as_str(), range.0.as_str(), range.1.as_str()) != (e.q.as_str(), e.from.as_str(), e.to.as_str()) {
             self.step(Step::ExSearch, &[("q", &q), ("from", &range.0), ("to", &range.1)]);
         }
-        if let Some(i) = pick_now.or_else(|| if go { sel.clone() } else { None }) {
+        if let Some(k) = pick_now.or_else(|| if go { sel.clone() } else { None }) {
             ctx.data_mut(|d| d.remove::<String>(id));
-            self.step(Step::ExPick, &[("instance", &i)]);
+            let (chain, i) = k.split_once(':').unwrap_or(("", k.as_str()));
+            self.step(Step::ExPick, &[("instance", i), ("chain", chain)]);
         } else if back {
             ctx.data_mut(|d| d.remove::<String>(id));
             self.step(Step::ExPicker, &[("open", "false")]);
@@ -255,12 +258,12 @@ fn result_card(ui: &mut egui::Ui, o: &crate::house::export::Outcome, e: &crate::
                 f.summary(ui, Glyph::Ok, card::Tint::Ok, &t(crate::house::i18n::Key::ExDoneStatement), None, "", |_| ());
                 if let Some(s) = &o.statement {
                     let p = e.pick(&s.instance);
-                    let money = |a: &str| crate::house::coin::amount(lang, a, p.and_then(|p| p.row.decimals), &s.token, crate::house::coin::Form::Full);
+                    let money = |a: &str| crate::house::coin::amount(p.map_or(eravon_literals::constants::default_network().chain_id, |p| p.row.chain_id), lang, a, p.and_then(|p| p.row.decimals), &s.token, crate::house::coin::Form::Full);
                     let state = p.and_then(|p| p.row.status.as_ref().ok()).map(|x| crate::house::i18n::order_word(lang, x.word)).unwrap_or_else(|| crate::house::i18n::library(lang, &s.state));
                     f.info(ui, &t(crate::house::i18n::Key::ExTerminal), card::Show::Text(&state));
                     f.info(ui, &t(crate::house::i18n::Key::ExPrice), card::Show::Text(&money(&s.price)));
                     if !s.judge_fee.is_empty() {
-                        let _ = f.row(ui, &t(crate::house::i18n::Key::CandsQPremium), &t(crate::house::i18n::Key::OrdersFeeFromDeposit), card::Value::Text(&money(&s.judge_fee)));
+                        let _ = f.row(ui, &t(crate::house::i18n::Key::CandsQPremium), "", card::Value::Text(&money(&s.judge_fee)));
                     }
                     if !s.deposit.is_empty() {
                         f.info(ui, &t(crate::house::i18n::Key::OrdersKvBond), card::Show::Text(&money(&s.deposit)));

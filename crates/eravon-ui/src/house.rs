@@ -206,3 +206,45 @@ pub fn choice_line(ui: &mut egui::Ui, id: egui::Id, on: bool, title: &str) -> eg
     p.text(egui::pos2(rect.left() + text_x, rect.center().y), egui::Align2::LEFT_CENTER, title, tokens::Type::Strong.font(), c(C::Ink));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
+
+pub const CHIP_H: f32 = 30.0;
+pub const CHIP_PAD: f32 = 12.0;
+pub const CHIP_X: f32 = 20.0;
+pub const CHIP_GAP: f32 = 6.0;
+pub const CHIP_X_GLYPH: f32 = 10.0;
+pub const CHIP_PLUS: f32 = 13.0;
+
+pub fn chain_chip(ui: &mut egui::Ui, name: &str, removable: bool, tip: &str) -> bool {
+    let g = crate::paint::galley(ui, name, crate::tokens::Type::Body, c(C::Ink));
+    let tail = if removable { CHIP_GAP + CHIP_X + CHIP_GAP } else { CHIP_PAD };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(CHIP_PAD + g.size().x + tail, CHIP_H), egui::Sense::hover());
+    ui.painter().rect_filled(rect, CHIP_H / 2.0, c(C::Tone));
+    ui.painter().galley(egui::pos2(rect.left() + CHIP_PAD, rect.center().y - g.size().y / 2.0), g, c(C::Ink));
+    if !removable {
+        return false;
+    }
+    let x = egui::Rect::from_center_size(egui::pos2(rect.right() - CHIP_GAP - CHIP_X / 2.0, rect.center().y), egui::vec2(CHIP_X, CHIP_X));
+    let resp = ui.interact(x, ui.id().with(("chain-chip-x", name)), egui::Sense::click());
+    crate::button::paint_icon_key_sized(ui, x, &resp, crate::icons::Glyph::No, ui.is_enabled(), CHIP_X / 2.0, CHIP_X_GLYPH);
+    crate::layer::tip(resp, tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+pub fn add_chip_key(ui: &mut egui::Ui, salt: &str, label: &str, items: &[crate::menu::Item]) -> Option<usize> {
+    let id = ui.id().with(("eravon-menu", salt));
+    let g = crate::paint::galley(ui, label, crate::tokens::Type::Body, c(C::AccentInk));
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(CHIP_PAD + CHIP_PLUS + CHIP_GAP + g.size().x + CHIP_PAD, CHIP_H), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, CHIP_H / 2.0, c(C::AccentWash));
+    }
+    let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + CHIP_PAD + CHIP_PLUS / 2.0, rect.center().y), egui::vec2(CHIP_PLUS, CHIP_PLUS));
+    crate::icons::draw_glyph(ui.painter(), crate::icons::Glyph::Plus, icon, c(C::AccentInk));
+    ui.painter().galley(egui::pos2(icon.right() + CHIP_GAP, rect.center().y - g.size().y / 2.0), g, c(C::AccentInk));
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        crate::menu::toggle(ui.ctx(), id);
+    }
+    let picked = crate::menu::show_from(ui.ctx(), Some(ui.layer_id()), id, rect, ui.clip_rect(), false, crate::house::DD_MENU_MIN_W, items);
+    if crate::menu::is_open(ui.ctx(), id) && crate::layer::follow(ui, id, rect) {
+        crate::menu::set(ui.ctx(), id, false);
+    }
+    picked
+}

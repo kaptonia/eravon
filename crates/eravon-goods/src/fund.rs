@@ -124,7 +124,7 @@ pub fn large_deposit(deposit: &U256, amount: &U256, buyer_may_open: bool) -> Opt
 }
 
 pub fn new_standard(doc_logic: &str) -> Option<Hint> {
-    let now = eravon_literals::constants::active_standard().logic.to_ascii_lowercase();
+    let now = eravon_literals::constants::STANDARD_TABLE.logic.to_ascii_lowercase();
     (!doc_logic.eq_ignore_ascii_case(&now)).then_some(Hint::NewStandard { logic: now })
 }
 

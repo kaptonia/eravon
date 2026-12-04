@@ -393,6 +393,16 @@ impl Win {
         }
     }
 
+    pub(super) fn net_sheet_open(&self) -> bool {
+        self.ux.chain_sheet
+    }
+
+    pub(super) fn net_sheets_clear(&mut self) {
+        self.ux.chain_sheet = false;
+        self.ux.chain_asked = false;
+        self.ux.chain_trouble = None;
+    }
+
     fn set_notify(&mut self, ui: &mut egui::Ui, now: f64) {
         self.house_notify(ui, now);
     }

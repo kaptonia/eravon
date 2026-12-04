@@ -11,7 +11,7 @@ pub struct Standing {
 
 pub fn standing(w: &eravon_watch::Wire<'_>, listing: &[u8], p: &k3::listing::Listing, buyer: &str) -> Standing {
     let a1w = |f: a1::fault::Fault| (f.name().to_string(), f.detail());
-    let book = eravon_scan::records::book(w.t, w.table)
+    let book = eravon_scan::records::book(w.t, w.table, std::slice::from_ref(&p.order.seller_key))
         .map_err(|f| (f.name().to_string(), f.detail()))
         .and_then(|_| a1::chain::current(w.t, w.table, &p.order.seller_key).map(|_| ()).map_err(a1w));
     let revoked = a1::order::b32_of("termsHash", &p.terms_hash)
@@ -114,27 +114,34 @@ pub fn may_open(w: &eravon_watch::Wire<'_>, p: &k3::listing::Listing, buyer: &st
 
 #[derive(Clone, Debug)]
 pub enum Gate {
-    Go,
-    AwaitStage(eravon_cands::act::Refused),
+    Go { unadded: Vec<u64> },
+    AwaitStage(eravon_cands::act::Refused, Vec<u64>),
     Revoked(eravon_cands::act::Refused),
-    DepositShort(eravon_cands::act::Refused),
+    DepositShort(eravon_cands::act::Refused, Vec<u64>),
     Stale(eravon_cands::act::Refused),
     Refused(eravon_cands::act::Refused),
 }
 
 impl Gate {
     pub fn signs(&self) -> bool {
-        matches!(self, Gate::Go | Gate::AwaitStage(_) | Gate::DepositShort(_))
+        matches!(self, Gate::Go { .. } | Gate::AwaitStage(..) | Gate::DepositShort(..))
     }
 
     pub fn pays(&self) -> bool {
-        matches!(self, Gate::Go | Gate::AwaitStage(_))
+        matches!(self, Gate::Go { .. } | Gate::AwaitStage(..))
     }
 
     pub fn refusal(&self) -> Option<&eravon_cands::act::Refused> {
         match self {
-            Gate::Go => None,
-            Gate::AwaitStage(r) | Gate::Revoked(r) | Gate::DepositShort(r) | Gate::Stale(r) | Gate::Refused(r) => Some(r),
+            Gate::Go { .. } => None,
+            Gate::AwaitStage(r, _) | Gate::Revoked(r) | Gate::DepositShort(r, _) | Gate::Stale(r) | Gate::Refused(r) => Some(r),
+        }
+    }
+
+    pub fn unadded(&self) -> &[u64] {
+        match self {
+            Gate::Go { unadded } | Gate::AwaitStage(_, unadded) | Gate::DepositShort(_, unadded) => unadded,
+            Gate::Revoked(_) | Gate::Stale(_) | Gate::Refused(_) => &[],
         }
     }
 }
@@ -151,11 +158,12 @@ pub fn pay_gate(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> Gate {
     if let Err(f) = a1::precheck::not_revoked(w.t, w.table, o, w.logic) {
         return Gate::Revoked(eravon_cands::act::Refused { gate: a1::precheck::GATE_REVOKED, name: f.name(), why: f.detail() });
     }
-    match eravon_watch::act::check(w, o) {
-        Ok(_) => Gate::Go,
-        Err(r) if stage_gate(&r) => Gate::AwaitStage(r),
+    let (unadded, checked) = eravon_watch::act::check_seated(w, o);
+    match checked {
+        Ok(_) => Gate::Go { unadded },
+        Err(r) if stage_gate(&r) => Gate::AwaitStage(r, unadded),
         Err(r) if r.gate == a1::precheck::GATE_REVOKED => Gate::Revoked(r),
-        Err(r) if deposit_gate(&r) => Gate::DepositShort(r),
+        Err(r) if deposit_gate(&r) => Gate::DepositShort(r, unadded),
         Err(r) if r.gate == a1::precheck::GATE_PRICE => Gate::Stale(r),
         Err(r) => Gate::Refused(r),
     }

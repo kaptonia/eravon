@@ -1,13 +1,13 @@
 use super::*;
 
-pub(super) fn token_of(d: &Draft, v: &mut Verdict) -> Option<String> {
+pub(super) fn token_of(d: &Draft, chain: u64, v: &mut Verdict) -> Option<String> {
     let t = d.token.trim();
     if t.is_empty() {
         return None;
     }
-    let got = crate::draft::token_address(t);
+    let got = crate::draft::token_address(chain, t);
     if got.is_none() {
-        v.miss("token", "E_GOODS_FORM", format!("结算币「{t}」折不成合约地址:请从本机登载的币种里重挑"));
+        v.miss("token", "E_GOODS_FORM", format!("这条链没有「{t}」这枚币:请从本机登载的币种里重挑"));
     }
     got
 }
@@ -90,13 +90,13 @@ pub(super) fn amount_of(price: &str, decimals: u64, v: &mut Verdict) -> Option<S
     }
 }
 
-pub fn local(d: &Draft) -> Verdict {
+pub fn local(d: &Draft, chain: u64) -> Verdict {
     let mut v = Verdict::default();
     verdict::presence(d, &mut v);
     if let Err((cell, say)) = crate::series::cells(d) {
         v.miss(cell, crate::series::E_SERIES, say);
     }
-    let _ = token_of(d, &mut v);
+    let _ = token_of(d, chain, &mut v);
     let _ = secs_of("t1", &d.t1, &d.t1h, &d.t1m, &mut v);
     let _ = secs_of("t2", &d.t2, &d.t2h, &d.t2m, &mut v);
     for (i, t) in d.ladder.iter().enumerate() {
@@ -108,7 +108,7 @@ pub fn local(d: &Draft) -> Verdict {
 }
 
 pub fn judge(c: &Ctx<'_>, d: &Draft, nonce: u64) -> (Verdict, Resolved, Option<terms::Generated>, Option<u64>) {
-    judge_with(c, d, None, nonce, &crate::company::of(c.data, c.me, &c.route, c.registries, c.now))
+    judge_with(c, d, None, nonce, &crate::company::of(c.data, c.me, &c.route, c.registries, c.now), c.chain)
 }
 
 pub fn judge_with(
@@ -117,6 +117,7 @@ pub fn judge_with(
     id: Option<&str>,
     nonce: u64,
     co: &Result<Option<crate::company::Company>, crate::company::Why>,
+    chain: u64,
 ) -> (Verdict, Resolved, Option<terms::Generated>, Option<u64>) {
     let mut v = Verdict::default();
     verdict::presence(d, &mut v);
@@ -127,7 +128,7 @@ pub fn judge_with(
             None
         }
     };
-    let token = token_of(d, &mut v);
+    let token = token_of(d, chain, &mut v);
     let t1 = secs_of("t1", &d.t1, &d.t1h, &d.t1m, &mut v);
     let t2 = secs_of("t2", &d.t2, &d.t2h, &d.t2m, &mut v);
     let mut ladder: Vec<(String, u64)> = Vec::new();
@@ -147,11 +148,9 @@ pub fn judge_with(
     let (seller_key, payout, fund) = match co {
         Ok(Some(x)) => (x.address.clone(), x.payout.clone(), x.fund.clone()),
         Ok(None) => {
-            let p = eravon_vault::store::read_identity(c.data, c.me).map(|t| t.payout).unwrap_or_default();
+            let p = eravon_vault::payout::effective(c.data, c.me).unwrap_or_default();
             if p.is_empty() {
                 v.miss("payout", "E_GOODS_PAYOUT", "未设置收款地址");
-            } else if p.eq_ignore_ascii_case(c.me) {
-                v.miss("payout", E_GOODS_PAYOUT_KEY, "收款地址不能是卖家钥");
             }
             if ways.fund.is_empty() {
                 v.miss("fund", E_GOODS_FUND, "未设置金库:在钱包页打开自带金库,或填金库地址");
@@ -220,7 +219,7 @@ pub fn judge_with(
     let mut expiry = c.now + u64::from(eravon_literals::constants::LINK_VALIDITY_DAYS) * 86_400;
     let (mut open_window, mut buyer_may_open) = (ways.open_window, ways.buyer_may_open);
     if let Some(sr) = &series {
-        let mates = crate::series::mates(c.data, c.me, &sr.id, id);
+        let mates = crate::series::mates(c.data, c.me, &sr.id, id, chain);
         let picked: Vec<String> = resolved.judges.iter().map(|j| j.judge.to_ascii_lowercase()).chain(resolved.guilds.iter().map(|g| g.pointer.to_ascii_lowercase())).collect();
         let cands: Vec<String> = if picked.len() == d.cands.len() { d.cands.iter().map(|x| x.to_ascii_lowercase()).collect() } else { picked };
         match crate::series::judge_stage(sr, &cands, &mates) {
@@ -244,6 +243,7 @@ pub fn judge_with(
         }
     }
     let parts = terms::Parts {
+        chain_id: chain,
         name: &d.name,
         description: &d.description,
         delivery_note: &d.delivery_note,
@@ -303,7 +303,6 @@ pub fn terms_fees(c: &Ctx<'_>, w: &eravon_cands::wire::Wire, bytes: &[u8]) -> Re
 
 pub const E_GOODS_QUOTE_MOVED: &str = "E_GOODS_QUOTE_MOVED";
 
-pub const E_GOODS_PAYOUT_KEY: &str = "E_GOODS_PAYOUT_KEY";
 pub const E_GOODS_FUND: &str = "E_GOODS_FUND";
 pub const E_GOODS_FUND_UNSET: &str = "E_GOODS_FUND_UNSET";
 

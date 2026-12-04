@@ -77,8 +77,43 @@ pub fn record_confirm_in(s: &eravon_vault::store::Store, owners: &[String], by: 
     Ok(false)
 }
 
+pub(super) fn pack_chain(c: &Ctx, who: &str, instance: &str) -> u64 {
+    pack_chains(c, who, instance).first().copied().unwrap_or(c.chain)
+}
+
+pub(crate) fn pack_record_id(c: &Ctx, who: &str, case_id: &str, chain: u64) -> String {
+    let base = case_id.get(2..18).unwrap_or(case_id).to_string();
+    let Ok(s) = c.read() else { return base };
+    let held = s.part(who, Box_::Packs, &base, "pack.json").ok().and_then(|b| k3::pack::pack(&b).ok()).map(|pk| pk.chain_id);
+    match held {
+        Some(on) if on != chain => format!("{base}-{chain}"),
+        _ => base,
+    }
+}
+
+pub(crate) fn pack_chain_of_id(c: &Ctx, who: &str, id: &str) -> Option<u64> {
+    let (s, owners) = (c.read().ok()?, owners(c, who).ok()?);
+    owners.iter().find_map(|o| s.part(o, Box_::Packs, id, "pack.json").ok()).and_then(|b| k3::pack::pack(&b).ok()).map(|pk| pk.chain_id)
+}
+
+pub(crate) fn pack_chains(c: &Ctx, who: &str, instance: &str) -> Vec<u64> {
+    let mut on = Vec::new();
+    let (Ok(s), Ok(owners)) = (c.read(), owners(c, who)) else { return on };
+    for owner in owners {
+        let Ok(rows) = s.list(&owner, Box_::Packs) else { continue };
+        for r in rows.into_iter().filter(|r| r.kind == Kind::OrderFile && r.field("instance").is_some_and(|i| i.eq_ignore_ascii_case(instance))) {
+            if let Some(pk) = s.part(&owner, Box_::Packs, &r.id, "pack.json").ok().and_then(|b| k3::pack::pack(&b).ok()) {
+                if !on.contains(&pk.chain_id) {
+                    on.push(pk.chain_id);
+                }
+            }
+        }
+    }
+    on
+}
+
 pub(super) fn past_at(c: &Ctx, who: &str, instance: &str) -> R<()> {
-    if eravon_literals::constants::past_rows().is_empty() {
+    if eravon_literals::constants::past_rows(pack_chain(c, who, instance)).is_empty() {
         return Ok(());
     }
     let s = c.read()?;
@@ -86,7 +121,7 @@ pub(super) fn past_at(c: &Ctx, who: &str, instance: &str) -> R<()> {
         let Ok(rows) = s.list(&owner, Box_::Packs) else { continue };
         for r in rows.into_iter().filter(|r| r.kind == Kind::OrderFile && r.field("instance").is_some_and(|i| i.eq_ignore_ascii_case(instance))) {
             if let Some(pk) = s.part(&owner, Box_::Packs, &r.id, "pack.json").ok().and_then(|b| k3::pack::pack(&b).ok()) {
-                a1::chain::listing_writable(&pk.listing.logic)?;
+                a1::chain::listing_writable(pk.chain_id, &pk.listing.logic)?;
             }
         }
     }
@@ -139,7 +174,7 @@ fn stage_lets_cancel(w: &shared::Wire, o: &a1::order::Order) -> R<()> {
 
 fn cancel_held(prev: &str, got: &Result<a1::chain::Stage, String>) -> Option<String> {
     match got {
-        Ok(s) if s.ended && s.buyer_bps > 0 => None,
+        Ok(s) if s.later_cancellable() => None,
         Ok(s) if !s.ended => Some(format!("StageHeld:前段 {prev} 还没结束,这一段撤不了")),
         Ok(_) => Some(format!("StageHeld:前段 {prev} 结束时买家没有份额,这一段撤不了")),
         Err(e) => Some(format!("StageHeld:前段 {prev} 读不成本标准的实例:{e}")),

@@ -104,10 +104,12 @@ pub fn read(sh: crate::shell::Shell, pages: &[Target], width: f32, dark: bool) -
     ctx.options_mut(|o| o.theme_preference = if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, eravon_ui::house::WINDOW_H));
     let mut t = 0.0_f64;
+    let disk = std::cell::Cell::new(0u64);
     let mut shot = |w: &mut Window| -> Shot {
         t += STEP;
         let raw = egui::RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
-        let out = ctx.run_ui(raw, |ui| w.draw(ui));
+        let (out, n) = crate::platform::house::frame_disk::painted(|| ctx.run_ui(raw, |ui| w.draw(ui)));
+        disk.set(disk.get().saturating_add(n));
         let again = out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay < std::time::Duration::from_secs(1));
         let mut shapes = Vec::new();
         for cs in out.shapes {
@@ -123,6 +125,7 @@ pub fn read(sh: crate::shell::Shell, pages: &[Target], width: f32, dark: bool) -
     let mut rows: Vec<(&'static str, Out)> = Vec::new();
     for target in pages {
         let asked_before = eravon_chain::ask::asked();
+        let disk_before = disk.get();
         let name = match target {
             Target::Page(seat, p) => {
                 w.step(Step::Seat, &[("to", seat.name())]);
@@ -171,6 +174,7 @@ pub fn read(sh: crate::shell::Shell, pages: &[Target], width: f32, dark: bool) -
         let over_card = if over_card == f32::MIN { f32::default() } else { over_card };
         let right_text = lt.iter().find(|(_, r, _, _)| r.right() >= right - eravon_ui::house::HAIRLINE).map(|(x, _, _, _)| x.clone()).unwrap_or_default();
         let st = structure(&ctx, &lt);
+        let frame_disk = if crate::platform::house::frame_disk::watched() { Out::N(disk.get().saturating_sub(disk_before)) } else { Out::Null };
         let num = |v: f32| Out::S(format!("{v:.2}"));
         rows.push((
             name,
@@ -183,6 +187,7 @@ pub fn read(sh: crate::shell::Shell, pages: &[Target], width: f32, dark: bool) -
                 ("bodyDsize", num(dsize)),
                 ("bodyMatched", Out::N(matched)),
                 ("framesToSettle", Out::N(n as u64)),
+                ("frameDisk", frame_disk),
                 ("askedBeforeFirst", Out::N(asked_first)),
                 ("bodyFirst", Out::A(b0.iter().take(BODY_TEXTS).map(|(x, _, _, _)| Out::S(x.clone())).collect())),
                 ("headFirst", Out::A(head_first)),

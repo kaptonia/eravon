@@ -110,7 +110,15 @@ pub(crate) fn file(
     let label = label.trim().to_string();
     let row = crate::register::change(|reg| {
         let row = add(reg, if named { &label } else { "" })?;
-        if label.is_empty() { Ok(row) } else { crate::identity::rename(reg, &row.id, &label) }
+        if label.is_empty() {
+            Ok(row)
+        } else if named {
+            crate::identity::rename(reg, &row.id, &label)
+        } else {
+            let at = reg.rows.iter().position(|r| r.id == row.id).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoIdentity, row.id.clone()))?;
+            reg.rows[at].label = label.clone();
+            Ok(reg.rows[at].clone())
+        }
     })?;
     records::lay_seats(&row)?;
     Ok(row)

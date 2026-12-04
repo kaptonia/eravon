@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn every_network_word_is_in_both_tables() {
-        for n in eravon_literals::constants::NETWORKS {
+        for n in eravon_literals::constants::PRESETS {
             assert!(get_named(Lang::Zh, n.word).1 && get_named(Lang::En, n.word).1, "{} 两语都要有", n.word);
         }
     }

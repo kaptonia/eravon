@@ -8,7 +8,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
             "sig" => {
                 let path = flag(f, "--order")?;
                 let (chain, logic) = {
-                    let (c, l, _) = a1::chain::standard_table();
+                    let (c, l, _) = super::read::standard_of(f);
                     let c = match f.one("--chain") {
                         None => c,
                         Some(s) => s.parse::<u64>().map_err(|_| Fault::Form("--chain 不是数".into()))?,
@@ -28,7 +28,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
             "consent" => {
                 let path = flag(f, "--order")?;
                 let (chain, logic) = {
-                    let (c, l, _) = a1::chain::standard_table();
+                    let (c, l, _) = super::read::standard_of(f);
                     let c = match f.one("--chain") {
                         None => c,
                         Some(s) => s.parse::<u64>().map_err(|_| Fault::Form("--chain 不是数".into()))?,
@@ -45,7 +45,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 let sb = order::bytes_of("买家签名", &flag(f, "--sig-buyer")?)?;
                 let urls: Vec<String> = f.many("--endpoint").iter().map(|x| (*x).to_string()).collect();
                 let w = wire(f)?;
-                let table = if urls.is_empty() { None } else { Some(Table::new(urls)?) };
+                let table = if urls.is_empty() { None } else { Some(Table::new(super::read::era_chain(f), urls)?) };
                 let mut registry = |who: &str, d: &[u8; 32]| match &table {
                     Some(t) => a1::consent::registered(&w, t, &logic, who, d),
                     None => a1::consent::RegRead {
@@ -69,7 +69,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
             "sender" => {
                 let urls: Vec<String> = f.many("--endpoint").iter().map(|x| (*x).to_string()).collect();
                 let w = wire(f)?;
-                let t = Table::new(urls)?;
+                let t = Table::new(super::read::era_chain(f), urls)?;
                 let call = a1::call::Call { to: order::addr_norm("收件地址", &flag(f, "--to")?)?, data: order::bytes_of("calldata", &flag(f, "--data")?)? };
                 a1::gate::sender_current(&w, &t, &flag(f, "--sender")?, &call)?;
                 Ok(ok(vec![("gate", Out::S(a1::precheck::GATE_CURRENT.into()))]))
@@ -79,7 +79,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 Ok(ok(vec![("gate", Out::S("window".into()))]))
             }
             "price" => {
-                let t = Table::new(f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
+                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
                 let w = wire(f)?;
                 let (now, source) = match f.one("--now") {
                     Some(_) => (numf(f, "--now")?, "given"),
@@ -99,7 +99,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 ]))
             }
             "verifier" => {
-                let t = Table::new(f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
+                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
                 let w = wire(f)?;
                 let (got, _want) = a1::precheck::verifier_there(&w, &t)?;
                 Ok(ok(vec![
@@ -109,10 +109,10 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 ]))
             }
             "deposit" => {
-                let t = Table::new(f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
+                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
                 let w = wire(f)?;
                 let (chain, logic) = {
-                    let (c, l, _) = a1::chain::standard_table();
+                    let (c, l, _) = super::read::standard_of(f);
                     let c = match f.one("--chain") {
                         None => c,
                         Some(s) => s.parse::<u64>().map_err(|_| Fault::Form("--chain 不是数".into()))?,
@@ -132,11 +132,11 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 ]))
             }
             "funds" => {
-                let t = Table::new(f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
+                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
                 let w = wire(f)?;
                 let path = flag(f, "--order")?;
                 let (chain, logic) = {
-                    let (c, l, _) = a1::chain::standard_table();
+                    let (c, l, _) = super::read::standard_of(f);
                     let c = match f.one("--chain") {
                         None => c,
                         Some(s) => s.parse::<u64>().map_err(|_| Fault::Form("--chain 不是数".into()))?,
@@ -153,10 +153,10 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 Ok(ok(m))
             }
             "allowance" => {
-                let t = Table::new(f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
+                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
                 let w = wire(f)?;
                 let (chain, _) = {
-                    let (c, l, _) = a1::chain::standard_table();
+                    let (c, l, _) = super::read::standard_of(f);
                     let c = match f.one("--chain") {
                         None => c,
                         Some(s) => s.parse::<u64>().map_err(|_| Fault::Form("--chain 不是数".into()))?,
@@ -248,7 +248,7 @@ pub(super) fn digest(f: &Flags) -> Result<Out, Misuse> {
     }
     let instance = need(f, "--instance")?;
     let chain: u64 = match f.one("--chain") {
-        None => a1::chain::standard_table().0,
+        None => super::read::standard_of(f).0,
         Some(x) => x.parse().map_err(|_| Misuse::not_int("--chain", x))?,
     };
     ans((|| {

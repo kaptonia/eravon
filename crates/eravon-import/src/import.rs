@@ -68,10 +68,19 @@ pub struct Done {
     pub order: Order,
 }
 
+pub const E_CHAIN_NOT_ADDED: &str = "E_CHAIN_NOT_ADDED";
+pub const E_TEST_MODE_FIXED: &str = "E_TEST_MODE_FIXED";
+
 pub fn run(s: &Session, me: &str, bytes: &[u8], writer: &str, now: u64) -> R<Done> {
     crate::mark::mark(crate::mark::FEATURE);
     eravon_vault::session::need_open(s)?;
     let pk = k3::pack::pack(bytes)?;
+    if let Some(home) = eravon_vault::store::home_settings(s.data(), me)? {
+        eravon_vault::chains::open_on(&home, pk.chain_id).map_err(|x| match x {
+            eravon_vault::chains::Closed::NotAdded(c) => Fault::new(E_CHAIN_NOT_ADDED, format!("这份订单文件在链 {c},这个家没添过它:先添这条链再导入")),
+            eravon_vault::chains::Closed::TestMode(c) => Fault::new(E_TEST_MODE_FIXED, format!("这份订单文件在链 {c},测试模式的家不添别的链")),
+        })?;
+    }
     let buyer = pk.receipt.buyer_key.to_ascii_lowercase();
     let mode = mode_of(&pk, s, me, &buyer)?;
     let mut order = found(s.data(), me, &buyer, &pk.case_id, &pk.instance, pk.chain_id, &pk.listing.logic);
@@ -111,12 +120,12 @@ struct Wire {
     table: a2::endpoints::Table,
 }
 
-fn wire(data: &str, me: &str) -> R<Wire> {
-    let nodes = eravon_vault::store::endpoints(data, me)?;
+fn wire(data: &str, me: &str, chain: u64) -> R<Wire> {
+    let (nodes, facts) = eravon_vault::store::reach(data, me, chain)?;
     if nodes.is_empty() {
         return Err(Fault::new("E_P4_NO_ENDPOINT", "未配置节点"));
     }
-    Ok(Wire { t: a2::transport::Auto::web_roots()?, table: a2::endpoints::Table::new(nodes.clone())? })
+    Ok(Wire { t: a2::transport::Auto::web_roots()?, table: a2::endpoints::Table::new(chain, nodes)?.with_facts(facts) })
 }
 
 fn blank() -> Order {
@@ -144,7 +153,7 @@ fn decimals_of(w: &Wire, token: &str) -> Option<u64> {
 fn found(data: &str, me: &str, buyer: &str, case_id: &str, instance: &str, chain_id: u64, logic: &str) -> Order {
     let mut o = Order { case_id: case_id.to_string(), instance: instance.to_ascii_lowercase(), ..blank() };
     let got = (|| {
-        let w = wire(data, me)?;
+        let w = wire(data, me, chain_id)?;
         let sweep = a3::by_key(&w.t, &w.table, logic, a3::Side::Buyer, buyer, 0, a2::seam::Upto::Latest)?;
         let c = sweep.cases.iter().find(|c| c.case_id.eq_ignore_ascii_case(case_id)).ok_or_else(|| Fault::new("E_P4_NOT_OPENED", SAY_NOT_OPENED))?;
         let r = rebuilt(&w, &c.tx, chain_id, logic, case_id)?;

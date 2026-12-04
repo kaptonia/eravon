@@ -16,34 +16,211 @@ fn read(verb: &str) -> bool {
 }
 
 fn tools() -> Vec<(&'static str, Vec<&'static str>)> {
-    let mut all: Vec<(&str, Vec<&str>)> = verbs::HOME.iter().map(|(v, _)| *v).filter(|v| !T.not_writes.contains(v) && !read(v)).map(|v| (v, row(v, true))).collect();
-    for &(verb, withheld) in T.reads {
-        all.push((verb, row(verb, false).into_iter().filter(|f| !withheld.contains(f)).collect()));
+    use eravon::json::Value;
+    let list = eravon_cli::mcp::listed(&T);
+    let listed = list.member("tools").and_then(Value::as_arr).expect("tools");
+    listed
+        .iter()
+        .map(|tool| {
+            let name = tool.member("name").and_then(Value::as_str).expect("a name");
+            let verb = verbs::VERBS.iter().copied().find(|v| *v == name).unwrap_or_else(|| panic!("{name} is a verb"));
+            let params: Vec<&'static str> = match tool.member("inputSchema").and_then(|s| s.member("properties")) {
+                Some(Value::Obj(props)) => props.iter().map(|(p, _)| verbs::all_flag_names().into_iter().chain([verbs::HOME_FLAG]).find(|f| f == p).unwrap_or_else(|| panic!("{name} --{p} is a flag"))).collect(),
+                _ => Vec::new(),
+            };
+            (verb, params)
+        })
+        .collect()
+}
+
+const AT_RELEASE: [&str; 150] = [
+    "seller-vault-derive",
+    "seller-vault-accounts",
+    "seller-payout-show",
+    "seller-terms-build",
+    "seller-history",
+    "seller-offer-sign",
+    "seller-receipt-paste",
+    "seller-watch",
+    "seller-deploy",
+    "seller-expire",
+    "seller-claim",
+    "seller-refund",
+    "seller-settle-offer",
+    "seller-settle",
+    "seller-confirm-bysig",
+    "seller-commit",
+    "seller-sweep",
+    "seller-dossier-export",
+    "seller-statement-export",
+    "seller-advance",
+    "seller-redraw",
+    "seller-zikaron-status",
+    "seller-zikaron-kits",
+    "seller-product-new",
+    "seller-product-edit",
+    "seller-product-save",
+    "seller-product-publish",
+    "seller-product-list",
+    "seller-product-show",
+    "seller-product-live",
+    "seller-product-link",
+    "seller-product-qr",
+    "seller-product-resign",
+    "seller-candidate-add",
+    "seller-candidate-list",
+    "seller-candidate-show",
+    "seller-complaint-open",
+    "seller-complaint-write",
+    "seller-candidate-remove",
+    "seller-order-list",
+    "seller-order-show",
+    "seller-seat-set",
+    "seller-settings-endpoints",
+    "seller-chain-list",
+    "seller-chain-check",
+    "seller-chain-add",
+    "seller-chain-remove",
+    "seller-settings-rest-add",
+    "seller-settings-rest-remove",
+    "seller-settings-rest-mode",
+    "seller-settings-log-asks",
+    "seller-face-consent",
+    "seller-home-measure",
+    "seller-home-change",
+    "seller-self-check",
+    "seller-settings-zikaron",
+    "seller-settings-zikaron-link",
+    "seller-settings-zone",
+    "seller-settings-cli-path",
+    "seller-settings-proxy",
+    "seller-settings-token-add",
+    "seller-settings-token-remove",
+    "seller-settings-token-decimals",
+    "seller-settings-company",
+    "seller-settings-time-check",
+    "seller-settings-past-cases",
+    "seller-note-handle",
+    "seller-export",
+    "seller-seal",
+    "seller-payways-set",
+    "seller-fund-check",
+    "seller-fund-setup",
+    "seller-candidate-rename",
+    "seller-product-listed",
+    "seller-product-post",
+    "seller-product-revoke",
+    "seller-product-delete",
+    "seller-product-export-proposal",
+    "seller-pending-void",
+    "seller-order-label",
+    "seller-deliver-save",
+    "buyer-vault-derive",
+    "buyer-vault-accounts",
+    "buyer-payout-show",
+    "buyer-open",
+    "buyer-history",
+    "buyer-order-sign",
+    "buyer-pay",
+    "buyer-deploy",
+    "buyer-list",
+    "buyer-show",
+    "buyer-complaint-open",
+    "buyer-complaint-write",
+    "buyer-confirm",
+    "buyer-cancel",
+    "buyer-attach",
+    "buyer-offers",
+    "buyer-dispute",
+    "buyer-settle-sign",
+    "buyer-settle",
+    "buyer-commit",
+    "buyer-advance",
+    "buyer-redraw",
+    "buyer-sweep",
+    "buyer-withdraw-to",
+    "buyer-wallet-balance",
+    "buyer-wallet-send",
+    "buyer-wallet-former-move",
+    "seller-wallet-send",
+    "seller-wallet-former-move",
+    "buyer-wallet-tx",
+    "buyer-expire",
+    "buyer-seat-set",
+    "buyer-settings-endpoints",
+    "buyer-chain-list",
+    "buyer-chain-check",
+    "buyer-chain-add",
+    "buyer-chain-remove",
+    "buyer-settings-rest-add",
+    "buyer-settings-rest-remove",
+    "buyer-settings-rest-mode",
+    "buyer-settings-log-asks",
+    "buyer-face-consent",
+    "buyer-home-measure",
+    "buyer-home-change",
+    "buyer-self-check",
+    "buyer-settings-zikaron",
+    "buyer-settings-zikaron-link",
+    "buyer-settings-zone",
+    "buyer-settings-cli-path",
+    "buyer-settings-proxy",
+    "buyer-settings-token-add",
+    "buyer-settings-token-remove",
+    "buyer-settings-token-decimals",
+    "buyer-settings-company",
+    "buyer-settings-time-check",
+    "buyer-settings-past-cases",
+    "buyer-note-handle",
+    "buyer-export",
+    "buyer-seal",
+    "contract",
+    "seller-vault-list",
+    "seller-home-stand",
+    "seller-terms-hash",
+    "seller-terms-check",
+    "seller-link-encode",
+    "seller-link-decode",
+    "buyer-vault-list",
+    "buyer-home-stand",
+    "buyer-choose",
+];
+
+#[test]
+fn the_tools_are_the_ones_listed_at_the_release_and_none_takes_a_secret() {
+    let got: Vec<&str> = tools().into_iter().map(|(v, _)| v).collect();
+    assert_eq!(got, AT_RELEASE, "the tools the rule lists are the ones the release listed, name by name and in order");
+    for (verb, params) in tools() {
+        for p in params {
+            assert!(!deskwire::secret(p) && p != "key" && p != "passcode", "{verb} takes --{p}");
+        }
     }
-    all
 }
 
 #[test]
 fn the_write_tools_are_the_rows_the_door_takes_less_three() {
-    for v in T.not_writes {
-        assert!(homed(v), "{v} is a row of verbs::HOME");
+    for v in T.withheld {
+        assert!(verbs::VERBS.contains(v), "{v} is a verb");
+        if !homed(v) {
+            assert!(verbs::accepts(v, false).is_some_and(|row| row.contains(&"passcode")), "{v}: withheld off the door because it takes a passcode");
+        }
     }
     for (v, _) in verbs::HOME.iter() {
         let secret = schema::passcode_only(verbwire::split(v).map(|(_, x)| x).unwrap_or(v));
-        assert_eq!(T.not_writes.contains(v), secret || HELD_BY_NAME.contains(v), "{v}: held back exactly when it needs a secret or is named");
+        assert_eq!(T.withheld.contains(v), secret || HELD_BY_NAME.contains(v), "{v}: held back exactly when it needs a secret or is named");
     }
     let writes = tools().into_iter().filter(|(v, _)| !read(v) && !T.door_reads.contains(v)).count();
     assert_eq!(writes, WRITE_TOOLS);
 }
 
-const WRITE_TOOLS: usize = 93;
+const WRITE_TOOLS: usize = 107;
 
 #[test]
 fn the_door_reads_are_the_rows_that_write_send_and_sign_nothing() {
     let want: Vec<&str> = verbs::HOME
         .iter()
         .map(|(v, _)| *v)
-        .filter(|v| !T.not_writes.contains(v) && verbwire::split(v).is_some_and(|(seat, x)| schema::door_reads(seat, x)))
+        .filter(|v| !T.withheld.contains(v) && verbwire::split(v).is_some_and(|(seat, x)| schema::door_reads(seat, x)))
         .collect();
     let mut have: Vec<&str> = T.door_reads.to_vec();
     let mut want = want;

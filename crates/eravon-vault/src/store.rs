@@ -502,37 +502,87 @@ pub fn read_identity(data: &str, addr: &str) -> R<Identity> {
     Identity::open(&get_file(&records::single_path(addr, Doc::IdentitySettings).map_err(sf)?, Doc::IdentitySettings)?)
 }
 
-pub fn endpoints(data: &str, addr: &str) -> R<Vec<String>> {
-    let Some(s) = home_settings(data, addr)? else { return Ok(Vec::new()) };
-    let chain = run_network(&s);
-    eravon_literals::constants::select_chain(chain);
-    Ok(nodes_on(&s, chain))
-}
-
-pub fn nodes_in(s: &crate::settings::Settings) -> Vec<String> {
-    nodes_on(s, run_network(s))
-}
-
-fn run_network(s: &crate::settings::Settings) -> u64 {
-    eravon_literals::constants::run_chain().unwrap_or_else(|| network_chain(s))
-}
-
-pub fn rpc_endpoints(data: &str, addr: &str) -> R<Vec<String>> {
-    let Some(s) = home_settings(data, addr)? else { return Ok(Vec::new()) };
-    let chain = run_network(&s);
-    eravon_literals::constants::select_chain(chain);
-    Ok(urls_on(&s.endpoints, chain))
-}
-
-pub fn endpoints_on(data: &str, addr: &str, chain: u64) -> R<Vec<String>> {
+pub fn endpoints(data: &str, addr: &str, chain: u64) -> R<Vec<String>> {
     let Some(s) = home_settings(data, addr)? else { return Ok(Vec::new()) };
     Ok(nodes_on(&s, chain))
+}
+
+pub fn reach(data: &str, addr: &str, chain: u64) -> R<(Vec<String>, eravon_literals::constants::Facts)> {
+    let Some(s) = home_settings(data, addr)? else { return Ok((Vec::new(), eravon_literals::constants::Facts::known(chain))) };
+    Ok((nodes_on(&s, chain), facts_on(&s, chain)))
+}
+
+pub fn kin(data: &str, addr: &str) -> eravon_chain::table::Kin {
+    let (data, addr) = (data.to_string(), addr.to_string());
+    eravon_chain::table::Kin::of(move |chain| {
+        let s = home_settings(&data, &addr).ok().flatten()?;
+        s.chain(chain)?;
+        let nodes = nodes_on(&s, chain);
+        if nodes.is_empty() {
+            return None;
+        }
+        eravon_chain::endpoints::Table::new(chain, nodes).ok().map(|t| t.with_facts(facts_on(&s, chain)).with_kin(kin(&data, &addr)))
+    })
+}
+
+pub fn facts_on(s: &crate::settings::Settings, chain: u64) -> eravon_literals::constants::Facts {
+    crate::chains::record(s, chain).map_or_else(|| eravon_literals::constants::Facts::known(chain), |r| r.facts())
+}
+
+pub fn nodes_in(s: &crate::settings::Settings, chain: u64) -> Vec<String> {
+    nodes_on(s, chain)
+}
+
+pub fn rpc_endpoints(data: &str, addr: &str, chain: u64) -> R<Vec<String>> {
+    let Some(s) = home_settings(data, addr)? else { return Ok(Vec::new()) };
+    Ok(record_on(&s, chain).map(|c| c.nodes).unwrap_or_default())
 }
 
 fn nodes_on(s: &crate::settings::Settings, chain: u64) -> Vec<String> {
-    let on = crate::settings::Settings { chain_id: Some(chain), ..s.clone() };
-    crate::chainx::nodes_of(&on).into_iter().filter(|e| e.chain == chain).map(|e| e.url.for_transport().to_string()).collect()
+    let g = eravon_seal::ground::Ground { list: record_on(s, chain).into_iter().collect(), ..s.ground() };
+    eravon_chain::action::take_asks_cap(g.log_asks.unwrap_or(eravon_chain::action::ASKS_DEFAULT));
+    crate::chainx::chain_nodes(&g, chain)
 }
+
+pub fn home_record(s: &crate::settings::Settings) -> Option<&eravon_seal::ground::Chain> {
+    crate::chains::home_record(s)
+}
+
+pub fn home_record_mut(s: &mut crate::settings::Settings) -> Option<&mut eravon_seal::ground::Chain> {
+    s.chains.first_mut()
+}
+
+fn record_on(s: &crate::settings::Settings, chain: u64) -> Option<eravon_seal::ground::Chain> {
+    s.chain(chain).cloned()
+}
+
+pub fn factory_record(n: &eravon_literals::constants::Network) -> eravon_seal::ground::Chain {
+    crate::chains::factory(n)
+}
+
+pub fn chain_of_old_form(v: &eravon::json::Value) -> eravon_seal::ground::Chain {
+    use eravon::json::Value;
+    let texts = |k: &str| -> Vec<String> {
+        match v.member(k) {
+            Some(Value::Arr(a)) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+            _ => Vec::new(),
+        }
+    };
+    let asked = match v.member(eravon_seal::ground::CHAIN_ID) {
+        Some(Value::Int(n)) => eravon_literals::constants::network_of(*n),
+        _ => None,
+    };
+    let n = asked.unwrap_or_else(eravon_literals::constants::default_network);
+    let chain = n.chain_id;
+    let mut nodes: Vec<String> = Vec::new();
+    for (c, u) in texts(eravon_seal::ground::ENDPOINTS).iter().filter_map(|x| eravon_seal::ground::node_of(x)) {
+        if c == chain && !u.is_empty() && !nodes.contains(&u) {
+            nodes.push(u);
+        }
+    }
+    eravon_seal::ground::Chain { nodes, rest: texts(eravon_seal::ground::REST), ..crate::chains::of_preset(&n) }
+}
+
 
 pub fn home_settings(data: &str, addr: &str) -> R<Option<crate::settings::Settings>> {
     let Some(at) = home_at(data, addr)? else { return Ok(None) };
@@ -544,34 +594,43 @@ pub fn home_settings(data: &str, addr: &str) -> R<Option<crate::settings::Settin
 }
 
 pub fn network(data: &str, addr: &str) -> R<u64> {
-    let Some(at) = home_at(data, addr)? else { return Ok(eravon_literals::constants::default_network().standard.chain_id) };
+    let Some(at) = home_at(data, addr)? else { return Ok(eravon_literals::constants::default_network().chain_id) };
     if !at.is_dir() {
-        return Ok(eravon_literals::constants::default_network().standard.chain_id);
+        return Ok(eravon_literals::constants::default_network().chain_id);
     }
     let home = crate::home::Home::open(&at).map_err(sf)?;
-    Ok(network_chain(&crate::settings::Settings::read(&home).map_err(sf)?))
+    Ok(crate::chains::home_chain(&crate::settings::Settings::read(&home).map_err(sf)?))
 }
 
-pub fn choose_network(data: &str, addr: &str, chain: u64) -> R<()> {
+pub fn found_home(data: &str, addr: &str, chain: u64, testing: bool) -> R<()> {
     let chain = known_chain(chain)?;
-    change_home(data, addr, |s| s.chain_id = Some(chain))?;
-    eravon_literals::constants::select_chain(chain);
-    Ok(())
+    change_home(data, addr, |s| found(s, chain, testing))
 }
 
-fn network_chain(s: &crate::settings::Settings) -> u64 {
-    s.chain_id
-        .filter(|c| eravon_literals::constants::network_of(*c).is_some())
-        .unwrap_or(eravon_literals::constants::default_network().standard.chain_id)
+pub fn found(s: &mut crate::settings::Settings, chain: u64, testing: bool) {
+    switch_record(s, chain);
+    s.testing = testing;
 }
-
 
 pub fn write_endpoints(data: &str, addr: &str, urls: &[String]) -> R<()> {
     write_gate(data)?;
     let (home, mut s) = settings_to_write(data, addr)?;
-    let chain = network_chain(&s);
-    s.endpoints = replace_on(&s.endpoints, chain, urls);
+    let chain = crate::chains::home_chain(&s);
+    let nodes = urls_on(&specs_on(chain, urls), chain);
+    match s.chain_mut(chain) {
+        Some(c) => c.nodes = nodes,
+        None => crate::chains::only(&mut s, eravon_seal::ground::Chain { nodes, ..crate::chains::of_preset(&eravon_literals::constants::network_of(chain).unwrap_or_else(eravon_literals::constants::default_network)) }),
+    }
     s.write(&home).map_err(sf)
+}
+
+pub fn switch_record(s: &mut crate::settings::Settings, chain: u64) {
+    if home_record(s).is_some_and(|c| c.chain_id == chain) {
+        return;
+    }
+    let Some(n) = eravon_literals::constants::network_of(chain) else { return };
+    let rest = home_record(s).map(|c| c.rest.clone()).unwrap_or_default();
+    crate::chains::only(s, eravon_seal::ground::Chain { rest, ..crate::chains::factory(&n) });
 }
 
 pub fn write_factory_endpoints(data: &str, addr: &str, chain: u64) -> R<bool> {
@@ -580,18 +639,14 @@ pub fn write_factory_endpoints(data: &str, addr: &str, chain: u64) -> R<bool> {
     if own_table(&s) {
         return Ok(false);
     }
-    let mut specs = Vec::new();
-    for n in eravon_literals::constants::NETWORKS {
-        specs.extend(eravon_literals::constants::factory_of(&n).iter().map(|u| format!("{}={u}", n.standard.chain_id)));
-    }
-    s.endpoints = specs;
-    s.chain_id = Some(chain);
+    let Some(n) = eravon_literals::constants::network_of(chain) else { return Ok(false) };
+    crate::chains::only(&mut s, crate::chains::factory(&n));
     s.write(&home).map_err(sf)?;
     Ok(true)
 }
 
 pub fn own_table(s: &crate::settings::Settings) -> bool {
-    !s.endpoints.is_empty() || !s.rest.is_empty()
+    s.chains.iter().any(|c| !c.nodes.is_empty() || !c.rest.is_empty())
 }
 
 pub fn tx_hints(data: &str, owner: &str) -> R<Vec<(String, String, String)>> {
@@ -632,7 +687,7 @@ fn settings_to_write(data: &str, addr: &str) -> R<(crate::home::Home, crate::set
 }
 
 pub fn birth_chain(asked: Option<u64>) -> R<u64> {
-    asked.map_or(Ok(eravon_literals::constants::default_network().standard.chain_id), known_chain)
+    asked.map_or(Ok(eravon_literals::constants::default_network().chain_id), known_chain)
 }
 
 fn known_chain(c: u64) -> R<u64> {
@@ -651,7 +706,7 @@ fn write_gate(data: &str) -> R<()> {
     }
 }
 
-fn home_at(data: &str, addr: &str) -> R<Option<PathBuf>> {
+pub fn home_at(data: &str, addr: &str) -> R<Option<PathBuf>> {
     seam::need_address(addr)?;
     records::bind(data).map_err(sf)?;
     let (row, seat) = records::seat_of(addr).map_err(sf)?;
@@ -659,19 +714,15 @@ fn home_at(data: &str, addr: &str) -> R<Option<PathBuf>> {
 }
 
 pub fn nodes_chain(s: &crate::settings::Settings, asked: Option<u64>) -> R<u64> {
-    asked.map_or(Ok(chain_of(s)), known_chain)
+    Ok(asked.unwrap_or_else(|| chain_of(s)))
 }
 
 pub fn chain_of(s: &crate::settings::Settings) -> u64 {
-    network_chain(s)
+    crate::chains::home_chain(s)
 }
 
 pub fn specs_on(chain: u64, urls: &[String]) -> Vec<String> {
     urls.iter().map(|u| format!("{chain}={u}")).collect()
-}
-
-pub fn urls_of(specs: &[String]) -> Vec<String> {
-    urls_on(specs, eravon_literals::constants::current_network().standard.chain_id)
 }
 
 pub fn urls_on(specs: &[String], chain: u64) -> Vec<String> {
@@ -696,10 +747,10 @@ mod birth_network {
 
     #[test]
     fn a_home_is_made_on_the_row_chosen_with_that_rows_factory_nodes() {
-        assert_eq!(super::birth_chain(None).unwrap(), eravon_literals::constants::NETWORKS[0].standard.chain_id);
+        assert_eq!(super::birth_chain(None).unwrap(), eravon_literals::constants::PRESETS[0].chain_id);
         assert!(super::birth_chain(Some(5)).is_err(), "no network lives on chain 5");
-        for n in eravon_literals::constants::NETWORKS {
-            let chain = n.standard.chain_id;
+        for n in eravon_literals::constants::PRESETS {
+            let chain = n.chain_id;
             assert_eq!(super::birth_chain(Some(chain)).unwrap(), chain);
             let d = crate::testing::fresh();
             crate::onboard::land(&d, crate::onboard::Mode::First, eravon_store::vault::Seat::Seller, "主钥", false, crate::onboard::Source::Words(PHRASE), PIN, None, None, 900).unwrap();
@@ -711,10 +762,8 @@ mod birth_network {
             assert!(super::write_factory_endpoints(&d, SELLER, chain).unwrap(), "{}: written", n.name);
             assert_eq!(super::network(&d, SELLER).unwrap(), chain, "{}: on the row chosen", n.name);
             let s = super::home_settings(&d, SELLER).unwrap().expect("settings");
-            for m in eravon_literals::constants::NETWORKS {
-                let want: Vec<String> = eravon_literals::constants::factory_of(&m).iter().map(|u| (*u).to_string()).collect();
-                assert_eq!(super::urls_on(&s.endpoints, m.standard.chain_id), want, "{}: {}'s factory nodes", n.name, m.name);
-            }
+            let want: Vec<String> = eravon_literals::constants::factory_of(&n).iter().map(|u| (*u).to_string()).collect();
+            assert_eq!(s.chains.iter().map(|c| (c.chain_id, c.nodes.clone(), c.standing)).collect::<Vec<_>>(), vec![(chain, want, eravon_seal::ground::Standing::Earlier)], "{}: one chain, its factory nodes", n.name);
             let _ = std::fs::remove_dir_all(&d);
         }
     }
@@ -736,7 +785,7 @@ mod network_nodes {
 
     #[test]
     fn a_typed_line_for_any_chain_replaces_that_chains_nodes() {
-        let here = eravon_literals::constants::current_network().standard.chain_id;
+        let here = eravon_literals::constants::default_network().chain_id;
         let other = if here == 1 { 11155111 } else { 1 };
         let line = format!("{other}=https://n.example");
         let kept = format!("{other}0=https://k.example");
@@ -746,13 +795,13 @@ mod network_nodes {
 
     #[test]
     fn the_nodes_chain_is_the_one_named_else_the_homes_own() {
-        let on_main = crate::settings::Settings { chain_id: Some(1), ..Default::default() };
+        let on_main = crate::settings::Settings { chains: vec![super::factory_record(&eravon_literals::constants::NETWORK_MAINNET)], ..Default::default() };
         let on_none = crate::settings::Settings::default();
-        let default = eravon_literals::constants::default_network().standard.chain_id;
+        let default = eravon_literals::constants::default_network().chain_id;
         assert_eq!(super::nodes_chain(&on_main, None).expect("the home's"), 1);
         assert_eq!(super::nodes_chain(&on_none, None).expect("the default"), default);
         assert_eq!(super::nodes_chain(&on_none, Some(1)).expect("named"), 1);
-        assert!(super::nodes_chain(&on_main, Some(424242)).is_err(), "an unknown chain is refused");
+        assert_eq!(super::nodes_chain(&on_main, Some(424242)).expect("named"), 424242, "a chain is named as asked; whether the home has added it is the writer's check");
         let sepolia = vec!["11155111=https://s1.example".to_string(), "11155111=https://s2.example".to_string()];
         let typed = super::specs_on(1, &["https://m.example".to_string()]);
         let got = super::typed_on(&sepolia, super::nodes_chain(&on_none, Some(1)).expect("named"), typed);

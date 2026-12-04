@@ -1,13 +1,13 @@
 #!/bin/bash
-# packaging-release · family version 4
-# Build ERAVON.app and wrap it in a .dmg and a .pkg.
+# packaging-release · family version 5
+# Build Eravon.app and wrap it in a .dmg and a .pkg.
 #
 # Usage: packaging/macos/build.sh [--identity NAME]
 #   --identity NAME   code signing identity (default: "-", an ad-hoc signature)
 #
 # Output goes to dist/: ERAVON-<version>-macos-<arch>.dmg and .pkg.
-# The .pkg installs ERAVON.app into /Applications and the `eravon` command line into /usr/local/bin.
-# Both carry the third-party notices (ERAVON.app/Contents/Resources/THIRD-PARTY-LICENSES.txt) and nothing of
+# The .pkg installs Eravon.app into /Applications and the `eravon` command line into /usr/local/bin.
+# Both carry the third-party notices (Eravon.app/Contents/Resources/THIRD-PARTY-LICENSES.txt) and nothing of
 # the machine that built them: no extended attributes, owners and dates neutral in the .dmg's catalog, partition
 # names in no one's language, and in the .pkg no owner, inode, device or system build.
 set -euo pipefail
@@ -30,7 +30,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 DIST="$ROOT/dist"
 export CARGO_TARGET_DIR="$TARGET_DIR"
 WORK="$DIST/macos-work"
-APP="$WORK/ERAVON.app"
+APP="$WORK/Eravon.app"
 PACK="$TARGET_DIR/release/eravon-pack"
 # Every date the packages record: the moment of the commit being built, unless SOURCE_DATE_EPOCH says another.
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}"
@@ -69,12 +69,12 @@ codesign --verify --strict "$APP"
 # partition names (written in this machine's language) rewritten in one neutral form.
 DMG_SRC="$WORK/dmg"
 mkdir -p "$DMG_SRC"
-ditto --noextattr --noqtn "$APP" "$DMG_SRC/ERAVON.app"
+ditto --noextattr --noqtn "$APP" "$DMG_SRC/Eravon.app"
 ln -s /Applications "$DMG_SRC/Applications"
 DMG="$DIST/ERAVON-$VERSION-macos-$ARCH.dmg"
 RAW="$WORK/dmg-raw.dmg"
 rm -f "$DMG" "$RAW"
-hdiutil create -quiet -volname "ERAVON $VERSION" -srcfolder "$DMG_SRC" -fs HFS+ -layout NONE -format UDRW "$RAW"
+hdiutil create -quiet -volname "Eravon $VERSION" -srcfolder "$DMG_SRC" -fs HFS+ -layout NONE -format UDRW "$RAW"
 "$PACK" hfs-owners "$RAW" --epoch "$SOURCE_DATE_EPOCH"
 hdiutil convert -quiet "$RAW" -format UDZO -o "$DMG"
 "$PACK" dmg-names "$DMG"
@@ -84,7 +84,7 @@ codesign --force --sign "$IDENTITY" --timestamp=none "$DMG"
 # .pkg: the app into /Applications, the command line into /usr/local/bin.
 PKG_ROOT="$WORK/pkgroot"
 mkdir -p "$PKG_ROOT/Applications" "$PKG_ROOT/usr/local/bin"
-ditto --noextattr --noqtn "$APP" "$PKG_ROOT/Applications/ERAVON.app"
+ditto --noextattr --noqtn "$APP" "$PKG_ROOT/Applications/Eravon.app"
 cp -X "$APP/Contents/MacOS/eravon" "$PKG_ROOT/usr/local/bin/eravon"
 xattr -cr "$PKG_ROOT"
 PKG="$DIST/ERAVON-$VERSION-macos-$ARCH.pkg"

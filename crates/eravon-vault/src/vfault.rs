@@ -31,7 +31,6 @@ pub enum Fault {
     BackupNotLanded(String),
     KdfFloor(String),
     BackupShape(String),
-    SellerKey(String),
     PartyKey(String),
 }
 
@@ -64,7 +63,6 @@ impl Fault {
             Fault::BackupNotLanded(_) => "E_VAULT_BACKUP_NOT_LANDED",
             Fault::KdfFloor(_) => "E_VAULT_KDF_FLOOR",
             Fault::BackupShape(_) => "E_VAULT_BACKUP_SHAPE",
-            Fault::SellerKey(_) => "E_VAULT_SELLER_KEY",
             Fault::PartyKey(_) => "E_VAULT_PARTY_KEY",
         }
     }
@@ -101,7 +99,7 @@ impl Fault {
             Fault::BackupNotLanded(s) => format!("写下的那一份读回来不对,不算已备份:{s}"),
             Fault::KdfFloor(s) => format!("这本库记的派生参数低于出厂下界,不开也不封:{s}"),
             Fault::BackupShape(s) => format!("这一份备份的档头形不合:{s}"),
-            Fault::SellerKey(s) | Fault::PartyKey(s) => s.clone(),
+            Fault::PartyKey(s) => s.clone(),
         }
     }
 
@@ -212,7 +210,7 @@ impl Fault {
         match k {
             Known::AddressMismatch => Fault::KeyFileBroken(detail),
             Known::BackupNotLanded => Fault::BackupNotLanded(detail),
-            Known::BackupNotOurs => Fault::NotBackup(if detail.is_empty() { "这不是 ERAVON 的整机备份".into() } else { detail }),
+            Known::BackupNotOurs => Fault::NotBackup(if detail.is_empty() { "这不是 Eravon 的整机备份".into() } else { detail }),
             Known::BackupPassword => Fault::BackupPassword,
             Known::BackupShape => Fault::BackupShape(detail),
             Known::BackupTooNew => Fault::BackupVersion(format!("这一份备份的格式版本是 {detail},本机只认到 {}:请先升级", crate::backup::FORMAT)),

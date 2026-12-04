@@ -32,7 +32,7 @@ pub fn receipt_trial(b: &[u8]) -> Result<Receipt, Fault> {
 }
 
 pub fn receipt_under(logic: &str, b: &[u8]) -> Result<Receipt, Fault> {
-    let trial = eravon_literals::constants::generation_of_logic(logic).is_some_and(|g| g.shape() == eravon_literals::constants::Shape::Trial);
+    let trial = eravon_literals::constants::shape_of_logic(logic) == eravon_literals::constants::Shape::Trial;
     if !trial {
         return receipt(b);
     }

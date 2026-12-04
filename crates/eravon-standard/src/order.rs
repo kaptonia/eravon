@@ -292,3 +292,21 @@ pub fn read_json(bytes: &[u8]) -> R<Order> {
     })
 }
 
+pub fn bump<E>(open_by: u64, second: Option<u64>, limit: u64, next: &dyn Fn(u64) -> Option<u64>, at: &dyn Fn(u64) -> Result<(String, bool), E>) -> Result<(u64, String, bool, bool), E> {
+    let (mut ob, mut sec) = (open_by, second);
+    let mut tries = 0u64;
+    loop {
+        let (instance, taken) = at(ob)?;
+        if !taken {
+            return Ok((ob, instance, tries > 0, false));
+        }
+        let later = sec.and_then(|s| s.checked_add(1)).and_then(|s| next(s).map(|o| (s, o)));
+        match later {
+            Some((s, o)) if o != ob && tries < limit => {
+                (ob, sec) = (o, Some(s));
+                tries += 1;
+            }
+            _ => return Ok((ob, instance, tries > 0, true)),
+        }
+    }
+}

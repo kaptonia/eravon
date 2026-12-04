@@ -210,8 +210,8 @@ pub fn funded<T: Transport>(
 pub fn word<T: Transport>(t: &T, table: &Table, token: &str, v: &[u8; 32]) -> String {
     use eravon_vault::tokens;
     let rows = tokens::current();
-    let d = tokens::decimals_of(&rows, tokens::chain(), token, None).or_else(|| chain::side_decimals(t, table, token).map(|d| d as u8));
-    tokens::amount(&k2::u256::U256::from_be(v).to_dec(), d, &tokens::name(&rows, tokens::chain(), token, &tokens::ZH), tokens::Form::Full, &tokens::ZH)
+    let d = tokens::decimals_of(&rows, table.on, token, None).or_else(|| chain::side_decimals(t, table, token).map(|d| d as u8));
+    tokens::amount(&k2::u256::U256::from_be(v).to_dec(), d, &tokens::name(&rows, table.on, token, &tokens::ZH), tokens::Form::Full, &tokens::ZH)
 }
 
 pub fn allowed<T: Transport>(

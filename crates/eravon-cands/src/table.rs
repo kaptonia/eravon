@@ -24,10 +24,17 @@ impl Side {
     }
 }
 
-pub fn target(side: Side, input: &str) -> R<String> {
+pub fn target(side: Side, chains: &[u64], input: &str) -> R<String> {
     match side {
         Side::Judge => judge_address(input),
-        Side::Guild => guild_address(input),
+        Side::Guild => guild_address(chains, input),
+    }
+}
+
+pub fn home_chains(data: &str, me: &str) -> R<Vec<u64>> {
+    match eravon_vault::store::home_settings(data, me)? {
+        Some(s) if !s.chains.is_empty() => Ok(s.chains.iter().map(|c| c.chain_id).collect()),
+        _ => Ok(vec![eravon_vault::store::network(data, me)?]),
     }
 }
 
@@ -39,22 +46,21 @@ fn judge_address(a: &str) -> R<String> {
     Ok(a.to_ascii_lowercase())
 }
 
-fn guild_address(p: &str) -> R<String> {
+fn guild_address(chains: &[u64], p: &str) -> R<String> {
     let (chain, addr) = eravon_roster::adapter::pointer(p).ok_or_else(|| Fault::Pointer(p.to_string()))?;
-    let want = eravon_roster::pool::standard_chain_id();
-    if chain != want {
-        return Err(Fault::Chain { want, got: chain });
+    if !chains.contains(&chain) {
+        return Err(Fault::Chain { want: chains.first().copied().unwrap_or_default(), got: chain });
     }
     Ok(addr.to_string())
 }
 
 
-pub fn pointer_of(addr: &str) -> String {
-    eravon_roster::adapter::pointer_string(eravon_roster::pool::standard_chain_id(), addr)
+pub fn pointer_of(chain: u64, addr: &str) -> String {
+    eravon_roster::adapter::pointer_string(chain, addr)
 }
 
-pub fn pointer_hint() -> String {
-    format!("{}…", pointer_of("0x"))
+pub fn pointer_hint(chain: u64) -> String {
+    format!("{}…", pointer_of(chain, "0x"))
 }
 
 pub fn need_label(l: &str) -> R<String> {
@@ -107,7 +113,7 @@ fn flaw(r: &Candidate, all: &[Candidate]) -> Option<String> {
 
 pub fn add(data: &str, writer: &str, now: u64, me: &str, side: Side, input: &str, label: &str, seen: &str) -> R<Candidate> {
     crate::mark::mark(crate::mark::FEATURE);
-    let address = target(side, input)?;
+    let address = target(side, &home_chains(data, me)?, input)?;
     let label = need_label(label)?;
     let s = eravon_vault::store::open_write(data, writer, now)?;
     let mut rows = match s.candidates_seen(me) {
@@ -189,20 +195,23 @@ mod tests {
 
     #[test]
     fn judge_by_address_guild_by_pointer_and_label_required() {
-        assert_eq!(target(Side::Judge, "0xABCDEF0123456789abcdef0123456789ABCDEF01").unwrap(), "0xabcdef0123456789abcdef0123456789abcdef01");
-        let chain = eravon_literals::constants::current_network().standard.chain_id;
+        let chain = 1;
+        assert_eq!(target(Side::Judge, &[chain], "0xABCDEF0123456789abcdef0123456789ABCDEF01").unwrap(), "0xabcdef0123456789abcdef0123456789abcdef01");
         let p = format!("galeed:guild:{chain}:0x00000000000000000000000000000000000000aa");
         let p = p.as_str();
-        assert_eq!(target(Side::Guild, p).unwrap(), "0x00000000000000000000000000000000000000aa");
-        assert_eq!(target(Side::Guild, "0x00000000000000000000000000000000000000aa").unwrap_err().name(), "E_CANDS_POINTER");
-        assert_eq!(target(Side::Guild, "galeed:guild:5:0x00000000000000000000000000000000000000aa").unwrap_err().name(), "E_CANDS_CHAIN");
+        assert_eq!(target(Side::Guild, &[chain], p).unwrap(), "0x00000000000000000000000000000000000000aa");
+        assert_eq!(target(Side::Guild, &[chain], "0x00000000000000000000000000000000000000aa").unwrap_err().name(), "E_CANDS_POINTER");
+        assert_eq!(target(Side::Guild, &[chain], "galeed:guild:5:0x00000000000000000000000000000000000000aa").unwrap_err().name(), "E_CANDS_CHAIN");
         assert_eq!(need_label("  ").unwrap_err().name(), "E_CANDS_LABEL");
-        assert_eq!(pointer_of("0x00000000000000000000000000000000000000aa"), p);
+        assert_eq!(pointer_of(chain, "0x00000000000000000000000000000000000000aa"), p);
+        assert_eq!(target(Side::Guild, &[11_155_111], p).unwrap_err().name(), "E_CANDS_CHAIN", "a pointer on a chain the home has not added");
+        assert_eq!(target(Side::Guild, &[11_155_111, chain], p).unwrap(), "0x00000000000000000000000000000000000000aa", "a guild on any chain the home has added");
     }
 
     #[test]
     fn the_pointer_hint_follows_the_network() {
-        let chain = eravon_literals::constants::active_standard().chain_id;
-        assert_eq!(pointer_hint(), format!("galeed:guild:{chain}:0x…"));
+        for chain in [1, 11_155_111] {
+            assert_eq!(pointer_hint(chain), format!("galeed:guild:{chain}:0x…"));
+        }
     }
 }

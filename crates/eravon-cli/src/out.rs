@@ -412,7 +412,7 @@ impl Said {
             Said::NotJson => ("不是 JSON", "not JSON"),
             Said::NotLawJson => ("不是法 §3.5 收的 JSON", "not JSON the law takes (§3.5)"),
             Said::NotUtf8 => ("参数不是合法 UTF-8", "an argument is not valid UTF-8"),
-            Said::Sealed => ("已锁定:这是 ERAVON Desk 封存的本机数据;命令行只凭凭据读桌面所管之家的账本", "Locked: this is local data ERAVON Desk keeps sealed; the command line reads it only as the ledger of a home the desktop keeps, with the credential"),
+            Said::Sealed => ("已锁定:这是 Eravon 封存的本机数据;命令行只凭凭据读桌面所管之家的账本", "Locked: this is local data Eravon keeps sealed; the command line reads it only as the ledger of a home the desktop keeps, with the credential"),
             Said::EndpointShape => ("--endpoint 的形是 <链号>=<url>", "--endpoint is <chain id>=<url>"),
             Said::EndpointScheme => ("端点只认 http:// 或 https:// 地址", "an endpoint is an http:// or https:// address"),
             Said::ProxyShape => ("--proxy 取 system、none 或代理地址", "--proxy takes system, none or a proxy address"),

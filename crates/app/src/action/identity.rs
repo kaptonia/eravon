@@ -1,4 +1,5 @@
 use super::*;
+use crate::task::Made;
 
 pub(super) fn confirm_identity(shell: &mut Shell, answers: &[(usize, crate::secret::Secret)], label: &str) -> Result<Applied, crate::fault::Fault> {
     let Some(f) = shell.new_words.as_ref() else {
@@ -15,12 +16,12 @@ pub(super) fn confirm_identity(shell: &mut Shell, answers: &[(usize, crate::secr
             crate::identity::add_words(reg, &f, true, &label)
         })?;
         let restored = before.contains(&row.id);
-        Ok(crate::task::Vault::Identity { row, restored, fresh: true, was })
+        Ok(crate::task::Vault::Identity { row, restored, made: Made::Window, was, lands: None, unwritten: None })
     }))
 }
 
-pub(super) fn identity_landed(shell: &mut Shell, row: crate::identity::Row, restored: bool, fresh: bool, was: Option<(String, crate::roles::Role)>) -> Applied {
-    if fresh {
+pub(super) fn identity_landed(shell: &mut Shell, row: crate::identity::Row, restored: bool, made: Made, was: Option<(String, crate::roles::Role)>, _lands: Option<crate::roles::Role>, _unwritten: Option<String>) -> Applied {
+    if made == Made::Window {
         shell.new_words = None;
     }
     let mut row = row;
@@ -65,7 +66,7 @@ pub(super) fn import_identity(shell: &mut Shell, form: ImportForm, label: &str) 
     Ok(vault(shell, move || {
         let row = imported(form, &label)?;
         let restored = before.contains(&row.id);
-        Ok(crate::task::Vault::Identity { row, restored, fresh: false, was })
+        Ok(crate::task::Vault::Identity { row, restored, made: Made::Imported, was, lands: None, unwritten: None })
     }))
 }
 

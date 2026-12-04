@@ -9,6 +9,7 @@ use eravon_chain::transport::Auto;
 
 const TX: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
 const TOPIC: &str = "0x2222222222222222222222222222222222222222222222222222222222222222";
+const AT: &str = "0x00000000000000000000000000000000000000bb";
 const KEY: &str = "REST-TEST-KEY-5d1e";
 
 fn result_of(method: &str) -> &'static str {
@@ -148,7 +149,7 @@ fn a_rest_row_is_one_witness_beside_a_json_rpc_node() {
     let t = setup();
     let (port, asked, keys) = rest_service();
     eravon_chain::rest::hold_keys(vec![(format!("localhost:{port}"), KEY.into())]);
-    let table = Table::new(vec![rpc_node(), lane(port)]).expect("a table with a REST row");
+    let table = Table::new(1, vec![rpc_node(), lane(port)]).expect("a table with a REST row");
     let (tx, r) = read::transaction(&t, &table, TX).expect("the transaction, agreed");
     assert_eq!(tx.get("blockNumber").and_then(In::as_str), Some("0x9"));
     assert_eq!((r.agreement, r.endpoints), (Agreement::Agreed, 2), "{:?}", r.left);
@@ -164,12 +165,12 @@ fn what_the_service_does_not_serve_is_named_and_the_read_goes_on() {
     let t = setup();
     let (port, _, _) = rest_service();
     eravon_chain::rest::hold_keys(vec![(format!("localhost:{port}"), KEY.into())]);
-    let table = Table::new(vec![rpc_node(), lane(port)]).expect("a table with a REST row");
+    let table = Table::new(1, vec![rpc_node(), lane(port)]).expect("a table with a REST row");
     let r = read::read_agreed_raw(&t, &table, "eth_feeHistory", r#"["0x5","0xc",[50]]"#).expect("the fee history from the JSON-RPC node");
     assert_eq!((r.agreement, r.endpoints), (Agreement::Single, 1));
     let named: Vec<String> = r.left.iter().map(|(n, why)| format!("{n} {why}")).collect();
     assert!(named.len() == 1 && named[0].contains("NOT_SERVED") && named[0].contains(&format!("localhost:{port}")) && !named[0].contains("/v2/api"), "{named:?}");
-    let (logs, r) = read::logs_any(&t, &table, None, &[vec![TOPIC.to_string()]], 1, eravon_chain::seam::Upto::Block(16)).expect("the logs from the JSON-RPC node");
+    let (logs, r) = read::logs_asked(&t, &table, &read::LogAsk { topics: vec![vec![TOPIC.to_string()]], ..read::LogAsk::instance(AT, 1, eravon_chain::seam::Upto::Block(16)) }).expect("the logs from the JSON-RPC node");
     assert!(logs.is_empty());
     assert_eq!(r.endpoints, 2, "the row asked by the topics alone: {:?}", r.left);
     assert!(r.left.is_empty(), "{:?}", r.left);
@@ -181,11 +182,11 @@ fn a_row_with_no_key_here_asks_nothing_and_is_named() {
     let t = setup();
     let (port, asked, _) = rest_service();
     eravon_chain::rest::hold_keys(Vec::new());
-    let table = Table::new(vec![rpc_node(), lane(port)]).expect("a table with a REST row");
+    let table = Table::new(1, vec![rpc_node(), lane(port)]).expect("a table with a REST row");
     let (_, r) = read::transaction(&t, &table, TX).expect("the transaction from the JSON-RPC node");
     assert_eq!((r.agreement, r.endpoints), (Agreement::Single, 1));
     assert!(r.left.len() == 1 && r.left[0].1.contains("NO_KEY_HERE"), "{:?}", r.left);
-    let alone = Table::new(vec![lane(port)]).expect("a table of the row alone");
+    let alone = Table::new(1, vec![lane(port)]).expect("a table of the row alone");
     let f = read::transaction(&t, &alone, TX).expect_err("no node answers");
     assert_eq!(f.name(), "E_CHAIN_ENDPOINT", "{}", f.detail());
     assert!(f.detail().contains("NO_KEY_HERE"), "{}", f.detail());
@@ -209,16 +210,16 @@ fn a_rest_row_only_late_with_its_logs_leaves_the_read_and_is_no_disagreement() {
     let node = rpc_node_with(BOTH);
     let (port, _, _) = rest_service_with(EARLY);
     eravon_chain::rest::hold_keys(vec![(format!("localhost:{port}"), KEY.into())]);
-    let table = Table::new(vec![node.clone(), lane(port)]).expect("a table with a REST row");
-    let (logs, r) = read::logs_any(&t, &table, None, &[vec![TOPIC.to_string()]], 1, eravon_chain::seam::Upto::Block(16)).expect("the node's logs");
+    let table = Table::new(1, vec![node.clone(), lane(port)]).expect("a table with a REST row");
+    let (logs, r) = read::logs_asked(&t, &table, &read::LogAsk { topics: vec![vec![TOPIC.to_string()]], ..read::LogAsk::instance(AT, 1, eravon_chain::seam::Upto::Block(16)) }).expect("the node's logs");
     assert_eq!(logs.len(), 2, "every log the node gave");
     assert_eq!((r.agreement, r.endpoints), (Agreement::Single, 1), "{:?}", r.left);
     assert!(r.left.len() == 1 && r.left[0].1 == format!("LOGS_NOT_YET https://localhost:{port}"), "{:?}", r.left);
     for wrong in [OTHER, HOLE] {
         let (port, _, _) = rest_service_with(wrong);
         eravon_chain::rest::hold_keys(vec![(format!("localhost:{port}"), KEY.into())]);
-        let table = Table::new(vec![node.clone(), lane(port)]).expect("a table with a REST row");
-        let f = read::logs_any(&t, &table, None, &[vec![TOPIC.to_string()]], 1, eravon_chain::seam::Upto::Block(16)).expect_err("a disagreement");
+        let table = Table::new(1, vec![node.clone(), lane(port)]).expect("a table with a REST row");
+        let f = read::logs_asked(&t, &table, &read::LogAsk { topics: vec![vec![TOPIC.to_string()]], ..read::LogAsk::instance(AT, 1, eravon_chain::seam::Upto::Block(16)) }).expect_err("a disagreement");
         assert_eq!(f.name(), "E_CHAIN_DISAGREE", "{wrong}: {}", f.detail());
     }
 }

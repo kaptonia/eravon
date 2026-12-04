@@ -16,7 +16,7 @@ impl PayLink {
             }
             let p = k3::listing::listing(&o.listing).map_err(|e| Said::bad(e.token.name(), crate::house::i18n::t(crate::house::i18n::Key::PlLinkBroken)))?;
             let open_by = eravon_cli::shared::open_by_at(p.order.expiry, p.order.open_window, now).map_err(|e| Said::bad(e.name(), e.detail()))?;
-            let w = crate::house::orders::wire(s.data(), buyer)?;
+            let w = crate::house::orders::wire_on(s.data(), buyer, o.chain_id)?;
             let prev = eravon_cli::buyer::series_prev(s.data(), buyer, buyer, &p, &eravon_cli::buyer::live_on(&w, now)).map_err(|e| Said::bad(e.name(), e.detail()))?;
             eravon_cli::buyer::key_pick(s, buyer, &w, &p, n, &self.payout, open_by, Some(now), &prev).map_err(|e| Said::bad(e.name(), e.detail()))
         })());

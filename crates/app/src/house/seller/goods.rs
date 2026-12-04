@@ -21,13 +21,20 @@ impl Leave {
 
 #[derive(Clone, Debug)]
 pub struct GoodsEdit {
+    pub chain: u64,
+    pub chains: Vec<u64>,
+    pub every: bool,
     pub id: Option<String>,
     pub draft: Draft,
     pub tab: usize,
     pub last: Option<Saved>,
+    pub pieces: Vec<(u64, Result<Saved, Said>)>,
     pub ask: Option<Leave>,
     pub dirty: bool,
     pub stored: Option<Draft>,
+    pub stored_chains: (Vec<u64>, bool),
+    pub piece_tokens: Vec<(u64, String)>,
+    pub piece_sets: Vec<(u64, String)>,
 }
 
 impl GoodsEdit {
@@ -42,6 +49,56 @@ impl GoodsEdit {
             _ => Vec::new(),
         }
     }
+
+    pub fn saved_on(&self, chain: u64) -> Option<&Result<Saved, Said>> {
+        if self.dirty {
+            return None;
+        }
+        self.pieces.iter().find(|(c, _)| *c == chain).map(|(_, r)| r)
+    }
+
+    pub fn moved(&self) -> bool {
+        (self.chains.clone(), self.every) != self.stored_chains || !self.piece_tokens.is_empty()
+    }
+
+    pub fn set_piece_token(&mut self, chain: u64, address: &str) {
+        self.piece_tokens.retain(|(c, _)| *c != chain);
+        self.piece_tokens.push((chain, address.to_string()));
+    }
+
+    pub fn coin(&self, data: &str, chain: u64) -> Option<eravon_goods::goods::Coin> {
+        if chain == self.chain {
+            return None;
+        }
+        let set = |l: &[(u64, String)]| l.iter().find(|(c, _)| *c == chain).map(|(_, a)| a.clone());
+        let own = set(&self.piece_tokens).or_else(|| set(&self.piece_sets));
+        Some(eravon_goods::goods::coin(data, self.chain, chain, &self.draft.token, own.as_deref()))
+    }
+
+    pub fn set_chains(&mut self, data: &str, chains: Vec<u64>) {
+        let mut seen: Vec<u64> = Vec::new();
+        for c in chains {
+            if !seen.contains(&c) {
+                seen.push(c);
+            }
+        }
+        if let Some(first) = seen.first().copied().filter(|c| *c != self.chain) {
+            self.draft.token = eravon_goods::goods::fold(data, self.chain, first, &self.draft.token);
+            self.chain = first;
+        }
+        self.chains = seen;
+    }
+
+    pub fn set_every(&mut self, data: &str, on: bool, home: &[u64]) {
+        self.every = on;
+        if on {
+            self.set_chains(data, home.to_vec());
+        }
+    }
+}
+
+fn piece_sets(data: &str, addr: &str, pieces: &[eravon_goods::goods::Row]) -> Vec<(u64, String)> {
+    pieces.iter().filter_map(|r| g1::token_set(data, addr, &r.id).map(|t| (r.chain, t))).collect()
 }
 
 pub fn left_out(lang: crate::house::i18n::Lang, excluded: &[eravon_goods::resolve::Excluded]) -> Vec<(String, String)> {
@@ -58,8 +115,22 @@ pub struct Qr {
 }
 
 #[derive(Clone, Debug)]
+pub struct ShownPiece {
+    pub chain: u64,
+    pub id: String,
+    pub state: g1::PieceState,
+    pub view: Result<g1::View, Said>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Shown {
     pub id: String,
+    pub group: String,
+    pub every: bool,
+    pub pieces: Vec<ShownPiece>,
+    pub waiting: Vec<u64>,
+    pub state: (g1::PieceState, usize, usize),
+    pub qr_chain: Option<u64>,
     pub view: Result<g1::View, Said>,
     pub qr: Option<Qr>,
     pub opened: Option<String>,
@@ -134,8 +205,28 @@ impl Shown {
         self.link()
     }
 
+    pub fn piece(&self, chain: Option<u64>) -> Result<&ShownPiece, Said> {
+        match chain {
+            Some(c) => self.pieces.iter().find(|p| p.chain == c).ok_or_else(|| Said::bad("E_APP_SCRIPT", crate::fill!(crate::house::i18n::Key::GoodsNoPieceOn; c.to_string()))),
+            None => self.pieces.iter().find(|p| p.id == self.id).or(self.pieces.first()).ok_or_else(|| Said::bad("E_APP_SCRIPT", crate::house::seam::PL_KEY_UNOPENED)),
+        }
+    }
+
+    pub fn link_on(&self, chain: Option<u64>) -> Result<String, Said> {
+        link_of(&self.piece(chain)?.view)
+    }
+
     pub fn link(&self) -> Result<String, Said> {
-        let v = self.view.as_ref().map_err(Clone::clone)?;
+        link_of(&self.view)
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.pieces.iter().map(|p| p.id.clone()).collect()
+    }
+}
+
+fn link_of(view: &Result<g1::View, Said>) -> Result<String, Said> {
+        let v = view.as_ref().map_err(Clone::clone)?;
         if let Some(l) = v.current_link() {
             return Ok(l.link.clone());
         }
@@ -152,12 +243,13 @@ impl Shown {
             return Err(Said::bad("E_VAULT_LOCKED", crate::fill!(crate::house::i18n::Key::GoodsTodoUnlock; v.pending.join(&crate::house::i18n::t(crate::house::i18n::Key::ListJoin)))));
         }
         Err(Said::bad("E_GOODS_NO_LINK", crate::house::i18n::t(crate::house::i18n::Key::GoodsNoLink)))
-    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Goods {
     pub rows: Result<Vec<Row>, Said>,
+    pub groups: Vec<g1::Group>,
+    pub order: Vec<u64>,
     pub names: Vec<(String, String)>,
     pub query: String,
     pub stages: Vec<eravon_goods::series::Written>,
@@ -167,13 +259,131 @@ pub struct Goods {
     pub swept: Vec<(String, Vec<String>, bool)>,
     pub ask: Option<crate::house::ask::TimeAsk>,
     pub me: String,
+    pub pass: Option<Pass>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Short {
+    pub chain: u64,
+    pub deposit: String,
+    pub token: String,
+    pub decimals: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GasRow {
+    pub chain: u64,
+    pub id: String,
+    pub got: Result<eravon_cli::send::Cost, Said>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Pass {
+    Deposit { board: bool, short: Vec<Short> },
+    Gas { rows: Vec<GasRow> },
+}
+
+struct Hold(Option<eravon_standard::call::Call>);
+
+impl g1::Sender for Hold {
+    fn send(&mut self, call: &eravon_standard::call::Call) -> Result<String, (String, String)> {
+        self.0 = Some(call.clone());
+        Err((g1::HELD.to_string(), String::new()))
+    }
+
+    fn sent(&self) -> Option<String> {
+        None
+    }
+}
+
+fn publishable(pieces: &[(u64, Result<Saved, Said>)]) -> bool {
+    !pieces.is_empty() && pieces.iter().all(|(_, r)| r.as_ref().is_ok_and(|sv| sv.verdict.formal()))
+}
+
+fn least_deposit(fees: &[eravon_goods::resolve::Fee]) -> Option<(eravon_terms::u256::U256, String, Option<u64>)> {
+    fees.iter().filter_map(|f| f.priced.as_ref().ok().map(|q| (q.deposit, f.token.clone(), f.decimals))).min_by(|a, b| a.0.cmp_u(&b.0))
+}
+
+fn deposit_short(data: &str, addr: &str, pieces: &[(u64, Result<Saved, Said>)]) -> Vec<Short> {
+    let fund = eravon_payways::ways::read(data, addr).map(|w| w.fund).unwrap_or_default();
+    pieces
+        .iter()
+        .filter_map(|(chain, r)| {
+            let sv = r.as_ref().ok().filter(|sv| sv.company_refused.is_none())?;
+            let (need, token, decimals) = least_deposit(&sv.resolved.fees)?;
+            let available = if fund.trim().is_empty() {
+                eravon_terms::u256::U256::ZERO
+            } else {
+                let w = crate::house::orders::wire_on(data, addr, *chain).ok()?;
+                eravon_goods::fund::state(&w.t, &w.table, &w.logic, addr, &fund, &token).ok()?.available
+            };
+            (available.cmp_u(&need) == std::cmp::Ordering::Less).then(|| Short { chain: *chain, deposit: need.to_dec(), token, decimals })
+        })
+        .collect()
+}
+
+pub fn chains_of(data: &str, addr: &str) -> Vec<u64> {
+    match eravon_vault::store::home_settings(data, addr) {
+        Ok(Some(h)) if !h.chains.is_empty() => h.chains.iter().map(|c| c.chain_id).collect(),
+        _ => vec![crate::house::coin::here(data, addr)],
+    }
+}
+
+fn shown_of(data: &str, addr: &str, id: &str, now: u64) -> Shown {
+    let order = chains_of(data, addr);
+    let group = g1::pieces_of(data, addr, id).map(|rows| g1::groups(rows, &order).into_iter().next());
+    let (lead, group, every, pieces, waiting, state) = match group {
+        Ok(Some(g)) => {
+            let lead = g.lead_row().id.clone();
+            let pieces: Vec<ShownPiece> = g.pieces.iter().map(|p| ShownPiece { chain: p.row.chain, id: p.row.id.clone(), state: p.state, view: g1::view(data, addr, &p.row.id, now).map_err(|e| Said::bad(e.name(), e.detail())) }).collect();
+            (lead, g.id.clone(), g.every, pieces, g.waiting.clone(), (g.state, g.count, g.total))
+        }
+        _ => (id.to_string(), id.to_string(), false, Vec::new(), Vec::new(), (g1::PieceState::Draft, 0, 0)),
+    };
+    let hashes = pieces.iter().flat_map(|p| g1::terms_hashes(data, addr, &p.id).unwrap_or_default()).collect();
+    Shown {
+        view: pieces.iter().find(|p| p.id == lead).map(|p| p.view.clone()).unwrap_or_else(|| g1::view(data, addr, &lead, now).map_err(|e| Said::bad(e.name(), e.detail()))),
+        id: lead,
+        group,
+        every,
+        pieces,
+        waiting,
+        state,
+        qr_chain: None,
+        qr: None,
+        opened: None,
+        copied: None,
+        hashes,
+        taken: None,
+        regs: None,
+        exported: None,
+        inner: None,
+        checked: None,
+    }
+}
+
+fn piece_word(e: &Said, chain: u64) -> Said {
+    Said::bad(&e.name, format!("{} · {}", crate::house::coin::chain_name(chain, None), e.detail))
+}
+
+fn first_bad(all: &[(u64, Result<(), Said>)]) -> Option<Said> {
+    all.iter().find_map(|(c, r)| r.as_ref().err().map(|e| if all.len() > 1 { piece_word(e, *c) } else { e.clone() }))
 }
 
 impl Goods {
+    pub fn blank(addr: &str) -> Goods {
+        Goods { rows: Ok(Vec::new()), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: addr.to_string(), pass: None }
+    }
+
     pub fn open(data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer) -> Goods {
-        let mut g = Goods { rows: Ok(Vec::new()), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: addr.to_string() };
-        g.sweep(data, addr, f, now, signer);
+        let mut g = Goods::blank(addr);
+        g.sweep(data, addr, f, now, signer, &[]);
         g
+    }
+
+    pub fn read_on(data: &str, addr: &str, chain: u64, now: u64) -> Option<eravon_goods::resign::Read> {
+        let k = eravon_goods::sign::Signer::locked();
+        g1::sweep_read(&local_ctx(data, addr, now, &k, chain)).ok().flatten()
     }
 
     pub fn entered(slot: &mut Option<Goods>, addr: &str) {
@@ -187,23 +397,53 @@ impl Goods {
     }
 
     pub fn local(data: &str, addr: &str) -> Goods {
-        let mut g = Goods { rows: Ok(Vec::new()), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: addr.to_string() };
+        let mut g = Goods::blank(addr);
         g.reload(data, addr);
         g
     }
 
-    pub fn sweep(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer) {
-        let c = ctx(data, addr, f, now, signer);
-        match g1::sweep(&c) {
-            Ok(x) => self.swept = x,
-            Err(e) => self.said = Some(Said::bad(e.name(), e.detail())),
+    pub fn sweep(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, views: &[(u64, std::sync::Arc<eravon_chain::recall::Recall>)]) {
+        let chains = chains_of(data, addr);
+        let k = eravon_goods::sign::Signer::locked();
+        let regs: &[String] = &f.registries;
+        let kept: Vec<(u64, Option<eravon_goods::resign::Read>)> = if views.is_empty() {
+            eravon_chain::endpoints::each_chain_here(chains.iter().map(|c| (*c, ())).collect(), |chain, ()| g1::sweep_read(&g1::Ctx { registries: regs, ..local_ctx(data, addr, now, &k, chain) }), |_, _| ())
+                .into_iter()
+                .map(|(c, g)| (c, match g {
+                    eravon_chain::endpoints::Got::Read(r) => r,
+                    _ => None,
+                }))
+                .collect()
+        } else {
+            chains
+                .iter()
+                .map(|c| {
+                    let view: Vec<std::sync::Arc<eravon_chain::recall::Recall>> = views.iter().filter(|(v, _)| v == c).map(|(_, r)| r.clone()).collect();
+                    let read = || g1::sweep_read(&g1::Ctx { registries: regs, ..local_ctx(data, addr, now, &k, *c) }).ok().flatten();
+                    if view.is_empty() {
+                        return (*c, eravon_chain::recall::outside(read));
+                    }
+                    let kept = crate::house::refresh::draw(&view, read);
+                    (*c, if view.iter().any(|v| v.missed()) { eravon_chain::recall::outside(read) } else { kept })
+                })
+                .collect()
+        };
+        self.swept.clear();
+        for chain in chains {
+            let read = kept.iter().find(|(c, _)| *c == chain).and_then(|(_, r)| r.as_ref());
+            match g1::sweep_with(&ctx(data, addr, f, now, signer, chain), read) {
+                Ok(x) => self.swept.extend(x),
+                Err(e) => self.said = Some(piece_word(&Said::bad(e.name(), e.detail()), chain)),
+            }
         }
         self.reload(data, addr);
         self.refresh(data, addr, now);
     }
 
     fn reload(&mut self, data: &str, addr: &str) {
+        self.order = chains_of(data, addr);
         self.rows = g1::list(data, addr, &self.query).map_err(|e| Said::bad(e.name(), e.detail()));
+        self.groups = self.rows.as_ref().map(|r| g1::groups(r.clone(), &self.order)).unwrap_or_default();
         self.names = g1::names(data, addr).unwrap_or_default();
         self.stages = eravon_goods::series::stages(data, addr);
     }
@@ -214,11 +454,17 @@ impl Goods {
     }
 
     fn refresh(&mut self, data: &str, addr: &str, now: u64) {
-        if let Some(s) = self.shown.as_mut() {
-            s.view = g1::view(data, addr, &s.id, now).map_err(|e| Said::bad(e.name(), e.detail()));
-            s.hashes = g1::terms_hashes(data, addr, &s.id).unwrap_or_default();
-            s.taken = None;
-        }
+        let Some(old) = self.shown.take() else { return };
+        let mut s = shown_of(data, addr, &old.id, now);
+        s.regs = old.regs;
+        s.exported = old.exported;
+        s.inner = old.inner;
+        s.qr = old.qr;
+        s.qr_chain = old.qr_chain;
+        s.copied = old.copied;
+        s.opened = old.opened;
+        s.checked = old.checked;
+        self.shown = Some(s);
     }
 
     pub fn search(&mut self, data: &str, addr: &str, q: &str) {
@@ -228,34 +474,41 @@ impl Goods {
 
     pub fn show(&mut self, data: &str, addr: &str, id: &str, now: u64) {
         self.edit = None;
-        self.shown = Some(Shown {
-            id: id.to_string(),
-            view: g1::view(data, addr, id, now).map_err(|e| Said::bad(e.name(), e.detail())),
-            qr: None,
-            opened: None,
-            copied: None,
-            hashes: g1::terms_hashes(data, addr, id).unwrap_or_default(),
-            taken: None,
-            regs: None,
-            exported: None,
-            inner: None,
-            checked: None,
-        });
+        self.shown = Some(shown_of(data, addr, id, now));
+    }
+
+    fn company_pieces(&self, data: &str, addr: &str) -> Vec<(u64, String)> {
+        self.shown.as_ref().map(|s| s.pieces.iter().filter(|p| g1::company_version(data, addr, &p.id)).map(|p| (p.chain, p.id.clone())).collect()).unwrap_or_default()
     }
 
     pub fn company_check(&mut self, data: &str, addr: &str, now: u64, done_word: &str) {
-        let Some(id) = self.shown.as_ref().map(|s| s.id.clone()) else { return };
         let k = eravon_goods::sign::Signer::locked();
-        let c = g1::Ctx { data, writer: seam::WRITER, now, me: addr, registries: &[], signer: &k, route: eravon_watch::wire_parts(data, addr) };
-        let r = g1::company_check(&c, &id).map_err(|e| Said::bad(e.name(), e.detail()));
-        self.said = Some(match &r {
-            Ok((_, true)) => Said::ok(done_word),
-            Ok((rows, false)) => Said::bad("E_GOODS_AWAITING", crate::fill!(crate::house::i18n::Key::GoodsAwaitCompany; rows.iter().map(|x| format!("{} {}", &x.digest[..10.min(x.digest.len())], x.state)).collect::<Vec<_>>().join(&crate::house::i18n::t(crate::house::i18n::Key::ListJoin)))),
-            Err(e) => e.clone(),
+        let mut rows_all: Vec<eravon_goods::company::Reg> = Vec::new();
+        let mut all_clear = true;
+        let mut bad: Option<Said> = None;
+        for (chain, id) in self.company_pieces(data, addr) {
+            match g1::company_check(&local_ctx(data, addr, now, &k, chain), &id) {
+                Ok((rows, clear)) => {
+                    all_clear &= clear;
+                    rows_all.extend(rows);
+                }
+                Err(e) => {
+                    all_clear = false;
+                    bad.get_or_insert(piece_word(&Said::bad(e.name(), e.detail()), chain));
+                }
+            }
+        }
+        self.said = Some(match &bad {
+            Some(e) => e.clone(),
+            None if all_clear => Said::ok(done_word),
+            None => Said::bad("E_GOODS_AWAITING", crate::fill!(crate::house::i18n::Key::GoodsAwaitCompany; rows_all.iter().map(|x| format!("{} {}", &x.digest[..10.min(x.digest.len())], x.state)).collect::<Vec<_>>().join(&crate::house::i18n::t(crate::house::i18n::Key::ListJoin)))),
         });
         self.refresh(data, addr, now);
         if let Some(s) = self.shown.as_mut() {
-            s.regs = Some(r.map(|(rows, _)| rows));
+            s.regs = Some(match bad {
+                Some(e) => Err(e),
+                None => Ok(rows_all),
+            });
         }
     }
 
@@ -275,36 +528,59 @@ impl Goods {
     }
 
     fn export_proposal_as(&mut self, data: &str, addr: &str, dir: &str, ok_word: &str, confirmed: bool) {
-        let Some(s) = self.shown.as_mut() else { return };
-        match g1::proposal_time(data, addr, &s.id) {
-            Ok(Some((bound, short))) if eravon_cli::company::asks(confirmed) => {
-                let say = eravon_cli::company::ask_say(bound, &short);
-                self.said = Some(crate::house::ask::said(&say));
-                self.ask = Some(crate::house::ask::TimeAsk { say, replay: crate::house::ask::Replay::Goods { id: s.id.clone(), dir: dir.to_string() } });
-                return;
+        let ids: Vec<String> = match &self.shown {
+            Some(s) => {
+                let c: Vec<String> = s.pieces.iter().filter(|p| g1::company_version(data, addr, &p.id)).map(|p| p.id.clone()).collect();
+                if c.is_empty() { vec![s.id.clone()] } else { c }
             }
-            Err(e) => {
-                self.said = Some(Said::bad(e.name(), e.detail()));
-                return;
+            None => return,
+        };
+        for id in &ids {
+            match g1::proposal_time(data, addr, id) {
+                Ok(Some((bound, short))) if eravon_cli::company::asks(confirmed) => {
+                    let say = eravon_cli::company::ask_say(bound, &short);
+                    self.said = Some(crate::house::ask::said(&say));
+                    self.ask = Some(crate::house::ask::TimeAsk { say, replay: crate::house::ask::Replay::Goods { id: id.clone(), dir: dir.to_string() } });
+                    return;
+                }
+                Err(e) => {
+                    self.said = Some(Said::bad(e.name(), e.detail()));
+                    return;
+                }
+                _ => {}
             }
-            _ => {}
         }
         self.ask = None;
-        let r = g1::export_proposal(data, addr, &s.id, dir).map_err(|e| Said::bad(e.name(), e.detail()));
+        let mut got: Vec<String> = Vec::new();
+        let mut bad: Option<Said> = None;
+        for id in &ids {
+            match g1::export_proposal(data, addr, id, dir) {
+                Ok(p) => got.push(p),
+                Err(e) => {
+                    bad.get_or_insert(Said::bad(e.name(), e.detail()));
+                }
+            }
+        }
+        let r = match bad {
+            Some(e) => Err(e),
+            None => Ok(got.join("\n")),
+        };
         self.said = Some(match &r {
             Ok(p) => Said::ok(format!("{ok_word} · {p}")),
             Err(e) => e.clone(),
         });
-        s.exported = Some(r);
+        if let Some(s) = self.shown.as_mut() {
+            s.exported = Some(r);
+        }
     }
 
     pub fn back(&mut self) {
         self.shown = None;
     }
 
-    pub fn copy(&mut self, ok_word: &str) -> Option<String> {
+    pub fn copy(&mut self, chain: Option<u64>, ok_word: &str) -> Option<String> {
         let s = self.shown.as_mut()?;
-        match s.link() {
+        match s.link_on(chain) {
             Ok(l) => {
                 s.copied = Some(l.clone());
                 self.said = Some(Said::ok(ok_word));
@@ -317,9 +593,9 @@ impl Goods {
         }
     }
 
-    pub fn preview(&mut self) -> Option<String> {
+    pub fn preview(&mut self, chain: Option<u64>) -> Option<String> {
         let s = self.shown.as_mut()?;
-        match s.web_link() {
+        match s.link_on(chain) {
             Ok(l) => {
                 s.opened = Some(l.clone());
                 Some(l)
@@ -331,9 +607,9 @@ impl Goods {
         }
     }
 
-    pub fn qr(&mut self) {
+    pub fn qr(&mut self, chain: Option<u64>) {
         let Some(s) = self.shown.as_mut() else { return };
-        match s.web_link() {
+        match s.link_on(chain) {
             Ok(l) => {
                 let fits = eravon_goods::link::qr_fits(&l);
                 let modules = if fits {
@@ -347,6 +623,7 @@ impl Goods {
                 } else {
                     None
                 };
+                s.qr_chain = chain.or_else(|| s.piece(None).ok().map(|p| p.chain));
                 s.qr = Some(Qr { link: l, fits, modules, saved: None, image: None });
             }
             Err(x) => self.said = Some(x),
@@ -356,6 +633,7 @@ impl Goods {
     pub fn qr_close(&mut self) {
         if let Some(s) = self.shown.as_mut() {
             s.qr = None;
+            s.qr_chain = None;
         }
     }
 
@@ -382,39 +660,58 @@ impl Goods {
         q.image = Some(r);
     }
 
+    fn live_pieces(&self) -> Vec<(u64, String)> {
+        self.shown.as_ref().map(|s| s.pieces.iter().filter(|p| p.view.as_ref().is_ok_and(|v| !v.row.draft)).map(|p| (p.chain, p.id.clone())).collect()).unwrap_or_default()
+    }
+
     pub fn set_listed(&mut self, data: &str, addr: &str, now: u64, on: bool, word: &str) {
-        let Some(id) = self.shown.as_ref().map(|s| s.id.clone()) else { return };
         let k = eravon_goods::sign::Signer::locked();
-        let c = g1::Ctx { data, writer: seam::WRITER, now, me: addr, registries: &[], signer: &k, route: eravon_watch::wire_parts(data, addr) };
-        self.said = Some(match g1::set_listed(&c, &id, on) {
-            Ok(()) => Said::ok(word),
-            Err(e) => Said::bad(e.name(), e.detail()),
-        });
+        let mut each = self.live_pieces();
+        if each.is_empty() {
+            each = self.shown.as_ref().map(|s| vec![(s.piece(None).map(|p| p.chain).unwrap_or(0), s.id.clone())]).unwrap_or_default();
+        }
+        let all: Vec<(u64, Result<(), Said>)> = each.into_iter().map(|(chain, id)| (chain, g1::set_listed(&local_ctx(data, addr, now, &k, chain), &id, on).map_err(|e| Said::bad(e.name(), e.detail())))).collect();
+        self.said = Some(first_bad(&all).unwrap_or_else(|| Said::ok(word)));
         self.reload(data, addr);
         self.refresh(data, addr, now);
     }
 
     pub fn delete(&mut self, data: &str, addr: &str, now: u64, word: &str) {
-        let Some(id) = self.shown.as_ref().map(|s| s.id.clone()) else { return };
+        let Some(s) = self.shown.as_ref() else { return };
         let k = eravon_goods::sign::Signer::locked();
-        let c = g1::Ctx { data, writer: seam::WRITER, now, me: addr, registries: &[], signer: &k, route: eravon_watch::wire_parts(data, addr) };
-        match g1::delete(&c, &id) {
-            Ok(()) => {
+        if let Some(live) = s.pieces.iter().find(|p| p.view.as_ref().is_ok_and(|v| !v.row.draft)) {
+            let e = g1::Fault::NotDraft(live.id.clone());
+            self.said = Some(Said::bad(e.name(), e.detail()));
+            return;
+        }
+        let each: Vec<(u64, String)> = if s.pieces.is_empty() { vec![(0, s.id.clone())] } else { s.pieces.iter().map(|p| (p.chain, p.id.clone())).collect() };
+        let all: Vec<(u64, Result<(), Said>)> = each.into_iter().map(|(chain, id)| (chain, g1::delete(&local_ctx(data, addr, now, &k, chain), &id).map_err(|e| Said::bad(e.name(), e.detail())))).collect();
+        match first_bad(&all) {
+            None => {
                 self.said = Some(Said::ok(word));
                 self.shown = None;
             }
-            Err(e) => self.said = Some(Said::bad(e.name(), e.detail())),
+            Some(e) => self.said = Some(e),
         }
         self.reload(data, addr);
     }
 
-    pub fn new_one(&mut self) {
-        self.edit = Some(GoodsEdit { id: None, draft: Draft::default(), tab: 0, last: None, ask: None, dirty: false, stored: Draft::open(&Draft::default().seal()) });
+    pub fn new_one(&mut self, chain: u64) {
+        self.edit = Some(GoodsEdit { chain, chains: vec![chain], every: false, id: None, draft: Draft::default(), tab: 0, last: None, pieces: Vec::new(), ask: None, dirty: false, stored: Draft::open(&Draft::default().seal(), chain), stored_chains: (vec![chain], false), piece_tokens: Vec::new(), piece_sets: Vec::new() });
     }
 
     pub fn open_one(&mut self, data: &str, addr: &str, id: &str) {
-        match g1::load_edit(data, addr, id) {
-            Ok(d) => self.edit = Some(GoodsEdit { id: Some(id.to_string()), stored: Some(d.clone()), draft: d, tab: 0, last: None, ask: None, dirty: false }),
+        let pieces = g1::pieces_of(data, addr, id).unwrap_or_default();
+        let lead = g1::lead_of(&pieces, &chains_of(data, addr)).map(|i| pieces[i].id.clone()).unwrap_or_else(|| id.to_string());
+        let live: Vec<u64> = pieces.iter().filter(|r| !r.revoked).map(|r| r.chain).collect();
+        let mut chains: Vec<u64> = if live.is_empty() { pieces.iter().map(|r| r.chain).collect() } else { live };
+        let chain = g1::piece_chain(data, addr, &lead).unwrap_or_else(|_| chains_of(data, addr)[0]);
+        chains.retain(|c| *c != chain);
+        chains.insert(0, chain);
+        let every = pieces.iter().any(|r| r.every);
+        let piece_sets = piece_sets(data, addr, &pieces);
+        match g1::load_edit(data, addr, &lead) {
+            Ok(d) => self.edit = Some(GoodsEdit { chain, chains: chains.clone(), every, id: Some(lead), stored: Some(d.clone()), draft: d, tab: 0, last: None, pieces: Vec::new(), ask: None, dirty: false, stored_chains: (chains, every), piece_tokens: Vec::new(), piece_sets }),
             Err(e) => self.said = Some(Said::bad(e.name(), e.detail())),
         }
     }
@@ -446,23 +743,143 @@ impl Goods {
         ok_word: &str,
         draft_word: &str,
     ) {
-        self.store(data, addr, f, now, signer, ok_word, draft_word, true);
-        if !board {
+        self.pass = None;
+        self.store(data, addr, f, now, signer, ok_word, draft_word, false);
+        let Some(e) = self.edit.as_ref() else { return };
+        if !publishable(&e.pieces) {
             return;
         }
-        let published = self.said.as_ref().is_some_and(|s| s.tone == crate::house::seller::Tone::Ok);
-        let id = self.edit.as_ref().and_then(|e| e.last.as_ref()).filter(|sv| published && !sv.draft && sv.company_refused.is_none() && !g1::company_version(data, addr, &sv.id)).map(|sv| sv.id.clone());
-        if let (Some(id), true) = (id, key.is_open()) {
-            self.post(data, addr, f, now, signer, key, &id, ok_word);
+        let short = deposit_short(data, addr, &e.pieces);
+        if short.is_empty() {
+            self.publish_go(data, addr, f, now, signer, key, board, ok_word, draft_word);
+        } else {
+            self.said = None;
+            self.pass = Some(Pass::Deposit { board, short });
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn post(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, key: &crate::house::orders::Key, id: &str, ok_word: &str) {
-        let c = ctx(data, addr, f, now, signer);
-        let got = crate::house::orders::wire(data, addr).and_then(|w| {
+    pub fn publish_now(
+        &mut self,
+        data: &str,
+        addr: &str,
+        f: &Field,
+        now: u64,
+        signer: &eravon_goods::sign::Signer,
+        key: &crate::house::orders::Key,
+        board: bool,
+        ok_word: &str,
+        draft_word: &str,
+    ) {
+        self.pass = None;
+        self.store(data, addr, f, now, signer, ok_word, draft_word, false);
+        let Some(e) = self.edit.as_ref() else { return };
+        if !publishable(&e.pieces) {
+            return;
+        }
+        self.store(data, addr, f, now, signer, ok_word, draft_word, true);
+        if !board || !key.is_open() {
+            return;
+        }
+        let ready = self.ready(data, addr);
+        self.post_all(data, addr, f, now, signer, key, ready, ok_word);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_go(
+        &mut self,
+        data: &str,
+        addr: &str,
+        f: &Field,
+        now: u64,
+        signer: &eravon_goods::sign::Signer,
+        key: &crate::house::orders::Key,
+        board: bool,
+        ok_word: &str,
+        draft_word: &str,
+    ) {
+        self.pass = None;
+        self.store(data, addr, f, now, signer, ok_word, draft_word, true);
+        if !board || !key.is_open() {
+            return;
+        }
+        let rows = self.gas_rows(data, addr, f, now, signer, &self.ready(data, addr));
+        if !rows.is_empty() {
+            self.pass = Some(Pass::Gas { rows });
+        }
+    }
+
+    fn ready(&self, data: &str, addr: &str) -> Vec<(u64, String)> {
+        self.edit
+            .as_ref()
+            .map(|e| e.pieces.iter().filter_map(|(c, r)| r.as_ref().ok().filter(|sv| !sv.draft && sv.company_refused.is_none() && sv.pending.iter().any(|p| p == g1::POST) && !g1::company_version(data, addr, &sv.id)).map(|sv| (*c, sv.id.clone()))).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn sending(&self) -> Vec<(u64, String)> {
+        match &self.pass {
+            Some(Pass::Gas { rows }) => rows.iter().map(|r| (r.chain, r.id.clone())).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn gas_rows(&self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, pieces: &[(u64, String)]) -> Vec<GasRow> {
+        pieces
+            .iter()
+            .cloned()
+            .map(|(chain, id)| {
+                let c = ctx(data, addr, f, now, signer, chain);
+                let mut hold = Hold(None);
+                let _ = g1::post(&c, &id, &mut hold);
+                let got = match hold.0 {
+                    None => Err(Said::bad("E_GOODS_NOTHING", id.clone())),
+                    Some(call) => crate::house::orders::wire_on(data, addr, chain).and_then(|w| eravon_cli::send::cost(&w, addr, &call, "0", &eravon_cli::send::Opts::default()).map_err(|e| Said::bad(e.name(), e.detail()))),
+                };
+                GasRow { chain, id, got }
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_send(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, key: &crate::house::orders::Key, ok_word: &str) {
+        let ready = self.sending();
+        self.pass = None;
+        if ready.is_empty() {
+            self.said = Some(Said::bad("E_GOODS_NOTHING", String::new()));
+            return;
+        }
+        self.post_all(data, addr, f, now, signer, key, ready, ok_word);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn post_all(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, key: &crate::house::orders::Key, ready: Vec<(u64, String)>, ok_word: &str) {
+        let said = self.said.clone();
+        let mut bad: Option<Said> = None;
+        let total = ready.len();
+        for (chain, id) in ready {
+            self.post_on(data, addr, f, now, signer, key, chain, &id, ok_word);
+            if let Some(x) = self.said.clone().filter(|x| x.tone == crate::house::seller::Tone::Bad) {
+                bad.get_or_insert(if total > 1 { piece_word(&x, chain) } else { x });
+            }
+        }
+        self.said = bad.or(said);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn post(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, key: &crate::house::orders::Key, chain: Option<u64>, ok_word: &str) {
+        let got = self.shown.as_ref().ok_or_else(|| Said::bad("E_APP_SCRIPT", crate::house::seam::PL_KEY_UNOPENED)).and_then(|s| s.piece(chain).map(|p| (p.chain, p.id.clone())));
+        match got {
+            Ok((c, id)) => self.post_on(data, addr, f, now, signer, key, c, &id, ok_word),
+            Err(e) => self.said = Some(e),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn post_on(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, key: &crate::house::orders::Key, chain: u64, id: &str, ok_word: &str) {
+        let c = ctx(data, addr, f, now, signer, chain);
+        let got = crate::house::orders::wire_on(data, addr, chain).and_then(|w| {
             let live = || signer.live();
-            let mut send = crate::house::orders::GoodsSend { key, addr, w: &w, live: &live };
+            let mut send = crate::house::orders::GoodsSend { key, addr, w: &w, live: &live, last: None };
             g1::post(&c, id, &mut send).map_err(|e| { let (n, d) = e.said(); Said::bad(&n, d) })
         });
         self.said = Some(match got {
@@ -474,45 +891,56 @@ impl Goods {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn confirm_fees(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, id: &str, ok_word: &str) {
-        let c = ctx(data, addr, f, now, signer);
-        self.said = Some(match g1::confirm_fees(&c, id) {
-            Ok(sv) if sv.pending.iter().all(|p| p == g1::POST) => Said::ok(ok_word),
-            Ok(sv) => {
-                let (n, d) = sv.link_state.unwrap_or_else(|| ("E_GOODS_PENDING".into(), sv.pending.join(",")));
-                Said::bad(&n, d)
-            }
-            Err(e) => Said::bad(e.name(), e.detail()),
-        });
+    pub fn confirm_fees(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, ok_word: &str) {
+        let each: Vec<(u64, String)> = self.shown.as_ref().map(|s| s.pieces.iter().filter(|p| p.view.as_ref().is_ok_and(|v| !v.fees_new.is_empty())).map(|p| (p.chain, p.id.clone())).collect()).unwrap_or_default();
+        let all: Vec<(u64, Result<(), Said>)> = each
+            .into_iter()
+            .map(|(chain, id)| {
+                let r = match g1::confirm_fees(&ctx(data, addr, f, now, signer, chain), &id) {
+                    Ok(sv) if sv.pending.iter().all(|p| p == g1::POST) => Ok(()),
+                    Ok(sv) => {
+                        let (n, d) = sv.link_state.unwrap_or_else(|| ("E_GOODS_PENDING".into(), sv.pending.join(",")));
+                        Err(Said::bad(&n, d))
+                    }
+                    Err(e) => Err(Said::bad(e.name(), e.detail())),
+                };
+                (chain, r)
+            })
+            .collect();
+        self.said = Some(first_bad(&all).unwrap_or_else(|| Said::ok(ok_word)));
         self.reload(data, addr);
         self.refresh(data, addr, now);
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn revoke(&mut self, data: &str, addr: &str, now: u64, key: &crate::house::orders::Key, live: &dyn Fn() -> bool, word: &str, dir: Result<String, Said>, at_word: &str) {
-        let Some(id) = self.shown.as_ref().map(|s| s.id.clone()) else { return };
         let k = eravon_goods::sign::Signer::locked();
-        let c = g1::Ctx { data, writer: seam::WRITER, now, me: addr, registries: &[], signer: &k, route: eravon_watch::wire_parts(data, addr) };
-        if g1::company_version(data, addr, &id) {
-            let got = dir.and_then(|d| g1::revoke_proposal(&c, &id, &d).map_err(|e| Said::bad(e.name(), e.detail())));
-            self.said = Some(match &got {
-                Ok(p) => Said::ok(format!("{at_word} · {p}")),
-                Err(e) => e.clone(),
-            });
-            if let (Ok(p), Some(s)) = (got, self.shown.as_mut()) {
-                s.exported = Some(Ok(p));
+        let each: Vec<(u64, String)> = self.shown.as_ref().map(|s| s.pieces.iter().filter(|p| p.view.as_ref().is_ok_and(|v| !v.row.draft && v.revoked.is_none())).map(|p| (p.chain, p.id.clone())).collect()).unwrap_or_default();
+        let mut all: Vec<(u64, Result<(), Said>)> = Vec::new();
+        let mut done: Vec<String> = Vec::new();
+        for (chain, id) in each {
+            let c = local_ctx(data, addr, now, &k, chain);
+            if g1::company_version(data, addr, &id) {
+                let got = dir.clone().and_then(|d| g1::revoke_proposal(&c, &id, &d).map_err(|e| Said::bad(e.name(), e.detail())));
+                if let Ok(p) = &got {
+                    done.push(format!("{at_word} · {p}"));
+                    if let Some(s) = self.shown.as_mut() {
+                        s.exported = Some(Ok(p.clone()));
+                    }
+                }
+                all.push((chain, got.map(|_| ())));
+                continue;
             }
-            self.reload(data, addr);
-            return;
+            let got = crate::house::orders::wire_on(data, addr, chain).and_then(|w| {
+                let mut send = crate::house::orders::GoodsSend { key, addr, w: &w, live, last: None };
+                g1::revoke(&c, &id, &mut send).map_err(|e| { let (n, d) = e.said(); Said::bad(&n, d) })
+            });
+            if let Ok(tx) = &got {
+                done.push(format!("{word} · {tx}"));
+            }
+            all.push((chain, got.map(|_| ())));
         }
-        let got = crate::house::orders::wire(data, addr).and_then(|w| {
-            let mut send = crate::house::orders::GoodsSend { key, addr, w: &w, live };
-            g1::revoke(&c, &id, &mut send).map_err(|e| { let (n, d) = e.said(); Said::bad(&n, d) })
-        });
-        self.said = Some(match got {
-            Ok(tx) => Said::ok(&format!("{word} · {tx}")),
-            Err(s) => s,
-        });
+        self.said = Some(first_bad(&all).unwrap_or_else(|| Said::ok(&done.join("\n"))));
         self.reload(data, addr);
         self.refresh(data, addr, now);
     }
@@ -520,19 +948,34 @@ impl Goods {
     #[allow(clippy::too_many_arguments)]
     fn store(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, ok_word: &str, draft_word: &str, publish: bool) {
         let Some(e) = self.edit.as_mut() else { return };
-        let c = ctx(data, addr, f, now, signer);
-        let got = if publish {
-            e.dirty = g1::dirty(e.stored.as_ref(), &e.draft);
-            g1::publish_recorded(&c, e.id.as_deref(), &e.draft)
-        } else {
-            g1::save(&c, e.id.as_deref(), &e.draft)
-        };
-        match got {
-            Ok(sv) => {
-                self.said = Some(if sv.draft { Said { tone: crate::house::seller::Tone::Note, name: "draft".into(), detail: draft_word.into() } } else { Said::ok(ok_word) });
-                e.id = Some(sv.id.clone());
-                e.last = Some(sv);
+        if publish {
+            e.dirty = g1::dirty(e.stored.as_ref(), &e.draft) || e.moved();
+        }
+        let make = |chain: u64| ctx(data, addr, f, now, signer, chain);
+        let act = if publish { g1::Act::PublishNow } else { g1::Act::Save };
+        match g1::save_group(&make, e.id.as_deref(), &e.draft, e.chain, &e.chains, e.every, &e.piece_tokens, act) {
+            Ok((done, _)) => {
+                let lead = done.iter().find(|d| d.chain == e.chain).or(done.first());
+                let lead_saved = lead.and_then(|d| d.got.as_ref().ok().cloned());
+                let bad = done.iter().find_map(|d| d.got.as_ref().err().map(|x| (d.chain, Said::bad(x.name(), x.detail()))));
+                e.pieces = done.iter().map(|d| (d.chain, d.got.clone().map_err(|x| Said::bad(x.name(), x.detail())))).collect();
+                if bad.is_none() {
+                    e.piece_tokens.clear();
+                }
+                if let Some(id) = done.iter().find_map(|d| d.id.clone()) {
+                    e.piece_sets = piece_sets(data, addr, &g1::pieces_of(data, addr, &id).unwrap_or_default());
+                }
+                self.said = Some(match (&bad, &lead_saved) {
+                    (Some((c, x)), _) => if done.len() > 1 { piece_word(x, *c) } else { x.clone() },
+                    (None, Some(sv)) if sv.draft || done.iter().any(|d| d.got.as_ref().is_ok_and(|s| s.draft)) => Said { tone: crate::house::seller::Tone::Note, name: "draft".into(), detail: draft_word.into() },
+                    _ => Said::ok(ok_word),
+                });
+                if let Some(sv) = lead_saved {
+                    e.id = Some(sv.id.clone());
+                    e.last = Some(sv);
+                }
                 e.stored = g1::stored(data, addr, e.id.as_deref());
+                e.stored_chains = (e.chains.clone(), e.every);
             }
             Err(x) => self.said = Some(Said::bad(x.name(), x.detail())),
         }
@@ -541,7 +984,7 @@ impl Goods {
     }
 
     pub fn dirty(&self) -> bool {
-        self.edit.as_ref().is_some_and(|e| g1::dirty(e.stored.as_ref(), &e.draft))
+        self.edit.as_ref().is_some_and(|e| g1::dirty(e.stored.as_ref(), &e.draft) || e.moved())
     }
 
     pub fn mark_dirty(&mut self) {
@@ -613,8 +1056,10 @@ impl Goods {
                             Out::O(vec![
                                 ("candNames", Out::A(r.cands.iter().map(|n| Out::S(n.clone())).collect())),
                                 ("cands", Out::N(r.cands.len() as u64)),
+                                ("chainId", Out::N(r.chain)),
                                 ("description", Out::S(r.description.clone())),
                                 ("draft", Out::B(r.draft)),
+                                ("group", Out::S(r.group.clone())),
                                 ("id", Out::S(r.id.clone())),
                                 ("listed", Out::B(r.listed)),
                                 ("name", Out::S(r.name.clone())),
@@ -630,11 +1075,16 @@ impl Goods {
                 Err(s) => s.out(),
             },
         )];
+        m.push(("groups", Out::A(self.groups.iter().map(group_out).collect())));
         if let Some(e) = &self.edit {
             let mut x = vec![
+                ("chain", Out::N(e.chain)),
+                ("chains", Out::A(e.chains.iter().map(|c| Out::N(*c)).collect())),
                 ("dirty", Out::B(e.dirty)),
                 ("draft", draft_out(&e.draft)),
+                ("everyChain", Out::B(e.every)),
                 ("id", Out::S(e.id.clone().unwrap_or_default())),
+                ("pieces", Out::A(e.pieces.iter().map(|(c, r)| piece_saved_out(*c, r)).collect())),
                 ("tab", Out::N(e.tab as u64)),
             ];
             if let Some(a) = &e.ask {
@@ -737,12 +1187,83 @@ impl Goods {
     }
 }
 
-pub(super) fn ctx<'a>(data: &'a str, addr: &'a str, f: &'a Field, now: u64, signer: &'a eravon_goods::sign::Signer) -> g1::Ctx<'a> {
-    g1::Ctx { data, writer: seam::WRITER, now, me: addr, registries: &f.registries, signer, route: eravon_watch::wire_parts(data, addr) }
+pub(super) fn ctx<'a>(data: &'a str, addr: &'a str, f: &'a Field, now: u64, signer: &'a eravon_goods::sign::Signer, chain: u64) -> g1::Ctx<'a> {
+    g1::Ctx { data, writer: seam::WRITER, now, me: addr, registries: &f.registries, signer, route: eravon_watch::wire_parts(data, addr, chain), chain, mark: None }
+}
+
+pub(super) fn local_ctx<'a>(data: &'a str, addr: &'a str, now: u64, signer: &'a eravon_goods::sign::Signer, chain: u64) -> g1::Ctx<'a> {
+    g1::Ctx { data, writer: seam::WRITER, now, me: addr, registries: &[], signer, route: eravon_watch::wire_parts(data, addr, chain), chain, mark: None }
+}
+
+fn group_out(g: &g1::Group) -> Out {
+    let lead = g.lead_row();
+    let mut chains: Vec<Out> = g.pieces.iter().map(|p| Out::O(vec![("chainId", Out::N(p.row.chain)), ("id", Out::S(p.row.id.clone())), ("state", Out::S(p.state.word().into()))])).collect();
+    chains.extend(g.waiting.iter().map(|c| Out::O(vec![("chainId", Out::N(*c)), ("state", Out::S(g1::PieceState::Waiting.word().into()))])));
+    Out::O(vec![
+        ("chains", Out::A(chains)),
+        ("count", Out::N(g.count as u64)),
+        ("everyChain", Out::B(g.every)),
+        ("group", Out::S(g.id.clone())),
+        ("lead", Out::S(lead.id.clone())),
+        ("name", Out::S(lead.name.clone())),
+        ("state", Out::S(g.state.word().into())),
+        ("total", Out::N(g.total as u64)),
+    ])
+}
+
+fn piece_saved_out(chain: u64, r: &Result<Saved, Said>) -> Out {
+    match r {
+        Ok(sv) => {
+            let mut m = vec![
+                ("cells", sv.verdict.rows()),
+                ("chainId", Out::N(chain)),
+                ("draft", Out::B(sv.draft)),
+                ("excluded", Out::A(sv.resolved.excluded.iter().map(|o| Out::O(vec![("address", Out::S(o.address.clone())), ("detail", Out::S(o.detail.clone())), ("name", Out::S(o.name.clone()))])).collect())),
+                ("fees", Out::A(sv.resolved.fees.iter().map(fee_out).collect())),
+                ("id", Out::S(sv.id.clone())),
+                ("pending", Out::A(sv.pending.iter().map(|p| Out::S(p.clone())).collect())),
+                ("version", Out::N(sv.version)),
+            ];
+            if let Some((n, d)) = &sv.link_state {
+                m.push(("linkState", Out::O(vec![("detail", Out::S(d.clone())), ("name", Out::S(n.clone()))])));
+            }
+            m.sort_by(|a, b| a.0.cmp(b.0));
+            Out::O(m)
+        }
+        Err(e) => Out::O(vec![("chainId", Out::N(chain)), ("refused", e.out())]),
+    }
 }
 
 pub(super) fn shown_out(s: &Shown) -> Out {
     let mut m = vec![("id", Out::S(s.id.clone()))];
+    let pieces: Vec<Out> = s
+        .pieces
+        .iter()
+        .map(|p| {
+            let mut x = vec![("chainId", Out::N(p.chain)), ("id", Out::S(p.id.clone())), ("state", Out::S(p.state.word().into()))];
+            if let Ok(v) = &p.view {
+                x.push(("draft", Out::B(v.row.draft)));
+                x.push(("link", Out::S(v.current_link().map(|l| l.link.clone()).unwrap_or_default())));
+                x.push(("linkState", Out::S(v.link_state.clone())));
+                x.push(("listed", Out::B(v.row.listed)));
+                x.push(("pending", Out::A(v.pending.iter().map(|q| Out::S(q.clone())).collect())));
+                x.push(("revoked", Out::S(v.revoked.clone().unwrap_or_default())));
+                x.push(("version", Out::N(v.row.version)));
+                if let Some(f) = &v.fault {
+                    x.push(("sendFault", Out::O(vec![("detail", Out::S(f.detail.clone())), ("kind", Out::S(f.kind.word().into())), ("name", Out::S(f.name.clone()))])));
+                }
+                let cur = v.current_link().map(|c| c.link.clone());
+                x.push(("older", Out::A(v.links.iter().filter(|l| Some(&l.link) != cur.as_ref()).map(|l| Out::S(l.link.clone())).collect())));
+            }
+            x.sort_by(|a, b| a.0.cmp(b.0));
+            Out::O(x)
+        })
+        .chain(s.waiting.iter().map(|c| Out::O(vec![("chainId", Out::N(*c)), ("state", Out::S(g1::PieceState::Waiting.word().into()))])))
+        .collect();
+    m.push(("group", Out::O(vec![("everyChain", Out::B(s.every)), ("id", Out::S(s.group.clone())), ("pieces", Out::A(pieces)), ("state", Out::S(s.state.0.word().into())), ("stateCount", Out::N(s.state.1 as u64)), ("total", Out::N(s.state.2 as u64))])));
+    if let Some(c) = s.qr_chain {
+        m.push(("qrChain", Out::N(c)));
+    }
     if let Some(i) = &s.inner {
         m.push(("inner", Out::S(i.word().into())));
         if let crate::house::seller::GoodsInner::Lapse(c) = i {
@@ -961,6 +1482,12 @@ mod qr_way_out {
     fn with_qr(link: &str) -> Goods {
         let shown = Shown {
             id: "g1".into(),
+            group: "g1".into(),
+            every: false,
+            pieces: Vec::new(),
+            waiting: Vec::new(),
+            state: (g1::PieceState::Draft, 0, 0),
+            qr_chain: None,
             view: Err(Said::bad("E_TEST", "not read")),
             qr: Some(Qr { link: link.into(), fits: true, modules: None, saved: None, image: None }),
             opened: None,
@@ -972,7 +1499,7 @@ mod qr_way_out {
             inner: None,
             checked: None,
         };
-        Goods { rows: Ok(Vec::new()), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: Some(shown), edit: None, said: None, swept: Vec::new(), ask: None, me: String::new() }
+        Goods { shown: Some(shown), ..Goods::blank("") }
     }
 
     #[test]
@@ -1009,9 +1536,75 @@ mod qr_way_out {
 
 crate::house::merge::lands!(Goods {
     whole: [me],
-    data: [rows, names, stages, swept, ask],
-    page: [query, edit, shown],
+    data: [rows, groups, order, names, stages, swept, ask],
+    page: [query, edit, shown, pass],
     keyed(|_: &Goods| ()): [],
     nested: [],
     said: [said],
 });
+
+#[cfg(test)]
+mod pass_tests {
+    use eravon_terms::u256::U256;
+
+    fn fee(deposit: Option<u64>, token: &str) -> eravon_goods::resolve::Fee {
+        eravon_goods::resolve::Fee {
+            candidate: "0x00000000000000000000000000000000000000d1".into(),
+            quote: String::new(),
+            token: token.into(),
+            decimals: Some(6),
+            amount: U256::from_u64(100),
+            priced: match deposit {
+                Some(d) => Ok(eravon_standard::precheck::Quoted { premium: U256::ZERO, lf: U256::ZERO, deposit: U256::from_u64(d), rate: None }),
+                None => Err(("E_GOODS_NO_QUOTE".into(), "没有报价".into())),
+            },
+        }
+    }
+
+    fn saved(draft: bool, missing: bool) -> eravon_goods::goods::Saved {
+        let mut verdict = eravon_goods::verdict::Verdict::default();
+        if missing {
+            verdict.miss("price", "E_GOODS_FORM", "要填价格");
+        }
+        eravon_goods::goods::Saved { id: "p1".into(), chain: 1, draft, version: 1, terms_hash: None, verdict, resolved: eravon_goods::resolve::Resolved::default(), link: None, link_state: None, company_refused: None, pending: Vec::new() }
+    }
+
+    #[test]
+    fn a_complete_product_saved_as_a_draft_goes_on_to_publish_and_one_missing_a_cell_stops() {
+        assert!(super::publishable(&[(1, Ok(saved(true, false)))]), "victim: a seller pressing Publish on a complete new product; the save before it leaves a draft and the publish goes on");
+        assert!(super::publishable(&[(1, Ok(saved(true, false))), (10, Ok(saved(false, false)))]), "a live product changed and saved as its next draft goes on, on every chain");
+        assert!(!super::publishable(&[(1, Ok(saved(true, true)))]), "a cell missing: stops at the save, the cells marked");
+        assert!(!super::publishable(&[(1, Ok(saved(true, false))), (10, Err(super::Said::bad("E_GOODS_CHAIN", String::new())))]), "a chain whose save failed stops the publish");
+        assert!(!super::publishable(&[]), "nothing saved: nothing to publish");
+    }
+
+    fn send_from(rows: Vec<(u64, &str)>) -> super::Goods {
+        let data = std::env::temp_dir().join(format!("eravon-pass-send-{}", std::process::id())).display().to_string();
+        let addr = "0x00000000000000000000000000000000000000a1";
+        let mut g = super::Goods::blank(addr);
+        g.pass = Some(super::Pass::Gas { rows: rows.into_iter().map(|(chain, id)| super::GasRow { chain, id: id.to_string(), got: Err(super::Said::bad("E_TEST", String::new())) }).collect() });
+        let f = crate::house::seller::Field { registries: Vec::new(), home: String::new() };
+        let key = crate::house::orders::Key::of(&eravon_vault::session::Session::locked(&data), addr);
+        g.publish_send(&data, addr, &f, 1_790_000_000, &eravon_goods::sign::Signer::locked(), &key, "ok");
+        g
+    }
+
+    #[test]
+    fn the_gas_sheet_sends_the_pieces_it_was_shown_for_with_the_editor_closed_and_says_so() {
+        let g = send_from(vec![(1, "p1"), (11155111, "p2")]);
+        assert!(g.edit.is_none() && g.pass.is_none(), "the sheet is gone");
+        let said = g.said.clone().expect("victim: a seller pressing Publish on the gas sheet after the editor closed; the send is tried and said, not dropped in silence");
+        assert_eq!(said.tone, crate::house::seller::Tone::Bad, "no node here: each piece's send is tried and its failure said: {said:?}");
+        assert_ne!(said.name, "E_GOODS_NOTHING", "{said:?}");
+        let none = send_from(Vec::new());
+        assert_eq!(none.said.map(|s| s.name), Some("E_GOODS_NOTHING".to_string()), "nothing to send is named");
+    }
+
+    #[test]
+    fn the_deposit_a_product_needs_at_least_is_the_smallest_among_its_priced_candidates() {
+        let got = super::least_deposit(&[fee(Some(750), "0xaa"), fee(None, "0xaa"), fee(Some(300), "0xaa"), fee(Some(900), "0xaa")]);
+        assert_eq!(got, Some((U256::from_u64(300), "0xaa".to_string(), Some(6))), "victim: a seller told the least deposit an order can open with; an unpriced candidate is left out");
+        assert_eq!(super::least_deposit(&[fee(None, "0xaa")]), None, "no priced candidate: nothing to check");
+        assert_eq!(super::least_deposit(&[]), None);
+    }
+}

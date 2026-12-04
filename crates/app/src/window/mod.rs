@@ -24,9 +24,10 @@ pub const MIN_H: f32 = 560.0;
 struct Typed {
     proxy: crate::proxycells::Cells,
     home: String,
-    rpc_new: String,
-    rest_base: String,
-    rest_key: crate::secret::Secret,
+    node_new: std::collections::BTreeMap<u64, String>,
+    rest_new: std::collections::BTreeMap<u64, (String, crate::secret::Secret)>,
+    chain_cells: Vec<String>,
+    wiz_cells: Vec<String>,
 }
 
 struct Win {
@@ -268,6 +269,9 @@ impl Win {
         let (said, tone) = match applied.clone() {
             Applied::Shown(_) => (String::new(), Tone::Note),
             Applied::House(_) => (String::new(), Tone::Note),
+            Applied::SeatKept(_) => (String::new(), Tone::Note),
+            Applied::ChainsListed(_) => (String::new(), Tone::Note),
+            Applied::ChainRemoved { .. } => (String::new(), Tone::Note),
             Applied::CliPassAdded { .. } => (String::new(), Tone::Note),
             Applied::Consented { .. } => (String::new(), Tone::Note),
             Applied::CliPassDropped { .. } => (t(Key::SaidCliPassDropped).to_string(), Tone::Note),
@@ -504,12 +508,21 @@ impl Win {
             let f = self.shell.faults[i].clone();
             let locked = f.which() == Some(crate::fault::Known::Locked);
             let pin = matches!(f.which(), Some(crate::fault::Known::PinWrong));
-            if shut && (locked || pin) {
+            if (shut && (locked || pin)) || self.sheet_shows(&f) {
                 continue;
             }
             self.say_fault(&f, now);
         }
         self.faults_told = n;
+    }
+
+    fn sheet_shows(&self, f: &crate::fault::Fault) -> bool {
+        let ux = &self.ux;
+        [ux.chain_sheet.then_some(ux.chain_trouble.as_ref()).flatten(), ux.wiz_own_page.then_some(ux.wiz_trouble.as_ref()).flatten()]
+            .into_iter()
+            .flatten()
+            .any(|x| x == f)
+            || ((ux.chain_sheet || ux.wiz_own_page) && matches!(f.which(), Some(crate::fault::Known::ContractCheck) | Some(crate::fault::Known::Unreachable)))
     }
 
 }
@@ -590,8 +603,18 @@ struct Ux {
     now: f64,
     dir_sheet: Option<settings::DirSheet>,
     asks_edit: fields::SavedEdit,
-    rpc_err: Option<String>,
-    rest_err: Option<(bool, String)>,
+    node_err: std::collections::BTreeMap<u64, String>,
+    rest_err: std::collections::BTreeMap<u64, (bool, String)>,
+    chain_sheet: bool,
+    chain_tab: usize,
+    chain_asked: bool,
+    chain_trouble: Option<crate::fault::Fault>,
+    chain_empty: Vec<usize>,
+    wiz_own_page: bool,
+    wiz_tab: usize,
+    wiz_asked: bool,
+    wiz_trouble: Option<crate::fault::Fault>,
+    wiz_empty: Vec<usize>,
     proxy_manual: bool,
     proxy_seeded: bool,
     asked: Vec<crate::task::Kind>,
@@ -758,10 +781,11 @@ impl Ux {
 }
 
 
-use own::{own_delete_effect, own_stage, task_key, task_long, OwnBk};
+use own::{own_delete_effect, own_net_key, own_stage, task_key, task_long, OwnBk};
 
 mod about;
 mod backup;
+mod chainpages;
 mod chrome;
 mod common;
 mod drive;

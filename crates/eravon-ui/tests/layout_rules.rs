@@ -58,12 +58,12 @@ fn every_scroll_area_goes_in_through_scroll() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 8, "the scan reaches the eight scroll areas");
+    assert_eq!(seen, 9, "the scan reaches the nine scroll areas");
 }
 
 #[test]
 fn no_widget_opens_a_row_in_the_layout_it_was_handed() {
-    let owned = [("kv.rs", "kv"), ("mdedit.rs", "md_editor"), ("pick.rs", "show_from")];
+    let owned = [("kv.rs", "kv"), ("mdedit.rs", "md_editor_hinted"), ("pick.rs", "show_from")];
     let mut met = std::collections::BTreeSet::new();
     for (name, text) in files() {
         let code = code_only(&text);

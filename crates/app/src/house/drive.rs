@@ -179,7 +179,7 @@ pub(crate) fn settle(sh: &mut Shell, budget_ms: u64) {
         let _ = sh.drain_at(start.elapsed().as_secs_f64());
         sh.house_tick();
         sh.goods_taken();
-        let busy = sh.house_busy() || crate::task::Kind::ALL.iter().any(|k| sh.tasks.in_flight(*k));
+        let busy = sh.house_busy() || crate::task::Kind::ALL.iter().any(|k| sh.tasks.in_flight(*k)) || crate::house::audits::busy();
         if !busy || std::time::Instant::now() >= until {
             return;
         }
@@ -306,18 +306,15 @@ fn door_wait(sh: &mut Shell, r: &Run<'_>, st: &In) -> Result<String, String> {
 }
 
 fn write_rows(sh: &Shell) -> Out {
-    let writer = sh.lock.as_ref().map(|l| l.mode());
-    let mark_unread = sh.lock.as_ref().and_then(|l| l.mark_trouble()).is_some();
-    let unheld = sh.home.is_none() && sh.unlocked();
-    let why = |w| Out::S(write_word(crate::house::shell::write_block(!sh.unlocked(), writer, mark_unread, unheld, !sh.desk.addr.is_empty(), sh.desk.sh.sync.table, w)).to_string());
+    let why = |w| Out::S(write_word(sh.write_cause(w)).to_string());
     let standing = Out::S(
-        match writer {
-            Some(eravon_store::lock::Mode::OtherMachine) if mark_unread => MARK_UNREAD,
+        match sh.writer() {
+            Some(eravon_store::lock::Mode::OtherMachine) if sh.mark_unread() => MARK_UNREAD,
             w => w.map(|m| m.as_str()).unwrap_or(crate::house::vocab::BLANK),
         }
         .to_string(),
     );
-    let unheld = Out::S(if unheld { "write.unheld" } else { crate::house::vocab::BLANK }.to_string());
+    let unheld = Out::S(if sh.unheld() { "write.unheld" } else { crate::house::vocab::BLANK }.to_string());
     Out::O(vec![("chain", why(crate::house::shell::Write::Chain)), ("local", why(crate::house::shell::Write::Local)), ("vault", why(crate::house::shell::Write::Vault)), ("unheld", unheld), ("writer", standing)])
 }
 
@@ -337,6 +334,28 @@ pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
     m.push(("gate", d.gate.clone()));
     m.push(("idMenu", d.menu.clone()));
     m.push(("setCard", sh.desk.set_card.as_ref().map_or(Out::Null, crate::house::cards::SetCard::out)));
+    m.push((
+        "chainCheck",
+        match &sh.desk.chain_last {
+            None => Out::Null,
+            Some((chain, p)) => Out::O(vec![
+                ("chainId", Out::N(*chain)),
+                ("contracts", eravon_cli::deskops::chain::verdicts_out(p)),
+                ("guildLane", p.guild_lane.map_or(Out::Null, Out::B)),
+                ("passed", Out::B(eravon_cli::deskops::chain::passed(p))),
+                ("saved", match &sh.desk.chain_saved {
+                    None => Out::Null,
+                    Some(Ok(_)) => Out::B(true),
+                    Some(Err(s)) => s.out(),
+                }),
+                ("testMode", Out::B(sh.settings.test_mode())),
+            ]),
+        },
+    ));
+    m.push(("homeChains", Out::A(sh.settings.chains.iter().map(|c| Out::O(vec![("chainId", Out::N(c.chain_id)), ("fromBlock", Out::N(c.from_block)), ("name", Out::S(sh.house_chain_named(c.chain_id))), ("nodes", Out::A(c.nodes.iter().map(|x| Out::S(x.clone())).collect())), ("removable", match crate::action::chain::removable(sh, c.chain_id) {
+        Ok(()) => Out::B(true),
+        Err(k) => Out::S(k.word().to_string()),
+    }), ("standing", Out::S(c.standing.word().to_string()))])).collect())));
     m.push(("cliPasses", cli::rows(sh, &d.shown)));
     m.push((
         "door",
@@ -388,5 +407,46 @@ pub(super) fn said_of(a: &Applied) -> String {
     match a {
         Applied::Trouble(f) => format!("拒 · {} · {}", f.which().map_or(f.class().as_str(), |k| k.as_str()), f.said()),
         other => format!("{other:?}"),
+    }
+}
+
+#[cfg(test)]
+mod write_tests {
+    use crate::house::shell::{Table, Write};
+    use crate::shell::Shell;
+    use eravon_literals::json::Out;
+
+    fn row(o: &Out, k: &str) -> String {
+        match o {
+            Out::O(m) => match m.iter().find(|(n, _)| *n == k) {
+                Some((_, Out::S(s))) => s.clone(),
+                _ => panic!("no {k} row"),
+            },
+            _ => panic!("the write block is not an object"),
+        }
+    }
+
+    fn door_chain(sh: &Shell) -> String {
+        let o = super::write_rows(sh);
+        for (k, w) in [("chain", Write::Chain), ("local", Write::Local), ("vault", Write::Vault)] {
+            assert_eq!(row(&o, k), super::write_word(sh.write_cause(w)), "the door's {k} row is the cause the pages and the on-chain entries read");
+        }
+        assert_eq!(row(&o, "unheld"), if sh.unheld() { "write.unheld" } else { crate::house::vocab::BLANK });
+        row(&o, "chain")
+    }
+
+    #[test]
+    fn the_write_block_at_the_door_is_the_cause_every_entry_reads() {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let mut said = vec![door_chain(&sh)];
+        sh.vault = crate::shell::Vault::Read(crate::keybox::State::Open);
+        said.push(door_chain(&sh));
+        sh.home = Some(crate::home::Home::open(std::env::temp_dir()).expect("the temp dir is a directory"));
+        said.push(door_chain(&sh));
+        sh.desk.addr = "0x00000000000000000000000000000000000000a1".to_string();
+        said.push(door_chain(&sh));
+        sh.desk.sh.on_mut(1).sync.table = Table::Ready;
+        said.push(door_chain(&sh));
+        assert_eq!(said, ["write.locked", "write.unheld", "write.noKey", "write.unread", ""], "victim: a user just unlocked whose chain is not read yet, let through by an entry while an anchor reading the door sees it held");
     }
 }

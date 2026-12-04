@@ -217,6 +217,7 @@ fn the_app_cell_and_the_command_line_read_an_item_alike() {
     }
     let (mut shell, base) = bench("cell");
     home(&mut shell, &base, "a");
+    shell.commit_settings(|s| s.put_write(1, app::key::Address([0x11; 20]), 0, Vec::new())).expect("a chain");
     let url = "https://node.example/v3";
     let cell = |shell: &mut app::shell::Shell, spec: &str| -> Option<Vec<app::chainx::Endpoint>> {
         match apply(shell, Action::SetEndpoints { specs: spec.to_string() }) {
@@ -224,7 +225,7 @@ fn the_app_cell_and_the_command_line_read_an_item_alike() {
                 assert_eq!(f.which(), Some(app::fault::Known::SettingsShape), "{spec:?}: {f:?}");
                 None
             }
-            _ => Some(shell.settings.endpoints.iter().filter_map(|e| app::chainx::Endpoint::parse(e)).collect()),
+            _ => Some(shell.settings.endpoints().iter().filter_map(|e| app::chainx::Endpoint::parse(e)).collect()),
         }
     };
     let one = |spec: &str| eravon_chain::rpc::endpoint_spec(spec).ok().map(|(c, u)| vec![format!("{c}={u}")]);

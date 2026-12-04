@@ -117,10 +117,6 @@ mod range_tests {
     }
 }
 
-pub fn home_chain_id() -> u64 {
-    eravon_literals::constants::active_standard().chain_id
-}
-
 pub const BENCH_CHAIN_ID: u64 = 31337;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -425,10 +421,5 @@ mod tests {
     fn a_balance_past_two_to_the_sixty_four_reads_back_whole() {
         assert_eq!(read_big_decimal("0x21e19e0c9bab2400000").unwrap(), "10000000000000000000000");
         assert_eq!(read_big_decimal("0x0").unwrap(), "0");
-    }
-
-    #[test]
-    fn the_home_chain_is_the_one_in_the_standard_table() {
-        assert_eq!(home_chain_id(), eravon_literals::constants::current_network().standard.chain_id);
     }
 }

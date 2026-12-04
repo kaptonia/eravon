@@ -989,6 +989,17 @@ mod tests {
         assert!(rest.call_batch(&[("eth_getBlockByHash", q("0x01")), ("eth_getBlockByHash", q("0x02"))]).is_none(), "a REST row takes no batch");
     }
 
+    #[test]
+    fn a_rest_row_says_through_the_node_that_it_waits_out_its_own_rate_limit_on_log_pages() {
+        let t = by_method(|_| Ok("\"0x1\""));
+        let lane = crate::rest::lane("https://api.etherscan.io/v2/api", 1);
+        let rest = Node::new(t, NodeAt::new(lane.as_str()));
+        assert!(rpc::Endpoint::waits_out_limits(&rest, "eth_getLogs"), "the patience table hears that the row already waited, so it does not ask again");
+        assert!(!rpc::Endpoint::waits_out_limits(&rest, "eth_call"), "only the log page waits in the row");
+        let node = Node::new(t, NodeAt::new("http://127.0.0.1:30104"));
+        assert!(!rpc::Endpoint::waits_out_limits(&node, "eth_getLogs"), "a plain node waits nothing out itself");
+    }
+
 }
 
 #[cfg(test)]

@@ -147,7 +147,7 @@ mod register {
         Verb::new("name", &[Arg::need("--data", T_PATH), Arg::opt("--passcode", T_STR), Arg::need("--kind", T_STR), Arg::need("--logical", T_STR)], &["E_STORE_NAME"], &[]),
         Verb::new("settings-put", &[Arg::need("--data", T_PATH), Arg::opt("--passcode", T_STR), Arg::need("--writer", T_STR), Arg::need("--now", T_INT), Arg::opt("--active-seller", T_STR), Arg::opt("--active-buyer", T_STR), Arg::opt("--language", T_STR), Arg::opt("--seller-ready", T_BOOL), Arg::opt("--buyer-ready", T_BOOL), Arg::opt("--past-cases", T_BOOL)], &["E_STORE_TIME", "E_STORE_NAME", "E_STORE_LOCKED", "E_STORE_OTHER_MACHINE", "E_STORE_MACHINE", "E_STORE_UNREAD"], &[]),
         Verb::new("settings-get", &[Arg::need("--data", T_PATH), Arg::opt("--passcode", T_STR)], &["E_STORE_MISSING", "E_STORE_VERSION", "E_STORE_FORM"], &[]),
-        Verb::new("identity-settings-put", &[Arg::need("--data", T_PATH), Arg::opt("--passcode", T_STR), Arg::need("--writer", T_STR), Arg::need("--now", T_INT), Arg::need("--address", T_STR), Arg::opt("--payout", T_STR), Arg::opt("--chain", T_INT), Arg::opt("--endpoint", T_ARR)], &["E_STORE_TIME", "E_STORE_NAME", "E_STORE_LOCKED", "E_STORE_OTHER_MACHINE", "E_STORE_MACHINE", "E_STORE_UNREAD", "E_STORE_FORM"], &[]),
+        Verb::new("identity-settings-put", &[Arg::need("--data", T_PATH), Arg::opt("--passcode", T_STR), Arg::need("--writer", T_STR), Arg::need("--now", T_INT), Arg::need("--address", T_STR), Arg::opt("--payout", T_STR), Arg::opt("--chain", T_INT), Arg::opt("--test-mode", T_STR), Arg::opt("--add-chain", T_STR), Arg::opt("--endpoint", T_ARR)], &["E_STORE_TIME", "E_STORE_NAME", "E_STORE_LOCKED", "E_STORE_OTHER_MACHINE", "E_STORE_MACHINE", "E_STORE_UNREAD", "E_STORE_FORM"], &[]),
         Verb::new("identity-settings-get", &[Arg::need("--data", T_PATH), Arg::opt("--passcode", T_STR), Arg::need("--address", T_STR)], &["E_STORE_NAME", "E_STORE_MISSING", "E_STORE_VERSION", "E_STORE_FORM"], &[]),
         Verb::new("candidates-put", &[Arg::need("--data", T_PATH), Arg::opt("--passcode", T_STR), Arg::need("--writer", T_STR), Arg::need("--now", T_INT), Arg::need("--address", T_STR), Arg::opt("--entry", T_ARR)], &["E_STORE_TIME", "E_STORE_NAME", "E_STORE_LOCKED", "E_STORE_OTHER_MACHINE", "E_STORE_MACHINE", "E_STORE_UNREAD", "E_STORE_CAP"], &[]),
         Verb::new("candidates-get", &[Arg::need("--data", T_PATH), Arg::opt("--passcode", T_STR), Arg::need("--address", T_STR)], &["E_STORE_ROOT", "E_STORE_NAME", "E_STORE_MISSING", "E_STORE_VERSION", "E_STORE_FORM"], &[]),
@@ -460,13 +460,22 @@ fn identity_settings_put(f: &Flags) -> Result<Out, Misuse> {
             t.payout = v.to_string();
         }
         eravon_vault::store::write_identity(&data, &addr, &t)?;
+        let added = f.one("--add-chain") == Some("true");
         if let Some(c) = f.one("--chain") {
             let c: u64 = c.parse().map_err(|_| eravon_store::fault::Fault::Form(format!("--chain 要链号:{c}")))?;
-            eravon_vault::store::choose_network(&data, &addr, c)?;
+            if added {
+                let nodes: Vec<String> = f.many("--endpoint").iter().map(|x| x.to_string()).collect();
+                let record = match eravon_literals::constants::network_of(c) {
+                    Some(n) => eravon_seal::ground::Chain { nodes, ..eravon_vault::chains::factory(&n) },
+                    None => eravon_seal::ground::Chain { nodes, ..eravon_vault::chains::custom(c, 0) },
+                };
+                eravon_vault::store::change_home(&data, &addr, |s| eravon_vault::chains::put(s, record, eravon_vault::chains::Measured::default()))?;
+            } else {
+                eravon_vault::store::found_home(&data, &addr, c, f.one("--test-mode") == Some("on"))?;
+            }
         }
         let e = f.many("--endpoint");
-        if !e.is_empty() {
-            let _ = eravon_vault::store::endpoints(&data, &addr)?;
+        if !e.is_empty() && !added {
             eravon_vault::store::write_endpoints(&data, &addr, &e.iter().map(|x| x.to_string()).collect::<Vec<_>>())?;
         }
         Ok(ok(vec![("address", Out::S(addr.clone()))]))
@@ -482,7 +491,7 @@ fn identity_settings_get(f: &Flags) -> Result<Out, Misuse> {
             ("company", Out::S(t.company.clone())),
             ("companyMode", Out::B(t.company_on())),
             ("companyPast", Out::A(t.company_past.iter().map(|s| Out::S(s.clone())).collect())),
-            ("endpoints", Out::A(eravon_vault::store::rpc_endpoints(&data, &addr)?.into_iter().map(Out::S).collect())),
+            ("endpoints", Out::A(eravon_vault::store::rpc_endpoints(&data, &addr, eravon_vault::store::network(&data, &addr)?)?.into_iter().map(Out::S).collect())),
             ("payout", Out::S(t.payout.clone())),
             ("timeCheck", Out::B(t.time_check_on())),
         ]))

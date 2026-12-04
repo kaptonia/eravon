@@ -114,6 +114,7 @@ pub fn ahead<T: Transport>(t: &T, table: &Table, txs: &[String]) {
             },
             || (),
             crate::endpoints::every,
+            |_: &()| false,
         );
     }
 }
@@ -138,7 +139,7 @@ pub fn find<T: Transport>(
         return Err(Fault::Usage(format!("选择子要是 0x 加八位十六进制,给的是 {selector:?}")));
     }
     let to = to.to_ascii_lowercase();
-    if let Some(kept) = crate::recall::traced(tx, &to, &sel) {
+    if let Some(kept) = crate::recall::traced(table.on, tx, &to, &sel) {
         return kept.map(|x| (x, Vec::new()));
     }
     let mut rows = Vec::new();
@@ -174,6 +175,7 @@ pub fn find<T: Transport>(
             }
         },
         crate::read::all,
+        |_: &_| false,
     )
     .into_iter()
     .map(|g| g.unwrap_or_else(|| Err(Fault::Transport("一处端点的追踪没问完就停了".into()))));
@@ -354,7 +356,7 @@ mod tests {
     fn a_transaction_is_traced_once_and_a_gateway_that_cannot_is_probed_once() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let t = Gate { traces: 31301, asked: Default::default() };
-        let table = Table::new(vec!["http://127.0.0.1:31301".into(), "http://127.0.0.1:31302".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:31301".into(), "http://127.0.0.1:31302".into()]).unwrap();
         let tx = format!("0x{}", "ab".repeat(32));
         for (i, sel) in ["0x11111111", "0x22222222", "0x33333333"].into_iter().enumerate() {
             let (got, _) = find(&t, &table, &tx, "0xaa", sel).expect("追踪");

@@ -9,10 +9,10 @@ fn told(tool: &str) -> &'static str {
 const KEPT: [&str; 3] = ["seller-note-handle", "seller-order-label", "seller-export"];
 
 fn table() -> Table {
-    let not_writes: Vec<&'static str> = verbs::HOME.iter().map(|(v, _)| *v).filter(|v| !KEPT.contains(v)).collect();
+    let not_writes: Vec<&'static str> = verbs::HOME.iter().map(|(v, _)| *v).chain(verbs::VERBS.iter().copied()).filter(|v| !KEPT.contains(v) && !["seller-terms-hash", "seller-zikaron-status"].contains(v)).collect();
     Table {
         name: "engine-test",
-        not_writes: Box::leak(not_writes.into_boxed_slice()),
+        withheld: Box::leak(not_writes.into_boxed_slice()),
         reads: &[("seller-terms-hash", &["passcode"]), ("seller-zikaron-status", &["machine"]), ("seller-export", &["passcode"])],
         writes_too: &["seller-export"],
         home_optional: &[],

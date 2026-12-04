@@ -68,13 +68,15 @@ pub fn probe_network_press(ctx: &egui::Context, shell: Shell, press: NetPress, w
     ux.nav.land(crate::nav::history_of(Place::Settings(crate::nav::Section::Network), role));
     ux.wizard_asked = true;
     let mut typed = Typed::default();
-    match &press {
-        NetPress::AddRpc(text) => typed.rpc_new = text.clone(),
-        NetPress::AddRest(base, key) => {
-            typed.rest_base = base.clone();
-            typed.rest_key = crate::secret::Secret::of(key);
+    let first = shell.settings.chains.first().map(|c| c.chain_id);
+    match (&press, first) {
+        (NetPress::AddRpc(text), Some(c)) => {
+            typed.node_new.insert(c, text.clone());
         }
-        NetPress::AtRowEnd(_) => {}
+        (NetPress::AddRest(base, key), Some(c)) => {
+            typed.rest_new.insert(c, (base.clone(), crate::secret::Secret::of(key)));
+        }
+        _ => {}
     }
     let mut win = fresh_win(shell, typed, ux);
     win.faults_told = usize::MAX;
@@ -501,4 +503,44 @@ pub fn probe_pin_moves_on(ctx: &egui::Context, shell: Shell, old: &str, new: &st
     }
     let at_again = !win.ux.pin_again.is_empty();
     (win.shell, (at_new, at_again))
+}
+
+pub fn probe_wizard_network_next(ctx: &egui::Context, shell: Shell, test: bool, landed: bool, width: f32, height: f32) -> (Shell, [String; 2]) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Home, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut run = |win: &mut Win, events: Vec<egui::Event>| -> egui::FullOutput {
+        clock += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), events, ..Default::default() };
+        ctx.run_ui(input, |ui| win.draw(ui))
+    };
+    win.wizard_open(crate::nav::Step::Own(crate::nav::SeatStep::Network));
+    win.shell.desk.wiz_chain_done = landed;
+    win.shell.desk.wiz_test = test;
+    win.shell.desk.wiz_custom = false;
+    if !test {
+        win.shell.desk.wiz_chain = Some(eravon_literals::constants::NETWORK_MAINNET.chain_id);
+    }
+    let step = |win: &Win| win.ux.wizard.map(|s| format!("{s:?}")).unwrap_or_default();
+    let mut out = run(&mut win, Vec::new());
+    for _ in 0..6 {
+        out = run(&mut win, Vec::new());
+    }
+    let before = step(&win);
+    if let Some(at) = texts_of(&out).iter().find(|d| d.text == t(Key::WizardNext)).map(|d| d.rect.center()) {
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = run(&mut win, vec![egui::Event::PointerMoved(at)]);
+        let _ = run(&mut win, vec![press(true)]);
+        let _ = run(&mut win, vec![press(false)]);
+    }
+    for _ in 0..4 {
+        let _ = run(&mut win, Vec::new());
+    }
+    let after = step(&win);
+    (win.shell, [before, after])
 }

@@ -5,6 +5,7 @@ const AT: u64 = 1_790_293_572;
 
 fn row(number: &str, placed: u64) -> Row {
     Row {
+        chain_id: 1,
         instance: String::new(),
         case_id: String::new(),
         record: String::new(),

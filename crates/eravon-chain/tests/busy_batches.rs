@@ -58,7 +58,7 @@ impl Transport for Busy {
 
 fn busy_run(port: u16, limit_once: usize) -> (usize, usize, usize, bool) {
     let t = Busy { in_flight: Default::default(), limit_once: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(limit_once)), batches: Default::default(), singles: Default::default() };
-    let tb = Table::new(vec![format!("http://127.0.0.1:{port}")]).unwrap();
+    let tb = Table::new(1, vec![format!("http://127.0.0.1:{port}")]).unwrap();
     let _ = tb.chain.set(1);
     let hashes: Vec<String> = (0..60).map(hash).collect();
     let _a = eravon_chain::action::open(None);

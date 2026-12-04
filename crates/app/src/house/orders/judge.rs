@@ -4,9 +4,9 @@ impl Orders {
     pub fn judge_read(&mut self, data: &str, addr: &str, now: u64, open: bool) {
         let Some(o) = self.need_order() else { return };
         let judge = self.row().and_then(|r| r.chain.as_ref()).map(|v| v.judge.clone()).unwrap_or_default();
-        let read = wire(data, addr)
+        let read = self.wire_sel(data, addr)
             .and_then(|w| eravon_watch::poll::deal(data, addr, &o, &sw(&w)).map_err(|(n, d)| Said::bad(&n, d)))
-            .and_then(|d| crate::house::judge_card::read(data, addr, &judge, &eravon_standard::order::hex_of(&d.o.offer.amanah_hash), now));
+            .and_then(|d| crate::house::judge_card::read(data, addr, self.chain(), &judge, &eravon_standard::order::hex_of(&d.o.offer.amanah_hash), now));
         self.judge = Some(read);
         if open {
             self.judge_open = true;
@@ -25,9 +25,9 @@ impl Orders {
         let Some(o) = self.need_order() else { return };
         if self.judge.is_none() {
             let judge = self.row().and_then(|r| r.chain.as_ref()).map(|v| v.judge.clone()).unwrap_or_default();
-            let read = wire(data, addr)
+            let read = self.wire_sel(data, addr)
                 .and_then(|w| eravon_watch::poll::deal(data, addr, &o, &sw(&w)).map_err(|(n, d)| Said::bad(&n, d)))
-                .and_then(|d| crate::house::judge_card::read(data, addr, &judge, &eravon_standard::order::hex_of(&d.o.offer.amanah_hash), now));
+                .and_then(|d| crate::house::judge_card::read(data, addr, self.chain(), &judge, &eravon_standard::order::hex_of(&d.o.offer.amanah_hash), now));
             self.judge = Some(read);
         }
         if self.bench.is_none() {
@@ -90,17 +90,17 @@ pub(crate) fn wipe(k: &mut [u8; 32]) {
 }
 
 impl Orders {
-    fn complaint_case(&self, data: &str, addr: &str) -> Result<(Row, String, Result<Option<String>, Said>, u64), Said> {
+    fn complaint_case(&self, data: &str, addr: &str) -> Result<(Row, String, crate::house::complaint::Pool, u64), Said> {
         let r = self.row().cloned().ok_or_else(|| Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::BoOpenFirst)))?;
         let a = eravon_cli::deskops::complaint::seller_about(data, addr, &r, self.order.as_ref(), |o| crate::house::orders::order_company(data, addr, o))?;
-        Ok((r, a.judge, a.pool, a.chain_id))
+        Ok((r, a.judge, (a.pool, a.listed), a.chain_id))
     }
 
     pub fn complaint_open(&mut self, data: &str, addr: &str, now: u64) {
         match self.complaint_case(data, addr) {
             Err(s) => self.said = Some(s),
             Ok((r, judge, guild, _)) => {
-                let c = crate::house::complaint::read(data, addr, &r.instance, &r.case_id, &judge, guild, now);
+                let c = crate::house::complaint::read(data, addr, r.chain_id, &r.instance, &r.case_id, &judge, guild, now);
                 self.said = None;
                 self.complaint = Some(c);
             }
@@ -117,7 +117,7 @@ impl Orders {
         };
         let mut c = match self.complaint.take().filter(|c| c.instance.eq_ignore_ascii_case(&r.instance) && c.guild.is_ok()) {
             Some(c) => c,
-            None => crate::house::complaint::read(data, addr, &r.instance, &r.case_id, &judge, guild, now),
+            None => crate::house::complaint::read(data, addr, r.chain_id, &r.instance, &r.case_id, &judge, guild, now),
         };
         let got = match key.get() {
             None => Err(Said::bad("E_VAULT_LOCKED", crate::house::i18n::t(crate::house::i18n::Key::OrdersLockedFirst))),

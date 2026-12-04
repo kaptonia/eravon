@@ -75,7 +75,7 @@ pub fn assemble<T: Transport>(t: &T, table: &Table, d: &Docs, ask: &Ask) -> Resu
             judge = hex(&e.ev.at(0).and_then(|v| v.addr()).map_err(up("E_S7_FORM"))?);
         }
     }
-    let book = eravon_scan::succession::logs(t, table).map_err(|e| why(&e.name(), e.detail()))?;
+    let book = eravon_scan::succession::lines(t, table, std::slice::from_ref(&judge)).map_err(|e| why(&e.name(), e.detail()))?;
     let entry = entry_of(&evs, &book, &judge);
 
     let terminal = terminal_of(&evs)?;
@@ -509,7 +509,7 @@ mod tests {
         let _action = eravon_chain::action::open(None);
         let (block, raws, receipts) = block_of_three();
         let t = Chain { block, raws, receipts, asked: Default::default() };
-        let table = Table::new(vec!["http://127.0.0.1:31401".into(), "http://127.0.0.1:31402".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:31401".into(), "http://127.0.0.1:31402".into()]).unwrap();
         let count = |m: &str| t.asked.lock().unwrap().iter().filter(|(_, x, _)| x == m).count();
         let ports = |m: &str| t.asked.lock().unwrap().iter().filter(|(_, x, _)| x == m).map(|(p, _, _)| *p).collect::<std::collections::BTreeSet<u16>>();
         for round in 0..2 {

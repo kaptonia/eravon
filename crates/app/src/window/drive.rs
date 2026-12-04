@@ -90,6 +90,8 @@ pub fn run_hooked(start: Start, hooks: Option<Hooks>) -> i32 {
             shell.door_waker = Some(std::sync::Arc::new(move || wake.request_repaint()));
             let woken = cc.egui_ctx.clone();
             shell.tasks.wake_with(Some(std::sync::Arc::new(move || woken.request_repaint())));
+            let heard = cc.egui_ctx.clone();
+            crate::house::audits::wake_by(std::sync::Arc::new(move || heard.request_repaint()));
             if own::MENU_BAR {
                 let wake = cc.egui_ctx.clone();
                 crate::platform::menubar::on_ask(Box::new(move || wake.request_repaint()));

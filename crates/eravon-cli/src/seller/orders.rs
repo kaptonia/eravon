@@ -9,13 +9,13 @@ pub(super) fn order_row(f: &Flags, tokens: &[eravon_store::settings::TokenRow], 
         Ok(s) => (s.word.word().to_string(), s.word.say().to_string(), s.reason.clone()),
         Err((n, d)) => (String::new(), n.clone(), d.clone()),
     };
-    let d = eravon_vault::tokens::decimals_of(tokens, eravon_vault::tokens::chain(), &r.token, r.decimals);
+    let d = eravon_vault::tokens::decimals_of(tokens, r.chain_id, &r.token, r.decimals);
     let mut m = shared::units_rows(f, "amount", &r.amount, d);
     m.extend(crate::deskops::orderpage::row_cells(r).into_iter().filter(|(k, _)| !matches!(*k, "state" | "reason")));
     m.extend(vec![
-        ("amountWord", Out::S(eravon_orders::table::amount_word(tokens, &r.amount, r.decimals, &r.token, eravon_vault::tokens::Form::Plain))),
+        ("amountWord", Out::S(eravon_orders::table::amount_word(tokens, r.chain_id, &r.amount, r.decimals, &r.token, eravon_vault::tokens::Form::Plain))),
         ("deadline", Out::N(r.deadline)),
-        ("placed", Out::S(eravon_orders::day::of(r.placed))),
+        ("placed", Out::S(eravon_orders::when::day(r.placed))),
         ("reason", Out::S(reason)),
         ("say", Out::S(say)),
         ("state", Out::S(state)),
@@ -65,7 +65,7 @@ pub(super) fn order_show(c: &Ctx, f: &Flags) -> R<Out> {
     let fee = &det.fee;
     let (st, _) = a1::chain::status_and_fee(&w.t, &w.table, &instance)?;
     let book = eravon_vault::tokens::list(&c.data);
-    let d = eravon_vault::tokens::decimals_of(&book, eravon_vault::tokens::chain(), &r.token, r.decimals);
+    let d = eravon_vault::tokens::decimals_of(&book, r.chain_id, &r.token, r.decimals);
     let terms = match &ov.terms {
         eravon_orders::detail::Terms::Ok(_) => "ok".to_string(),
         eravon_orders::detail::Terms::Missing => "missing".to_string(),
@@ -127,6 +127,7 @@ mod page_cells {
     #[test]
     fn a_verb_row_carries_every_cell_of_the_page_row() {
         let r = eravon_orders::table::Row {
+            chain_id: 1,
             instance: "0x00000000000000000000000000000000000000a1".into(),
             case_id: String::new(),
             record: String::new(),

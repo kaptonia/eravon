@@ -51,7 +51,7 @@ fn a_member_no_decision_reads_does_not_make_the_answer_unreadable() {
     let block = w("{\"baseFeePerGas\":\"0x3b9aca00\",\"gasUsedRatio\":0.25}");
     let j = judge::judge("eth_getBlockByNumber", &pinned, vec![("http://a".to_string(), Ok(block))]).expect("the block is read");
     assert_eq!(send::base_fee_of(&j.value), Some(1_000_000_000));
-    let fees = eravon_chain::gas::suggested_fees_at(&Fractions, &eravon_chain::table::Table::new(vec!["http://127.0.0.1:1".into()]).expect("a table"), 0x40).expect("fees");
+    let fees = eravon_chain::gas::suggested_fees_at(&Fractions, &eravon_chain::table::Table::new(1, vec!["http://127.0.0.1:1".into()]).expect("a table"), 0x40).expect("fees");
     assert_eq!(fees.tip_from, eravon_chain::gas::TipFrom::Chain, "{fees:?}");
     assert_eq!(fees, eravon_chain::gas::Fees::of(Some(1_000_000_000), Some(100_000_000)), "the tip read, not its ceiling");
     let j = judge::judge("eth_getBalance", &Value::Arr(vec![]), vec![("http://a".to_string(), Ok(w("0.5")))]);

@@ -6,6 +6,7 @@ impl Win {
             || self.ux.bk.is_some()
             || self.ux.wiz_exit_ask
             || self.ux.cli_sheet
+            || self.net_sheet_open()
             || self.ux.dir_sheet.is_some()
             || self.ux.pick_which.is_some()
             || self.ux.pass_open
@@ -20,6 +21,7 @@ impl Win {
         self.ux.bk_clear();
         self.ux.dir_sheet = None;
         self.cli_close();
+        self.net_sheets_clear();
         self.ux.pick_which = None;
     }
 
@@ -63,7 +65,7 @@ impl Win {
         if let Some((role, stack, place, hist)) = self.ux.wiz_from.take() {
             let seated = self.shell.identities.as_ref().and_then(|r| r.now()).map(|(row, _)| row.address(role).is_some()).unwrap_or(false);
             if self.shell.settings.role != role && seated {
-                self.act(Action::SwitchRole, now);
+                self.act(Action::SwitchRole { to: self.shell.other_role() }, now);
             }
             self.ux.nav.stack = stack;
             if let Some(p) = place {
@@ -80,6 +82,7 @@ impl Win {
         if self.shell.vault.gate_up() {
             return;
         }
+        self.chain_add_sheet(ctx, now);
         self.dir_sheet(ctx, now);
         self.id_sheets(ctx, now);
         self.cli_sheet(ctx, now);

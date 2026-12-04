@@ -40,7 +40,7 @@ pub(super) fn confirm(c: &Ctx, f: &Flags) -> R<Out> {
         let who = c.who(f.one("--address"))?;
         let key = c.key(&who, Some(pass))?;
         let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
-        let chain_id = home::chain_id(f.opt_int("--chain")?);
+        let chain_id = f.opt_int("--chain")?.unwrap_or_else(|| super::case::pack_chain(c, &who, &instance));
         let d = bysig_digest(chain_id, &instance, &k2::derive::Action::Confirm);
         let sig = shared::sign(&key, &d)?;
         let bs = a1::call::BySig::Confirm {
@@ -123,7 +123,7 @@ pub(super) fn dispute_pull(c: &Ctx, f: &Flags) -> R<Out> {
             return Err(p6(("E_P6_FEE_GIVEN".into(), format!("--token {given} 不是这一单的结算币 {token}"))));
         }
     }
-    if let Some(given) = shared::amount_flag(f, "--amount", "--amount-text", || shared::decimals_for(&c.data, Some(&w), &token))? {
+    if let Some(given) = shared::amount_flag(f, "--amount", "--amount-text", || shared::decimals_for(&c.data, c.chain, Some(&w), &token))? {
         if k2::u256::U256::from_dec(&given).is_none_or(|g| g.cmp_u(&need) != std::cmp::Ordering::Equal) {
             return Err(p6(("E_P6_FEE_GIVEN".into(), format!("--amount {given} 不是还差的诉讼费 {}", need.to_dec()))));
         }
@@ -188,7 +188,7 @@ pub(super) fn dispute(c: &Ctx, f: &Flags) -> R<Out> {
         let who = c.who(f.one("--address"))?;
         let key = c.key(&who, Some(pass))?;
         let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
-        let chain_id = home::chain_id(f.opt_int("--chain")?);
+        let chain_id = f.opt_int("--chain")?.unwrap_or_else(|| super::case::pack_chain(c, &who, &instance));
         let d = bysig_digest(chain_id, &instance, &k2::derive::Action::Dispute);
         let sig = shared::sign(&key, &d)?;
         let bs = a1::call::BySig::Dispute { sig: a1::order::bytes_of("sig", &sig)? };
@@ -370,10 +370,10 @@ pub(crate) fn withdraw_to(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
     let to = f.opt("--to").ok_or_else(|| Fault::Arg("要 --to".into()))?;
-    let token = f.opt("--token").ok_or_else(|| Fault::Arg("要 --token".into()))?;
+    let Some(token) = f.opt("--token") else { return native_to(c, f, &w, &who, &to) };
     let to = shared::send_plan(Some(&token), None, &to).map_err(p7)?;
     let have = a1::chain::erc20_balance(&w.t, &w.table, &token, &who)?;
-    let amount = match shared::amount_flag(f, "--amount", "--amount-text", || shared::decimals_for(&c.data, Some(&w), &token))? {
+    let amount = match shared::amount_flag(f, "--amount", "--amount-text", || shared::decimals_for(&c.data, c.chain, Some(&w), &token))? {
         Some(a) => a,
         None => k2::u256::U256::from_be(&have.value).to_dec(),
     };
@@ -383,7 +383,7 @@ pub(crate) fn withdraw_to(c: &Ctx, f: &Flags) -> R<Out> {
     let at_hand = a1::precheck::funds(&w.t, &w.table, &token, &who, &want.to_be())?;
     let call = erc20_transfer(&token, &to, &amount)?;
     let balance = k2::u256::U256::from_be(&at_hand).to_dec();
-    let d = if shared::units_asked(f) { shared::decimals_for(&c.data, Some(&w), &token) } else { None };
+    let d = if shared::units_asked(f) { shared::decimals_for(&c.data, c.chain, Some(&w), &token) } else { None };
     let mut rows = shared::units_rows(f, "amount", &amount, d);
     rows.extend(shared::units_rows(f, "balance", &balance, d));
     rows.extend(vec![("amount", Out::S(amount)), ("balance", Out::S(balance)), ("to", Out::S(to)), ("token", Out::S(token))]);
@@ -392,19 +392,82 @@ pub(crate) fn withdraw_to(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(rows))
 }
 
+pub const E_P7_OVER: &str = "E_P7_OVER";
+
+fn native_to(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str, to: &str) -> R<Out> {
+    let to = shared::send_plan(None, None, to).map_err(p7)?;
+    let have = k2::u256::U256::from_dec(&eravon_chain::read::balance(&w.t, &w.table, who, "latest")?.0).unwrap_or(k2::u256::U256::ZERO);
+    let typed = match shared::amount_flag(f, "--amount", "--amount-text", || Some(eravon_literals::constants::NATIVE_DECIMALS))? {
+        Some(a) => Some(k2::u256::U256::from_dec(&a).ok_or_else(|| Fault::Arg(format!("--amount 要是十进制整数:{a}")))?),
+        None => None,
+    };
+    if typed.is_none() && have.is_zero() {
+        return Err(crate::former::p7(crate::former::AMOUNT, "余额为零,没有可转的 ETH"));
+    }
+    let call = a1::call::Call { to: to.clone(), data: Vec::new() };
+    let probe = typed.filter(|t| t.cmp_u(&have) != std::cmp::Ordering::Greater).unwrap_or(have);
+    let base = crate::send::Opts::of(f)?;
+    let gas = match base.gas_limit {
+        Some(g) => g,
+        None => crate::send::limit(w, who, &call, &probe.to_dec())?,
+    };
+    let crate::former::Room { cap, tip, avail, source } = crate::former::eth_room(w, gas, &have, base.fees.as_ref())?;
+    let want = typed.unwrap_or(avail);
+    shared::send_amount(&want, &want.to_dec()).map_err(|_| crate::former::p7(crate::former::AMOUNT, "留足手续费之后没有可转的 ETH"))?;
+    if want.cmp_u(&avail) == std::cmp::Ordering::Greater {
+        return Err(Fault::Down { layer: "P7", token: E_P7_OVER.into(), why: format!("超过可用余额:{who} 可用 {} wei,要转 {} wei", avail.to_dec(), want.to_dec()) });
+    }
+    let (amount, room) = (want.to_dec(), avail.to_dec());
+    let fee = have.overflowing_sub(&avail).0.to_dec();
+    let d = if shared::units_asked(f) { Some(eravon_literals::constants::NATIVE_DECIMALS) } else { None };
+    let mut rows = shared::units_rows(f, "amount", &amount, d);
+    rows.extend(shared::units_rows(f, "balance", &have.to_dec(), d));
+    rows.extend(vec![("amount", Out::S(amount.clone())), ("available", Out::S(room)), ("balance", Out::S(have.to_dec())), ("feeKept", Out::S(fee)), ("to", Out::S(to.clone())), ("token", Out::S(String::new()))]);
+    rows.extend(shared::tx_rows(&call, &amount));
+    if !crate::send::asked(f) {
+        rows.push(("sent", Out::B(false)));
+        rows.push(("why", Out::S("没给 --send true,故只把这一笔的字节交出来".into())));
+        rows.extend(w.rows());
+        return Ok(ok(rows));
+    }
+    eravon_vault::session::need_open(&*c.session(None)?).map_err(home::down)?;
+    let o = crate::send::Opts { gas_limit: Some(gas), fees: Some((cap, tip)), wait: base.wait, nonce: None };
+    let mut sent = crate::send::direct(&|| c.key(who, None), &o, w, who, &call, &amount)?;
+    sent.fee_source = source;
+    let verdict = sent.verdict();
+    rows.extend(sent.rows());
+    if let crate::send::Verdict::Reverted = verdict {
+        return Err(Fault::Reverted { tx_hash: sent.tx_hash.clone() });
+    }
+    if let Err(e) = &sent.receipt {
+        return Err(e.clone());
+    }
+    rows.extend(w.rows());
+    Ok(ok(rows))
+}
+
 pub(super) fn wallet_balance(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
-    let mut rows = vec![("address", Out::S(who.clone()))];
+    let mut rows = vec![("address", Out::S(who.clone())), ("chainId", Out::N(w.chain_id))];
+    let usd = f.flag("--usd");
     if let Some(token) = f.one("--token") {
         let b = a1::chain::erc20_balance(&w.t, &w.table, token, &who)?;
+        let have = k2::u256::U256::from_be(&b.value).to_dec();
         rows.push(("agreement", Out::S(b.agreement.to_string())));
-        rows.push(("balance", Out::S(k2::u256::U256::from_be(&b.value).to_dec())));
+        if usd {
+            let d = shared::decimals_for(&c.data, w.chain_id, Some(&w), token).map(u64::from);
+            rows.extend(worth_rows(&a1::worth::on(&w.t, &w.table, token, &have, d, c.now)));
+        }
+        rows.push(("balance", Out::S(have)));
         rows.push(("token", Out::S(token.to_string())));
     } else {
         let (bal, r) = eravon_chain::read::balance(&w.t, &w.table, &who, "latest")?;
         rows.push(("agreement", Out::S(r.agreement.word().to_string())));
         rows.push(("native", Out::S(bal)));
+        if usd {
+            rows.extend(coins_worth(c, &w, &who));
+        }
     }
     if f.one("--address").is_none() {
         let keys = eravon_vault::store::keys_of(&c.data, &who).unwrap_or_default();
@@ -426,6 +489,47 @@ pub(super) fn wallet_balance(c: &Ctx, f: &Flags) -> R<Out> {
     }
     rows.extend(w.rows());
     Ok(ok(rows))
+}
+
+fn worth_rows(w: &a1::worth::Worth) -> Vec<(&'static str, Out)> {
+    match (w.usd(), w.why()) {
+        (Some(u), _) => vec![("usd", Out::S(u))],
+        (None, Some(why)) => vec![("unpriced", Out::S(why.to_string()))],
+        _ => Vec::new(),
+    }
+}
+
+fn coins_worth(c: &Ctx, w: &shared::Wire, who: &str) -> Vec<(&'static str, Out)> {
+    let listed = eravon_vault::tokens::on_chain(&eravon_vault::tokens::list(&c.data), w.chain_id);
+    let addrs: Vec<String> = listed.iter().map(|r| r.address.to_ascii_lowercase()).collect();
+    eravon_chain::read::together(&w.t, &w.table, || {
+        a1::chain::ahead_erc20_balances(&w.t, &w.table, &addrs.iter().map(|a| (a.clone(), who.to_string())).collect::<Vec<_>>());
+        a1::worth::ahead(&w.t, &w.table, &addrs);
+    });
+    let mut worths = Vec::new();
+    let coins = listed
+        .iter()
+        .map(|r| {
+            let mut m = vec![("symbol", Out::S(r.label.clone())), ("token", Out::S(r.address.to_ascii_lowercase()))];
+            match a1::chain::erc20_balance(&w.t, &w.table, &r.address, who) {
+                Ok(b) => {
+                    let have = k2::u256::U256::from_be(&b.value).to_dec();
+                    let worth = a1::worth::on(&w.t, &w.table, &r.address, &have, r.decimals.map(u64::from), c.now);
+                    if have != "0" {
+                        m.extend(worth_rows(&worth));
+                        worths.push(worth);
+                    }
+                    m.push(("have", Out::S(have)));
+                }
+                Err(e) => m.push(("why", Out::S(format!("{}:{}", e.name(), e.detail())))),
+            }
+            m.sort_by(|a, b| a.0.cmp(b.0));
+            Out::O(m)
+        })
+        .collect();
+    let (sum, left) = a1::worth::total(&worths);
+    let priced = worths.iter().any(|x| x.cents().is_some());
+    vec![("coins", Out::A(coins)), ("unpriced", Out::N(left as u64)), ("usd", if priced { Out::S(a1::worth::usd_text(&sum)) } else { Out::Null })]
 }
 
 pub(super) fn wallet_send(c: &Ctx, f: &Flags) -> R<Out> {
@@ -540,7 +644,7 @@ pub fn candidate_gate(wire: Option<&shared::Wire>, p: &k3::listing::Listing) -> 
     if p.by_call.is_empty() {
         return gate::gate(n, &[], &mut |_, _| Registration::Unverified);
     }
-    let std_ok = p.logic.eq_ignore_ascii_case(eravon_literals::constants::active_standard().logic);
+    let std_ok = p.logic.eq_ignore_ascii_case(eravon_literals::constants::STANDARD_TABLE.logic);
     let wire = if std_ok { wire } else { None };
     if let Some(w) = wire {
         let digests: Vec<[u8; 32]> = p.by_call.iter().filter_map(|(_, d)| a1::order::b32_of("要约摘要", d).ok()).collect();

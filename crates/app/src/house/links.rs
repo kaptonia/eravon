@@ -20,7 +20,7 @@ impl Shell {
         let data = self.desk.data.clone();
         let key = crate::house::paylink::land_link(&mut self.desk.sh, &data, u, &d);
         let switching = self.desk.seat() != Seat::of_store(eravon_vault::vault::seat_of(self.settings.role));
-        let refused = switching && matches!(crate::house::act::family_said_started(self, crate::action::Action::SwitchRole), crate::action::Applied::Trouble(_));
+        let refused = switching && matches!(crate::house::act::family_said_started(self, crate::action::Action::SwitchRole { to: eravon_vault::vault::role_of(self.desk.seat().store()) }), crate::action::Applied::Trouble(_));
         if self.desk.sh.paylink.as_ref().is_some_and(|p| p.wants_open) {
             self.spawn_paylink_open();
         }

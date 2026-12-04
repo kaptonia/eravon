@@ -54,6 +54,7 @@ pub struct Export {
     pub to: String,
     pub shown: Option<Result<Vec<usize>, Said>>,
     pub sel: Option<String>,
+    pub sel_chain: Option<u64>,
     pub dir: String,
     pub said: Option<Said>,
     pub done: Option<Result<Outcome, Said>>,
@@ -61,6 +62,7 @@ pub struct Export {
 
 #[derive(Clone, Debug)]
 pub struct Job {
+    pub chain: u64,
     pub tab: Tab,
     pub data: String,
     pub me: String,
@@ -89,7 +91,6 @@ impl Export {
         self.dir = last_dir(data);
         self.picks = Some((|| {
             eravon_vault::session::need_open(s).map_err(|e| crate::house::said_of(&e))?;
-            let w = crate::house::orders::wire(data, me)?;
             let (owners, keys) = if self.buyer {
                 let (o, k) = crate::house::buyer_orders::key_set(s, me)?;
                 (o, k)
@@ -99,7 +100,20 @@ impl Export {
             };
             self.owners = owners.clone();
             self.keys = keys.clone();
-            let mut picks = eravon_export::pick::picks(data, &owners, &keys, self.side(), &crate::house::orders::sw(&w)).map_err(said)?;
+            let mut picks = Vec::new();
+            let mut first: Option<Said> = None;
+            for chain in crate::house::seller::goods::chains_of(data, me) {
+                let got = crate::house::orders::wire_on(data, me, chain).and_then(|w| eravon_export::pick::picks(data, &owners, &keys, self.side(), &crate::house::orders::sw(&w)).map_err(said));
+                match got {
+                    Ok(p) => picks.extend(p),
+                    Err(e) => {
+                        first.get_or_insert(e);
+                    }
+                }
+            }
+            if let (true, Some(e)) = (picks.is_empty(), first) {
+                return Err(e);
+            }
             if self.buyer {
                 for p in picks.iter_mut() {
                     let (product, seller) = crate::house::buyer_orders::product_and_seller(data, &owners, &p.row.instance);
@@ -113,8 +127,9 @@ impl Export {
         })());
         self.search();
         if let Some(sel) = self.sel.clone() {
-            if self.pick(&sel).is_none() {
+            if self.pick_on(self.sel_chain, &sel).is_none() {
                 self.sel = None;
+                self.sel_chain = None;
             }
         }
     }
@@ -124,7 +139,11 @@ impl Export {
     }
 
     pub fn pick(&self, instance: &str) -> Option<&Pick> {
-        self.picks.as_ref()?.as_ref().ok()?.iter().find(|p| p.row.instance.eq_ignore_ascii_case(instance))
+        self.pick_on(None, instance)
+    }
+
+    pub fn pick_on(&self, chain: Option<u64>, instance: &str) -> Option<&Pick> {
+        self.picks.as_ref()?.as_ref().ok()?.iter().find(|p| chain.is_none_or(|c| c == p.row.chain_id) && p.row.instance.eq_ignore_ascii_case(instance))
     }
 
     pub fn search(&mut self) {
@@ -134,12 +153,14 @@ impl Export {
         };
     }
 
-    pub fn choose(&mut self, instance: &str) -> Result<(), Said> {
-        let p = self.pick(instance).ok_or_else(|| Said::bad("E_S7_NONE", crate::fill!(crate::house::i18n::Key::ExNotInTable; instance.to_string())))?;
+    pub fn choose(&mut self, instance: &str, chain: Option<u64>) -> Result<(), Said> {
+        let p = self.pick_on(chain, instance).ok_or_else(|| Said::bad("E_S7_NONE", crate::fill!(crate::house::i18n::Key::ExNotInTable; instance.to_string())))?;
         if !p.ready() {
             return Err(Said::bad("E_S7_MISSING", crate::fill!(crate::house::i18n::Key::ExLacks; missing_words(&p.missing))));
         }
-        self.sel = Some(p.row.instance.to_ascii_lowercase());
+        let (instance, on) = (p.row.instance.to_ascii_lowercase(), p.row.chain_id);
+        self.sel = Some(instance);
+        self.sel_chain = Some(on);
         self.picker = false;
         self.done = None;
         Ok(())
@@ -153,7 +174,7 @@ impl Export {
 
     pub fn plan(&self, data: &str, registries: &[String], now: u64) -> Result<Job, Said> {
         let sel = self.sel.as_deref().ok_or_else(|| Said::bad("E_S7_NO_ORDER", crate::house::i18n::t(crate::house::i18n::Key::ExPickFirst)))?;
-        let p = self.pick(sel).ok_or_else(|| Said::bad("E_S7_NONE", crate::fill!(crate::house::i18n::Key::ExNotInTable; sel.to_string())))?;
+        let p = self.pick_on(self.sel_chain, sel).ok_or_else(|| Said::bad("E_S7_NONE", crate::fill!(crate::house::i18n::Key::ExNotInTable; sel.to_string())))?;
         if !p.ready() {
             return Err(Said::bad("E_S7_MISSING", crate::fill!(crate::house::i18n::Key::ExLacks; missing_words(&p.missing))));
         }
@@ -161,6 +182,7 @@ impl Export {
             return Err(Said::bad("E_S7_NO_DIR", crate::house::i18n::t(crate::house::i18n::Key::ExDirFirst)));
         }
         Ok(Job {
+            chain: p.row.chain_id,
             tab: self.tab,
             data: data.to_string(),
             me: self.me.clone(),
@@ -206,6 +228,7 @@ impl Export {
                                 Out::O(vec![
                                     ("buyer", s(&p.row.buyer)),
                                     ("caseId", s(&p.row.case_id)),
+                                    ("chainId", Out::N(p.row.chain_id)),
                                     ("instance", s(&p.row.instance)),
                                     ("missing", Out::A(p.missing.iter().map(|x| s(x)).collect())),
                                     ("number", s(&p.row.number)),
@@ -241,7 +264,7 @@ fn last_dir(data: &str) -> String {
 
 pub fn run(j: &Job, still: &dyn Fn() -> bool) -> Result<Outcome, Said> {
     use eravon_cli::deskops::export as x;
-    let w = crate::house::orders::wire(&j.data, &j.me)?;
+    let w = crate::house::orders::wire_on(&j.data, &j.me, j.chain)?;
     let kind = match j.tab {
         Tab::Dossier => x::Kind::Dossier,
         Tab::Statement => x::Kind::Statement,
@@ -310,7 +333,7 @@ mod tests {
 crate::house::merge::lands!(Export {
     whole: [me, buyer],
     data: [owners, keys, picks, shown, done, dir],
-    page: [tab, picker, q, from, to, sel],
+    page: [tab, picker, q, from, to, sel, sel_chain],
     keyed(|_: &Export| ()): [],
     nested: [],
     said: [said],

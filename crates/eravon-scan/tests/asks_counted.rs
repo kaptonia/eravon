@@ -62,7 +62,7 @@ impl<F: Fn(&str, &str, &In) -> Option<String> + Sync + Send + Clone + 'static> T
 }
 
 fn table(hosts: &[&str]) -> Table {
-    Table::new(hosts.iter().map(|h| format!("http://{h}:1")).collect()).expect("端点表")
+    Table::new(1, hosts.iter().map(|h| format!("http://{h}:1")).collect()).expect("端点表")
 }
 
 fn word(n: u64) -> String {
@@ -104,7 +104,7 @@ impl eravon_chain::settled::Keep for Settled {
 
 #[test]
 fn the_book_is_read_from_its_first_block_and_then_only_onward() {
-    let floor = k7::records_floor();
+    let floor = k7::Facts::known(1).floor;
     let head = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(floor + 1_000));
     let records = std::sync::Arc::new(Mutex::new(vec![(floor + 10, false), (floor + 990, true)]));
     let (h, r) = (head.clone(), records.clone());
@@ -120,29 +120,31 @@ fn the_book_is_read_from_its_first_block_and_then_only_onward() {
             let rows: Vec<String> = r.lock().unwrap().iter().filter(|(b, _)| *b >= lo && *b <= hi).map(|(b, a)| book_log(*b, *a)).collect();
             Some(format!("[{}]", rows.join(",")))
         }
+        "eth_call" => Some(format!("\"{}\"", word(0xa1))),
         _ => Some("null".into()),
     });
+    let key = [format!("0x{:040x}", 0xa1)];
     let hosts = ["127.0.1.1", "127.0.1.2"];
     let table = table(&hosts);
     let record: std::sync::Arc<Settled> = Default::default();
     let first = {
         let _a = eravon_chain::action::open(Some(record.clone()));
-        eravon_scan::succession::logs(&t, &table).expect("簿读得成")
+        eravon_scan::succession::lines(&t, &table, &key).expect("簿读得成")
     };
     assert_eq!((first.declarations.len(), first.accessions.len()), (1, 1));
     for h in hosts {
-        assert_eq!(t.ranges(h), vec![(floor, floor + 1_000)], "{h} 头一读自换钥簿起块问到共同头,一问即尽");
+        assert_eq!(t.ranges(h), vec![(floor, floor + 1_000); 3], "{h} 头一读自换钥簿起块问到共同头:按根取接任一问、线上两把钥各取声明一问");
     }
     head.store(floor + 1_050, std::sync::atomic::Ordering::SeqCst);
     records.lock().unwrap().push((floor + 1_020, false));
     let second = {
         let _a = eravon_chain::action::open(Some(record.clone()));
-        eravon_scan::succession::logs(&t, &table).expect("簿再读得成")
+        eravon_scan::succession::lines(&t, &table, &key).expect("簿再读得成")
     };
     let settled = floor + 1_000 - eravon_chain::settled::MARGIN;
     for h in hosts {
-        assert_eq!(t.ranges(h)[1..], [(settled + 1, floor + 1_050)], "{h} 第二读只问头一读落定之后到新头");
-        assert_eq!(t.count(h, "eth_getLogs"), 2);
+        assert_eq!(t.ranges(h)[3..], [(settled + 1, floor + 1_050); 3], "{h} 第二读只问头一读落定之后到新头");
+        assert_eq!(t.count(h, "eth_getLogs"), 6);
     }
     let blocks: Vec<u64> = second.declarations.iter().map(|d| d.block_number).chain(second.accessions.iter().map(|a| a.block_number)).collect();
     assert_eq!(blocks, vec![floor + 10, floor + 1_020, floor + 990], "每条记录恰一回(界内那条重读而不重记)");

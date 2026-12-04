@@ -16,8 +16,8 @@ pub struct Link {
 
 pub const E_LINK_OTHER_CHAIN: &str = "E_LINK_OTHER_CHAIN";
 
-pub fn other_chain(link: &Link, here: u64) -> Option<String> {
-    (link.chain_id != here).then(|| format!("链接在{},家所在的是{}", net_said(link.chain_id), net_said(here)))
+pub fn other_chain(link: &Link, case_chain: u64) -> Option<String> {
+    (link.chain_id != case_chain).then(|| format!("链接在{},这一案在{}", net_said(link.chain_id), net_said(case_chain)))
 }
 
 fn net_said(c: u64) -> String {

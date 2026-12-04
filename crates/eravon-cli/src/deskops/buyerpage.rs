@@ -50,8 +50,7 @@ pub struct Case {
 impl Case {
     pub fn past(&self) -> bool {
         self.chain.as_ref().is_some_and(|v| v.past)
-            || (!eravon_literals::constants::past_rows().is_empty()
-                && self.pack.as_ref().and_then(|b| k3::pack::pack(b).ok()).is_some_and(|p| eravon_literals::constants::generation_of_logic(&p.listing.logic).is_some_and(|g| g.is_past())))
+                || self.pack.as_ref().and_then(|b| k3::pack::pack(b).ok()).is_some_and(|p| eravon_literals::constants::generation_of_logic(p.chain_id, &p.listing.logic).is_some_and(|g| g.is_past()))
     }
 }
 
@@ -223,7 +222,7 @@ pub fn deposit_short(w: &Wire, r: &BRow) -> bool {
     let Some(pk) = r.pack.as_ref().and_then(|b| eravon_link::pack::pack(b).ok()) else { return false };
     let Ok(o) = crate::shared::order_of(pk.listing.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev) else { return false };
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    matches!(crate::buyer::pay_gate(&sw, &o), crate::buyer::Gate::DepositShort(_))
+    matches!(crate::buyer::pay_gate(&sw, &o), crate::buyer::Gate::DepositShort(..))
 }
 
 impl BRow {
@@ -346,6 +345,28 @@ pub fn rows_of(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wir
     rows_for(s, data, me, w, p, owners_out, None)
 }
 
+pub fn rows_unread(s: &eravon_vault::session::Session, data: &str, me: &str, chain: u64, why: (String, String), p: &Page, owners_out: &mut Vec<String>) -> Result<Table, Said> {
+    let (owners, keys) = key_set(s, me)?;
+    *owners_out = owners.clone();
+    let t = eravon_orders::table::rows_unread(data, &owners, &keys, eravon_scan::scan::Side::Buyer, chain, why).map_err(|(n, d)| Said::bad(&n, d))?;
+    let unscanned = t.unscanned.as_ref().map(|(n, d)| Said::bad(n, d.clone()));
+    let rows = t
+        .rows
+        .into_iter()
+        .map(|mut row| {
+            let (owner, record, access, pack, rebuilt_seller) = local(data, &owners, &row.instance).unwrap_or((me.to_ascii_lowercase(), String::new(), Access::Key, None, String::new()));
+            fill_from_pack(&mut row, pack.as_deref());
+            let (product, pack_seller) = facts(pack.as_deref(), p.private_goods);
+            let seller = if pack_seller.is_empty() { rebuilt_seller } else { pack_seller };
+            let receipt = receipt_of(pack.as_deref());
+            let mut r = BRow { row, owner, record, access, pack, seller, product, lf_gap: None, budget: None, receipt };
+            worded(&mut r);
+            r
+        })
+        .collect();
+    Ok(Table { rows, unscanned })
+}
+
 pub fn row_one(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, p: &Page, owners_out: &mut Vec<String>, instance: &str) -> Result<Table, Said> {
     rows_for(s, data, me, w, p, owners_out, Some(instance))
 }
@@ -364,7 +385,7 @@ fn rows_for(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, 
             let l = local(data, &owners, &row.instance);
             let (owner, record, access, pack, rebuilt_seller) = l.unwrap_or((me.to_ascii_lowercase(), String::new(), Access::Key, None, String::new()));
             fill_from_pack(&mut row, pack.as_deref());
-            if row.decimals.is_none() && eravon_vault::tokens::find(p.tokens, eravon_vault::tokens::chain(), &row.token).is_none() && !row.token.is_empty() {
+            if row.decimals.is_none() && eravon_vault::tokens::find(p.tokens, w.table.on, &row.token).is_none() && !row.token.is_empty() {
                 row.decimals = eravon_standard::chain::side_decimals(&w.t, &w.table, &row.token);
             }
             let (product, pack_seller) = facts(pack.as_deref(), p.private_goods);
@@ -552,9 +573,10 @@ pub fn row_out(r: &BRow, tokens: &[eravon_store::settings::TokenRow], read_only:
         .into())),
         ("acts", Out::A(acts(r, read_only).iter().map(|a| Out::S((*a).into())).collect())),
         ("amount", Out::S(r.row.amount.clone())),
-        ("amountWord", Out::S(eravon_orders::table::amount_in(tokens, &eravon_vault::tokens::ZH, &r.row.amount, r.row.decimals, &r.row.token, eravon_vault::tokens::Form::Short))),
+        ("amountWord", Out::S(eravon_orders::table::amount_pair_in(tokens, r.row.chain_id, &eravon_vault::tokens::ZH, &r.row.amount, r.row.decimals, &r.row.token).0)),
         ("buyer", Out::S(r.row.buyer.clone())),
         ("caseId", Out::S(r.row.case_id.clone())),
+        ("chainId", Out::N(r.row.chain_id)),
         ("ended", crate::deskops::orderpage::ended_out(&r.row)),
         ("instance", Out::S(r.row.instance.clone())),
         ("number", Out::S(r.row.number.clone())),
@@ -608,6 +630,7 @@ mod page_tests {
 
     fn row(word: Word, instance: &str, series: Option<eravon_terms::doc::Series>) -> BRow {
         let row = Row {
+            chain_id: 1,
             instance: instance.into(),
             case_id: String::new(),
             record: "kept".into(),

@@ -45,6 +45,7 @@ use eravon_cli::deskops::buyerpage::budget_of;
 #[derive(Clone, Debug, Default)]
 pub struct Open {
     pub instance: String,
+    pub chain: Option<u64>,
     pub tab: Tab,
     pub detail: Option<Out>,
     pub card: Option<Result<act::ConfirmCard, Said>>,
@@ -134,14 +135,46 @@ impl BOrders {
         b
     }
 
+    pub fn load_on(s: &eravon_vault::session::Session, data: &str, me: &str, chain: u64) -> BOrders {
+        crate::house::mark::mark(crate::house::mark::FEATURE_P5);
+        let mut b = BOrders::default();
+        b.read(s, data, me, &[chain]);
+        b
+    }
+
     pub fn reload(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str) {
+        self.read(s, data, me, &crate::house::seller::goods::chains_of(data, me));
+        if let Some(o) = self.open.clone() {
+            self.open_row(data, me, &o.instance, o.tab);
+        }
+    }
+
+    fn read(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, chains: &[u64]) {
         self.me = me.to_ascii_lowercase();
         self.unscanned = None;
         let mut owners = Vec::new();
         let got = (|| {
             eravon_vault::session::need_open(s).map_err(|e| crate::house::said_of(&e))?;
-            let w = crate::house::orders::wire(data, me)?;
-            page_words(|p| eravon_cli::deskops::buyerpage::rows_of(s, data, me, &w, p, &mut owners))
+            let got = crate::house::sync::by_chain(
+                chains,
+                |chain| match crate::house::orders::wire_on(data, me, chain) {
+                    Ok(w) => page_words(|p| eravon_cli::deskops::buyerpage::rows_of(s, data, me, &w, p, &mut owners)),
+                    Err(why) if why.name == eravon_watch::E_NO_ENDPOINT => page_words(|p| eravon_cli::deskops::buyerpage::rows_unread(s, data, me, chain, (why.name.clone(), why.detail.clone()), p, &mut owners)),
+                    Err(why) => Err(why),
+                },
+                |t| t.unscanned.clone(),
+            );
+            let mut parts = got.read.into_iter().map(|(_, t)| t);
+            match (parts.next(), got.said) {
+                (None, s) => Err(s.unwrap_or_else(|| Said::bad("E_WATCH_NO_ENDPOINT", String::new()))),
+                (Some(mut whole), s) => {
+                    for t in parts {
+                        whole.rows.extend(t.rows);
+                    }
+                    whole.unscanned = s;
+                    Ok(whole)
+                }
+            }
         })();
         if !owners.is_empty() {
             self.owners = owners;
@@ -150,9 +183,6 @@ impl BOrders {
             self.unscanned = t.unscanned;
             t.rows
         }));
-        if let Some(o) = self.open.clone() {
-            self.open_row(data, me, &o.instance, o.tab);
-        }
     }
 
     pub(crate) fn draw_due(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str) {
@@ -161,11 +191,11 @@ impl BOrders {
         if due.is_empty() {
             return;
         }
-        let Ok(w) = crate::house::orders::wire(data, me) else { return };
         let t = self.ticket.clone();
         let still = move || t.live();
         let b = eravon_after::act::By { s, me, writer: crate::house::seam::WRITER, still: &still };
         for r in &due {
+            let Ok(w) = crate::house::orders::wire_on(data, me, r.row.chain_id) else { continue };
             match eravon_after::act::redraw(&w, &b, &r.case()) {
                 Ok(Some(tx)) => {
                     self.said = Some(Said::ok(format!("{} · {tx}", crate::house::i18n::t(crate::house::i18n::Key::OrdersSentRedraw))));
@@ -222,7 +252,7 @@ impl BOrders {
     pub fn readvance(&mut self, data: &str, me: &str) {
         let Some(i) = self.open.as_ref().map(|o| o.instance.clone()) else { return };
         let Some(r) = self.find(&i).cloned().filter(|r| r.row.chain.as_ref().is_some_and(|v| v.phase != 0)) else { return };
-        let Ok(w) = crate::house::orders::wire(data, me) else { return };
+        let Ok(w) = crate::house::orders::wire_on(data, me, r.row.chain_id) else { return };
         let due = act::advance_card(&w, &r.case()).map_err(bad);
         if let Some(o) = self.open.as_mut() {
             o.advance = Some(due);
@@ -238,11 +268,11 @@ impl BOrders {
             return;
         };
         let keep = self.open.take().filter(|o| o.instance.eq_ignore_ascii_case(instance));
-        let w = crate::house::orders::wire(data, me).ok();
+        let w = crate::house::orders::wire_on(data, me, r.row.chain_id).ok();
         let detail = w.as_ref().map(|w| detail_rows(data, &r, w, &self.owners));
         let opened = r.row.chain.as_ref().is_some_and(|v| v.phase != 0);
         let advance = w.as_ref().filter(|_| opened).map(|w| act::advance_card(w, &r.case()).map_err(bad));
-        let mut open = Open { instance: r.row.instance.clone(), tab, detail, advance, ..Open::default() };
+        let mut open = Open { instance: r.row.instance.clone(), chain: Some(r.row.chain_id), tab, detail, advance, ..Open::default() };
         if let Some(k) = keep {
             (open.offer, open.judge, open.judge_open, open.sealable, open.sealed) = (k.offer, k.judge, k.judge_open, k.sealable, k.sealed);
             (open.inner, open.bench, open.papers) = (k.inner, k.bench, k.papers);
@@ -260,7 +290,7 @@ impl BOrders {
             return None;
         };
         let mut r = r;
-        let w = match crate::house::orders::wire(data, me) {
+        let w = match crate::house::orders::wire_on(data, me, r.row.chain_id) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);
@@ -330,7 +360,7 @@ crate::house::merge::lands!(BOrders {
 crate::house::merge::lands!(Open {
     whole: [],
     data: [],
-    page: [instance, tab, card, refund, judge_open, inner],
+    page: [instance, chain, tab, card, refund, judge_open, inner],
     keyed(|m: &Open| m.instance.clone()): [detail, owed, offer, kits, first_kits, handed, judge, history, sealable, sealed, bench, papers, advance, complaint],
     nested: [],
     said: [],

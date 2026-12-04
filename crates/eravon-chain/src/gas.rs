@@ -236,7 +236,7 @@ mod tests {
     fn the_fees_are_read_at_the_pinned_head() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let n = Node(Default::default());
-        let table = Table::new(vec!["http://127.0.0.1:1".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:1".into()]).unwrap();
         assert_eq!(suggested_fees(&n, &table).unwrap(), Fees { cap: (32 + 100).to_string(), tip: "100".into(), tip_from: TipFrom::Chain });
         let asked = n.0.lock().unwrap().clone();
         let history = asked.iter().find(|b| b.contains(seam::M_FEE_HISTORY)).expect("问了费史");
@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn the_estimate_is_the_familys_rule_at_the_pinned_head() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let table = Table::new(vec!["http://127.0.0.1:1".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:1".into()]).unwrap();
         let to = "0x00000000000000000000000000000000000000c0";
         let from = "0x0000000000000000000000000000000000000001";
         let n = Est(r#""0x5208""#, Default::default());

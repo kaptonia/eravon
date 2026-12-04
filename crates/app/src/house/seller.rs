@@ -13,7 +13,7 @@ pub use pay::{Pay};
 mod cands;
 pub use cands::{pill_of, Cands, Field, Pill};
 pub(crate) mod goods;
-pub use goods::{Goods, GoodsEdit, GoodsInner, Leave, Qr, Shown};
+pub use goods::{GasRow, Goods, GoodsEdit, GoodsInner, Leave, Pass, Qr, Short, Shown};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Payways,

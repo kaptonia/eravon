@@ -164,12 +164,17 @@ fn short_say(c: &Chain, p: &k3::listing::Listing, n: usize, wallet: &str) -> R<O
     }))
 }
 
+pub fn pack_chain(s: &eravon_vault::session::Session, buyer: &str, id: &str) -> Option<u64> {
+    let store = eravon_vault::store::open_read(s.data()).ok()?;
+    k3::pack::pack(&store.part(buyer, Box_::Packs, id, "pack.json").ok()?).ok().map(|pk| pk.chain_id)
+}
+
 pub fn open_plan(c: &Chain, s: &eravon_vault::session::Session, id: &str) -> R<(a1::proposal::Plan, String)> {
     crate::mark::mark(crate::mark::FEATURE);
     let store = eravon_vault::store::open_read(s.data())?;
     let pk = k3::pack::pack(&store.part(&c.buyer, Box_::Packs, id, "pack.json")?).map_err(|e| Fault::new(e.token.name(), "无法读取订单文件"))?;
     let p = &pk.listing;
-    a1::chain::listing_payable(&p.logic).map_err(|f| Fault::new(f.name(), f.detail()))?;
+    a1::chain::listing_payable(p.chain_id, &p.logic).map_err(|f| Fault::new(f.name(), f.detail()))?;
     let n = pk.receipt.candidate as usize;
     let o = eravon_cli::shared::order_of(p.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev)?;
     let sig_seller = a1::order::bytes_of("要约签名", p.candidate_sig(n)).unwrap_or_default();

@@ -28,7 +28,7 @@ impl PayLink {
             }
             let (company, time_on) = crate::house::orders::company_mode(data, buyer).ok_or_else(|| Said::bad("E_P3_COMPANY_OFF", crate::house::i18n::t(crate::house::i18n::Key::OrdersCompanyOff)))?;
             let p = k3::listing::listing(&o.listing).map_err(|e| Said::bad(e.token.name(), crate::house::i18n::t(crate::house::i18n::Key::PlLinkBroken)))?;
-            let c = eravon_pay::check::Chain::of(data, buyer, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
+            let c = eravon_pay::check::Chain::of(data, buyer, o.chain_id, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
             let views = match eravon_standard::company::open(&c.w.t, &c.w.table, &company) {
                 Err(f) => return Err(Said::bad(&f.name(), f.detail())),
                 Ok(Err(sh)) => return Err(Said::bad("E_P3_COMPANY_SHUT", crate::fill!(crate::house::i18n::Key::OrdersCompanyShut; sh.at.to_string(), sh.kind.word().to_string(), sh.why.to_string()))),
@@ -87,9 +87,10 @@ impl PayLink {
             } else {
                 id.to_string()
             };
-            let c = eravon_pay::check::Chain::of(s.data(), buyer, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
+            let on = eravon_pay::company::pack_chain(s, buyer, &id).or(self.chain).unwrap_or_else(|| crate::house::coin::here(s.data(), buyer));
+            let c = eravon_pay::check::Chain::of(s.data(), buyer, on, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
             let (plan, seller) = eravon_pay::company::open_plan(&c, s, &id).map_err(|f| Said::bad(&f.token, f.detail))?;
-            crate::house::orders::export_plan(s.data(), buyer, &self.export_dir, now, &id, &plan, Some(&seller), false, &self.ticket).map(|(path, _)| path)
+            crate::house::orders::export_plan(s.data(), buyer, on, &self.export_dir, now, &id, &plan, Some(&seller), false, &self.ticket).map(|(path, _)| path)
         })());
     }
 }

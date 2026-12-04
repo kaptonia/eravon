@@ -1,5 +1,5 @@
 use eravon_deliver::{deliver, todo};
-use eravon_dispute::{entries::EntryView, evidence, refund, seat, settle, sweep, tick};
+use eravon_dispute::{entries::Entries, evidence, refund, seat, settle, sweep, tick};
 use eravon_literals::json::Out;
 use eravon_orders::table::Row;
 use eravon_watch::order::{self, Order, State};
@@ -70,6 +70,7 @@ pub(crate) struct GoodsSend<'a> {
     pub addr: &'a str,
     pub w: &'a eravon_cli::shared::Wire,
     pub live: &'a dyn Fn() -> bool,
+    pub last: Option<String>,
 }
 
 impl eravon_goods::goods::Sender for GoodsSend<'_> {
@@ -80,7 +81,13 @@ impl eravon_goods::goods::Sender for GoodsSend<'_> {
         let Some(k) = self.key.get() else {
             return Err(("E_VAULT_LOCKED".into(), crate::house::i18n::t(crate::house::i18n::Key::OrdersLockedFirst)));
         };
-        eravon_cli::send::deliver_key(&|| Ok(k), &eravon_cli::send::Opts::default(), self.w, self.addr, call, "0").map_err(|e| (e.name().to_string(), e.detail()))?.outcome()
+        let d = eravon_cli::send::deliver_key(&|| Ok(k), &eravon_cli::send::Opts::default(), self.w, self.addr, call, "0").map_err(|e| (e.name().to_string(), e.detail()))?;
+        self.last = Some(d.tx_hash.clone());
+        d.outcome()
+    }
+
+    fn sent(&self) -> Option<String> {
+        self.last.clone()
     }
 }
 
@@ -115,16 +122,21 @@ impl Post for ShellPost<'_> {
 
 pub(crate) fn draw_round(data: &str, addr: &str, now: u64, key: &Key) -> Option<Said> {
     let k = key.get()?;
-    let w = wire(data, addr).ok()?;
-    let mut p = ShellPost { key: k, addr, w: &w, sent: None };
-    let got = eravon_watch::send::draw_round(data, crate::house::seam::WRITER, now, addr, &sw(&w), &mut p);
-    match got {
-        Err(e) => Some(said(e)),
-        Ok(v) => v.into_iter().last().map(|(_, r)| match r {
-            Ok(tx) => Said::ok(format!("{} · {tx}", bond_deliver::sent_say("redraw"))),
-            Err(e) => said(e),
-        }),
+    let mut last = None;
+    for chain in crate::house::sync::chains_of(data, addr) {
+        let Ok(w) = wire_on(data, addr, chain) else { continue };
+        let mut p = ShellPost { key: k, addr, w: &w, sent: None };
+        let got = eravon_watch::send::draw_round(data, crate::house::seam::WRITER, now, addr, &sw(&w), &mut p);
+        let told = match got {
+            Err(e) => Some(said(e)),
+            Ok(v) => v.into_iter().last().map(|(_, r)| match r {
+                Ok(tx) => Said::ok(format!("{} · {tx}", bond_deliver::sent_say("redraw"))),
+                Err(e) => said(e),
+            }),
+        };
+        last = told.or(last);
     }
+    last
 }
 
 impl ShellPost<'_> {
@@ -175,8 +187,12 @@ pub(crate) fn injected() -> Vec<String> {
 }
 
 pub(crate) fn wire(data: &str, addr: &str) -> Result<eravon_cli::shared::Wire, Said> {
-    let (t, table) = eravon_watch::wire_parts(data, addr).map_err(said)?;
-    let (chain_id, logic) = eravon_watch::standard();
+    wire_on(data, addr, crate::house::coin::here(data, addr))
+}
+
+pub(crate) fn wire_on(data: &str, addr: &str, chain_id: u64) -> Result<eravon_cli::shared::Wire, Said> {
+    let (t, table) = eravon_watch::wire_parts(data, addr, chain_id).map_err(said)?;
+    let logic = eravon_literals::constants::STANDARD_TABLE.logic;
     Ok(eravon_cli::shared::Wire { t, table, source: eravon_cli::home::Source::Identity, chain_id, logic: logic.to_string(), registries: injected() })
 }
 
@@ -187,7 +203,7 @@ pub(crate) fn sw(w: &eravon_cli::shared::Wire) -> eravon_watch::Wire<'_> {
 pub(crate) use eravon_cli::deskops::buyerpage::company_mode;
 
 pub(crate) fn order_company(data: &str, addr: &str, o: &Order) -> Result<Option<String>, Said> {
-    eravon_cli::deskops::orderpage::order_company(data, addr, o, &|| wire(data, addr).ok(), route_of)
+    eravon_cli::deskops::orderpage::order_company(data, addr, o, &|| wire_on(data, addr, eravon_watch::poll::order_chain(data, addr, o)).ok(), route_of)
 }
 
 fn listed_seller(data: &str, addr: &str, o: &Order) -> Option<String> {
@@ -265,24 +281,28 @@ impl Orders {
     }
 }
 
-pub fn line(o: &Order) -> (String, Option<String>) {
-    let gap = (!o.gap.is_empty()).then(|| crate::fill!(crate::house::i18n::Key::OrdersGapLine; money(crate::house::i18n::current(), Some(o), &o.gap).to_string(), crate::house::i18n::library(crate::house::i18n::current(), order::GAP_NOTE)));
+pub fn line(chain: u64, o: &Order) -> (String, Option<String>) {
+    let gap = (!o.gap.is_empty()).then(|| crate::fill!(crate::house::i18n::Key::OrdersGapLine; money(chain, crate::house::i18n::current(), Some(o), &o.gap).to_string(), crate::house::i18n::library(crate::house::i18n::current(), order::GAP_NOTE)));
     (o.state.say().to_string(), gap)
 }
 
 
-pub fn money(lang: crate::house::i18n::Lang, o: Option<&Order>, amount: &str) -> String {
-    money_as(lang, o, amount, crate::house::coin::Form::Full)
+pub fn money(chain: u64, lang: crate::house::i18n::Lang, o: Option<&Order>, amount: &str) -> String {
+    money_as(chain, lang, o, amount, crate::house::coin::Form::Full)
 }
 
-pub fn money_as(lang: crate::house::i18n::Lang, o: Option<&Order>, amount: &str, form: crate::house::coin::Form) -> String {
+pub fn money_as(chain: u64, lang: crate::house::i18n::Lang, o: Option<&Order>, amount: &str, form: crate::house::coin::Form) -> String {
     let decimals = o.and_then(eravon_watch::units::of);
     let token = o.map(|o| o.token.as_str()).unwrap_or_default();
-    crate::house::coin::amount(lang, amount, decimals, token, form)
+    crate::house::coin::amount(chain, lang, amount, decimals, token, form)
 }
 
-pub fn money_pair(lang: crate::house::i18n::Lang, o: Option<&Order>, have: &str, need: &str) -> String {
-    crate::house::coin::pair(lang, have, need, o.and_then(eravon_watch::units::of), o.map(|o| o.token.as_str()).unwrap_or_default(), crate::house::coin::Form::Full)
+pub fn money_tip(chain: u64, lang: crate::house::i18n::Lang, o: Option<&Order>, amount: &str) -> eravon_ui::layer::Amount {
+    crate::house::coin::amount_tip(chain, lang, amount, o.and_then(eravon_watch::units::of), o.map(|o| o.token.as_str()).unwrap_or_default())
+}
+
+pub fn money_pair(chain: u64, lang: crate::house::i18n::Lang, o: Option<&Order>, have: &str, need: &str) -> String {
+    crate::house::coin::have_need(chain, lang, have, need, o.and_then(eravon_watch::units::of), o.map(|o| o.token.as_str()).unwrap_or_default())
 }
 
 #[derive(Clone, Debug, Default)]
@@ -322,7 +342,7 @@ pub struct Orders {
     pub sig_settle: String,
     pub sig_confirm: String,
     pub face: Option<Result<FaceView, Said>>,
-    pub entries: Option<Result<Vec<EntryView>, Said>>,
+    pub entries: Option<Result<Entries, Said>>,
     pub opened: Option<String>,
     pub me: String,
     pub table: Option<Result<Vec<Row>, Said>>,
@@ -332,6 +352,7 @@ pub struct Orders {
     pub done_tab: bool,
     pub search: Search,
     pub sel: Option<String>,
+    pub sel_chain: Option<u64>,
     pub tab: Tab,
     pub detail: Option<DetailView>,
     pub judge: Option<Result<crate::house::judge_card::Card, Said>>,
@@ -559,7 +580,7 @@ mod label_tests {
 crate::house::merge::lands!(Orders {
     whole: [me],
     data: [company, scan, copied, opened, table, unscanned, follow, foreign, export_dir, ticket],
-    page: [paste, pending_ask, deliver, card, evidence, settle, sig_settle, sig_confirm, done_tab, search, sel, tab, judge_open, inner, paste_open, terms_open],
+    page: [paste, pending_ask, deliver, card, evidence, settle, sig_settle, sig_confirm, done_tab, search, sel, sel_chain, tab, judge_open, inner, paste_open, terms_open],
     keyed(|m: &Orders| m.sel.clone()): [order, todo, offer, face, entries, detail, judge, history, papers, bench, complaint, sealable, seal_next, sealed, saved, exported, originals, co, co_err, ask, export_why],
     nested: [],
     said: [said],

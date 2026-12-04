@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::house::buyer_orders::BOrders;
 use crate::house::desk::Site;
-use crate::house::flow::{pass_kind, Ask};
+use crate::house::flow::Ask;
 use crate::house::merge::Pass;
 use crate::house::export::Export;
 use crate::house::landed::Landed;
@@ -14,14 +14,23 @@ use crate::shell::Shell;
 use crate::task::Kind;
 
 impl Shell {
+    pub(crate) fn chain_views(&mut self) -> Vec<(u64, String, Option<std::sync::Arc<eravon_chain::recall::Recall>>)> {
+        let chains = crate::house::sync::chains_of(&self.desk.data, &self.desk.addr);
+        let named = chains.len() > 1;
+        chains.into_iter().map(|c| (c, if named { self.house_chain_named(c) } else { String::new() }, Some(self.desk.shown_on(c)))).collect()
+    }
+
     pub(crate) fn spawn_home(&mut self) {
         if self.desk.seat() != Seat::Seller || self.desk.addr.is_empty() || self.desk.data.is_empty() || self.house_in_flight(Kind::Home) {
             return;
         }
         let (data, addr) = (self.desk.data.clone(), self.desk.addr.clone());
-        let shown = self.desk.shown();
+        let views = self.chain_views();
         let from = self.desk.sh.seller.home.clone();
-        self.house_spawn(Kind::Home, Site::Page, false, move |_| Landed::Home(Box::new(Pass::new(from, crate::house::refresh::draw(&shown, || crate::house::home::Home::open(&data, &addr)), true))));
+        self.house_spawn(Kind::Home, Site::Page, false, move |_| {
+            let parts = views.iter().map(|(c, _, v)| crate::house::refresh::draw(std::slice::from_ref(v.as_ref().expect("a view each chain")), || crate::house::home::Home::open_on(&data, &addr, *c))).collect();
+            Landed::Home(Box::new(Pass::new(from, crate::house::home::Home::merge(parts), true)))
+        });
     }
 
     pub(crate) fn spawn_cands(&mut self, site: Site, ask: impl Into<Ask>, f: impl FnOnce(Option<crate::house::seller::Cands>) -> crate::house::seller::Cands + Send + 'static) -> bool {
@@ -44,7 +53,6 @@ impl Shell {
             self.desk.retry_next = None;
             return false;
         }
-        self.desk.launched(pass_kind(Kind::Cands, ask));
         true
     }
 
@@ -81,7 +89,6 @@ impl Shell {
             self.desk.busy_said();
             return false;
         }
-        self.desk.launched(Kind::Goods);
         true
     }
 
@@ -128,7 +135,6 @@ impl Shell {
             self.desk.retry_next = None;
             return false;
         }
-        self.desk.launched(pass_kind(Kind::Orders, ask));
         true
     }
 
@@ -141,11 +147,11 @@ impl Shell {
             return;
         }
         let (data, addr) = (self.desk.data.clone(), self.desk.addr.clone());
-        let shown = self.desk.shown();
+        let views = self.chain_views();
         self.spawn_orders(Site::Page, false, move |cur, _t| {
             let mut o = if cur.fresh_for(&addr) { cur } else { crate::house::orders::Orders { me: addr.clone(), ..Default::default() } };
             let before = o.open_follow();
-            crate::house::refresh::draw(&shown, || o.list_table(&data, &addr));
+            o.list_tables(&data, &addr, &views);
             let (whole, shape) = (o.read_whole(), o.open_follow());
             if o.follow.moved(whole, before, shape) && reread {
                 o.reread_detail(&data, &addr);
@@ -272,9 +278,6 @@ impl Shell {
             s.lock();
             Landed::PayLink(Box::new(Pass::new(from, pl, false)))
         });
-        if go {
-            self.desk.launched(Kind::PayLink);
-        }
         self.desk.retry_next = None;
         go
     }
@@ -294,8 +297,9 @@ impl Shell {
         let ask = ask.into();
         let act = ask.writes();
         let read = ask == Ask::Read;
-        if self.house_in_flight(pass_kind(Kind::Bo, ask)) {
-            self.busy(ask);
+        let kind = self.kind_for(Kind::Bo, ask);
+        if self.tasks.in_flight(kind) {
+            self.busy(ask, kind);
             return false;
         }
         let had = self.desk.sh.buyer_orders.is_some();
@@ -333,9 +337,6 @@ impl Shell {
             }
             Landed::Bo(Box::new(Pass::new(from, b, read)))
         });
-        if go {
-            self.desk.launched(pass_kind(Kind::Bo, ask));
-        }
         self.desk.retry_next = None;
         go
     }
@@ -363,11 +364,12 @@ impl Shell {
         if !self.desk.seat_reads() {
             return;
         }
-        let shown = self.desk.shown();
+        let views: Vec<(u64, Arc<eravon_chain::recall::Recall>)> = crate::house::sync::chains_of(&data, &me).into_iter().map(|c| (c, self.desk.shown_on(c))).collect();
         let from = self.desk.sh.buyer_home.clone();
         self.house_spawn(Kind::BHome, Site::Page, false, move |_| {
             let mut s = fork;
-            let h = crate::house::refresh::draw(&shown, || crate::house::buyer_home::BHome::open(&s, &data, &me));
+            let parts = views.iter().map(|(c, v)| crate::house::refresh::draw(std::slice::from_ref(v), || crate::house::buyer_home::BHome::open_on(&s, &data, &me, *c))).collect();
+            let h = crate::house::buyer_home::BHome::merge(parts);
             s.lock();
             Landed::BHome(Box::new(Pass::new(from, h, true)))
         });
@@ -376,8 +378,9 @@ impl Shell {
     pub(crate) fn spawn_wallet_at(&mut self, site: Site, ask: impl Into<Ask>, f: impl FnOnce(&eravon_vault::session::Session, &str, &str, Wallet, &Ticket) -> Wallet + Send + 'static) -> bool {
         let ask = ask.into();
         let read = ask == Ask::Read;
-        if self.house_in_flight(pass_kind(Kind::Wallet, ask)) {
-            self.busy(ask);
+        let kind = self.kind_for(Kind::Wallet, ask);
+        if self.tasks.in_flight(kind) {
+            self.busy(ask, kind);
             return false;
         }
         let had = self.desk.sh.wallet.is_some();
@@ -404,9 +407,6 @@ impl Shell {
             s.lock();
             Landed::Wallet(Box::new(Pass::new(from, w, read)))
         });
-        if go {
-            self.desk.launched(pass_kind(Kind::Wallet, ask));
-        }
         self.desk.retry_next = None;
         go
     }
@@ -428,8 +428,9 @@ impl Shell {
     pub(crate) fn spawn_export_at(&mut self, site: Site, ask: impl Into<Ask>, f: impl FnOnce(&eravon_vault::session::Session, &str, &str, Export, &Ticket) -> Export + Send + 'static) -> bool {
         let ask = ask.into();
         let read = ask == Ask::Read;
-        if self.house_in_flight(pass_kind(Kind::Export, ask)) {
-            self.busy(ask);
+        let kind = self.kind_for(Kind::Export, ask);
+        if self.tasks.in_flight(kind) {
+            self.busy(ask, kind);
             return false;
         }
         let buyer = self.desk.seat() == Seat::Buyer;
@@ -455,9 +456,6 @@ impl Shell {
             s.lock();
             Landed::Export(Box::new(Pass::new(from, e, read)))
         });
-        if go {
-            self.desk.launched(pass_kind(Kind::Export, ask));
-        }
         self.desk.retry_next = None;
         go
     }
@@ -472,7 +470,7 @@ impl Shell {
             let mut e = crate::house::refresh::draw(&shown, || Export::open(s, data, me, buyer));
             e.tab = keep_tab;
             if let Some(i) = pend.or(cur.sel) {
-                if let Err(x) = e.choose(&i) {
+                if let Err(x) = e.choose(&i, None) {
                     e.said = Some(x);
                 }
             }
@@ -483,7 +481,9 @@ impl Shell {
     pub(crate) fn open_settings(&mut self) {
         let env = crate::house::settings::Env { home: self.desk.sh.seller.field.home.clone() };
         let mut st = crate::house::settings::Settings::open(&self.desk.data, self.desk.seat(), &env);
-        st.from_book(self.desk.sh.book.as_ref());
+        st.from_book(self.desk.sh.book());
+        let books: Vec<(u64, Option<crate::house::book::Book>)> = self.desk.sh.on.iter().map(|o| (o.chain, o.book.clone())).collect();
+        st.from_books(&books);
         self.desk.sh.seller.settings = Some(st);
         self.desk.set_card = None;
     }
@@ -498,14 +498,17 @@ impl Shell {
         let read = ask == Ask::Read;
         let from = Some(s.clone());
         let data = self.desk.data.clone();
-        if !self.house_spawn(Kind::Settings, Site::Sheet("settings"), ask, move |t| {
+        let was = self.desk.acting.replace(step);
+        let go = self.house_spawn(Kind::Settings, Site::Sheet("settings"), ask, move |t| {
             s.ticket = *t;
             f(&mut s, &data);
             if !t.live() && s.said.as_ref().is_some_and(|x| x.tone != Tone::Ok) {
                 s.said = Some(crate::house::stale());
             }
             Landed::Settings(Box::new(Pass::new(from, s, read)))
-        }) {
+        });
+        self.desk.acting = was;
+        if !go {
             return;
         }
         self.desk.tr.push(step, eravon_literals::trace::Feature::S9, String::new());
@@ -528,13 +531,16 @@ impl Shell {
         s.said = None;
         let from = Some(s.clone());
         let data = self.desk.data.clone();
-        if !self.house_spawn(Kind::Settings, Site::Sheet("settings"), true, move |t| {
+        let was = self.desk.acting.replace(step);
+        let go = self.house_spawn(Kind::Settings, Site::Sheet("settings"), true, move |t| {
             let mut ses = fork;
             s.ticket = *t;
             f(&mut s, &ses, &data);
             ses.lock();
             Landed::Settings(Box::new(Pass::new(from, s, false)))
-        }) {
+        });
+        self.desk.acting = was;
+        if !go {
             return;
         }
         self.desk.tr.push(step, eravon_literals::trace::Feature::S9, String::new());

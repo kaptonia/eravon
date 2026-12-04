@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const ELSEWHERE: [(&str, &str, &str); 2] = [
-    ("eravon-cli/src/bin/eravon.rs", "eravon-cli/src/verbs.rs", "eravon_chain::action::open("),
+    ("app/src/bin/eravon.rs", "eravon-cli/src/verbs.rs", "eravon_chain::action::open("),
     ("app/src/bin/eravon-app.rs", "app/src/task.rs", "eravon_chain::action::open("),
 ];
 

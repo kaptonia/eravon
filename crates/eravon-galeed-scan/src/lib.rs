@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod basis;
+pub mod fast;
 pub mod txform;
 pub mod verdict;
 

@@ -266,10 +266,10 @@ mod hidden_tests {
         use eravon_cli::buyer::Gate;
         use eravon_standard::precheck as g;
         let r = |gate: &'static str, name: &str| eravon_cands::act::Refused { gate, name: name.to_string(), why: format!("{gate} 不过") };
-        assert!(super::act_note(0, &Gate::Go).is_none(), "every gate passed");
-        assert!(super::act_note(0, &Gate::AwaitStage(r(g::GATE_STAGE, "E_A1_PRECHECK"))).is_none(), "a later stage, paid now");
+        assert!(super::act_note(0, &Gate::Go { unadded: Vec::new() }).is_none(), "every gate passed");
+        assert!(super::act_note(0, &Gate::AwaitStage(r(g::GATE_STAGE, "E_A1_PRECHECK"), Vec::new())).is_none(), "a later stage, paid now");
         for gate in [g::GATE_BOND, g::GATE_FUNDS, g::GATE_ALLOWANCE] {
-            let (note, deposit) = super::act_note(3, &Gate::DepositShort(r(gate, "E_A1_PRECHECK"))).expect("hidden");
+            let (note, deposit) = super::act_note(3, &Gate::DepositShort(r(gate, "E_A1_PRECHECK"), Vec::new())).expect("hidden");
             assert!(deposit, "{gate}: the deposit's");
             assert_eq!(note, (3, "E_A1_PRECHECK".to_string(), format!("{gate}:{gate} 不过"), true));
         }

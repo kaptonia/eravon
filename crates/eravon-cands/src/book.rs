@@ -64,7 +64,7 @@ impl<T: Transport> PanelBook for ChainBook<'_, T> {
         let Some(book) = self.book()? else { return Ok(None) };
         let topic0 = hex_of(&eravon_standard::sol::BOOK_ENGAGED.topic0());
         let g = eravon_scan::log::address_topic(root).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
-        let (rows, _) = eravon_chain::read::logs_any(self.t, self.table, Some(book), &[vec![topic0], vec![g], vec![terms_hash.to_string()]], 0, Upto::Latest)
+        let (rows, _) = eravon_chain::read::logs_asked(self.t, self.table, &eravon_chain::read::LogAsk::named(Some(book), vec![vec![topic0], vec![g], vec![terms_hash.to_string()]], 1, 0, Upto::Latest))
             .map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
         for row in &rows {
             let l = Log::read(row).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;

@@ -18,6 +18,9 @@ eravon-os = { path = "../eravon-os" }
 eravon-send = { path = "../eravon-send" }
 eravon-seal = { path = "../eravon-seal" }
 
+[dev-dependencies]
+galeed = { path = "../../vendor/galeed-crates/crates/galeed" }
+
 [[bin]]
 name = "erx"
 path = "src/bin/erx.rs"

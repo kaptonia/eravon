@@ -9,7 +9,7 @@ pub enum No {
 }
 
 pub fn plan(data: &str, me: &str, side: Side, input: &str, label: &str) -> Result<String, Fault> {
-    let a = eravon_cands::table::target(side, input)?;
+    let a = eravon_cands::table::target(side, &eravon_cands::table::home_chains(data, me)?, input)?;
     eravon_cands::table::need_label(label)?;
     if let Ok(rows) = eravon_cands::table::list(data, me) {
         if rows.iter().any(|r| r.address == a) {

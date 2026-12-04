@@ -175,7 +175,8 @@ pub fn draw(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &mut 
 
 pub fn draw_round(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, post: &mut dyn Post) -> Result<Vec<(String, Result<String, Why>)>, Why> {
     let mut out = Vec::new();
-    let all = order::all(data, me)?;
+    let mut all = order::all(data, me)?;
+    all.retain(|o| poll::order_chain(data, me, o) == w.chain_id);
     let status = eravon_standard::call::view(eravon_standard::sol::STATUS).ok();
     let views: Vec<(String, Vec<u8>)> = all.iter().filter(|o| o.state == State::Deployed && poll::deal(data, me, o, w).is_ok_and(|d| d.guild)).filter_map(|o| status.clone().map(|s| (o.instance.clone(), s))).collect();
     eravon_standard::chain::ahead_views(w.t, w.table, &views);

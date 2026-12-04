@@ -22,6 +22,7 @@ pub struct Tx {
     pub gas_price: String,
     pub fee: String,
     pub at: u64,
+    pub chain: u64,
 }
 
 impl Tx {
@@ -31,24 +32,28 @@ impl Tx {
 }
 
 pub fn list(data: &str, owner: &str) -> Result<Vec<Tx>, Said> {
+    let here = eravon_vault::store::network(data, owner).map_err(|f| Said::bad(&f.name(), f.detail()))?;
+    list_on(data, owner, Some(here))
+}
+
+pub fn list_on(data: &str, owner: &str, on: Option<u64>) -> Result<Vec<Tx>, Said> {
     let st = eravon_vault::store::open_read(data).map_err(|f| Said::bad(&f.name(), f.detail()))?;
     let rows = match st.list(owner, Box_::Orders) {
         Ok(r) => r,
         Err(eravon_store::fault::Fault::Missing(_)) => return Ok(Vec::new()),
         Err(e) => return Err(Said::bad(e.name(), e.detail())),
     };
-    let here = eravon_literals::constants::current_network().standard.chain_id.to_string();
     let mut mine = Vec::new();
     for r in rows.into_iter().filter(|r| r.kind == K::TxReceipt) {
-        match r.field(CHAIN_ID) {
-            Some(c) if c == here => mine.push(r),
+        match r.field(CHAIN_ID).and_then(|c| c.parse::<u64>().ok()) {
+            Some(c) if on.is_none_or(|x| x == c) => mine.push((c, r)),
             Some(_) => {}
             None => return Err(Said::bad("E_P7_RECORD", format!("交易记录 {} 没有网络号,读不成", r.id))),
         }
     }
     let mut out: Vec<Tx> = mine
         .into_iter()
-        .map(|r| {
+        .map(|(chain, r)| {
             let g = |k: &str| r.field(k).unwrap_or_default().to_string();
             Tx {
                 id: r.id.clone(),
@@ -65,6 +70,7 @@ pub fn list(data: &str, owner: &str) -> Result<Vec<Tx>, Said> {
                 gas_price: g("gasPrice"),
                 fee: g("fee"),
                 at: r.field("at").and_then(|x| x.parse().ok()).unwrap_or(r.created),
+                chain,
             }
         })
         .collect();

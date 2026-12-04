@@ -1,12 +1,12 @@
 use super::*;
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn export_plan(data: &str, addr: &str, export_dir: &str, now: u64, id: &str, plan: &eravon_standard::proposal::Plan, unopened: Option<&str>, confirmed: bool, ticket: &crate::house::Ticket) -> Result<(String, Vec<String>), Said> {
+pub(crate) fn export_plan(data: &str, addr: &str, chain: u64, export_dir: &str, now: u64, id: &str, plan: &eravon_standard::proposal::Plan, unopened: Option<&str>, confirmed: bool, ticket: &crate::house::Ticket) -> Result<(String, Vec<String>), Said> {
     if export_dir.is_empty() {
         return Err(Said::bad("E_ORDERS_EXPORT_DIR", crate::house::i18n::t(crate::house::i18n::Key::OrdersExportDirPick)));
     }
     let (company, time_on) = company_mode(data, addr).ok_or_else(|| Said::bad("E_ORDERS_COMPANY_OFF", crate::house::i18n::t(crate::house::i18n::Key::OrdersCompanyOff)))?;
-    let w = wire(data, addr)?;
+    let w = wire_on(data, addr, chain)?;
     let co = open_company(&w, &company)?;
     if !ticket.live() {
         return Err(crate::house::stale());
@@ -79,7 +79,7 @@ impl Orders {
             crate::house::ask::Post::Open { buyer } => Some(buyer.clone()),
             _ => None,
         };
-        match export_plan(data, addr, dir, now, id, &plan, unopened.as_deref(), confirmed, &self.ticket) {
+        match export_plan(data, addr, self.wire_sel(data, addr).map(|w| w.chain_id).unwrap_or_else(|_| crate::house::coin::here(data, addr)), dir, now, id, &plan, unopened.as_deref(), confirmed, &self.ticket) {
             Ok((p, face)) => {
                 self.ask = None;
                 self.said = Some(Said::ok(exported_say(&p, &face)));

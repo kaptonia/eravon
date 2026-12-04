@@ -291,13 +291,14 @@ pub struct Held {
     pub sig_buyer: Vec<u8>,
     pub guild: Option<(String, u64)>,
     pub logic: String,
+    pub chain: u64,
     pub pack: Vec<u8>,
     pub owner: String,
 }
 
 impl Held {
     pub fn writable(&self) -> R<()> {
-        Ok(a1::chain::listing_writable(&self.logic)?)
+        Ok(a1::chain::listing_writable(self.chain, &self.logic)?)
     }
 }
 
@@ -307,8 +308,9 @@ pub fn held(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str) -> R<Held> {
         Seat::Seller => {
             let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
             let o = eravon_watch::order::load(&c.data, who, &id).map_err(s4)?;
+            let chain = eravon_watch::poll::order_chain(&c.data, who, &o);
             let d = eravon_watch::poll::deal(&c.data, who, &o, &sw).map_err(s4)?;
-            Ok(Held { o: d.o, sig_seller: d.sig_seller, sig_buyer: d.sig_buyer, guild: d.guild.then(|| (d.guild_addr.clone(), d.seq.unwrap_or(0))), logic: d.logic, pack: Vec::new(), owner: who.to_string() })
+            Ok(Held { o: d.o, sig_seller: d.sig_seller, sig_buyer: d.sig_buyer, guild: d.guild.then(|| (d.guild_addr.clone(), d.seq.unwrap_or(0))), logic: d.logic, chain, pack: Vec::new(), owner: who.to_string() })
         }
         Seat::Buyer => {
             let r = c.read()?;
@@ -324,7 +326,7 @@ pub fn held(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str) -> R<Held> {
             let sig_seller = a1::order::bytes_of("要约签名", p.candidate_sig(n)).unwrap_or_default();
             let sig_buyer = eravon_watch::poll::sig_bytes(&r.sig).map_err(s4)?;
             let guild = n.checked_sub(p.judges.len()).and_then(|g| p.guilds.get(g)).map(|g| (g.address.to_ascii_lowercase(), r.seq.unwrap_or(0)));
-            Ok(Held { o, sig_seller, sig_buyer, guild, logic: p.logic.clone(), pack: b, owner })
+            Ok(Held { o, sig_seller, sig_buyer, guild, logic: p.logic.clone(), chain: pk.chain_id, pack: b, owner })
         }
     }
 }

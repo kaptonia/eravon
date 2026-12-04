@@ -133,25 +133,104 @@ fn the_network_step_puts_the_home_on_the_row_and_keeps_the_nodes_on_disk() {
     }
     use app::house::act::Act;
     use app::house::action::Action as Step;
-    use eravon_literals::constants::{default_network, factory_of, NETWORKS};
+    use eravon_literals::constants::{default_network, factory_of, PRESETS};
     let mut s = seller_shell("netstep");
     let (data, me) = (s.desk.data.clone(), s.desk.addr.clone());
-    assert!(eravon_vault::store::write_factory_endpoints(&data, &me, default_network().standard.chain_id).expect("born"), "written");
+    assert!(eravon_vault::store::write_factory_endpoints(&data, &me, default_network().chain_id).expect("born"), "written");
     let file = s.home.as_ref().expect("the seat's home").dir(app::home::Slot::Settings).join(app::settings::FILE);
-    for n in NETWORKS {
-        let chain = n.standard.chain_id;
+    for n in PRESETS {
+        let chain = n.chain_id;
         app::house::act::apply(&mut s, Act::with(Step::Network, &[("chain", &chain.to_string())])).expect("the network step");
         for t in 0..4 {
             let _ = s.drain_at(f64::from(t));
         }
         let h = eravon_vault::store::home_settings(&data, &me).expect("reads").expect("the home");
-        assert_eq!(h.chain_id, Some(chain), "{}: on the row chosen", n.name);
-        for m in NETWORKS {
-            let want: Vec<String> = factory_of(&m).iter().map(|u| (*u).to_string()).collect();
-            assert_eq!(eravon_vault::store::urls_on(&h.endpoints, m.standard.chain_id), want, "{}: {}'s factory nodes kept", n.name, m.name);
-        }
+        let want: Vec<String> = factory_of(&n).iter().map(|u| (*u).to_string()).collect();
+        assert_eq!(h.chains.iter().map(|c| (c.chain_id, c.nodes.clone())).collect::<Vec<_>>(), vec![(chain, want)], "{}: one chain, the row chosen, with its factory nodes", n.name);
         let before = std::fs::read(&file).expect("the settings file");
         app::house::act::apply(&mut s, Act::with(Step::Network, &[("chain", &chain.to_string())])).expect("the network step again");
         assert_eq!(std::fs::read(&file).expect("the settings file"), before, "{}: nothing written", n.name);
     }
+}
+
+fn passing(token: &str) -> eravon_standard::present::Presence {
+    let verdicts = eravon_standard::present::Contract::ALL.iter().map(|c| eravon_standard::present::Verdict { contract: *c, at: String::new(), checked: eravon_vault::chainx::Checked::Pass(1), lack: None }).collect();
+    eravon_standard::present::Presence { verdicts, guild_lane: Some(true), block_ms: Some(2_000), decimals: vec![(token.to_string(), 6)] }
+}
+
+fn custom_cells(chain: u64, token: &str) -> Vec<String> {
+    let mut cells = eravon_vault::chains::blank_cells();
+    cells[eravon_vault::chains::CELL_CHAIN] = chain.to_string();
+    cells[eravon_vault::chains::CELL_FROM] = "0".into();
+    cells[eravon_vault::chains::CELL_NODES] = "http://127.0.0.1:9".into();
+    cells[eravon_vault::chains::CELL_TOKEN] = token.into();
+    cells
+}
+
+fn checked(cells: Vec<String>, token: &str, then: app::action::chain::Then) -> app::action::chain::Checked {
+    let asked = eravon_vault::chains::asked_of(&cells).expect("a whole sheet");
+    app::action::chain::Checked { cells, asked, presence: passing(token), then, former_on: None }
+}
+
+#[test]
+fn a_custom_chain_founds_the_home_where_no_machine_settings_file_is_yet_and_the_seat_keeps_it() {
+    if super::alone_in(module_path!(), "a_custom_chain_founds_the_home_where_no_machine_settings_file_is_yet_and_the_seat_keeps_it") {
+        return;
+    }
+    const TOKEN: &str = "0x00000000000000000000000000000000000000aa";
+    let mut s = seller_shell("customhome");
+    let (data, me) = (s.desk.data.clone(), s.desk.addr.clone());
+    eravon_vault::records::bind(&data).expect("bound");
+    let global = eravon_vault::records::global_path().expect("the machine settings file's place");
+    let _ = std::fs::remove_file(&global);
+    assert!(eravon_vault::store::read_global(&data).is_err(), "no machine settings file yet, as on a new machine's first run");
+    app::action::chain::checked(&mut s, checked(custom_cells(4_242, TOKEN), TOKEN, app::action::chain::Then::Home));
+    assert!(matches!(s.desk.chain_saved, Some(Ok(4_242))), "victim: one founding a home on a custom chain, the wizard stuck on a shape refusal: {:?} {:?}", s.desk.chain_saved, s.faults);
+    let h = eravon_vault::store::home_settings(&data, &me).expect("reads").expect("the home");
+    assert_eq!(h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), vec![4_242], "the home stands on the custom chain");
+    assert!(eravon_vault::tokens::on_chain(&eravon_vault::tokens::list(&data), 4_242).iter().any(|r| r.address.eq_ignore_ascii_case(TOKEN)), "its settlement token row is kept");
+    let rec = h.chains[0].clone();
+    let m = eravon_vault::chains::record(&h, 4_242).map(|r| r.measured).unwrap_or_default();
+    app::house::first::found_new(&data, &me, false, Some((rec, m))).expect("the seat lands");
+    let after = eravon_vault::store::home_settings(&data, &me).expect("reads").expect("the home");
+    assert_eq!((after.chains.iter().map(|c| (c.chain_id, c.nodes.clone())).collect::<Vec<_>>(), after.testing), (vec![(4_242, vec!["http://127.0.0.1:9".to_string()])], false), "after the seat lands the home is still that chain, its nodes as given");
+}
+
+#[test]
+fn the_network_step_chosen_again_before_the_wizard_ends_is_what_stands_on_disk() {
+    if super::alone_in(module_path!(), "the_network_step_chosen_again_before_the_wizard_ends_is_what_stands_on_disk") {
+        return;
+    }
+    use app::house::act::Act;
+    use app::house::action::Action as Step;
+    let mut s = seller_shell("netagain");
+    let (data, me) = (s.desk.data.clone(), s.desk.addr.clone());
+    let stands = |data: &str| {
+        let h = eravon_vault::store::home_settings(data, &me).expect("reads").expect("the home");
+        (h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), h.testing)
+    };
+    app::house::act::apply(&mut s, Act::with(Step::Network, &[("test", "on")])).expect("test mode chosen");
+    assert_eq!(stands(&data), (vec![eravon_literals::constants::NETWORK_SEPOLIA.chain_id], true));
+    app::house::act::apply(&mut s, Act::with(Step::Network, &[("chain", "1")])).expect("the mainnet chosen instead");
+    assert_eq!(stands(&data), (vec![1], false), "victim: one who turned test mode on by a slip and chose again before the wizard ended");
+}
+
+#[test]
+fn a_chain_added_shows_at_once_on_the_settings_page_and_its_token_section() {
+    if super::alone_in(module_path!(), "a_chain_added_shows_at_once_on_the_settings_page_and_its_token_section") {
+        return;
+    }
+    use app::house::act::Act;
+    use app::house::action::Action as Step;
+    const TOKEN: &str = "0x00000000000000000000000000000000000000bb";
+    let mut s = seller_shell("addshows");
+    app::house::act::apply(&mut s, Act::with(Step::SetSection, &[("s", "tokens")])).expect("the token section");
+    app::action::chain::checked(&mut s, checked(custom_cells(4_242, TOKEN), TOKEN, app::action::chain::Then::Add));
+    assert!(matches!(s.desk.chain_saved, Some(Ok(4_242))), "{:?} {:?}", s.desk.chain_saved, s.faults);
+    let st = s.desk.sh.seller.settings.as_ref().expect("the settings page");
+    let face = eravon::json::parse_tests_1_3(&eravon_literals::json::write(&st.rows())).expect("JSON");
+    let chains: Vec<u64> = face.member("chains").and_then(|v| v.as_arr()).map(|a| a.iter().filter_map(|x| x.as_int()).collect()).unwrap_or_default();
+    assert!(chains.contains(&4_242), "victim: a seller adding coins to the chain just added, its section not there: {chains:?}");
+    let rows = face.member("tokens").and_then(|t| t.member("rows")).and_then(|v| v.as_arr()).cloned().unwrap_or_default();
+    assert!(rows.iter().any(|r| r.member("chainId").and_then(|c| c.as_int()) == Some(4_242)), "the token rows have the new chain's");
 }

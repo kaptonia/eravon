@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use eravon_literals::json::{Out, write};
 use eravon_literals::literals as k7;
 
-pub const APP_DIR: &str = "ERAVON.app";
+pub const APP_DIR: &str = "Eravon.app";
 pub const CONTENTS: &str = eravon_os::BUNDLE_CONTENTS;
 pub const MACOS: &str = eravon_os::BUNDLE_CODE;
 pub const RESOURCES: &str = eravon_os::BUNDLE_RESOURCES;
@@ -12,7 +12,7 @@ pub const LAUNCH_JSON: &str = "launch.json";
 pub const EXECUTABLE: &str = "eravon-app";
 
 pub const CLI: &str = eravon_os::cli_path::NAME;
-pub const BUNDLE_NAME: &str = eravon_os::APP_FOLDER;
+pub const BUNDLE_NAME: &str = crate::app_name::APP_NAME;
 pub const V_LAUNCH: &str = "eravon.app.launch/1";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,10 +159,10 @@ mod tests {
 
     #[test]
     fn the_launch_file_sits_two_levels_up_from_the_executable() {
-        let exe = PathBuf::from("/x/ERAVON.app/Contents/MacOS/eravon-app");
+        let exe = PathBuf::from("/x/Eravon.app/Contents/MacOS/eravon-app");
         assert_eq!(
             launch_path_of(&exe),
-            Some(PathBuf::from("/x/ERAVON.app/Contents/Resources/launch.json"))
+            Some(PathBuf::from("/x/Eravon.app/Contents/Resources/launch.json"))
         );
         assert_eq!(launch_path_of(&PathBuf::from("/x/target/release/eravon-app")), None);
     }

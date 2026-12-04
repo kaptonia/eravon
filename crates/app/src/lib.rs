@@ -2,6 +2,9 @@
 
 pub mod action;
 pub mod app_name;
+pub mod chainpages;
+pub mod cli_local;
+pub mod cli_port;
 pub mod about;
 pub mod door;
 pub mod firstrun;

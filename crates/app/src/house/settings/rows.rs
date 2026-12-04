@@ -15,16 +15,15 @@ impl Settings {
             ("zoneShown", s(if eravon_orders::when::shows_utc() { "utc" } else { "system" })),
             ("look", s(&self.look)),
             ("me", s(&self.me)),
-            ("network", s(eravon_literals::constants::current_network().name)),
-            ("networks", Out::A(eravon_literals::constants::NETWORKS.iter().map(|n| Out::O(vec![("chainId", Out::N(n.standard.chain_id)), ("name", s(n.name))])).collect())),
+            ("chains", Out::A(self.chains.iter().map(|c| Out::N(*c)).collect())),
             ("pastCases", Out::B(eravon_literals::constants::past_switch())),
             ("seat", s(self.seat.name())),
             (
                 "pinned",
                 {
-                    let p = eravon_literals::constants::active_standard();
+                    let p = eravon_literals::constants::STANDARD_TABLE;
                     Out::O(vec![
-                        ("chainId", Out::N(p.chain_id)),
+                        ("chainId", Out::N(self.home)),
                         ("domainVersion", s(eravon_literals::literals::DOMAIN_VERSION)),
                         ("logic", s(p.logic)),
                         ("proxyCodeHash", s(p.proxy_code_hash)),
@@ -88,13 +87,19 @@ impl Settings {
             m.push((
                 "gas",
                 match g {
-                    Ok((wei, a, n)) => Out::O(vec![("agreement", s(a)), ("endpoints", Out::N(*n as u64)), ("eth", s(&eravon_vault::tokens::figure(wei, eravon_literals::constants::NATIVE_DECIMALS, eravon_vault::tokens::Form::Plain))), ("wei", s(wei))]),
+                    Ok((wei, a, n)) => Out::O(vec![("agreement", s(a)), ("endpoints", Out::N(*n as u64)), ("eth", s(&eravon_vault::tokens::figure(wei, Some(eravon_literals::constants::NATIVE_DECIMALS), eravon_vault::tokens::Form::Plain, &eravon_vault::tokens::ZH))), ("wei", s(wei))]),
                     Err(e) => e.out(),
                 },
             ));
         }
         if let Some((wei, a, at)) = &self.gas_book {
             m.push(("gasBook", Out::O(vec![("agreement", s(a)), ("at", Out::N(*at)), ("wei", s(wei))])));
+        }
+        if !self.gas_chains.is_empty() {
+            m.push(("gasChains", Out::A(self.gas_chains.iter().map(|(c, g)| match g {
+                Ok((wei, a, n)) => Out::O(vec![("agreement", s(a)), ("chainId", Out::N(*c)), ("endpoints", Out::N(*n as u64)), ("wei", s(wei))]),
+                Err(e) => Out::O(vec![("chainId", Out::N(*c)), ("said", e.out())]),
+            }).collect())));
         }
         if let Some(x) = &self.said {
             m.push(("said", x.out()));

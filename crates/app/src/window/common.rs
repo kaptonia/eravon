@@ -340,17 +340,8 @@ pub(super) fn pin_field_why(st: &mut fields::Stack, ui: &mut egui::Ui, label: &s
 }
 
 pub(super) fn file_row(f: &mut card::Form, ui: &mut egui::Ui, label: &str, path: &str) {
-    let named = ui.painter().layout_no_wrap(label.to_string(), card::title_font(), c(C::Ink)).size().x;
-    let room = (ui.available_width() - named - 32.0).max(40.0);
-    let _ = f.line(ui, Some(card::Lead::Glyph(Glyph::File)), label, "", false, false, c(C::Ink), |ui| {
-        if path.trim().is_empty() {
-            paint::line(ui, t(Key::PickNone), Type::Note, c(C::Ink3), room);
-        } else {
-            let name = width::file_name(path);
-            let r = paint::line(ui, &name, Type::Note, c(C::Ink), room);
-            let _ = eravon_ui::layer::tip(r, path);
-        }
-    });
+    let name = if path.trim().is_empty() { String::new() } else { width::file_name(path) };
+    f.file(ui, label, &name, path, t(Key::PickNone));
 }
 
 pub(super) fn still_needs(items: &[(bool, Key)]) -> String {

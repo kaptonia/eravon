@@ -91,7 +91,7 @@ fn run_in(a: &Args) -> Answer {
     if let Some(allowed) = accepts(a.verb(), a.homed()) {
         a.close(&allowed, required(a.verb(), a.homed()));
     }
-    if a.homed() {
+    if a.homed() && accepts(a.verb(), true).is_some() {
         return crate::desk::ask(a);
     }
     if a.verb() != "mcp" {

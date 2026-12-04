@@ -21,7 +21,7 @@ impl Ready {
             Ok(b) => (b, None),
             Err(e) => (false, Some((e.name().to_string(), e.detail()))),
         };
-        let payout = if laid && seat == Seat::Seller { h2::store::read_identity(data, me).ok().map(|s| s.payout.trim().to_string()).unwrap_or_default() } else { String::new() };
+        let payout = if laid && seat == Seat::Seller { h2::payout::effective(data, me).ok().map(|s| s.trim().to_string()).unwrap_or_default() } else { String::new() };
         Ready { seat: laid, tail: !payout.is_empty(), payout, unread }
     }
 }
@@ -30,6 +30,7 @@ impl Ready {
 pub struct First {
     pub payout: String,
     pub again: String,
+    pub own: bool,
     pub said: Option<Said>,
     pub shake: bool,
 }
@@ -39,6 +40,7 @@ impl First {
         First {
             payout: String::new(),
             again: String::new(),
+            own: false,
             said: None,
             shake: false,
         }
@@ -69,19 +71,30 @@ impl First {
         self.again = v.to_string();
     }
 
+    pub fn set_own(&mut self, on: bool) {
+        self.own = on;
+    }
+
+    pub fn ready(&self) -> bool {
+        self.own || (!self.payout.trim().is_empty() && !self.again.trim().is_empty())
+    }
+
     pub fn rows(&self) -> Vec<(&'static str, eravon_literals::json::Out)> {
         use eravon_literals::json::Out;
         let mut m = vec![
             ("payout", Out::S(self.payout.clone())),
             ("says", Out::S(self.says().to_string())),
         ];
+        if self.own {
+            m.push(("own", Out::B(true)));
+        }
         m.sort_by(|a, b| a.0.cmp(b.0));
         m
     }
 }
 
 pub fn chain_on(chosen: Option<u64>, home: Option<&eravon_vault::settings::Settings>) -> u64 {
-    chosen.or_else(|| home.map(eravon_vault::store::chain_of)).unwrap_or(eravon_literals::constants::default_network().standard.chain_id)
+    chosen.or_else(|| home.map(eravon_vault::store::chain_of)).unwrap_or(eravon_literals::constants::default_network().chain_id)
 }
 
 pub fn born_added(data: &str, me: &str, chain: u64, now: u64) -> Result<usize, Said> {
@@ -94,6 +107,22 @@ pub fn born_added(data: &str, me: &str, chain: u64, now: u64) -> Result<usize, S
         n += 1;
     }
     Ok(n)
+}
+
+pub fn found_new(data: &str, me: &str, test: bool, custom: Option<(eravon_seal::ground::Chain, eravon_vault::chains::Measured)>) -> Result<(), Said> {
+    if !test && custom.is_none() {
+        return Ok(());
+    }
+    h2::store::change_home(data, me, |s| match custom {
+        Some((c, m)) if !test => {
+            let id = c.chain_id;
+            h2::chains::only(s, c);
+            h2::chains::settle_one(s, id, m);
+            s.testing = false;
+        }
+        _ => h2::store::found(s, eravon_literals::constants::NETWORK_SEPOLIA.chain_id, true),
+    })
+    .map_err(|e| Said::bad(e.name(), e.detail()))
 }
 
 pub fn land_seat(data: &str, seat: Seat, me: &str, chain: u64, now: u64) -> Result<h2::onboard::Born, Said> {
@@ -111,13 +140,19 @@ pub fn land_payout(data: &str, me: &str, payout: &str, again: &str, now: u64) ->
         .map_err(|e| crate::house::said_of(&e))
 }
 
+pub fn land_payout_own(data: &str, me: &str, now: u64) -> Result<Result<usize, Said>, Said> {
+    h2::payout::set_own(data, me, true)
+        .map(|_| eravon_goods::goods::note_payout(data, seam::WRITER, me, now).map_err(|e| Said::bad(e.name(), e.detail())))
+        .map_err(|e| crate::house::said_of(&e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{First, Ready};
 
     #[test]
     fn a_seat_without_a_key_or_settings_is_not_laid_out() {
-        let none = std::env::temp_dir().join(format!("eravon-ready-{}", std::process::id())).to_string_lossy().to_string();
+        let none = eravon_vault::testing::fresh();
         assert_eq!(Ready::read(&none, eravon_store::vault::Seat::Seller, ""), Ready::default());
         assert_eq!(Ready::read(&none, eravon_store::vault::Seat::Buyer, "0x0000000000000000000000000000000000000001"), Ready::default());
     }
@@ -136,8 +171,8 @@ mod tests {
 
     #[test]
     fn a_choice_of_network_stands_on_the_homes_own_network() {
-        let head = eravon_literals::constants::default_network().standard.chain_id;
-        let on_sepolia = eravon_vault::settings::Settings { chain_id: Some(11_155_111), ..Default::default() };
+        let head = eravon_literals::constants::default_network().chain_id;
+        let on_sepolia = eravon_vault::settings::Settings { chains: vec![eravon_vault::store::factory_record(&eravon_literals::constants::NETWORK_SEPOLIA)], ..Default::default() };
         let none_chosen = eravon_vault::settings::Settings::default();
         assert_eq!(super::chain_on(None, Some(&on_sepolia)), 11_155_111);
         assert_eq!(super::chain_on(None, Some(&none_chosen)), head);

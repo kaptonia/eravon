@@ -23,7 +23,7 @@ pub(super) fn open_case(w: &eravon_cli::shared::Wire, b: &act::By<'_>, r: &BRow)
     key_party(r).map_err(|note| Fault::new(E_READONLY, note))?;
     let pk = eravon_link::pack::pack(r.pack.as_ref().ok_or_else(|| Fault::new("E_P6_NO_PACK", crate::house::i18n::t(crate::house::i18n::Key::BoTermsMissing)))?)?;
     let (p, rc) = (&pk.listing, &pk.receipt);
-    eravon_standard::chain::listing_payable(&p.logic)?;
+    eravon_standard::chain::listing_payable(p.chain_id, &p.logic)?;
     let o = eravon_cli::shared::order_of(p.terms_text.as_bytes(), rc.candidate, &rc.buyer_key, &rc.buyer_payout, rc.open_by, &rc.prev)?;
     let n = rc.candidate as usize;
     let sig_seller = eravon_standard::order::bytes_of("sigSeller", p.candidate_sig(n)).unwrap_or_default();
@@ -135,7 +135,8 @@ impl BOrders {
     fn settle_instance(data: &str, me: &str, text: &str) -> Result<String, Said> {
         crate::house::asked(Self::settle_plan(text))?;
         let (link, _) = eravon_link::transport::decode_link(text.trim().as_bytes()).map_err(|_| Said::bad("E_APP_SETTLE_LINK", crate::house::i18n::t(crate::house::i18n::Key::BoSettleLinkBad)))?;
-        let w = crate::house::orders::wire(data, me)?;
+        let on = eravon_link::link::link(&link).map(|l| l.chain_id).unwrap_or_else(|_| crate::house::coin::here(data, me));
+        let w = crate::house::orders::wire_on(data, me, on)?;
         match eravon_cli::deskops::settle::offer_by_link(&w, &link) {
             Ok(st) => Ok(st.instance.to_ascii_lowercase()),
             Err(eravon_cli::fault::Fault::Down { layer: "K3" | "P6", .. }) => Err(Said::bad("E_APP_SETTLE_LINK", crate::house::i18n::t(crate::house::i18n::Key::BoSettleLinkBad))),
@@ -191,7 +192,8 @@ impl BOrders {
 
     pub fn reread_open(&mut self, data: &str, me: &str) {
         if let Some(o) = self.open.clone() {
-            if let (Ok(w), Some(Ok(rows))) = (crate::house::orders::wire(data, me), self.rows.as_mut())
+            let on = o.chain.or_else(|| self.find(&o.instance).map(|r| r.row.chain_id)).unwrap_or_else(|| crate::house::coin::here(data, me));
+            if let (Ok(w), Some(Ok(rows))) = (crate::house::orders::wire_on(data, me, on), self.rows.as_mut())
                 && let Some(r) = rows.iter_mut().find(|r| r.row.instance.eq_ignore_ascii_case(&o.instance))
                 && let owner = r.owner.clone()
                 && eravon_orders::table::reread(data, &owner, eravon_scan::scan::Side::Buyer, &crate::house::orders::sw(&w), &mut r.row).is_ok()
@@ -268,11 +270,11 @@ impl BOrders {
         let mut got = None;
         self.act(s, data, me, "", |w, r, b| {
             let (tx, o) = act::sweep(w, b, &r.case(), token)?;
-            got = Some((tx.clone(), o, r.row.decimals));
+            got = Some((tx.clone(), o, r.row.decimals, r.row.chain_id));
             Ok(tx)
         });
-        if let (Some((tx, o, decimals)), true) = (got, self.said.as_ref().is_some_and(|x| x.tone == crate::house::seller::Tone::Ok)) {
-            let amount = crate::house::coin::amount(crate::lang::lang(), &o.amount, decimals, &o.token, crate::house::coin::Form::Short);
+        if let (Some((tx, o, decimals, chain)), true) = (got, self.said.as_ref().is_some_and(|x| x.tone == crate::house::seller::Tone::Ok)) {
+            let amount = crate::house::coin::pair(chain, crate::lang::lang(), &o.amount, decimals, &o.token).0;
             self.said = Some(Said::ok(crate::fill!(crate::house::i18n::Key::BoSweepSaid; amount, eravon_orders::table::short(&o.payout), tx)));
         }
     }
@@ -323,7 +325,7 @@ impl BOrders {
             Some(Ok((x, r))) => {
                 let tx = [x.deploy.as_str(), x.init.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
                 let kept = keep_end(data, &r, eravon_watch::order::State::Expired, now);
-                let amount = crate::house::coin::amount(crate::lang::lang(), &x.amount, r.row.decimals, &x.token, crate::house::coin::Form::Short);
+                let amount = crate::house::coin::pair(r.row.chain_id, crate::lang::lang(), &x.amount, r.row.decimals, &x.token).0;
                 self.said = Some(match kept {
                     Ok(_) => Said::ok(crate::fill!(crate::house::i18n::Key::BoExpired; amount, eravon_orders::table::short(&x.payout), tx)),
                     Err(e) => Said::bad(e.name(), crate::fill!(crate::house::i18n::Key::BoExpiredNotKept; tx, e.detail())),
@@ -463,7 +465,8 @@ impl BOrders {
             self.seal_next = None;
             return;
         }
-        match crate::house::orders::export_plan(data, me, dir, now, id, &plan, self.co_other.as_deref(), confirmed, &self.ticket) {
+        let on = self.open.as_ref().and_then(|o| o.chain.or_else(|| self.find(&o.instance).map(|r| r.row.chain_id))).unwrap_or_else(|| crate::house::coin::here(data, me));
+        match crate::house::orders::export_plan(data, me, on, dir, now, id, &plan, self.co_other.as_deref(), confirmed, &self.ticket) {
             Ok((p, face)) => {
                 self.ask = None;
                 self.said = Some(Said::ok(crate::house::orders::exported_say(&p, &face)));
@@ -506,7 +509,8 @@ impl BOrders {
     }
 
     pub fn co_dispute(&mut self, data: &str, me: &str, now: u64, form: eravon_after::company::Form, first: Option<&eravon_dispute::evidence::Evidence>) {
-        let wallet = crate::house::orders::wire(data, me).and_then(|w| match company_of(&w, data, me) {
+        let on = self.open.as_ref().and_then(|o| o.chain.or_else(|| self.find(&o.instance).map(|r| r.row.chain_id))).unwrap_or_else(|| crate::house::coin::here(data, me));
+        let wallet = crate::house::orders::wire_on(data, me, on).and_then(|w| match company_of(&w, data, me) {
             Some(Ok(c)) => Ok(c.views.wallet),
             Some(Err(s)) => Err(s),
             None => Err(Said::bad("E_ORDERS_COMPANY_OFF", crate::house::i18n::t(crate::house::i18n::Key::OrdersCompanyOff))),
@@ -526,7 +530,7 @@ impl BOrders {
         let kit = if linked { kit } else { None };
         let o = self.open.as_ref().ok_or_else(|| Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::BoOpenThatFirst)))?;
         let r = self.find(&o.instance).ok_or_else(|| Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersNotInTable)))?;
-        let w = crate::house::orders::wire(data, me)?;
+        let w = crate::house::orders::wire_on(data, me, r.row.chain_id)?;
         let (items, source) = eravon_dispute::evidence::items(home, Some(&manual), kit, drop).map_err(|(n, d)| Said::bad(&n, d))?;
         let ev = eravon_dispute::evidence::sheet_for(items, source, &r.row.buyer, &r.row.instance, &r.row.case_id, w.chain_id, &w.logic, (!note.trim().is_empty()).then(|| note.to_string())).map_err(|(n, d)| Said::bad(&n, d))?;
         let sealable = sealable_of(home, &manual, kit, drop, &ev.bytes);

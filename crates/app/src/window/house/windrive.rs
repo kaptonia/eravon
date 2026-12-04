@@ -64,7 +64,14 @@ impl WinDrive {
     }
 
     fn flying(&self) -> Vec<&'static str> {
-        self.w.shell.tasks.flying().into_iter().map(|k| k.as_str()).collect()
+        let mut out: Vec<&'static str> = Vec::new();
+        for k in self.w.shell.tasks.flying() {
+            let name = k.shown().as_str();
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        out
     }
 
     fn all_finished(&self) -> bool {
@@ -282,18 +289,20 @@ impl WinDrive {
                 format!("余额 · {said}")
             }
             Action::WinWalletForm => {
-                let pick = st.get("pick").and_then(|x| x.as_str()).and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
-                if let Some(x) = self.w.shell.desk.sh.wallet.as_mut() {
-                    x.sheet = true;
+                let pick = |k: &str| st.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+                let (chain, token) = (pick("chain"), pick("token"));
+                let said = self.house(Action::WlSheet, &[("open", "true"), ("chain", &chain), ("token", &token)]);
+                if self.w.shell.desk.sh.wallet.as_ref().is_some_and(|w| w.sheet) {
+                    self.w.shell.desk.wl_form.amount = arg(st, "amount")?;
+                    self.w.shell.desk.wl_form.to = arg(st, "to")?;
                 }
-                self.w.shell.desk.wl_form = (pick, arg(st, "amount")?, arg(st, "to")?);
-                "转出页单".to_string()
+                format!("转出页单 · {said}")
             }
             Action::WinWalletSend => {
-                let (_, amount, to) = self.w.shell.desk.wl_form.clone();
-                let token = st.get("token").and_then(|x| x.as_str()).unwrap_or_default().to_string();
-                let said = self.house(Action::WlSend, &[("token", &token), ("amount", &amount), ("to", &to)]);
-                format!("转出 {amount} · {said}")
+                let f = self.w.shell.desk.wl_form.clone();
+                let (chain, token) = f.on.clone().map(|(c, t)| (c.to_string(), t.unwrap_or_default())).unwrap_or_default();
+                let said = self.house(Action::WlSend, &[("token", &token), ("amount", &f.amount), ("to", &f.to), ("chain", &chain)]);
+                format!("转出 {} · {said}", f.amount)
             }
             Action::WinAwait => {
                 let p = arg(st, "fifo")?;
@@ -359,7 +368,7 @@ impl WinDrive {
     pub fn finish(self) -> Shell {
         let flying: Vec<Out> = self.flying().into_iter().map(|k| Out::S(k.to_string())).collect();
         let mut sh = self.w.shell;
-        let (pick, amount, to) = sh.desk.wl_form.clone();
+        let form = sh.desk.wl_form.clone();
         let mut rows = vec![
             ("vaultFrames", Out::N(self.vault_frames)),
             ("gateBusyFilled", Out::N(self.gate_busy_filled)),
@@ -370,9 +379,9 @@ impl WinDrive {
             })),
             ("flying", Out::A(flying)),
             ("pendingUrls", Out::N(sh.desk.pending_url.len() as u64)),
-            ("retry", Out::A(sh.desk.retry.iter().map(|(k, _)| Out::S(k.as_str().to_string())).collect())),
+            ("retry", Out::A(sh.desk.retry.iter().map(|(k, _)| Out::S(k.shown().as_str().to_string())).collect())),
             ("syncDone", Out::B(sh.desk.sync_done_at.is_some())),
-            ("wlForm", Out::O(vec![("amount", Out::S(amount)), ("pick", Out::N(pick as u64)), ("to", Out::S(to))])),
+            ("wlForm", Out::O(vec![("amount", Out::S(form.amount)), ("chain", form.on.as_ref().map_or(Out::Null, |(c, _)| Out::N(*c))), ("to", Out::S(form.to)), ("token", Out::S(form.on.and_then(|(_, t)| t).unwrap_or_default()))])),
         ];
         rows.sort_by(|a, b| a.0.cmp(b.0));
         sh.desk.sh.win = Some(Out::O(rows));

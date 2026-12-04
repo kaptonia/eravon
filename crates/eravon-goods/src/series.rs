@@ -22,13 +22,13 @@ pub fn cells(d: &Draft) -> Result<Option<Series>, (&'static str, &'static str)> 
     }
     let hex = id.len() == 66 && id.starts_with("0x") && id[2..].bytes().all(|c| c.is_ascii_hexdigit());
     if !hex || id[2..].bytes().all(|c| c == b'0') {
-        return Err(("seriesId", "系列号要是 0x 加六十四位十六进制,不能全零"));
+        return Err(("seriesId", "分期号要是 0x 加六十四位十六进制,不能全零"));
     }
     let (Ok(stage), Ok(stages)) = (stage.parse::<u64>(), stages.parse::<u64>()) else {
-        return Err(("stage", "段号与段数要是整数"));
+        return Err(("stage", "当前期数与总共期数要是整数"));
     };
     if stage == 0 || stage > stages {
-        return Err(("stage", "段号从 1 起,不超过段数"));
+        return Err(("stage", "当前期数从 1 起,不超过总共期数"));
     }
     Ok(Some(Series { id: id.to_ascii_lowercase(), stage, stages }))
 }
@@ -52,11 +52,14 @@ pub struct Known {
 
 pub fn known(written: &[Written], except: Option<&str>) -> Vec<Known> {
     let mut out: Vec<(Known, u64)> = Vec::new();
-    for w in written.iter().filter(|w| Some(w.id.as_str()) != except) {
+    let own = except.and_then(|e| written.iter().find(|w| w.id == e).map(|w| w.group.clone())).or_else(|| except.map(str::to_string));
+    for w in written.iter().filter(|w| Some(w.id.as_str()) != except && Some(w.group.as_str()) != own.as_deref()) {
         let s = &w.series;
         match out.iter_mut().find(|(k, _)| k.id == s.id) {
             Some((k, low)) => {
-                k.written.push(s.stage);
+                if !k.written.contains(&s.stage) {
+                    k.written.push(s.stage);
+                }
                 if s.stage < *low {
                     *low = s.stage;
                     k.name = w.name.clone();
@@ -74,12 +77,13 @@ pub fn known(written: &[Written], except: Option<&str>) -> Vec<Known> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
     pub id: String,
+    pub group: String,
     pub series: Series,
     pub name: String,
 }
 
 pub fn stages(data: &str, me: &str) -> Vec<Written> {
-    signed(data, me).into_iter().map(|(m, name)| Written { id: m.id, series: m.series, name }).collect()
+    signed(data, me, None).into_iter().map(|(m, name, group)| Written { id: m.id, group, series: m.series, name }).collect()
 }
 
 pub fn next_stage(k: &Known) -> Option<u64> {
@@ -116,9 +120,9 @@ impl NotPicked {
 
     pub fn detail(&self) -> String {
         match self {
-            NotPicked::Full(k) => format!("系列 {} 的 {} 段都已写好,没有下一段可写", k.id, k.stages),
-            NotPicked::Unknown(id) => format!("本席没有这个系列:{id}(新系列选 {PICK_NEW},不分段选 {PICK_NONE})"),
-            NotPicked::Random(e) => format!("造不出系列号:{e}"),
+            NotPicked::Full(k) => format!("分期 {} 的 {} 期都已写好,没有下一期可写", k.id, k.stages),
+            NotPicked::Unknown(id) => format!("本席没有这个分期:{id}(开启分期选 {PICK_NEW},不分期选 {PICK_NONE})"),
+            NotPicked::Random(e) => format!("造不出分期号:{e}"),
         }
     }
 }
@@ -167,19 +171,24 @@ pub fn of_terms(t: &eravon_terms::doc::Terms) -> Option<Series> {
     t.series.as_ref().map(|s| Series { id: s.id.to_ascii_lowercase(), stage: s.stage, stages: s.stages })
 }
 
-pub fn mates(data: &str, me: &str, id: &str, except: Option<&str>) -> Vec<Mate> {
-    let mut out: Vec<Mate> = signed(data, me).into_iter().map(|(m, _)| m).filter(|m| m.series.id == id && Some(m.id.as_str()) != except).collect();
+pub fn mates(data: &str, me: &str, id: &str, except: Option<&str>, chain: u64) -> Vec<Mate> {
+    let mut out: Vec<Mate> = signed(data, me, Some(chain)).into_iter().map(|(m, _, _)| m).filter(|m| m.series.id == id && Some(m.id.as_str()) != except).collect();
     out.sort_by_key(|m| m.series.stage);
     out
 }
 
-fn signed(data: &str, me: &str) -> Vec<(Mate, String)> {
+fn signed(data: &str, me: &str, on: Option<u64>) -> Vec<(Mate, String, String)> {
     let Ok(s) = eravon_vault::store::open_read(data) else { return Vec::new() };
-    let Ok(rows) = crate::goods::records_here(data, me) else { return Vec::new() };
+    let Ok(mut rows) = crate::goods::records(data, me) else { return Vec::new() };
+    crate::goods::listed_order(&mut rows);
     let mut out = Vec::new();
     for (owner, r) in rows.into_iter().filter(|(_, r)| r.kind == Kind::Product) {
         let me = owner.as_str();
-        let Some(d) = s.part(me, Box_::Products, &r.id, crate::goods::PART_DRAFT).ok().and_then(|b| Draft::open(&b)) else { continue };
+        let chain = crate::goods::item_chain(&s, me, &r, data, me);
+        if on.is_some_and(|c| c != chain) {
+            continue;
+        }
+        let Some(d) = s.part(me, Box_::Products, &r.id, crate::goods::PART_DRAFT).ok().and_then(|b| Draft::open(&b, chain)) else { continue };
         let Ok(Some(series)) = cells(&d) else { continue };
         let terms = r
             .field(crate::goods::TERMS_ID)
@@ -189,25 +198,26 @@ fn signed(data: &str, me: &str) -> Vec<(Mate, String)> {
             continue;
         }
         let name = d.name.clone();
-        out.push((Mate { id: r.id.clone(), series, cands: d.cands.iter().map(|c| c.to_ascii_lowercase()).collect(), terms }, name));
+        let group = crate::goods::group_of(&r);
+        out.push((Mate { id: r.id.clone(), series, cands: d.cands.iter().map(|c| c.to_ascii_lowercase()).collect(), terms }, name, group));
     }
     out
 }
 
 pub fn judge_stage<'a>(s: &Series, cands: &[String], mates: &'a [Mate]) -> Result<Option<&'a eravon_terms::doc::Terms>, (&'static str, &'static str, String)> {
     if cands.len() != 1 {
-        return Err(("cands", E_SERIES_ONE, format!("系列的每一段只许一位候选(判官或行会),现选 {} 位", cands.len())));
+        return Err(("cands", E_SERIES_ONE, format!("分期的每一期只许一位候选(判官或行会),现选 {} 位", cands.len())));
     }
     let mine = cands[0].to_ascii_lowercase();
     for m in mates {
         if m.series.stage == s.stage {
-            return Err(("stage", E_SERIES_JUDGE, format!("这个系列的第 {} 段已有商品 {}", s.stage, m.id)));
+            return Err(("stage", E_SERIES_JUDGE, format!("这组分期的第 {} 期已有商品 {}", s.stage, m.id)));
         }
         if m.series.stages != s.stages {
-            return Err(("stages", E_SERIES_JUDGE, format!("这个系列的商品 {} 写的是 {} 段", m.id, m.series.stages)));
+            return Err(("stages", E_SERIES_JUDGE, format!("这组分期的商品 {} 写的是共 {} 期", m.id, m.series.stages)));
         }
         if m.cands != [mine.clone()] {
-            return Err(("cands", E_SERIES_JUDGE, format!("系列各段要同一位候选:商品 {} 选的是 {}", m.id, m.cands.join("、"))));
+            return Err(("cands", E_SERIES_JUDGE, format!("分期各期要同一位候选:商品 {} 选的是 {}", m.id, m.cands.join("、"))));
         }
     }
     if s.stage == 1 {
@@ -215,7 +225,7 @@ pub fn judge_stage<'a>(s: &Series, cands: &[String], mates: &'a [Mate]) -> Resul
     }
     match mates.iter().find(|m| m.series.stage == s.stage - 1).and_then(|m| m.terms.as_ref()) {
         Some(t) => Ok(Some(t)),
-        None => Err(("stage", E_SERIES_PREV, format!("先写好并签出第 {} 段:这一段的开案窗与有效期由它推出", s.stage - 1))),
+        None => Err(("stage", E_SERIES_PREV, format!("先写好并签出第 {} 期:这一期的开案窗与有效期由它推出", s.stage - 1))),
     }
 }
 
@@ -271,7 +281,7 @@ mod pick_tests {
     use super::*;
 
     fn row(id: &str, name: &str, (sid, stage, stages): (&str, u64, u64)) -> Written {
-        Written { id: id.into(), name: name.into(), series: Series { id: sid.into(), stage, stages } }
+        Written { id: id.into(), group: id.into(), name: name.into(), series: Series { id: sid.into(), stage, stages } }
     }
 
     #[test]
@@ -343,6 +353,7 @@ mod store_tests {
         assert_eq!(w.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), vec!["p1"], "没签出的草稿不占段");
         let k = known(&w, None);
         assert_eq!(next_stage(&k[0]), Some(2), "下一段仍是第二段");
-        assert_eq!(mates(&data, &me, &sid, None).len(), 1, "与 mates 同一读法");
+        assert_eq!(mates(&data, &me, &sid, None, 1).len(), 1, "与 mates 同一读法");
+        assert!(mates(&data, &me, &sid, None, 10).is_empty(), "另一条链上没有这一段的同伴");
     }
 }

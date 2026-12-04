@@ -328,13 +328,13 @@ mod tests {
     #[test]
     fn a_known_transactions_receipt_one_endpoint_lacks_is_refused_after_asking_again() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let table = Table::new(vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into()]).unwrap();
+        let table = Table::new(1, vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into()]).unwrap();
         let got = receipt(&Two, &table, "0xab");
         {
             let f = got.unwrap_err();
             assert!(f.name() == "E_CHAIN_DISAGREE" && f.detail().starts_with("not-yet "), "{f:?}");
         }
-        let one = Table::new(vec!["http://127.0.0.1:1".into()]).unwrap();
+        let one = Table::new(1, vec!["http://127.0.0.1:1".into()]).unwrap();
         assert!(receipt(&Two, &one, "0xab").unwrap().is_none(), "都答空即还没上块");
     }
 
@@ -370,7 +370,7 @@ mod tests {
     }
 
     fn two() -> Table {
-        Table::new(vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into()]).unwrap()
+        Table::new(1, vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into()]).unwrap()
     }
 
     #[test]
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn the_receipt_wait_is_the_familys_and_reads_the_whole_receipt_the_node_gave() {
         let at = NodeAt::new("http://127.0.0.1:1");
-        let one = Table::new(vec![at.written().to_string()]).unwrap();
+        let one = Table::new(1, vec![at.written().to_string()]).unwrap();
         let later = |_: u16, m: &str| -> R<&'static str> {
             if m != seam::M_GET_RECEIPT {
                 return Ok("null");
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn the_wait_asks_the_table_with_the_endpoint_sent_to_first() {
-        let three = Table::new(vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into(), "http://127.0.0.1:3".into()]).unwrap();
+        let three = Table::new(1, vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into(), "http://127.0.0.1:3".into()]).unwrap();
         let second = NodeAt::new("http://127.0.0.1:2");
         assert_eq!(waited_nodes(&three, &second).iter().map(|n| n.written().to_string()).collect::<Vec<_>>(), ["http://127.0.0.1:2", "http://127.0.0.1:1", "http://127.0.0.1:3"]);
         let hung = |p: u16, m: &str| -> R<&'static str> {

@@ -7,17 +7,9 @@ pub fn known(typed: &str) -> Result<eravon_literals::constants::Network, No> {
     typed.parse::<u64>().ok().and_then(eravon_literals::constants::network_of).ok_or_else(|| No::new(NETWORK_UNKNOWN, vec![typed.to_string()]))
 }
 
-pub fn in_effect(chain: u64) {
-    eravon_literals::constants::select_chain(chain);
+pub fn in_effect() {
     eravon_chain::read::forget_checked();
     eravon_vault::chainx::forget_serving();
-}
-
-pub fn choose_by(typed: &str, write: impl FnOnce(u64) -> Result<(), No>) -> Result<eravon_literals::constants::Network, No> {
-    let n = known(typed)?;
-    write(n.standard.chain_id)?;
-    in_effect(n.standard.chain_id);
-    Ok(n)
 }
 
 pub fn set_past_cases(data: &str, writer: &str, now: u64, on: bool) -> Result<(), No> {

@@ -1,34 +1,7 @@
 use super::*;
 
 pub(super) fn task_key(k: crate::task::Kind) -> Key {
-    use crate::task::Kind;
-    match k {
-        Kind::SelfCheck => Key::TaskSelfCheck,
-        Kind::Archive => Key::TaskArchive,
-        Kind::Keystore => Key::TaskKeystore,
-        Kind::Vault => Key::TaskVault,
-        Kind::Backup => Key::WizBackupTitle,
-        Kind::Path => Key::TaskPath,
-        Kind::CliPath => Key::TaskCliPath,
-        Kind::Sync => Key::TaskSync,
-        Kind::Orders => Key::NavOrders,
-        Kind::Goods => Key::NavGoods,
-        Kind::Cands => Key::NavCands,
-        Kind::Home => Key::NavHome,
-        Kind::Remind => Key::TaskRemind,
-        Kind::PayLink => Key::TaskPaylink,
-        Kind::Bo => Key::TaskBo,
-        Kind::History => Key::PlHistory,
-        Kind::BHome => Key::TaskBhome,
-        Kind::Wallet => Key::TaskWallet,
-        Kind::Settings => Key::NavSettings,
-        Kind::Export => Key::IdExportGroup,
-        Kind::First => Key::TaskFirst,
-        Kind::Door => Key::TaskDoor,
-        Kind::Seat => Key::TaskSeat,
-        Kind::Keep => Key::TaskKeep,
-        Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead | Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal => task_key(k.page_of()),
-    }
+    crate::house::sync::task_key(k)
 }
 
 pub(super) fn task_long(k: crate::task::Kind) -> bool {
@@ -79,21 +52,206 @@ pub(super) fn own_stage(win: &mut Win, start: &Start) {
 }
 
 impl Win {
-    pub(super) fn own_after_rest(&mut self, ui: &mut egui::Ui, now: f64) {
-        let _ = (ui, now);
+    pub(super) fn own_net_task(&self) -> crate::task::Kind {
+        crate::task::Kind::Sync
     }
 
-    pub(super) fn own_net_overview(&mut self, ui: &mut egui::Ui, now: f64) -> bool {
-        self.house_network(ui, now);
-        true
+    pub(super) fn own_net_go(&mut self, now: f64) {
+        let _ = now;
+        let _ = self.house(crate::house::act::Act::with(crate::house::action::Action::Refresh, &[]));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum OwnChainPress {
+    PastCases(bool),
+}
+
+fn refused_words(r: &eravon_vault::chains::Refused) -> String {
+    use eravon_vault::chains::Refused;
+    let label = |i: usize| crate::action::chain::cell_label(i);
+    match r {
+        Refused::Missing(_) => String::new(),
+        Refused::Whole(i) => fill1(Key::ChainCellWhole, &label(*i)),
+        Refused::Fixed(i) => fill1(Key::ChainCellFixed, &label(*i)),
+        Refused::Address(_) => t(Key::FaultWhatAddressShape).to_string(),
+        Refused::Node(u) => crate::chainx::address_said(u),
+        Refused::Rest(_) => t(Key::NetRestBaseBad).to_string(),
+        Refused::TestMode => t(Key::FaultWhatTestModeFixed).to_string(),
+        Refused::Listed(_) => t(Key::FaultWhatNetworkListed).to_string(),
+    }
+}
+
+impl Win {
+    pub(super) fn own_chain_ids(&self) -> Vec<(u64, (String, String), u8)> {
+        self.shell
+            .settings
+            .chains
+            .iter()
+            .map(|c| {
+                let name = self.house_chain_name(c.chain_id);
+                let numbered = fill1(Key::ChainNumbered, &c.chain_id.to_string());
+                let sub = if name == numbered { String::new() } else { numbered };
+                (c.chain_id, (name, sub), 0)
+            })
+            .collect()
     }
 
-    pub(super) fn own_net_details(&self) -> Option<Vec<(&'static str, Val)>> {
-        self.house_net_rows()
+    pub(super) fn own_chain_fixed(&self) -> bool {
+        self.shell.settings.test_mode()
     }
 
-    pub(super) fn own_home_chain(&self) -> Option<u64> {
-        Some(eravon_vault::store::chain_of(&self.shell.settings))
+    pub(super) fn own_chain_tag(&self, chain: u64) -> Option<(String, PillTone)> {
+        let _ = chain;
+        self.shell.settings.test_mode().then(|| (t(Key::ChainTagTest).to_string(), PillTone::Warn))
+    }
+
+    pub(super) fn own_chain_online(&self, chain: u64) -> Option<(String, PillTone, bool)> {
+        self.house_chain_online(chain)
+    }
+
+    pub(super) fn own_chain_nodes(&self, chain: u64) -> Vec<String> {
+        self.shell.settings.chain(chain).map(|c| c.nodes.clone()).unwrap_or_default()
+    }
+
+    pub(super) fn own_chain_rest(&self, chain: u64) -> Option<Vec<(String, String, String)>> {
+        if !self.shell.settings.rest_on {
+            return None;
+        }
+        let c = self.shell.settings.chain(chain)?;
+        Some(c.rest.iter().map(|b| (b.clone(), self.shell.rest_key_said(b), t(super::network::service_label(b)).to_string())).collect())
+    }
+
+    pub(super) fn own_chain_registry(&self, chain: u64) -> Vec<(String, String)> {
+        self.house_chain_contracts(chain)
+    }
+
+    pub(super) fn own_chain_removable(&self, chain: u64) -> Result<(), String> {
+        crate::action::chain::removable(&self.shell, chain).map_err(|k| crate::action::chain::kept_word(k).unwrap_or_default())
+    }
+
+    pub(super) fn own_chain_more(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<OwnChainPress> {
+        self.house_chain_more(ui, f, chain)
+    }
+
+    pub(super) fn own_net_rows(&self, ui: &mut egui::Ui, f: &mut card::Form) -> Option<OwnChainPress> {
+        self.house_global_rows(ui, f)
+    }
+
+    pub(super) fn own_chain_pressed(&mut self, p: OwnChainPress, now: f64) {
+        let _ = now;
+        self.house_chain_pressed(p);
+    }
+
+    pub(super) fn own_chain_remove(&self, chain: u64) -> Action {
+        Action::RemoveChain { chain: chain.to_string() }
+    }
+
+    pub(super) fn own_chain_nodes_set(&self, chain: u64, urls: &[String]) -> Action {
+        let specs = if urls.is_empty() { format!("{chain}=") } else { urls.iter().map(|u| format!("{chain}={u}")).collect::<Vec<_>>().join(" ") };
+        Action::SetEndpoints { specs }
+    }
+
+    pub(super) fn own_chain_node_refused(&self, chain: u64, typed: &str, nodes: &[String]) -> Option<String> {
+        let text = typed.trim();
+        if text.is_empty() {
+            return Some(String::new());
+        }
+        if text.chars().any(char::is_whitespace) {
+            return Some(t(Key::NetRpcSpace).to_string());
+        }
+        let text = text.strip_prefix(&format!("{chain}=")).unwrap_or(text);
+        let e = match crate::chainx::typed(&format!("{chain}={text}")) {
+            Ok(e) => e,
+            Err(w) => return Some(w),
+        };
+        nodes.iter().any(|u| crate::chainx::typed(&format!("{chain}={u}")).is_ok_and(|x| x == e)).then(|| t(Key::NetRpcListed).to_string())
+    }
+
+    pub(super) fn own_chain_rest_refused(&self, chain: u64, base: &str, key: &crate::secret::Secret) -> Option<(bool, String)> {
+        if base.is_empty() {
+            return Some((false, String::new()));
+        }
+        let f = crate::action::add_refused(&self.shell, chain, base, key.expose())?;
+        let keyed = eravon_chain::rest::base_of(base).is_ok() && f.which() == Some(crate::fault::Known::SettingsShape);
+        let said = if keyed && key.expose().trim().is_empty() {
+            ""
+        } else if keyed {
+            t(Key::NetRestKeySpaces)
+        } else if f.human() == t(Key::FaultWhatSettingsShape) && !f.tail().is_empty() {
+            f.tail()
+        } else {
+            f.human()
+        };
+        Some((keyed, said.to_string()))
+    }
+
+    pub(super) fn own_chain_rest_add(&self, chain: u64, base: &str, key: crate::secret::Secret) -> Action {
+        Action::AddRest { chain: chain.to_string(), base: base.to_string(), key }
+    }
+
+    pub(super) fn own_chain_rest_remove(&self, chain: u64, base: &str) -> Action {
+        Action::RemoveRest { chain: chain.to_string(), base: base.to_string() }
+    }
+
+    pub(super) fn own_chain_saved(&self, r: &Applied) -> bool {
+        matches!(r, Applied::Endpoints(_) | Applied::RestAdded { .. } | Applied::RestKeyed { .. })
+    }
+
+    pub(super) fn own_chain_contracts(&self) -> Vec<(String, String)> {
+        let fixed = eravon_vault::chains::fixed();
+        eravon_standard::present::Contract::ALL.iter().enumerate().map(|(i, c)| (t(crate::action::chain::label(*c)).to_string(), fixed.get(i).map(|a| (*a).to_string()).unwrap_or_default())).collect()
+    }
+
+    pub(super) fn own_chain_presets(&self) -> Vec<(String, Vec<String>)> {
+        if self.shell.settings.test_mode() {
+            return Vec::new();
+        }
+        eravon_literals::constants::presets_of(eravon_literals::constants::PresetKind::Sheet)
+            .filter(|n| self.shell.settings.chain(n.chain_id).is_none())
+            .map(|n| {
+                let mut cells = eravon_vault::chains::of_preset_cells(&n);
+                let name = crate::house::i18n::get_named(crate::lang::lang(), n.word).0;
+                cells[eravon_vault::chains::CELL_NAME] = name.clone();
+                (name, cells)
+            })
+            .collect()
+    }
+
+    pub(super) fn own_chain_judged(&self, cells: &[String]) -> Option<Vec<Option<String>>> {
+        let j = self.shell.desk.chain_check.as_ref().filter(|j| j.stands(cells))?;
+        Some(j.each.iter().map(crate::action::chain::verdict_word).collect())
+    }
+
+    pub(super) fn own_chain_said(&self, cells: &[String]) -> Option<String> {
+        let j = self.shell.desk.chain_check.as_ref().filter(|j| j.stands(cells))?;
+        crate::action::chain::said_of(&j.each).map(|(_, w)| w)
+    }
+
+    pub(super) fn own_chain_checking(&self) -> bool {
+        self.shell.tasks.in_flight(crate::task::Kind::ChainCheck)
+    }
+
+    pub(super) fn own_chain_landed(&self, cells: &[String]) -> bool {
+        let passed = self.own_chain_judged(cells).is_some_and(|v| v.iter().all(Option::is_none));
+        let chain = cells.get(crate::chainpages::CHAIN).and_then(|c| c.trim().parse::<u64>().ok());
+        passed && chain.is_some_and(|c| self.shell.settings.chain(c).is_some())
+    }
+
+    pub(super) fn own_chain_wanted(&self, cells: &[String]) -> Vec<usize> {
+        eravon_vault::chains::wanted(cells)
+    }
+
+    pub(super) fn own_chain_cell_of(&self, f: &crate::fault::Fault, cells: &[String]) -> Option<(usize, String)> {
+        let _ = f;
+        match eravon_vault::chains::asked_of(cells) {
+            Err(r) => crate::action::chain::cell_of(&r).map(|i| (i, refused_words(&r))),
+            Ok(a) => self.shell.settings.chain(a.chain.chain_id).is_some().then(|| (crate::chainpages::CHAIN, t(Key::FaultWhatNetworkListed).to_string())),
+        }
+    }
+
+    pub(super) fn own_chain_add(&self, cells: &[String]) -> Action {
+        Action::AddChain { cells: cells.to_vec() }
     }
 }
 
@@ -183,9 +341,27 @@ impl Win {
     }
 
     pub(super) fn own_network_row(&mut self, f: &mut card::Form, ui: &mut egui::Ui, salt: &str) {
-        let on = super::house::first_run::chain_on(self.shell.desk.new_chain, None);
-        if let Some(c) = super::house::first_run::chain_rows(ui, f, salt, on) {
+        let main = eravon_literals::constants::NETWORK_MAINNET.chain_id;
+        let custom = self.shell.settings.chains.first().filter(|c| eravon_literals::constants::network_of(c.chain_id).is_none() && !self.shell.settings.test_mode()).map(|c| c.chain_id);
+        let test = self.shell.desk.new_test;
+        let on = self.shell.desk.new_chain.unwrap_or(main);
+        let on_custom = custom.is_some_and(|c| c == on);
+        let mut chose = None;
+        fields::off(ui, test, |ui| {
+            if super::house::first_run::choice_row(ui, f, &format!("{salt}-main"), t(Key::DeployMainnet), "", !test && !on_custom) {
+                chose = Some(main);
+            }
+            if let Some(c) = custom {
+                if super::house::first_run::choice_row(ui, f, &format!("{salt}-custom"), t(Key::SetTokensCustom), &self.house_chain_name(c), !test && on_custom) {
+                    chose = Some(c);
+                }
+            }
+        });
+        if let Some(c) = chose.filter(|_| !test) {
             self.shell.desk.new_chain = Some(c);
+        }
+        if f.switch(ui, t(Key::ChainTagTest), "", test, true) {
+            self.shell.desk.new_test = !test;
         }
     }
 
@@ -227,4 +403,8 @@ impl Win {
     pub(super) fn own_pushed(&self, place: Place, hist: &mut History) {
         let _ = (place, hist);
     }
+}
+
+pub(super) fn own_net_key(ui: &mut egui::Ui, bare: bool, phase: Phase) -> bool {
+    key::show(ui, key::Key::new(t(Key::LeftRefresh), Role::Secondary).enabled(!bare).phase(phase)).clicked()
 }

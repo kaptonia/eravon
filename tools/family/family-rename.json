@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "foreign": "ZIKARON",
- "foreignCommit": "65c6339f0d2a090408540dace25e1655ee6d8806",
+ "foreignCommit": "1d37e25b33709769a8835e41f54c1fb74eefaa07",
  "words": [
   [
    "zikaron",
@@ -206,6 +206,10 @@
   [
    "zikaron_echo",
    "eravon_echo"
+  ],
+  [
+   "zikaron_together",
+   "eravon_together"
   ]
  ],
  "files": [
@@ -696,8 +700,8 @@
   },
   {
    "component": "cli-skeleton",
-   "home": "crates/eravon-cli/src/bin/eravon.rs",
-   "from": "crates/zikaron-cli/src/bin/zikaron.rs"
+   "home": "crates/app/src/bin/eravon.rs",
+   "from": "crates/app/src/bin/zikaron.rs"
   },
   {
    "component": "transport",
@@ -1391,58 +1395,58 @@
   },
   {
    "component": "app-skeleton",
-   "home": "crates/eravon-cli/tests/cli.rs",
-   "from": "crates/zikaron-cli/tests/cli.rs"
+   "home": "crates/app/tests/cli.rs",
+   "from": "crates/app/tests/cli.rs"
   },
   {
    "component": "cli-desktop",
-   "home": "crates/eravon-cli/tests/contract.rs",
-   "from": "crates/zikaron-cli/tests/contract.rs"
+   "home": "crates/app/tests/contract.rs",
+   "from": "crates/app/tests/contract.rs"
   },
   {
    "component": "cli-desktop",
-   "home": "crates/eravon-cli/tests/desk.rs",
-   "from": "crates/zikaron-cli/tests/desk.rs"
+   "home": "crates/app/tests/desk.rs",
+   "from": "crates/app/tests/desk.rs"
   },
   {
    "component": "cli-skeleton",
-   "home": "crates/eravon-cli/tests/endpoint_unechoed.rs",
-   "from": "crates/zikaron-cli/tests/endpoint_unechoed.rs"
+   "home": "crates/app/tests/endpoint_unechoed.rs",
+   "from": "crates/app/tests/endpoint_unechoed.rs"
   },
   {
    "component": "cli-skeleton",
-   "home": "crates/eravon-cli/tests/gaps.rs",
-   "from": "crates/zikaron-cli/tests/gaps.rs"
+   "home": "crates/app/tests/gaps.rs",
+   "from": "crates/app/tests/gaps.rs"
   },
   {
    "component": "tx-send",
-   "home": "crates/eravon-cli/tests/gas_shapes.rs",
-   "from": "crates/zikaron-cli/tests/gas_shapes.rs"
+   "home": "crates/app/tests/gas_shapes.rs",
+   "from": "crates/app/tests/gas_shapes.rs"
   },
   {
    "component": "one-file",
    "home": null,
-   "from": "crates/zikaron-cli/tests/handoff.rs"
+   "from": "crates/app/tests/handoff.rs"
   },
   {
    "component": "cli-skeleton",
-   "home": "crates/eravon-cli/tests/key_file.rs",
-   "from": "crates/zikaron-cli/tests/key_file.rs"
+   "home": "crates/app/tests/key_file.rs",
+   "from": "crates/app/tests/key_file.rs"
   },
   {
    "component": "cli-skeleton",
-   "home": "crates/eravon-cli/tests/misuse_words.rs",
-   "from": "crates/zikaron-cli/tests/misuse_words.rs"
+   "home": "crates/app/tests/misuse_words.rs",
+   "from": "crates/app/tests/misuse_words.rs"
   },
   {
    "component": "cli-skeleton",
-   "home": "crates/eravon-cli/tests/proxy_flag.rs",
-   "from": "crates/zikaron-cli/tests/proxy_flag.rs"
+   "home": "crates/app/tests/proxy_flag.rs",
+   "from": "crates/app/tests/proxy_flag.rs"
   },
   {
    "component": "tx-send",
-   "home": "crates/eravon-cli/tests/rerun.rs",
-   "from": "crates/zikaron-cli/tests/rerun.rs"
+   "home": "crates/app/tests/rerun.rs",
+   "from": "crates/app/tests/rerun.rs"
   },
   {
    "component": "log-scan",
@@ -2152,7 +2156,7 @@
   {
    "component": "node-agreement",
    "home": null,
-   "from": "crates/zikaron-cli/tests/questions.rs"
+   "from": "crates/app/tests/questions.rs"
   },
   {
    "component": "single-writer",
@@ -2438,6 +2442,56 @@
    "component": "ui-kit",
    "home": "crates/eravon-ui/tests/whole_rows.rs",
    "from": "crates/zikaron-ui/tests/whole_rows.rs"
+  },
+  {
+   "component": "transport",
+   "home": "crates/eravon-net/tests/dial_again_refused.rs",
+   "from": "crates/zikaron-net/tests/dial_again_refused.rs"
+  },
+  {
+   "component": "tx-send",
+   "home": null,
+   "from": "crates/zikaron-send/src/sites.rs"
+  },
+  {
+   "component": "sealed-layer",
+   "home": "crates/app/tests/checks_more/chain_set.rs",
+   "from": "crates/app/tests/checks_more/chain_set.rs"
+  },
+  {
+   "component": "chain-pages",
+   "home": "crates/app/src/chainpages.rs",
+   "from": "crates/app/src/chainpages.rs"
+  },
+  {
+   "component": "chain-pages",
+   "home": "crates/app/src/window/chainpages.rs",
+   "from": "crates/app/src/window/chainpages.rs"
+  },
+  {
+   "component": "chain-pages",
+   "home": "crates/app/tests/checks_more/chain_pages.rs",
+   "from": "crates/app/tests/checks_more/chain_pages.rs"
+  },
+  {
+   "component": "chain-pages",
+   "home": "crates/eravon-send/src/fingerprint.rs",
+   "from": "crates/zikaron-send/src/fingerprint.rs"
+  },
+  {
+   "component": "read-together",
+   "home": "crates/eravon-together/Cargo.toml",
+   "from": "crates/zikaron-together/Cargo.toml"
+  },
+  {
+   "component": "read-together",
+   "home": "crates/eravon-together/src/lib.rs",
+   "from": "crates/zikaron-together/src/lib.rs"
+  },
+  {
+   "component": "read-together",
+   "home": "crates/eravon-together/tests/together.rs",
+   "from": "crates/zikaron-together/tests/together.rs"
   }
  ]
 }

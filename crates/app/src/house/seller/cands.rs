@@ -11,11 +11,17 @@ pub struct Cands {
     pub codes: Vec<(String, Result<bool, Said>)>,
     pub lapse: Option<String>,
     pub unread: bool,
+    pub drawn: bool,
+    pub chains: Vec<u64>,
 }
 
-fn codes_of(data: &str, addr: &str, d: &Result<Detail, Absent>) -> Vec<(String, Result<bool, Said>)> {
+fn codes_of(data: &str, addr: &str, chain: Option<u64>, d: &Result<Detail, Absent>) -> Vec<(String, Result<bool, Said>)> {
     let seen = eravon_cli::deskops::candsview::shown(d);
-    match crate::house::orders::wire(data, addr) {
+    let wire = match chain {
+        Some(c) => crate::house::orders::wire_on(data, addr, c),
+        None => crate::house::orders::wire(data, addr),
+    };
+    match wire {
         Ok(w) => eravon_cli::deskops::candsview::codes(&w.t, &w.table, &seen).into_iter().map(|(a, r)| (a, r.map_err(|(n, d)| Said::bad(&n, d)))).collect(),
         Err(e) => seen.into_iter().map(|a| (a, Err(e.clone()))).collect(),
     }
@@ -66,18 +72,34 @@ impl Cands {
     }
 
     pub fn open(data: &str, addr: &str, f: &Field, now: u64, tab: Side) -> Cands {
-        Cands { tab, rows: list_of(data, addr, f, now), detail: None, dtab: 0, said: None, me: addr.to_string(), codes: Vec::new(), lapse: None, unread: false }
+        Cands { tab, rows: list_of(data, addr, f, now), detail: None, dtab: 0, said: None, me: addr.to_string(), codes: Vec::new(), lapse: None, unread: false, drawn: false, chains: eravon_cands::table::home_chains(data, addr).unwrap_or_default() }
+    }
+
+    fn standing(&self) -> u8 {
+        match (self.unread, self.drawn) {
+            (true, _) => 0,
+            (false, true) => 1,
+            (false, false) => 2,
+        }
     }
 
     pub fn behind(live: Option<&Cands>, from: Option<&Cands>, got: &Cands) -> bool {
-        from.is_none() && live.is_some_and(|l| !l.unread && l.me.eq_ignore_ascii_case(&got.me))
+        from.is_none() && live.is_some_and(|l| l.standing() > 0 && got.standing() <= l.standing() && l.me.eq_ignore_ascii_case(&got.me))
+    }
+
+    pub fn kept(data: &str, addr: &str, f: &Field, now: u64, tab: Side, shown: &[std::sync::Arc<eravon_chain::recall::Recall>]) -> Cands {
+        let rows = crate::house::refresh::draw(shown, || list_of(data, addr, f, now));
+        match rows {
+            Ok(rows) if rows.iter().any(|b| b.state.is_ok()) => Cands { tab, rows: Ok(rows), detail: None, dtab: 0, said: None, me: addr.to_string(), codes: Vec::new(), lapse: None, unread: false, drawn: true, chains: eravon_cands::table::home_chains(data, addr).unwrap_or_default() },
+            _ => Cands::local(data, addr, tab),
+        }
     }
 
     pub fn local(data: &str, addr: &str, tab: Side) -> Cands {
         let rows = eravon_cands::table::read(data, addr)
             .map(|rows| rows.into_iter().map(|r| Brief { row: r.row, state: Err(eravon_cands::fault::Absent::Unreachable(String::new())), warn: None, flaw: r.flaw }).collect())
             .map_err(|e| Said::bad(e.name(), e.detail()));
-        Cands { tab, rows, detail: None, dtab: 0, said: None, me: addr.to_string(), codes: Vec::new(), lapse: None, unread: true }
+        Cands { tab, rows, detail: None, dtab: 0, said: None, me: addr.to_string(), codes: Vec::new(), lapse: None, unread: true, drawn: false, chains: eravon_cands::table::home_chains(data, addr).unwrap_or_default() }
     }
 
     fn reload(&mut self, data: &str, addr: &str, f: &Field, now: u64) {
@@ -101,7 +123,7 @@ impl Cands {
             self.said = Some(e);
             return;
         }
-        match eravon_cli::deskops::cands::add(data, seam::WRITER, now, addr, side, input, label, &eravon_watch::wire_parts(data, addr), &f.registries, still) {
+        match eravon_cli::deskops::cands::add(data, seam::WRITER, now, addr, side, input, label, &eravon_watch::wire_parts(data, addr, crate::house::coin::here(data, addr)), &f.registries, still) {
             Ok(_) => self.said = Some(Said::ok(ok_word)),
             Err(eravon_cli::deskops::cands::No::Stale) => self.said = Some(crate::house::stale()),
             Err(eravon_cli::deskops::cands::No::Cands(e)) => self.said = Some(Said::bad(e.name(), e.detail())),
@@ -118,9 +140,10 @@ impl Cands {
                 return;
             }
         };
-        match eravon_cands::view::detail(data, addr, who, &f.registries, now, seam::WRITER, &signed) {
-            Ok(d) => {
-                self.codes = codes_of(data, addr, &d.1);
+        match eravon_cands::view::detail_chain(data, addr, who, &f.registries, now, seam::WRITER, &signed) {
+            Ok((row, got, warn, chain)) => {
+                let d = (row, got, warn);
+                self.codes = codes_of(data, addr, Some(chain), &d.1);
                 if let Ok(rows) = self.rows.as_mut() {
                     if let Some(b) = rows.iter_mut().find(|b| b.row.address == d.0.address) {
                         b.state = d.1.as_ref().map(eravon_cands::view::summary_of).map_err(Clone::clone);
@@ -135,8 +158,8 @@ impl Cands {
     }
 
     pub fn peek(&mut self, data: &str, addr: &str, f: &Field, now: u64, who: &str) {
-        let (row, got) = eravon_cands::view::peek(data, addr, who, &f.registries, now);
-        self.codes = codes_of(data, addr, &got);
+        let (row, got, chain) = eravon_cands::view::peek(data, addr, who, &f.registries, now);
+        self.codes = codes_of(data, addr, chain, &got);
         self.detail = Some((row, got, None));
         self.dtab = 0;
         self.lapse = None;
@@ -181,6 +204,10 @@ impl Cands {
             let codes: Vec<(String, Result<bool, (String, String)>)> = self.codes.iter().map(|(a, r)| (a.clone(), r.clone().map_err(|s| (s.name, s.detail)))).collect();
             let mut d = eravon_cli::deskops::candsview::detail_out(row, got, warn.as_ref(), &codes);
             d.insert(2, ("tab", Out::N(self.dtab as u64)));
+            if let Ok(eravon_cands::view::Detail::Judge(j)) = got {
+                let key = crate::house::audits::key_of(&j.root, &j.basis, &self.chains);
+                d.push(("audit", crate::house::audits::out(&crate::house::audits::state(&key), &key)));
+            }
             if let Some(t) = &self.lapse {
                 d.push(("lapseOf", Out::S(t.clone())));
                 if let Ok((c, guild)) = self.lapse_of(t) {
@@ -214,7 +241,7 @@ fn listed_out(b: &Brief) -> Out {
 
 crate::house::merge::lands!(Cands {
     whole: [me],
-    data: [rows, unread],
+    data: [rows, unread, drawn, chains],
     page: [tab, dtab, lapse],
     keyed(|m: &Cands| m.detail.as_ref().map(|d| format!("{:?}", d.0))): [detail, codes],
     nested: [],
@@ -224,6 +251,47 @@ crate::house::merge::lands!(Cands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn page_of(state: Result<eravon_cands::view::Summary, eravon_cands::fault::Absent>, unread: bool, drawn: bool) -> Cands {
+        let row = eravon_store::record::Candidate { kind: "judge".into(), address: "0x00000000000000000000000000000000000000b1".into(), label: "壬".into(), added_at: 0, seen: String::new() };
+        Cands { tab: Side::Judge, rows: Ok(vec![Brief { row, state, warn: None, flaw: None }]), detail: None, dtab: 0, said: None, me: "0xaa".into(), codes: Vec::new(), lapse: None, unread, drawn, chains: vec![1, 11_155_111] }
+    }
+
+    fn summary(selectable: bool) -> eravon_cands::view::Summary {
+        eravon_cands::view::Summary {
+            version: selectable.then_some(1),
+            unread: (!selectable).then_some(eravon_cands::judge::Unread::Undecided),
+            accepting: true,
+            selectable,
+            unpaced: false,
+            unlaned: false,
+            needs_resign: false,
+            resign_items: Vec::new(),
+            members: 0,
+            pool: false,
+            lapses: Vec::new(),
+            current: String::new(),
+        }
+    }
+
+    fn selectable(slot: &Option<Cands>) -> bool {
+        slot.as_ref().and_then(|c| c.rows.as_ref().ok()).and_then(|r| r.first()).is_some_and(|b| b.state.as_ref().is_ok_and(|s| s.selectable))
+    }
+
+    #[test]
+    fn a_page_drawn_from_the_book_gives_way_to_the_live_read_that_lands_after_it() {
+        let drawn = page_of(Ok(summary(false)), false, true);
+        let live = page_of(Ok(summary(true)), false, false);
+        let mut slot = None;
+        crate::house::merge::land(&mut slot, crate::house::merge::Pass::new(None, drawn.clone(), true));
+        assert!(!selectable(&slot), "the book's page lands first: the judge whose covenant is anchored on the other chain reads undecided");
+        assert!(!Cands::behind(slot.as_ref(), None, &live), "victim: a seller of two chains whose judge stays undecided on the list though the chain reads it selectable");
+        crate::house::merge::land(&mut slot, crate::house::merge::Pass::new(None, live.clone(), true));
+        assert!(selectable(&slot), "the live read takes the row");
+        assert!(Cands::behind(slot.as_ref(), None, &drawn), "a page drawn from the book landing after the live read is not taken");
+        assert!(Cands::behind(slot.as_ref(), None, &live), "nor a second live read started with nothing in hand");
+        assert!(Cands::behind(slot.as_ref(), None, &page_of(Ok(summary(false)), true, false)), "nor the list off the disk");
+    }
 
     const PIN: &str = "48261537";
     const PHRASE: &str = "test test test test test test test test test test test junk";

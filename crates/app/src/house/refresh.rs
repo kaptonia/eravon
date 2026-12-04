@@ -68,6 +68,7 @@ pub struct Plan {
     pub only: Option<String>,
     pub cause: Cause,
     pub now: u64,
+    pub left: bool,
     session: eravon_vault::session::Session,
     ticket: crate::house::Ticket,
 }
@@ -86,10 +87,11 @@ pub fn plan(s: &eravon_vault::session::Session, data: &str, me: &str, seat: Seat
         data: data.to_string(),
         me: me.to_ascii_lowercase(),
         seat,
-        logic: eravon_standard::chain::standard_table().1.to_ascii_lowercase(),
+        logic: eravon_literals::constants::STANDARD_TABLE.logic.to_ascii_lowercase(),
         only: if crate::reads::Cause::stales(cause).contains(&Reading::Seat) { None } else { landed_only(only) },
         cause,
         now,
+        left: false,
         session,
         ticket,
     })
@@ -98,6 +100,8 @@ pub fn plan(s: &eravon_vault::session::Session, data: &str, me: &str, seat: Seat
 #[derive(Clone, Debug)]
 pub struct Pass {
     pub cause: Cause,
+    pub keep: bool,
+    pub left: Option<eravon_vault::chains::Left>,
     pub book: Option<Book>,
     pub tick: Option<Tick>,
     pub failed: Option<a2::fault::Fault>,
@@ -155,14 +159,14 @@ fn fault_of(e: eravon_standard::fault::Fault) -> a2::fault::Fault {
     back(&e.name(), e.detail())
 }
 
-fn tokens_of(data: &str) -> Vec<String> {
-    eravon_vault::tokens::on_chain(&eravon_vault::tokens::list(data), eravon_vault::tokens::chain()).into_iter().map(|r| r.address.to_ascii_lowercase()).collect()
+fn tokens_of(data: &str, chain: u64) -> Vec<String> {
+    eravon_vault::tokens::on_chain(&eravon_vault::tokens::list(data), chain).into_iter().map(|r| r.address.to_ascii_lowercase()).collect()
 }
 
 fn keys_of(p: &Plan) -> Result<(Side, Vec<String>), a2::fault::Fault> {
     let refused = |e: eravon_vault::vfault::Fault| a2::fault::Fault::Usage(format!("{}:{}", e.name(), e.detail()));
     match p.seat {
-        Seat::Seller => eravon_vault::keyset::seller(&p.data, &p.me).map(|k| (Side::Seller, k)).map_err(refused),
+        Seat::Seller => eravon_watch::scan::party_keys(&p.data, &p.me).map(|k| (Side::Seller, k)).map_err(|(n, d)| a2::fault::Fault::Usage(format!("{n}:{d}"))),
         Seat::Buyer => eravon_vault::keyset::buyer(&p.session, &p.me).map(|b| (Side::Buyer, b.keys)).map_err(refused),
     }
 }
@@ -171,13 +175,13 @@ pub fn shown(book: Option<&Book>) -> Arc<Recall> {
     Recall::over(book.map_or_else(|| Arc::new(Store::default()), |b| b.kept.clone()))
 }
 
-pub fn shown_on(sh: &crate::house::shell::Shell, key: &str) -> Arc<Recall> {
-    let book = sh.book.as_ref().filter(|b| b.key.eq_ignore_ascii_case(key));
-    Recall::over_failed(book.map_or_else(|| Arc::new(Store::default()), |b| b.kept.clone()), sh.read_failed.clone())
+pub fn shown_on(sh: &crate::house::shell::Shell, key: &str, chain: u64) -> Arc<Recall> {
+    let book = sh.book_on(chain).filter(|b| b.key.eq_ignore_ascii_case(key));
+    Recall::over_failed(book.map_or_else(|| Arc::new(Store::fresh(chain)), |b| b.kept.clone()), sh.failed_on(chain).cloned())
 }
 
-pub fn draw<X>(r: &Arc<Recall>, f: impl FnOnce() -> X) -> X {
-    recall::within(r, f)
+pub fn draw<X>(rs: &[Arc<Recall>], f: impl FnOnce() -> X) -> X {
+    recall::within_all(rs, f)
 }
 
 
@@ -384,7 +388,7 @@ struct Summary {
 fn summary(t: &Auto, table: &Table, p: &Plan, side: Side, keys: &[String]) -> Result<Summary, a2::fault::Fault> {
     let sw = eravon_scan::scan::by_keys(t, table, &p.logic, side, keys, 0, a2::seam::Upto::Latest, &[]).map_err(|e| back(&e.name(), e.detail()))?;
     let cases: Vec<Case> = sw.cases.iter().map(|c| Case { case_id: c.case_id.clone(), instance: c.instance.to_ascii_lowercase(), seller: c.seller.clone(), buyer: c.buyer.clone(), block: c.block, tx: c.tx.clone() }).collect();
-    let tokens = tokens_of(&p.data);
+    let tokens = tokens_of(&p.data, table.on);
     let mut asks = vec![multi::eth_balance(&p.me).map_err(fault_of)?];
     for tok in &tokens {
         asks.push(multi::erc20_balance(tok, &p.me).map_err(fault_of)?);
@@ -436,15 +440,18 @@ fn summary(t: &Auto, table: &Table, p: &Plan, side: Side, keys: &[String]) -> Re
 fn build(t: &Auto, table: &Table, p: &Plan, side: Side, keys: &[String]) -> Result<Summary, a2::fault::Fault> {
     match p.seat {
         Seat::Seller => {
-            let _ = crate::house::home::Home::open(&p.data, &p.me);
-            let _ = crate::house::orders::Orders::table_only(&p.data, &p.me);
+            let _ = crate::house::home::Home::open_on(&p.data, &p.me, table.on);
+            let _ = crate::house::seller::Goods::read_on(&p.data, &p.me, table.on, p.now);
+            let _ = eravon_cands::view::list_on(&p.data, &p.me, &eravon_watch::wire_parts(&p.data, &p.me, table.on), &[], p.now, &[]);
+            let _ = crate::house::orders::Orders::table_only_on(&p.data, &p.me, table.on);
             let _ = crate::house::export::Export::open(&p.session, &p.data, &p.me, false);
-            let _ = crate::house::settings::gas_of(&p.data, &p.me);
+            let _ = crate::house::settings::gas_on(&p.data, &p.me, table.on);
             let mut w = crate::house::wallet::Wallet::open(&p.session, &p.data, &p.me, true);
             w.read_vault(&p.data, &p.me);
         }
         Seat::Buyer => {
-            let _ = crate::house::buyer_home::BHome::open(&p.session, &p.data, &p.me);
+            let _ = crate::house::buyer_home::BHome::open_on(&p.session, &p.data, &p.me, table.on);
+            let _ = crate::house::buyer_orders::BOrders::load(&p.session, &p.data, &p.me);
             let _ = crate::house::wallet::Wallet::open(&p.session, &p.data, &p.me, false);
             let _ = crate::house::export::Export::open(&p.session, &p.data, &p.me, true);
         }
@@ -518,8 +525,8 @@ fn void() -> a2::fault::Fault {
 
 fn run_in(table: &Table, p: &Plan, prior: Option<Book>) -> Pass {
     crate::house::mark::mark(crate::house::mark::FEATURE);
-    let prior = prior.filter(|b| b.key.eq_ignore_ascii_case(&p.me)).or_else(|| crate::house::book::load(&p.data, &p.me));
-    let mut out = Pass { cause: p.cause, book: prior.clone(), tick: None, failed: None, stored: false, filled: 0, from: None, only: p.only.clone(), ms: 0 };
+    let prior = prior.filter(|b| crate::house::book::same_book(b, &p.me, table.on)).or_else(|| crate::house::book::load(&p.data, &p.me, table.on));
+    let mut out = Pass { cause: p.cause, keep: false, left: None, book: prior.clone(), tick: None, failed: None, stored: false, filled: 0, from: None, only: p.only.clone(), ms: 0 };
     let fail = |mut out: Pass, e: a2::fault::Fault| {
         out.failed = Some(e);
         out
@@ -539,7 +546,7 @@ fn run_in(table: &Table, p: &Plan, prior: Option<Book>) -> Pass {
         Ok(x) => x,
         Err(e) => return fail(out, e),
     };
-    let chain_id = a2::read::table_chain(table);
+    let chain_id = table.on;
     let ends = endpoints_of(table);
     let mut book = match prior {
         Some(b) if b.holds(&p.me, chain_id, &p.logic) => b,
@@ -661,13 +668,67 @@ fn run_in(table: &Table, p: &Plan, prior: Option<Book>) -> Pass {
     book.head = Some(head);
     book.kept = Arc::new(store);
     if only.is_none() {
+        static REFILL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = REFILL.lock().unwrap_or_else(|e| e.into_inner());
         let f = eravon_standard::chain::refill_tokens(&p.data, crate::house::seam::WRITER, p.now, &t, table);
         out.filled = f.changed;
         book.tokens = f.read;
     }
-    out.stored = eravon_vault::reading::put(&p.data, &p.me, &book.to_bytes()).is_ok();
+    if p.left {
+        out.left = Some(crate::house::left::of(&t, table, &p.data, &p.me, p.seat, &book.kept, time));
+    }
     out.book = Some(book);
+    out.keep = true;
     out
+}
+
+pub struct Leg {
+    pub table: Table,
+    pub refresh: crate::house::sync::Refresh,
+    pub name: String,
+}
+
+pub const TRIP_WITHIN_SECS: u64 = 120;
+
+pub fn trip_within() -> std::time::Duration {
+    std::time::Duration::from_secs(TRIP_WITHIN_SECS)
+}
+
+struct InRead(Arc<std::sync::Mutex<Vec<(String, u64)>>>, String, u64);
+
+impl Drop for InRead {
+    fn drop(&mut self) {
+        if let Ok(mut r) = self.0.lock() {
+            r.retain(|(k, c)| !(*k == self.1 && *c == self.2));
+        }
+    }
+}
+
+type Landing<'a> = dyn FnMut(u64, String, Option<Tick>, Option<a2::fault::Fault>, bool) + 'a;
+
+pub fn trip(legs: Vec<Leg>, within: std::time::Duration, reading: Arc<std::sync::Mutex<Vec<(String, u64)>>>, me: String, mut land: impl FnMut(u64, String, Option<Tick>, Option<a2::fault::Fault>, bool)) {
+    trip_in(legs, within, reading, me, &mut land);
+}
+
+fn trip_in(legs: Vec<Leg>, within: std::time::Duration, reading: Arc<std::sync::Mutex<Vec<(String, u64)>>>, me: String, land: &mut Landing<'_>) {
+    let names: Vec<(u64, String)> = legs.iter().map(|l| (l.table.on, l.name.clone())).collect();
+    let name_of = |c: u64| names.iter().find(|(x, _)| *x == c).map(|(_, n)| n.clone()).unwrap_or_default();
+    let each: Vec<eravon_chain::endpoints::Each<Leg>> = legs.into_iter().map(|l| eravon_chain::endpoints::Each::new(l.table.on, l, Some(within))).collect();
+    eravon_chain::endpoints::each_chain(
+        each,
+        move |chain, leg: Leg| {
+            if let Ok(mut r) = reading.lock() {
+                r.push((me.clone(), chain));
+            }
+            let _done = InRead(reading.clone(), me.clone(), chain);
+            Ok::<_, ()>(crate::house::sync::read(leg.table, leg.refresh))
+        },
+        |chain, got| match got {
+            eravon_chain::endpoints::Got::Read((tick, failed)) => land(chain, name_of(chain), tick.clone(), failed.clone(), false),
+            eravon_chain::endpoints::Got::Late => land(chain, name_of(chain), None, None, true),
+            eravon_chain::endpoints::Got::Failed(()) | eravon_chain::endpoints::Got::Lost => land(chain, name_of(chain), None, Some(a2::fault::Fault::Unread(format!("链 {chain} 那一趟读没交回"))), false),
+        },
+    );
 }
 
 pub const KEPT_PASSES: usize = 16;
@@ -711,29 +772,37 @@ pub fn note(sh: &mut crate::house::shell::Shell, cause: Cause, failed: Option<&a
     }
 }
 
-pub fn failed(sh: &mut crate::house::shell::Shell, cause: Cause, only: Option<String>, e: &a2::fault::Fault) {
-    sh.read_failed = Some(e.clone());
+pub fn failed(sh: &mut crate::house::shell::Shell, chain: u64, cause: Cause, only: Option<String>, e: &a2::fault::Fault) {
+    sh.on_mut(chain).failed = Some(e.clone());
     note(sh, cause, Some(e), None, false, 0, only, 0);
 }
 
 pub const UNLANDED: &str = "E_APP_PASS_UNLANDED";
 
-pub fn unlanded(sh: &mut crate::house::shell::Shell, cause: Cause, only: Option<String>, budget_ms: u64) {
-    sh.read_failed = Some(a2::fault::Fault::Unread(format!("刷新在 {budget_ms} 毫秒里没落地")));
+pub fn unlanded(sh: &mut crate::house::shell::Shell, chain: u64, cause: Cause, only: Option<String>, budget_ms: u64) {
+    sh.on_mut(chain).failed = Some(a2::fault::Fault::Unread(format!("刷新在 {budget_ms} 毫秒里没落地")));
     sh.refreshes.push(Seen { cause, failed: UNLANDED.to_string(), from: None, stored: false, filled: 0, only, ms: budget_ms });
     if sh.refreshes.len() > KEPT_PASSES {
         sh.refreshes.remove(0);
     }
 }
 
-pub fn land(sh: &mut crate::house::shell::Shell, p: Pass) {
-    if let Some(b) = p.book {
-        sh.book = Some(b);
-        sh.book_gen = sh.book_gen.wrapping_add(1);
+pub fn land(sh: &mut crate::house::shell::Shell, chain: u64, data: &str, mut p: Pass) {
+    if p.keep && let Some(b) = &p.book {
+        p.stored = crate::house::book::keep(data, b).is_ok();
     }
-    sh.read_failed = p.failed.clone();
+    let o = sh.on_mut(chain);
+    if let Some(b) = p.book {
+        o.book = Some(b);
+    }
+    if p.left.is_some() {
+        o.left = p.left;
+    }
+    o.failed = p.failed.clone();
+    sh.book_gen = sh.book_gen.wrapping_add(1);
     note(sh, p.cause, p.failed.as_ref(), p.from, p.stored, p.filled, p.only, p.ms);
 }
+
 
 #[cfg(test)]
 mod tests {

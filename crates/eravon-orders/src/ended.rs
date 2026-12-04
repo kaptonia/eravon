@@ -254,7 +254,7 @@ mod tests {
     fn a_row_kept_as_ended_asks_the_chain_nothing() {
         eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
         let t = eravon_chain::transport::Auto::web_roots().expect("roots");
-        let table = eravon_chain::endpoints::Table::new(vec!["http://127.0.0.1:1".to_string()]).expect("table");
+        let table = eravon_chain::endpoints::Table::new(1, vec!["http://127.0.0.1:1".to_string()]).expect("table");
         let _ = table.chain.set(1);
         let w = crate::Wire { t: &t, table: &table, chain_id: 1, logic: "0x66", registries: &[] };
         let mut kept = Record::new();

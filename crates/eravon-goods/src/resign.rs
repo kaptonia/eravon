@@ -62,9 +62,8 @@ impl Read {
                 }
             }
         }
+        let jv: Vec<Option<String>> = judges.iter().map(|(a, _)| eravon_cands::judge::offered_word(logs, a).ok()).collect();
         let held = std::sync::Arc::new((w.clone(), logs.clone()));
-        let h = held.clone();
-        let jv = eravon_chain::read::side_by_side(judges.clone(), move |(a, hh)| eravon_cands::judge::open(&h.0, &h.1, &a, &hh).ok().map(|v| v.amanah));
         let gv = eravon_chain::read::side_by_side(guilds.clone(), move |g| eravon_cands::guild::open(&held.0, &held.1, &g).ok().map(|v| (v.quote_hashes(), v.terms.map(|x| x.sha256))).map(|(q, t)| (t, q)));
         Read { judges: judges.into_iter().zip(jv).collect(), guilds: guilds.into_iter().zip(gv).collect() }
     }
@@ -123,7 +122,8 @@ fn payout_moved(data: &str, me: &str, seller: &str, signed: &str) -> bool {
 
 
 fn payout_source(data: &str, me: &str, seller: &str) -> Option<String> {
-    seller.eq_ignore_ascii_case(me).then(|| eravon_vault::store::read_identity(data, me).map(|s| s.payout).unwrap_or_default())
+    let ours = seller.eq_ignore_ascii_case(me) || eravon_vault::store::keys_of(data, me).is_ok_and(|v| v.iter().any(|k| k.eq_ignore_ascii_case(seller)));
+    ours.then(|| eravon_vault::payout::effective(data, me).unwrap_or_default())
 }
 
 

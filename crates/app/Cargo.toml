@@ -10,6 +10,10 @@ description = "The ERAVON Desk window: the family's app skeleton (actions, tasks
 name = "app"
 path = "src/lib.rs"
 
+[[bin]]
+name = "eravon"
+path = "src/bin/eravon.rs"
+
 [dependencies]
 eravon = { path = "../eravon" }
 eravon-os = { path = "../eravon-os" }

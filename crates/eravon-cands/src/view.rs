@@ -22,6 +22,7 @@ pub struct Summary {
     pub accepting: bool,
     pub selectable: bool,
     pub unpaced: bool,
+    pub unlaned: bool,
     pub needs_resign: bool,
     pub resign_items: Vec<String>,
     pub members: usize,
@@ -48,6 +49,7 @@ pub fn summary_of(d: &Detail) -> Summary {
             accepting: j.accepting,
             selectable: j.selectable(),
             unpaced: false,
+            unlaned: false,
             needs_resign: j.needs_resign,
             resign_items: j.resign_items.clone(),
             members: 0,
@@ -61,6 +63,7 @@ pub fn summary_of(d: &Detail) -> Summary {
             accepting: true,
             selectable: g.selectable(),
             unpaced: g.unpaced(),
+            unlaned: g.unlaned(),
             needs_resign: g.needs_resign,
             resign_items: g.resign_items.clone(),
             members: g.members.len(),
@@ -123,8 +126,31 @@ fn settle(mut d: Detail, signed: &[Signed], address: &str) -> Detail {
     d
 }
 
+fn rank<T>(r: &Result<T, Absent>) -> u8 {
+    match r {
+        Ok(_) => 3,
+        Err(Absent::Retired | Absent::Succeeded { .. } | Absent::Unverified(_)) => 2,
+        Err(Absent::Unreachable(_)) => 1,
+        Err(Absent::NoRegistry | Absent::NoDocument) => 0,
+    }
+}
+
 pub fn list(data: &str, me: &str, registries: &[String], now: u64, writer: &str, signed: &[Signed]) -> Result<Vec<Brief>, Fault> {
-    list_over(data, me, || Wire::of(data, me, registries, now), now, Some(writer), signed)
+    let mut best: Vec<Brief> = Vec::new();
+    for chain in table::home_chains(data, me)? {
+        for b in list_over(data, me, || Wire::of_chain(data, me, chain, registries, now), now, Some(writer), signed)? {
+            keep(&mut best, b);
+        }
+    }
+    Ok(best)
+}
+
+fn keep(best: &mut Vec<Brief>, b: Brief) {
+    match best.iter_mut().find(|x| x.row.address == b.row.address) {
+        Some(x) if rank(&b.state) > rank(&x.state) => *x = b,
+        Some(_) => {}
+        None => best.push(b),
+    }
 }
 
 pub fn list_on(data: &str, me: &str, route: &Result<(eravon_chain::transport::Auto, eravon_chain::endpoints::Table), (String, String)>, registries: &[String], now: u64, signed: &[Signed]) -> Result<Vec<Brief>, Fault> {
@@ -162,7 +188,22 @@ fn list_over(data: &str, me: &str, wire: impl FnOnce() -> Result<Wire, Absent>, 
 
 #[allow(clippy::type_complexity)]
 pub fn detail(data: &str, me: &str, address: &str, registries: &[String], now: u64, writer: &str, signed: &[Signed]) -> Result<(Candidate, Result<Detail, Absent>, Option<String>), Fault> {
-    detail_over(data, me, address, || Wire::of(data, me, registries, now), now, Some(writer), signed)
+    detail_chain(data, me, address, registries, now, writer, signed).map(|(row, got, warn, _)| (row, got, warn))
+}
+
+#[allow(clippy::type_complexity)]
+pub fn detail_chain(data: &str, me: &str, address: &str, registries: &[String], now: u64, writer: &str, signed: &[Signed]) -> Result<(Candidate, Result<Detail, Absent>, Option<String>, u64), Fault> {
+    let mut best: Option<(Candidate, Result<Detail, Absent>, Option<String>, u64)> = None;
+    for chain in table::home_chains(data, me)? {
+        let (row, got, warn) = detail_over(data, me, address, || Wire::of_chain(data, me, chain, registries, now), now, Some(writer), signed)?;
+        if best.as_ref().is_none_or(|b| rank(&got) > rank(&b.1)) {
+            best = Some((row, got, warn, chain));
+        }
+        if best.as_ref().is_some_and(|b| b.1.is_ok()) {
+            break;
+        }
+    }
+    best.ok_or_else(|| Fault::Missing(address.to_string()))
 }
 
 #[allow(clippy::type_complexity)]
@@ -197,8 +238,13 @@ fn detail_over(data: &str, me: &str, address: &str, wire: impl FnOnce() -> Resul
 pub fn seen_now(route: &Result<(eravon_chain::transport::Auto, eravon_chain::endpoints::Table), (String, String)>, side: Side, address: &str, registries: &[String], now: u64) -> String {
     let row = Candidate { kind: side.word().to_string(), address: address.to_string(), label: String::new(), added_at: now, seen: String::new() };
     Wire::on(route, registries, now)
-        .and_then(|w| registry::logs_of(&w, std::slice::from_ref(&row.address)).and_then(|logs| read_one(&w, &logs, &row)))
-        .map(|d| word_of(&d).to_string())
+        .and_then(|w| {
+            let logs = registry::logs_of(&w, std::slice::from_ref(&row.address))?;
+            match side {
+                Side::Judge => judge::offered_word(&logs, &row.address),
+                Side::Guild => read_one(&w, &logs, &row).map(|d| word_of(&d).to_string()),
+            }
+        })
         .unwrap_or_default()
 }
 
@@ -211,10 +257,27 @@ fn baseline(data: &str, writer: &str, now: u64, me: &str, row: &Candidate, d: &D
         .map(|e| format!("凭据保存失败:{}:{}", e.name(), e.detail()))
 }
 
-pub fn peek(data: &str, me: &str, address: &str, registries: &[String], now: u64) -> (Candidate, Result<Detail, Absent>) {
+pub fn peek(data: &str, me: &str, address: &str, registries: &[String], now: u64) -> (Candidate, Result<Detail, Absent>, Option<u64>) {
     let row = Candidate { kind: Side::Judge.word().to_string(), address: address.to_ascii_lowercase(), label: String::new(), added_at: 0, seen: String::new() };
-    let got = Wire::of(data, me, registries, now).and_then(|w| registry::logs_of(&w, std::slice::from_ref(&row.address)).and_then(|logs| read_one(&w, &logs, &row)));
-    (row, got)
+    let read = |w: Result<Wire, Absent>| w.and_then(|w| registry::logs_of(&w, std::slice::from_ref(&row.address)).and_then(|logs| read_one(&w, &logs, &row)));
+    let chains = table::home_chains(data, me).unwrap_or_default();
+    if chains.is_empty() {
+        let got = read(Wire::of(data, me, registries, now));
+        return (row, got, None);
+    }
+    let mut best: Result<Detail, Absent> = Err(Absent::NoDocument);
+    let mut on = chains.first().copied();
+    for chain in chains {
+        let got = read(Wire::of_chain(data, me, chain, registries, now));
+        if rank(&got) > rank(&best) {
+            best = got;
+            on = Some(chain);
+        }
+        if best.is_ok() {
+            break;
+        }
+    }
+    (row, best, on)
 }
 
 #[cfg(test)]
@@ -235,5 +298,41 @@ mod owing_tests {
         assert_eq!(owing(&one_old, j, "0x03", &[]), vec!["乙品".to_string()]);
         assert!(owing(&one_old, k, "0x01", &[]).is_empty());
         assert!(owing(&one_old, j, "", &[]).is_empty(), "no word offered: nothing owed");
+    }
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use super::{keep, Brief, Summary};
+    use crate::fault::Absent;
+
+    fn row(address: &str) -> eravon_store::record::Candidate {
+        eravon_store::record::Candidate { kind: "judge".into(), address: address.into(), label: String::new(), added_at: 0, seen: String::new() }
+    }
+
+    fn read(address: &str, state: Result<Summary, Absent>) -> Brief {
+        Brief { row: row(address), state, warn: None, flaw: None }
+    }
+
+    fn ok(current: &str) -> Result<Summary, Absent> {
+        Ok(Summary { version: Some(1), unread: None, accepting: true, selectable: true, unpaced: false, unlaned: false, needs_resign: false, resign_items: Vec::new(), members: 0, pool: false, lapses: Vec::new(), current: current.into() })
+    }
+
+    #[test]
+    fn a_candidate_is_read_on_whichever_chain_it_is_published_on() {
+        let (a, b, c) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000b2", "0x00000000000000000000000000000000000000c3");
+        let mut best = Vec::new();
+        for x in [read(a, Err(Absent::NoDocument)), read(b, ok("first")), read(c, Err(Absent::Unreachable("down".into())))] {
+            keep(&mut best, x);
+        }
+        for x in [read(a, ok("second")), read(b, ok("second")), read(c, Err(Absent::NoDocument))] {
+            keep(&mut best, x);
+        }
+        let got: Vec<(String, Result<String, &'static str>)> = best.iter().map(|x| (x.row.address.clone(), x.state.as_ref().map(|s| s.current.clone()).map_err(|e| e.name()))).collect();
+        assert_eq!(
+            got,
+            vec![(a.to_string(), Ok("second".to_string())), (b.to_string(), Ok("first".to_string())), (c.to_string(), Err("E_CANDS_UNREACHABLE"))],
+            "victim: a seller whose judge is published only on the second chain sees its standing; the first chain read keeps a candidate both hold; a chain down is not covered by another's no-document"
+        );
     }
 }

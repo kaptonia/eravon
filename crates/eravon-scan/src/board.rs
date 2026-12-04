@@ -87,8 +87,8 @@ impl Boards {
 
 pub fn by_key<T: Transport>(t: &T, table: &Table, key: &[u8; 32], from: u64, to: a2::seam::Upto) -> R<Vec<Post>> {
     crate::mark::mark(crate::mark::FEATURE);
-    let topics = [vec![a1::order::hex_of(&a1::sol::POSTED.topic0())], vec![], vec![a1::order::hex_of(key)]];
-    let (rows, _) = a2::read::logs_any(t, table, None, &topics, from, to).map_err(Fault::from)?;
+    let topics = vec![vec![a1::order::hex_of(&a1::sol::POSTED.topic0())], vec![], vec![a1::order::hex_of(key)]];
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(None, topics, 2, from, to)).map_err(Fault::from)?;
     let mut out: Vec<Post> = Vec::new();
     let mut boards = Boards::default();
     for v in &rows {
@@ -111,8 +111,8 @@ pub fn by_poster<T: Transport>(t: &T, table: &Table, posters: &[String], from: u
     let mut out: Vec<Post> = Vec::new();
     let mut boards = Boards::default();
     {
-        let topics = [vec![a1::order::hex_of(&a1::sol::POSTED.topic0())], who.clone()];
-        let (rows, _) = a2::read::logs_any(t, table, None, &topics, from, to).map_err(Fault::from)?;
+        let topics = vec![vec![a1::order::hex_of(&a1::sol::POSTED.topic0())], who.clone()];
+        let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(None, topics, 1, from, to)).map_err(Fault::from)?;
         for v in &rows {
             let l = Log::read(v)?;
             let Some(p) = post_of(&l) else { continue };

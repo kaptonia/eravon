@@ -135,6 +135,42 @@ fn hand(c: &Ctx, _f: &Flags, w: &Wire, who: &str, call: &a1::call::Call, value: 
     send(&|| c.key(who, None), land)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cost {
+    pub gas_limit: u64,
+    pub max_fee: [u8; 32],
+    pub priority_fee: [u8; 32],
+    pub fee_source: &'static str,
+    pub balance: String,
+    pub need: String,
+}
+
+impl Cost {
+    pub fn covered(&self) -> bool {
+        covers(&self.balance, &self.need)
+    }
+}
+
+pub fn cost(w: &Wire, who: &str, call: &a1::call::Call, value: &str, o: &Opts) -> R<Cost> {
+    let value_word = word(value)?;
+    let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(Fault::from)?;
+    let at = eravon_chain::seam::quantity(head);
+    let ctx = std::sync::Arc::new((w.clone(), who.to_string(), call.clone(), value.to_string(), o.clone(), at));
+    let (c1, c2, c3) = (ctx.clone(), ctx.clone(), ctx);
+    let (gas_limit, (fees_got, balance)) = eravon_chain::read::both(
+        move || match c1.4.gas_limit {
+            Some(g) => Ok(g),
+            None => limit_at(&c1.0, head, &c1.1, &c1.2, &c1.3),
+        },
+        move || eravon_chain::read::both(move || fees(&c2.4, &c2.0, head), move || eravon_chain::read::balance(&c3.0.t, &c3.0.table, &c3.1, &c3.5).map_err(Fault::from)),
+    );
+    let gas_limit = gas_limit?;
+    let (max_fee, priority_fee, fee_source) = fees_got?;
+    let (balance, _) = balance?;
+    let need = most_spent(&max_fee, gas_limit, &value_word);
+    Ok(Cost { gas_limit, max_fee, priority_fee, fee_source, balance, need })
+}
+
 pub type Land<'a> = &'a mut dyn FnMut(u64, &str, &eravon_watch::order::Broadcast) -> R<()>;
 
 impl Delivered {
@@ -161,6 +197,7 @@ pub fn deliver_key(
 pub fn direct(key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str) -> R<Delivered> {
     let machine = eravon_store::writer::machine_dir().map_err(|e| Fault::Io(format!("直发的记录没处放:{}", e.detail())))?;
     let dir = eravon_send::sent::place(&machine, w.chain_id, &account(who)?, &account(&call.to)?, &call.data, &word(value)?);
+    crate::deskops::direct::note_chain(&machine, &dir, w.chain_id).map_err(record_fault)?;
     direct_at(&dir, key_of, o, w, who, call, value)
 }
 
@@ -263,21 +300,7 @@ pub fn deliver_key_landed(
 ) -> R<Delivered> {
     let value_word = word(value)?;
     a1::gate::sender_current(&w.t, &w.table, who, call)?;
-    let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(Fault::from)?;
-    let at = eravon_chain::seam::quantity(head);
-    let ctx = std::sync::Arc::new((w.clone(), who.to_string(), call.clone(), value.to_string(), o.clone(), at));
-    let (c1, c2, c3) = (ctx.clone(), ctx.clone(), ctx);
-    let (gas_limit, (fees_got, balance)) = eravon_chain::read::both(
-        move || match c1.4.gas_limit {
-            Some(g) => Ok(g),
-            None => limit_at(&c1.0, head, &c1.1, &c1.2, &c1.3),
-        },
-        move || eravon_chain::read::both(move || fees(&c2.4, &c2.0, head), move || eravon_chain::read::balance(&c3.0.t, &c3.0.table, &c3.1, &c3.5).map_err(Fault::from)),
-    );
-    let gas_limit = gas_limit?;
-    let (max_fee, priority_fee, fee_source) = fees_got?;
-    let (balance, _) = balance?;
-    let need = most_spent(&max_fee, gas_limit, &value_word);
+    let Cost { gas_limit, max_fee, priority_fee, fee_source, balance, need } = cost(w, who, call, value, o)?;
     if !covers(&balance, &need) {
         return Err(Fault::Precheck { gate: crate::fault::GATE_FEE.into(), why: fee_why(&balance, &need) });
     }
@@ -753,7 +776,7 @@ mod tests {
     fn wire(at: &str) -> Wire {
         eravon_chain::patience::set_waits(Some(Duration::ZERO));
         let t = eravon_chain::transport::Auto::web_roots().expect("a transport").with_timeout(Duration::from_secs(5));
-        Wire { t, table: eravon_chain::endpoints::Table::new(vec![at.to_string()]).expect("a table"), source: crate::home::Source::Inline, chain_id: 31337, logic: String::new(), registries: Vec::new() }
+        Wire { t, table: eravon_chain::endpoints::Table::new(1, vec![at.to_string()]).expect("a table"), source: crate::home::Source::Inline, chain_id: 31337, logic: String::new(), registries: Vec::new() }
     }
 
     fn key() -> ([u8; 32], String) {
@@ -902,7 +925,7 @@ mod session_tests {
         let mut v = eravon_vault::vault::create(PIN, eravon_store::vault::Seat::Buyer, "主钥", Some(PHRASE), 1_790_000_000).expect("建得出库");
         v.write(&data).expect("落得下盘");
         eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
-        let table = eravon_chain::endpoints::Table::new(vec!["http://127.0.0.1:1".to_string()]).expect("table");
+        let table = eravon_chain::endpoints::Table::new(1, vec!["http://127.0.0.1:1".to_string()]).expect("table");
         let _ = table.chain.set(31337);
         let w = Wire { t: eravon_chain::transport::Auto::web_roots().expect("roots"), table, source: crate::home::Source::Inline, chain_id: 31337, logic: String::new(), registries: Vec::new() };
         let f = crate::shared::Flags::read(&[]).expect("no flags");

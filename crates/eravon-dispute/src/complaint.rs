@@ -117,7 +117,7 @@ fn body(d: &Draft) -> Result<Vec<(String, Value)>, Why> {
 }
 
 fn destination(d: &Draft) -> Result<String, Why> {
-    d.guild.as_deref().map(str::trim).filter(|g| !g.is_empty()).map(str::to_string).ok_or_else(|| why(E_NO_GUILD, format!("判官 {} 不属任何行会,无处投诉", d.judge)))
+    d.guild.as_deref().map(str::trim).filter(|g| !g.is_empty()).map(str::to_string).ok_or_else(|| why(E_NO_GUILD, format!("已知的行会里没有收判官 {} 的", d.judge)))
 }
 
 

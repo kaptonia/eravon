@@ -15,10 +15,7 @@ pub fn registries(injected: &[String]) -> Result<Vec<String>, Absent> {
     if !injected.is_empty() {
         return Ok(injected.iter().map(|s| s.to_ascii_lowercase()).collect());
     }
-    match eravon_literals::constants::judge_registries().get() {
-        Some(list) if !list.is_empty() => Ok(list.iter().map(|r| r.address.to_ascii_lowercase()).collect()),
-        _ => Err(Absent::NoRegistry),
-    }
+    Ok(vec![eravon_literals::constants::judge_registry().to_ascii_lowercase()])
 }
 
 impl Wire {
@@ -29,15 +26,20 @@ impl Wire {
     }
 
     pub fn of(data: &str, addr: &str, injected: &[String], now: u64) -> Result<Wire, Absent> {
+        let chain = eravon_vault::store::network(data, addr).map_err(|e| Absent::Unreachable(format!("无法读取身份设置:{}", e.name())))?;
+        Wire::of_chain(data, addr, chain, injected, now)
+    }
+
+    pub fn of_chain(data: &str, addr: &str, chain: u64, injected: &[String], now: u64) -> Result<Wire, Absent> {
         let registries = registries(injected)?;
-        let nodes = match eravon_vault::store::endpoints(data, addr) {
+        let (nodes, facts) = match eravon_vault::store::reach(data, addr, chain) {
             Ok(t) => t,
             Err(e) => return Err(Absent::Unreachable(format!("无法读取身份设置:{}", e.name()))),
         };
         if nodes.is_empty() {
             return Err(Absent::Unreachable("端点表还没配".into()));
         }
-        let table = Table::new(nodes).map_err(|e| Absent::Unreachable(e.name().to_string()))?;
+        let table = Table::new(chain, nodes).map_err(|e| Absent::Unreachable(e.name().to_string()))?.with_facts(facts).with_kin(eravon_vault::store::kin(data, addr));
         let t = Auto::web_roots().map_err(|e| Absent::Unreachable(e.name().to_string()))?;
         Ok(Wire { t, table, registries, now })
     }

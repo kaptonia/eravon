@@ -8,7 +8,7 @@ use crate::shell::Shell;
 
 pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     Some(match a.step {
-        Step::PeNew | Step::PeOpen | Step::PeSet | Step::PeSeries | Step::PeTierAdd | Step::PeTierDel | Step::PeTierSet | Step::PeCand | Step::PeCands | Step::PeTab | Step::PeSave | Step::PePublish | Step::PeImport | Step::PeImage | Step::PeImageDel | Step::PeLeave | Step::PeAsk => edit(sh, a),
+        Step::PeNew | Step::PeOpen | Step::PeSet | Step::PeChains | Step::PeChainToken | Step::PeEvery | Step::PeSeries | Step::PeTierAdd | Step::PeTierDel | Step::PeTierSet | Step::PeCand | Step::PeCands | Step::PeTab | Step::PeSave | Step::PePublish | Step::PePublishNow | Step::PePublishGo | Step::PePublishSend | Step::PePublishRead | Step::PePublishCancel | Step::PeImport | Step::PeImage | Step::PeImageDel | Step::PeLeave | Step::PeAsk => edit(sh, a),
         Step::GoodsSearch
         | Step::PdOpen
         | Step::PdBack
@@ -49,14 +49,55 @@ fn save(sh: &mut Shell) -> Said {
     Ok("保存".into())
 }
 
-fn publish(sh: &mut Shell, board: bool) -> Said {
+fn pass(sh: &mut Shell, step: Step) -> Said {
+    use crate::house::seller::goods::Pass;
+    let held = goods(sh)?.pass.clone();
+    let now = sh.desk.now();
+    let key = crate::house::orders::Key::of(&sh.desk.session, &sh.goods_key());
+    let said = match (step, held) {
+        (Step::PePublishCancel, Some(_)) => {
+            goods(sh)?.pass = None;
+            word(crate::house::i18n::Key::CfBack)
+        }
+        (Step::PePublishGo, Some(Pass::Deposit { board, .. })) => {
+            let ok = word(if board { crate::house::i18n::Key::GoodsPublished } else { crate::house::i18n::Key::GoodsPublishedBare });
+            let draft = word(crate::house::i18n::Key::GoodsSavedDraft);
+            sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| gd.publish_go(data, addr, field, now, signer, &key, board, &ok, &draft));
+            word(crate::house::i18n::Key::GoodsPublishGo)
+        }
+        (Step::PePublishSend, Some(Pass::Gas { .. })) => {
+            let ok = word(crate::house::i18n::Key::GoodsPublished);
+            sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| gd.publish_send(data, addr, field, now, signer, &key, &ok));
+            word(crate::house::i18n::Key::GoodsPublish)
+        }
+        (Step::PePublishRead, Some(Pass::Gas { .. })) => {
+            sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| {
+                let rows = gd.gas_rows(data, addr, field, now, signer, &gd.sending());
+                gd.pass = Some(Pass::Gas { rows });
+            });
+            word(crate::house::i18n::Key::SetReadGas)
+        }
+        _ => "这一张没开,不动".to_string(),
+    };
+    sh.desk.tr.push(step, eravon_goods::mark::FEATURE, said.clone());
+    Ok(said)
+}
+
+fn publish(sh: &mut Shell, step: Step, board: bool) -> Said {
     let ok = word(if board { crate::house::i18n::Key::GoodsPublished } else { crate::house::i18n::Key::GoodsPublishedBare });
     let draft = word(crate::house::i18n::Key::GoodsSavedDraft);
     let now = sh.desk.now();
     let key = crate::house::orders::Key::of(&sh.desk.session, &sh.goods_key());
-    sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| gd.publish(data, addr, field, now, signer, &key, board, &ok, &draft));
+    let sheets = step == Step::PePublish;
+    sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| {
+        if sheets {
+            gd.publish(data, addr, field, now, signer, &key, board, &ok, &draft)
+        } else {
+            gd.publish_now(data, addr, field, now, signer, &key, board, &ok, &draft)
+        }
+    });
     let said = if board { "发布" } else { "只发布,不上公告板" };
-    sh.desk.tr.push(Step::PePublish, eravon_goods::mark::FEATURE, said.into());
+    sh.desk.tr.push(step, eravon_goods::mark::FEATURE, said.into());
     Ok(said.into())
 }
 
@@ -64,8 +105,7 @@ fn fees_confirm(sh: &mut Shell) -> Said {
     let id = goods(sh)?.shown.as_ref().map(|s| s.id.clone()).ok_or_else(|| "先打开一件商品".to_string())?;
     let now = sh.desk.now();
     let ok = word(crate::house::i18n::Key::GoodsFeesConfirmed);
-    let id2 = id.clone();
-    sh.spawn_goods_at(Site::Page, move |gd, data, addr, field, signer| gd.confirm_fees(data, addr, field, now, signer, &id2, &ok));
+    sh.spawn_goods_at(Site::Page, move |gd, data, addr, field, signer| gd.confirm_fees(data, addr, field, now, signer, &ok));
     sh.desk.tr.push(Step::PdFeesConfirm, eravon_goods::mark::FEATURE, id.clone());
     Ok(format!("确认新费用 {id}"))
 }
@@ -79,8 +119,8 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
     let key = crate::house::orders::Key::of(&sh.desk.session, &sh.goods_key());
     if a.step == Step::PdPost {
         let ok = word(crate::house::i18n::Key::GoodsPostedSaid);
-        let id2 = id.clone();
-        sh.spawn_goods_at(Site::Page, move |gd, data, addr, field, signer| gd.post(data, addr, field, now, signer, &key, &id2, &ok));
+        let chain = chain_arg(a)?;
+        sh.spawn_goods_at(Site::Page, move |gd, data, addr, field, signer| gd.post(data, addr, field, now, signer, &key, chain, &ok));
         sh.desk.tr.push(Step::PdPost, eravon_goods::mark::FEATURE, id.clone());
         return Ok(format!("上板 {id}"));
     }
@@ -100,29 +140,79 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
     Ok(format!("链上下架 {id}"))
 }
 
+fn chain_arg(a: &Act) -> Result<Option<u64>, String> {
+    match a.opt("chain") {
+        None => Ok(None),
+        Some(x) => x.trim().parse::<u64>().map(Some).map_err(|_| format!("chain 要链号,给的是 {x:?}")),
+    }
+}
+
 fn edit(sh: &mut Shell, a: &Act) -> Said {
     let (data, addr, field, now) = (sh.desk.data.clone(), sh.goods_key(), sh.desk.sh.seller.field.clone(), sh.desk.now());
     let signer = eravon_goods::sign::Signer::of(Some(&sh.desk.session), &sh.goods_key());
-    if a.step == Step::PeSave || a.step == Step::PePublish {
+    if matches!(a.step, Step::PePublishGo | Step::PePublishSend | Step::PePublishRead | Step::PePublishCancel) {
+        return pass(sh, a.step);
+    }
+    if matches!(a.step, Step::PeSave | Step::PePublish | Step::PePublishNow) {
         if goods(sh)?.edit.is_none() {
             return Err("编辑页没开".to_string());
         }
-        return if a.step == Step::PeSave {
-            save(sh)
-        } else {
-            match a.opt("board") {
-                None | Some("true") => publish(sh, true),
-                Some("false") => publish(sh, false),
-                Some(other) => Err(format!("board 只收 true 与 false,给的是 {other}")),
-            }
+        if a.step == Step::PeSave {
+            return save(sh);
+        }
+        let board = match a.opt("board") {
+            None | Some("true") => true,
+            Some("false") => false,
+            Some(other) => return Err(format!("board 只收 true 与 false,给的是 {other}")),
         };
+        return publish(sh, a.step, board);
     }
+    let home = crate::house::seller::goods::chains_of(&data, &addr);
     let gd = goods(sh)?;
     let need_edit = |gd: &Goods| -> Result<(), String> { if gd.edit.is_some() { Ok(()) } else { Err("编辑页没开".to_string()) } };
     let say = match a.step {
         Step::PeNew => {
-            gd.new_one();
+            gd.new_one(home.first().copied().unwrap_or_else(|| crate::house::coin::here(&data, &addr)));
             word(crate::house::i18n::Key::GoodsNew)
+        }
+        Step::PeChains => {
+            need_edit(gd)?;
+            let v = a.arg("v")?;
+            let chains: Vec<u64> = v.split(',').map(str::trim).filter(|x| !x.is_empty()).map(|x| x.parse::<u64>().map_err(|_| format!("链号要是整数:{x}"))).collect::<Result<_, _>>()?;
+            if chains.is_empty() {
+                return Err("发布链至少一条".to_string());
+            }
+            if let Some(x) = chains.iter().find(|c| !home.contains(c)) {
+                return Err(format!("{}:{x}", crate::fault::Known::ChainNotAdded.as_str()));
+            }
+            let e = gd.edit.as_mut().expect("asked above");
+            if e.every {
+                return Err("在所有链同时上架开着:发布链即这个家的全部链".to_string());
+            }
+            e.set_chains(&data, chains);
+            format!("发布链 {}", e.chains.iter().map(u64::to_string).collect::<Vec<_>>().join(","))
+        }
+        Step::PeChainToken => {
+            need_edit(gd)?;
+            let (ch, v) = (a.arg("chain")?, a.arg("v")?);
+            let ch: u64 = ch.trim().parse().map_err(|_| format!("链号要是整数:{ch}"))?;
+            let e = gd.edit.as_mut().expect("asked above");
+            if !e.chains.contains(&ch) || ch == e.chain {
+                return Err(format!("{}:链 {ch} 不是这件商品首件以外的发布链", eravon_goods::goods::E_GOODS_TOKEN_NOT_ON_CHAIN));
+            }
+            let at = eravon_goods::goods::pick_token(&data, ch, &v).map_err(|x| format!("{}:{}", x.name(), x.detail()))?;
+            e.set_piece_token(ch, &at);
+            format!("链 {ch} 这一件的币 {at}")
+        }
+        Step::PeEvery => {
+            need_edit(gd)?;
+            let on = match a.arg("on")?.as_str() {
+                "true" => true,
+                "false" => false,
+                x => return Err(format!("on 只收 true 或 false,给的是 {x:?}")),
+            };
+            gd.edit.as_mut().expect("asked above").set_every(&data, on, &home);
+            format!("在所有链同时上架 · {on}")
         }
         Step::PeOpen => {
             let id = a.arg("id")?;
@@ -143,14 +233,14 @@ fn edit(sh: &mut Shell, a: &Act) -> Said {
             let known = gd.series_known();
             let d = &mut gd.edit.as_mut().expect("asked above").draft;
             match eravon_goods::series::pick(d, &v, &known) {
-                Ok(eravon_goods::series::Picked::None) => "不分段".to_string(),
-                Ok(eravon_goods::series::Picked::New(id)) => format!("新系列 {id}"),
-                Ok(eravon_goods::series::Picked::Known(k)) => format!("系列 {} · 第 {} 段", k.id, d.stage),
+                Ok(eravon_goods::series::Picked::None) => "不分期".to_string(),
+                Ok(eravon_goods::series::Picked::New(id)) => format!("开启分期 {id}"),
+                Ok(eravon_goods::series::Picked::Known(k)) => format!("分期 {} · 第 {} 期", k.id, d.stage),
                 Err(eravon_goods::series::NotPicked::Full(k)) => {
                     gd.said = Some(crate::house::seller::Said::bad(eravon_goods::series::E_SERIES_JUDGE, crate::fill!(crate::house::i18n::Key::GoodsSeriesFull; k.stages.to_string())));
-                    return Ok(format!("系列 {} · {}", k.id, said_of(&gd.said)));
+                    return Ok(format!("分期 {} · {}", k.id, said_of(&gd.said)));
                 }
-                Err(eravon_goods::series::NotPicked::Unknown(id)) => return Err(format!("本席没有这个系列:{id}")),
+                Err(eravon_goods::series::NotPicked::Unknown(id)) => return Err(format!("本席没有这个分期:{id}")),
                 Err(eravon_goods::series::NotPicked::Random(e)) => return Err(e),
             }
         }
@@ -276,7 +366,7 @@ pub(crate) fn follow(sh: &mut Shell, to: Leave) {
         }
         Leave::Seat(s) => {
             if s != sh.desk.seat() {
-                crate::house::act::family_said_started(sh, crate::action::Action::SwitchRole);
+                crate::house::act::family_said_started(sh, crate::action::Action::SwitchRole { to: eravon_vault::vault::role_of(s.store()) });
             }
         }
         Leave::Close => sh.desk.close_asked = true,
@@ -318,16 +408,16 @@ fn shown(sh: &mut Shell, a: &Act) -> Said {
             gd.back();
             word(crate::house::i18n::Key::ModeBack)
         }
-        Step::PdCopy => match gd.copy(&word(crate::house::i18n::Key::SaidCopied)) {
+        Step::PdCopy => match gd.copy(chain_arg(a)?, &word(crate::house::i18n::Key::SaidCopied)) {
             Some(l) => format!("复制 {} 字节", l.len()),
             None => format!("没有可复制的链接 · {}", said_of(&gd.said)),
         },
-        Step::PdPreview => match gd.preview() {
+        Step::PdPreview => match gd.preview(chain_arg(a)?) {
             Some(l) => format!("预览 · 交系统浏览器打开 {} 字节", l.len()),
             None => format!("没有可预览的链接 · {}", said_of(&gd.said)),
         },
         Step::PdQr => {
-            gd.qr();
+            gd.qr(chain_arg(a)?);
             match gd.shown.as_ref().and_then(|s| s.qr.as_ref()) {
                 Some(q) if q.fits => format!("二维码 · 边长 {}", q.modules.as_ref().map_or(0, |(n, _)| *n)),
                 Some(q) => format!("{} · {} / {} B", word(crate::house::i18n::Key::GoodsQrOver), q.link.len(), eravon_literals::constants::QR_BYTE_BUDGET),

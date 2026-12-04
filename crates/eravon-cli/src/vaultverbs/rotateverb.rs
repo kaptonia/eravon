@@ -15,10 +15,78 @@ fn chains(cs: &[OnChain]) -> Out {
                     Seg::Unread(w) => w.clone(),
                     _ => String::new(),
                 };
-                Out::O(vec![("chainId", Out::N(c.chain)), ("detail", Out::S(detail)), ("name", Out::S(c.name.to_string())), ("seat", Out::S(c.seat.word().to_string())), ("state", Out::S(c.seg.word().to_string()))])
+                Out::O(vec![("chainId", Out::N(c.chain)), ("detail", Out::S(detail)), ("name", Out::S(c.name.clone())), ("seat", Out::S(c.seat.word().to_string())), ("state", Out::S(c.seg.word().to_string())), ("stop", stop(&c.stop))])
             })
             .collect(),
     )
+}
+
+pub fn stop(s: &Option<(String, String)>) -> Out {
+    match s {
+        Some((step, why)) => Out::O(vec![("step", Out::S(step.clone())), ("why", Out::S(why.clone()))]),
+        None => Out::Null,
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChainCount {
+    pub chain: u64,
+    pub name: String,
+    pub cases: usize,
+    pub deposits: usize,
+    pub handed: usize,
+    pub offers: usize,
+    pub orders: usize,
+    pub unread: usize,
+}
+
+pub fn chain_counts(l: &Checklist) -> Vec<ChainCount> {
+    let mut order: Vec<(u64, String)> = Vec::new();
+    for c in &l.chains {
+        if !order.iter().any(|(x, _)| *x == c.chain) {
+            order.push((c.chain, c.name.clone()));
+        }
+    }
+    order
+        .into_iter()
+        .map(|(chain, name)| ChainCount {
+            chain,
+            name,
+            cases: l.case_chains.iter().filter(|x| x.1 == chain).count(),
+            deposits: l.deposit_chains.iter().filter(|x| x.1 == chain).count(),
+            handed: l.handed.iter().filter(|x| x.1 == chain).count(),
+            offers: l.offers.iter().filter(|x| x.1 == chain).count(),
+            orders: l.orders.iter().filter(|x| x.1 == chain).count(),
+            unread: l.cases_unread.iter().filter(|x| x.0 == chain).count(),
+        })
+        .collect()
+}
+
+pub fn by_chain(l: &Checklist) -> Out {
+    let count = |n: usize| Out::N(n as u64);
+    Out::A(
+        chain_counts(l)
+            .into_iter()
+            .map(|c| {
+                let seats = l.chains.iter().filter(|x| x.chain == c.chain).map(|x| Out::O(vec![("seat", Out::S(x.seat.word().to_string())), ("state", Out::S(x.seg.word().to_string())), ("stop", stop(&x.stop))])).collect();
+                Out::O(vec![
+                    ("cases", count(c.cases)),
+                    ("chainId", Out::N(c.chain)),
+                    ("deposits", count(c.deposits)),
+                    ("handed", count(c.handed)),
+                    ("name", Out::S(c.name)),
+                    ("offers", count(c.offers)),
+                    ("orders", count(c.orders)),
+                    ("seats", Out::A(seats)),
+                    ("unread", count(c.unread)),
+                ])
+            })
+            .collect(),
+    )
+}
+
+pub fn former_on(l: &Checklist) -> Out {
+    Out::A(l.former_on.iter().map(|(c, k)| Out::O(vec![("chainId", Out::N(*c)), ("key", Out::S(k.clone()))])).collect())
 }
 
 fn hex(d: &[u8; 32]) -> String {
@@ -33,10 +101,12 @@ fn list_rows(l: &Checklist) -> Vec<(&'static str, Out)> {
     let seat = |s: &eravon_store::vault::Seat| ("seat", Out::S(s.word().to_string()));
     let items = |v: &[(String, u64, [u8; 32], eravon_store::vault::Seat)]| Out::A(v.iter().map(|(id, c, d, st)| Out::O(vec![("chainId", Out::N(*c)), ("digest", Out::S(hex(d))), ("id", Out::S(id.clone())), seat(st)])).collect());
     vec![
+        ("byChain", by_chain(l)),
         ("cases", Out::A(l.cases.iter().map(|x| Out::S(x.clone())).collect())),
         ("casesUnread", Out::A(l.cases_unread.iter().map(|(c, n, w, st)| Out::O(vec![("chainId", Out::N(*c)), ("name", Out::S(n.clone())), seat(st), ("why", Out::S(w.clone()))])).collect())),
         ("chains", chains(&l.chains)),
         ("deposits", Out::A(l.deposits.iter().map(|x| Out::S(x.clone())).collect())),
+        ("formerOn", former_on(l)),
         ("fund", Out::S(l.fund.clone().unwrap_or_default())),
         ("handed", Out::A(l.handed.iter().map(|(id, c, inst, st)| Out::O(vec![("chainId", Out::N(*c)), ("id", Out::S(id.clone())), ("instance", Out::S(inst.clone())), seat(st)])).collect())),
         ("historyLinked", Out::B(true)),
@@ -87,9 +157,10 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
     let mut keep = flag_on(f, "--continue")?;
     let s = c.session(f.one("--passcode"))?;
     let (let_expire, revoke) = (f.many("--let-expire"), f.many("--revoke"));
-    let reach = rotate::Reach::of(f)?;
+    let reach = rotate::Reach::of(f, c.chain)?;
     let leave = flag_on(f, "--leave-coins")?;
     let i = rotate::In { data: &c.data, s: &s, reach: &reach, seat: c.seat, old: &who, now: c.now, let_expire: &let_expire, revoke: &revoke, coins: None };
+    rotate::on_home(&i)?;
     let listing = if told && !keep { None } else { Some(rotate::listed(&i)?) };
     let part = match &listing {
         Some((from, _, l)) => rotate::part_way(&c.data, &who, from, l)?,

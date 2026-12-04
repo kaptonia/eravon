@@ -7,7 +7,7 @@ const TERMS: &str = "0xf44db2165e72662499b472548965aac9cb5a7d940a0a677f7830a2780
 #[test]
 fn a_receipt_is_read_in_its_listings_generation() {
     use eravon_literals::constants as k7;
-    assert!(k7::select_chain(k7::TRIAL_SEPOLIA.chain_id), "Sepolia carries the trial row");
+    assert_eq!(k7::past_rows(k7::TRIAL_SEPOLIA.chain_id).first().map(|r| r.logic), Some(k7::TRIAL_SEPOLIA.logic), "Sepolia carries the trial row");
     let zero = "0x0000000000000000000000000000000000000000";
     let doc = |prev: Option<&str>| {
         let mut m = vec![
@@ -26,7 +26,7 @@ fn a_receipt_is_read_in_its_listings_generation() {
         k1::canon::canonical(&k1::Value::Obj(m)).expect("canonical")
     };
     let trial = k7::TRIAL_SEPOLIA.logic;
-    let current = k7::active_standard().logic;
+    let current = k7::STANDARD_TABLE.logic;
     let r = k3::receipt::receipt_under(trial, &doc(None)).expect("the trial form");
     assert_eq!(r.prev, zero);
     assert_eq!(r.current_form(), doc(Some(zero)), "kept with the zero prev");

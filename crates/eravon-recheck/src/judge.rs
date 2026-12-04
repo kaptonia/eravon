@@ -78,6 +78,7 @@ fn under<T: Transport>(t: &T, table: &Table, c: &Case, registries: &[String], ro
         let mut ws: Vec<Window> = declared.iter().filter(|w| w.chain_id != c.chain_id).cloned().collect();
         ws.push(Window::to_head(
             c.chain_id,
+            table.facts.floor,
             head,
             regs.iter().cloned().map(Emitter::Address).chain(classes.iter().cloned().map(Emitter::Class)).collect(),
             senders.clone(),
@@ -135,7 +136,7 @@ fn pool_root(records: impl IntoIterator<Item = Vec<String>>, judge: &str) -> Opt
 
 fn logs_for<T: Transport>(t: &T, table: &Table, registries: &[String], addrs: &[String]) -> R<Logs> {
     if registries.is_empty() || addrs.is_empty() {
-        let book = eravon_scan::succession::logs(t, table)?;
+        let book = eravon_scan::succession::lines(t, table, addrs)?;
         return Ok(Logs { declarations: book.declarations, accessions: book.accessions, ..Logs::default() });
     }
     eravon_cands::registry::logs_over(t, table, registries, addrs).map_err(|a| Fault::Form(format!("{}:{a:?}", a.name())))

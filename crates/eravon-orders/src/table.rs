@@ -11,6 +11,7 @@ use crate::{Why, Wire, a3w, a5w, why};
 
 #[derive(Clone, Debug)]
 pub struct Row {
+    pub chain_id: u64,
     pub instance: String,
     pub case_id: String,
     pub record: String,
@@ -33,6 +34,21 @@ pub struct Row {
     pub past: bool,
     pub logic: String,
     pub series: Option<eravon_terms::doc::Series>,
+}
+
+pub fn in_flight(rows: &[Row], fund: &str) -> Vec<(String, eravon_terms::u256::U256)> {
+    let mut out: Vec<(String, eravon_terms::u256::U256)> = Vec::new();
+    for v in rows.iter().filter_map(|r| r.chain.as_ref()) {
+        if v.deposit.is_zero() || !v.seller_fund.eq_ignore_ascii_case(fund) {
+            continue;
+        }
+        let token = v.token.to_ascii_lowercase();
+        match out.iter_mut().find(|(t, _)| *t == token) {
+            Some((_, sum)) => *sum = sum.overflowing_add(&v.deposit).0,
+            None => out.push((token, v.deposit)),
+        }
+    }
+    out
 }
 
 impl Row {
@@ -62,7 +78,16 @@ pub fn number(n: &a3::OrderNo) -> String {
     format!("{}-{:03}", n.month.replace('-', ""), n.seq)
 }
 
+pub fn number_on(chain: u64, n: &a3::OrderNo) -> String {
+    let bare = number(n);
+    match eravon_literals::constants::order_prefix(chain) {
+        p if p.is_empty() => bare,
+        p => format!("{p}-{bare}"),
+    }
+}
+
 struct Local {
+    chain: u64,
     instance: String,
     case_id: String,
     record: String,
@@ -121,14 +146,14 @@ fn in_force(w: &Wire<'_>, l: Option<&Local>) -> bool {
 
 pub fn handed_on(data: &str, owners: &[String], instance: &str, w: &Wire<'_>) -> Result<bool, Why> {
     for o in owners {
-        if let Some(by) = locals(data, o, Side::Buyer)?.into_iter().find(|l| l.instance.eq_ignore_ascii_case(instance)).and_then(|l| l.handed_by) {
+        if let Some(by) = locals(data, o, Side::Buyer, w.table.on)?.into_iter().find(|l| l.instance.eq_ignore_ascii_case(instance)).and_then(|l| l.handed_by) {
             return hand_holds(w, &by, instance);
         }
     }
     Ok(false)
 }
 
-fn locals(data: &str, me: &str, side: Side) -> Result<Vec<Local>, Why> {
+fn locals(data: &str, me: &str, side: Side, chain: u64) -> Result<Vec<Local>, Why> {
     let s = eravon_vault::store::open_read(data).map_err(a5w)?;
     let (b, kind) = match side {
         Side::Seller => (Box_::Orders, Kind::Receipt),
@@ -140,7 +165,6 @@ fn locals(data: &str, me: &str, side: Side) -> Result<Vec<Local>, Why> {
         Err(e) => return Err(a5w(e)),
     };
     let mut out = Vec::new();
-    let net = eravon_literals::constants::current_network().standard.chain_id;
     for r in rows.into_iter().filter(|r| r.kind == kind) {
         let order = match side {
             Side::Seller => Some(Order::of(&r)?),
@@ -156,20 +180,26 @@ fn locals(data: &str, me: &str, side: Side) -> Result<Vec<Local>, Why> {
             (None, Side::Buyer) => pack.map(|p| p.listing),
             (None, Side::Seller) => None,
         };
-        if listing.as_ref().is_some_and(|l| l.chain_id != net) {
+        let on = match (&order, &listing) {
+            (Some(o), _) => eravon_watch::poll::order_chain(data, me, o),
+            (None, Some(l)) => l.chain_id,
+            (None, None) => r.field(eravon_watch::order::CHAIN).and_then(|x| x.parse().ok()).unwrap_or_else(|| eravon_vault::store::network(data, me).unwrap_or(eravon_literals::constants::default_network().chain_id)),
+        };
+        if on != chain {
             continue;
         }
-        let past = !eravon_literals::constants::past_rows().is_empty()
+        let past = !eravon_literals::constants::past_rows(chain).is_empty()
             && match (&order, side) {
                 (Some(o), _) => eravon_watch::poll::made_past(data, me, o),
                 (None, Side::Buyer) => s
                     .part(me, b, &r.id, "pack.json")
                     .ok()
                     .and_then(|p| eravon_link::pack::pack(&p).ok())
-                    .is_some_and(|p| eravon_watch::poll::made_under(&p.listing.logic, "").1),
+                    .is_some_and(|p| eravon_watch::poll::made_under(p.listing.chain_id, &p.listing.logic, "").1),
                 (None, Side::Seller) => false,
             };
         out.push(Local {
+            chain,
             instance: order.as_ref().map(|o| o.instance.clone()).or_else(|| r.field("instance").map(str::to_string)).unwrap_or_default().to_ascii_lowercase(),
             case_id: order.as_ref().map(|o| o.case_id.clone()).or_else(|| r.field("caseId").map(str::to_string)).unwrap_or_default(),
             record: r.id.clone(),
@@ -190,14 +220,14 @@ pub fn shown(past: bool, switch: bool) -> bool {
     !past || switch
 }
 
-fn union(locals: Vec<Local>, cases: &[a3::Case]) -> Vec<(Option<Local>, Option<a3::Case>)> {
+fn union(locals: Vec<Local>, cases: &[a3::Case], chain: u64) -> Vec<(Option<Local>, Option<a3::Case>)> {
     let mut out: Vec<(Option<Local>, Option<a3::Case>)> = Vec::new();
     for l in locals {
-        let c = cases.iter().find(|c| c.instance.eq_ignore_ascii_case(&l.instance)).cloned();
+        let c = cases.iter().find(|c| l.chain == chain && c.instance.eq_ignore_ascii_case(&l.instance)).cloned();
         out.push((Some(l), c));
     }
     for c in cases {
-        if !out.iter().any(|(_, x)| x.as_ref().is_some_and(|x| x.instance.eq_ignore_ascii_case(&c.instance))) {
+        if !out.iter().any(|(l, x)| x.as_ref().is_some_and(|x| x.instance.eq_ignore_ascii_case(&c.instance)) && l.as_ref().is_none_or(|l| l.chain == chain)) {
             out.push((None, Some(c.clone())));
         }
     }
@@ -220,14 +250,14 @@ pub fn table(data: &str, me: &str, side: Side, w: &Wire<'_>) -> Result<Table, Wh
 
 pub fn keys_of(data: &str, me: &str, side: Side) -> Result<Vec<String>, Why> {
     match side {
-        Side::Seller => eravon_vault::keyset::seller(data, me).map_err(|e| (e.name().to_string(), e.detail())),
+        Side::Seller => eravon_watch::scan::party_keys(data, me),
         Side::Buyer => Ok(vec![me.to_string()]),
     }
 }
 
-pub fn record_at(data: &str, owners: &[String], side: Side, instance: &str) -> Result<Option<String>, Why> {
+pub fn record_at(data: &str, owners: &[String], side: Side, chain: u64, instance: &str) -> Result<Option<String>, Why> {
     for o in owners {
-        if let Some(l) = locals(data, o, side)?.into_iter().find(|l| l.instance.eq_ignore_ascii_case(instance)) {
+        if let Some(l) = locals(data, o, side, chain)?.into_iter().find(|l| l.instance.eq_ignore_ascii_case(instance)) {
             return Ok(Some(l.record));
         }
     }
@@ -247,12 +277,67 @@ pub fn table_one(data: &str, me: &str, side: Side, w: &Wire<'_>, instance: &str)
 }
 
 pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: &Wire<'_>, only: Option<&str>) -> Result<Table, Why> {
+    rows_on(data, owners, keys, side, &Reach::Wire(w), only)
+}
+
+pub fn table_unread(data: &str, me: &str, side: Side, chain: u64, why: Why) -> Result<Table, Why> {
+    let owners = match side {
+        Side::Seller => eravon_vault::store::archive_of(data, me).map_err(|e| (e.name().to_string(), e.detail()))?,
+        Side::Buyer => vec![me.to_string()],
+    };
+    rows_unread(data, &owners, &keys_of(data, me, side)?, side, chain, why)
+}
+
+pub fn rows_unread(data: &str, owners: &[String], keys: &[String], side: Side, chain: u64, why: Why) -> Result<Table, Why> {
+    rows_on(data, owners, keys, side, &Reach::Unread { chain, why }, None)
+}
+
+pub enum Reach<'a, 'b> {
+    Wire(&'a Wire<'b>),
+    Unread { chain: u64, why: Why },
+}
+
+impl Reach<'_, '_> {
+    fn on(&self) -> u64 {
+        match self {
+            Reach::Wire(w) => w.table.on,
+            Reach::Unread { chain, .. } => *chain,
+        }
+    }
+
+    fn chain_id(&self) -> u64 {
+        match self {
+            Reach::Wire(w) => w.chain_id,
+            Reach::Unread { chain, .. } => *chain,
+        }
+    }
+
+    fn logic(&self) -> String {
+        match self {
+            Reach::Wire(w) => w.logic.to_string(),
+            Reach::Unread { .. } => eravon_literals::constants::STANDARD_TABLE.logic.to_string(),
+        }
+    }
+
+    fn wire(&self) -> Option<&Wire<'_>> {
+        match self {
+            Reach::Wire(w) => Some(w),
+            Reach::Unread { .. } => None,
+        }
+    }
+}
+
+fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &Reach<'_, '_>, only: Option<&str>) -> Result<Table, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     let me = owners.first().map(String::as_str).unwrap_or_default();
     let mut cases: Vec<a3::Case> = Vec::new();
     let (mut foreign, mut agreement) = (0u64, String::new());
     let mut unscanned: Option<Why> = None;
-    match a3::by_keys(w.t, w.table, w.logic, side, keys, 0, eravon_chain::seam::Upto::Latest, &[]) {
+    let scanned = match reach {
+        Reach::Wire(w) => a3::by_keys(w.t, w.table, w.logic, side, keys, 0, eravon_chain::seam::Upto::Latest, &[]).map_err(a3w),
+        Reach::Unread { why, .. } => Err(why.clone()),
+    };
+    match scanned {
         Ok(s) => {
             foreign += s.foreign;
             agreement = s.agreement.to_string();
@@ -262,18 +347,21 @@ pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: 
                 }
             }
         }
-        Err(e) => unscanned = Some(a3w(e)),
+        Err(e) => unscanned = Some(e),
     }
     let sweep = a3::Sweep { cases, foreign, agreement: if agreement == "single" { "single" } else { "agreed" } };
     let mut mine = Vec::new();
     for o in owners {
-        mine.extend(locals(data, o, side)?);
+        mine.extend(locals(data, o, side, reach.on())?);
     }
-    let pairs = union(mine, &sweep.cases);
+    let pairs = union(mine, &sweep.cases, reach.on());
     let mut stamps: Vec<(u64, u64)> = Vec::new();
     let mut refused: Option<Why> = None;
-    a3::ahead_stamps(w.t, w.table, &sweep.cases.iter().map(|c| c.block).collect::<Vec<_>>());
+    if let Some(w) = reach.wire() {
+        a3::ahead_stamps(w.t, w.table, &sweep.cases.iter().map(|c| c.block).collect::<Vec<_>>());
+    }
     for c in &sweep.cases {
+        let Some(w) = reach.wire() else { break };
         if !stamps.iter().any(|(b, _)| *b == c.block) {
             match a3::block_stamp(w.t, w.table, c.block) {
                 Ok(t) => stamps.push((c.block, t)),
@@ -298,7 +386,7 @@ pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: 
         pairs.retain(|(l, c)| is(l, c));
     }
     let labels = crate::label::all(data, me)?;
-    let inputs: Vec<(Option<State>, bool, String)> = pairs.iter().map(|(l, _)| local_inputs(l.as_ref(), side, w)).collect();
+    let inputs: Vec<(Option<State>, bool, String)> = pairs.iter().map(|(l, _)| local_inputs(l.as_ref(), side, reach.wire())).collect();
     let reads_chain = |l: &Option<Local>, c: &Option<a3::Case>, local: Option<State>| -> bool {
         c.is_some() || matches!(local, Some(State::Deployed) | Some(State::Expired)) || (side == Side::Buyer && l.is_some()) || (unscanned.is_some() && l.is_some())
     };
@@ -306,7 +394,7 @@ pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: 
     let instance_of = |l: &Option<Local>, c: &Option<a3::Case>| c.as_ref().map(|c| c.instance.to_ascii_lowercase()).or_else(|| l.as_ref().map(|l| l.instance.clone())).unwrap_or_default();
     let case_id_of = |l: &Option<Local>, c: &Option<a3::Case>| c.as_ref().map(|c| c.case_id.clone()).or_else(|| l.as_ref().map(|l| l.case_id.clone())).unwrap_or_default();
     let wanted: Vec<(String, u64)> = pairs.iter().zip(&inputs).filter(|((l, c), i)| reads_chain(l, c, i.0)).map(|((l, c), _)| (instance_of(l, c), opened_of(l, c))).filter(|(i, _)| !i.is_empty()).collect();
-    let mut events: Vec<(String, Vec<view::Ev>)> = match eravon_chain::recall::current().is_none().then(|| view::events_of_many(w, &wanted)) {
+    let mut events: Vec<(String, Vec<view::Ev>)> = match reach.wire().filter(|_| eravon_chain::recall::current().is_none()).map(|w| view::events_of_many(w, &wanted)) {
         Some(Ok(evs)) => wanted.iter().map(|(i, _)| i.clone()).zip(evs).collect(),
         _ => Vec::new(),
     };
@@ -317,9 +405,11 @@ pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: 
         .zip(&inputs)
         .filter(|((l, c), i)| reads_chain(l, c, i.0))
         .map(|((l, c), _)| (instance_of(l, c), case_id_of(l, c)))
-        .filter(|(i, _)| !i.is_empty() && !crate::ended::serves(&kept, w.chain_id, i, events.iter().find(|(x, _)| x == i).map(|(_, e)| e.as_slice())))
+        .filter(|(i, _)| !i.is_empty() && !crate::ended::serves(&kept, reach.chain_id(), i, events.iter().find(|(x, _)| x == i).map(|(_, e)| e.as_slice())))
         .collect();
-    view::ahead_cases(w, &reading);
+    if let Some(w) = reach.wire() {
+        view::ahead_cases(w, &reading);
+    }
     let row_reads: Vec<(String, String, bool, u64, Option<Vec<view::Ev>>)> = pairs
         .iter()
         .zip(&inputs)
@@ -330,14 +420,18 @@ pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: 
             (instance, case_id_of(l, c), reads_chain(l, c, *local), opened, held)
         })
         .collect();
-    let ctx = std::sync::Arc::new((w.held(), kept));
-    let read_row = move |(instance, case_id, read_chain, opened, held): (String, String, bool, u64, Option<Vec<view::Ev>>)| {
-        let mut new = crate::ended::Record::new();
-        let read = if read_chain { crate::ended::case_of(&ctx.0.wire(), &ctx.1, &mut new, &instance, &case_id, opened, held) } else { Ok(None) };
-        (read, new)
+    let mut reads: Vec<(Result<Option<CaseView>, Why>, crate::ended::Record)> = match reach {
+        Reach::Wire(w) => {
+            let ctx = std::sync::Arc::new((w.held(), kept));
+            let read_row = move |(instance, case_id, read_chain, opened, held): (String, String, bool, u64, Option<Vec<view::Ev>>)| {
+                let mut new = crate::ended::Record::new();
+                let read = if read_chain { crate::ended::case_of(&ctx.0.wire(), &ctx.1, &mut new, &instance, &case_id, opened, held) } else { Ok(None) };
+                (read, new)
+            };
+            if eravon_chain::recall::current().is_none() { eravon_chain::read::side_by_side(row_reads, read_row) } else { row_reads.into_iter().map(&read_row).collect() }
+        }
+        Reach::Unread { why, .. } => row_reads.into_iter().map(|(_, _, read_chain, _, _)| (if read_chain { Err(why.clone()) } else { Ok(None) }, crate::ended::Record::new())).collect(),
     };
-    let mut reads: Vec<(Result<Option<CaseView>, Why>, crate::ended::Record)> =
-        if eravon_chain::recall::current().is_none() { eravon_chain::read::side_by_side(row_reads, read_row) } else { row_reads.into_iter().map(&read_row).collect() };
     let mut rows = Vec::new();
     for (((l, c), (local, handed, note)), (read, new)) in pairs.into_iter().zip(inputs).zip(reads.drain(..)) {
         ended.extend(new);
@@ -355,8 +449,8 @@ pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: 
         };
         let deadline = deadline_of(status.as_ref().ok(), chain.as_ref(), l.as_ref().and_then(|l| l.order.as_ref())).max(l.as_ref().filter(|_| matches!(status.as_ref().map(|s| s.word), Ok(status::Word::AwaitPay | status::Word::AwaitDeploy))).map_or(0, |l| l.until));
         let past = chain.as_ref().is_some_and(|v| v.past) || l.as_ref().is_some_and(|l| l.past);
-        let chain_logic = chain.as_ref().map(|v| v.logic.clone()).unwrap_or_else(|| w.logic.to_string());
-        let number = numbers.iter().find(|n| n.instance.eq_ignore_ascii_case(&instance) && c.is_some()).map(number).unwrap_or_default();
+        let chain_logic = chain.as_ref().map(|v| v.logic.clone()).unwrap_or_else(|| reach.logic());
+        let number = numbers.iter().find(|n| n.instance.eq_ignore_ascii_case(&instance) && c.is_some()).map(|n| number_on(reach.chain_id(), n)).unwrap_or_default();
         let placed = c.as_ref().map(|c| stamp_of(c.block)).or_else(|| l.as_ref().map(|l| l.created)).unwrap_or(0);
         let label = labels.iter().find(|(b, _)| b.eq_ignore_ascii_case(&buyer)).map(|(_, n)| n.clone()).unwrap_or_default();
         let terms_hash = l
@@ -367,6 +461,7 @@ pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: 
             .map(|r| r.terms_hash)
             .unwrap_or_default();
         rows.push(Row {
+            chain_id: reach.on(),
             instance,
             case_id,
             record: l.as_ref().map(|l| l.record.clone()).unwrap_or_default(),
@@ -398,9 +493,12 @@ pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: 
     Ok(Table { rows, foreign: sweep.foreign, agreement: sweep.agreement.to_string(), unscanned })
 }
 
-fn local_inputs(l: Option<&Local>, side: Side, w: &Wire<'_>) -> (Option<State>, bool, String) {
+fn local_inputs(l: Option<&Local>, side: Side, w: Option<&Wire<'_>>) -> (Option<State>, bool, String) {
     let local = l.and_then(|l| l.order.as_ref().map(|o| o.state).or(l.state)).or_else(|| (side == Side::Buyer && l.is_some()).then_some(State::Ready));
-    let handed = in_force(w, l);
+    let handed = match w {
+        Some(w) => in_force(w, l),
+        None => l.is_some_and(|l| l.handed_by.is_some()),
+    };
     let note = l.and_then(|l| l.order.as_ref()).map(|o| o.note.clone()).unwrap_or_default();
     (local, handed, note)
 }
@@ -420,10 +518,10 @@ pub fn reread_many(data: &str, side: Side, w: &Wire<'_>, rows: &mut [(String, &m
 }
 
 fn reread_with(data: &str, owner: &str, side: Side, w: &Wire<'_>, row: &mut Row, events: Option<Vec<view::Ev>>) -> Result<(), Why> {
-    let locals = locals(data, owner, side)?;
+    let locals = locals(data, owner, side, row.chain_id)?;
     let l = locals.iter().find(|l| l.instance.eq_ignore_ascii_case(&row.instance));
     let chain = view::case_if_deployed_with(w, &row.instance, &row.case_id, row.block.unwrap_or(0), events)?;
-    (row.local, row.handed, row.note) = local_inputs(l, side, w);
+    (row.local, row.handed, row.note) = local_inputs(l, side, Some(w));
     if let Some(v) = chain.as_ref() {
         row.past |= v.past;
         row.logic = v.logic.clone();
@@ -551,8 +649,8 @@ pub fn find<'a>(t: &'a Table, instance: &str) -> Result<&'a Row, Why> {
     t.rows.iter().find(|r| r.instance.eq_ignore_ascii_case(instance)).ok_or_else(|| why("E_ORDERS_NONE", format!("表上没有 {instance}")))
 }
 
-pub fn token_word(rows: &[TokenRow], addr: &str) -> String {
-    tokens::name(rows, tokens::chain(), addr, &tokens::ZH)
+pub fn token_word(rows: &[TokenRow], chain: u64, addr: &str) -> String {
+    tokens::name(rows, chain, addr, &tokens::ZH)
 }
 
 pub fn short(addr: &str) -> String {
@@ -571,19 +669,45 @@ pub fn name(r: &Row) -> String {
     if r.number.is_empty() { r.instance.clone() } else { r.number.clone() }
 }
 
-pub fn amount_in(rows: &[TokenRow], w: &tokens::Words, amount: &str, decimals: Option<u64>, token: &str, form: tokens::Form) -> String {
-    let chain = tokens::chain();
+pub fn amount_in(rows: &[TokenRow], chain: u64, w: &tokens::Words, amount: &str, decimals: Option<u64>, token: &str, form: tokens::Form) -> String {
     tokens::amount(amount, tokens::decimals_of(rows, chain, token, decimals), &tokens::name(rows, chain, token, w), form, w)
 }
 
 
-pub fn amount_word(rows: &[TokenRow], amount: &str, decimals: Option<u64>, token: &str, form: tokens::Form) -> String {
-    amount_in(rows, &tokens::ZH, amount, decimals, token, form)
+pub fn amount_pair_in(rows: &[TokenRow], chain: u64, w: &tokens::Words, amount: &str, decimals: Option<u64>, token: &str) -> (String, String) {
+    tokens::pair(amount, decimals_known(rows, chain, token, decimals), Some(&tokens::name(rows, chain, token, w)), w)
+}
+
+fn decimals_known(rows: &[TokenRow], chain: u64, token: &str, decimals: Option<u64>) -> Option<u8> {
+    tokens::decimals_of(rows, chain, token, decimals)
+}
+
+
+pub fn amount_word(rows: &[TokenRow], chain: u64, amount: &str, decimals: Option<u64>, token: &str, form: tokens::Form) -> String {
+    amount_in(rows, chain, &tokens::ZH, amount, decimals, token, form)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn local_on(chain: u64, instance: &str) -> Local {
+        Local { chain, instance: instance.into(), case_id: String::new(), record: format!("r-{chain}"), created: 1, order: None, state: None, decimals: None, until: 0, handed_by: None, past: false, series: None }
+    }
+
+    #[test]
+    fn the_same_instance_on_two_chains_is_two_rows_and_on_one_chain_one() {
+        let at = "0x00000000000000000000000000000000000000c1";
+        let case = a3::Case { case_id: "0x01".into(), instance: at.to_ascii_uppercase().replacen("0X", "0x", 1), seller: String::new(), buyer: String::new(), block: 7, tx: String::new() };
+        let rows = union(vec![local_on(1, at), local_on(10, at)], std::slice::from_ref(&case), 1);
+        assert_eq!(rows.len(), 2, "one instance address on two chains: two orders");
+        assert!(rows.iter().any(|(l, c)| l.as_ref().is_some_and(|l| l.chain == 1) && c.is_some()), "the chain-1 record meets the chain-1 case");
+        assert!(rows.iter().any(|(l, c)| l.as_ref().is_some_and(|l| l.chain == 10) && c.is_none()), "the chain-10 record does not take the chain-1 case");
+        let one = union(vec![local_on(1, at)], std::slice::from_ref(&case), 1);
+        assert_eq!(one.len(), 1, "a record and a case on one chain are one row");
+        let other = union(vec![local_on(10, at)], std::slice::from_ref(&case), 1);
+        assert_eq!(other.len(), 2, "a record on another chain and the case read here stay apart");
+    }
 
     #[test]
     fn an_end_this_seat_made_before_a_case_opens_is_kept_by_its_word_and_read_back() {
@@ -599,6 +723,46 @@ mod tests {
     }
 
     #[test]
+    fn what_is_in_flight_is_the_deposit_each_case_holds_back_for_this_fund_by_token() {
+        let n = |x: u64| eravon_terms::u256::U256::from_u64(x);
+        let fund = format!("0x{}", "f0".repeat(20));
+        let view = |deposit: u64, token: &str, to: &str| eravon_dispute::view::CaseView {
+            phase: 3,
+            seats: 1,
+            premium: n(0),
+            deposit: n(deposit),
+            lf_held: n(0),
+            pending_redraw: false,
+            redraw_deadline: 0,
+            judge: String::new(),
+            accepted: 0,
+            window_end: 0,
+            seat_state: None,
+            amount: n(1000),
+            token: token.into(),
+            buyer_payout: String::new(),
+            seller_fund: to.into(),
+            seller_payout: String::new(),
+            lf: n(0),
+            events: Vec::new(),
+            past: false,
+            logic: String::new(),
+        };
+        let with = |v: eravon_dispute::view::CaseView| Row { chain: Some(v), ..row("A", "0xa", 1) };
+        let former = format!("0x{}", "f1".repeat(20));
+        let rows = vec![
+            with(view(150, "0xAA", &fund.to_ascii_uppercase().replacen("0X", "0x", 1))),
+            with(view(50, "0xaa", &fund)),
+            with(view(0, "0xaa", &fund)),
+            with(view(70, "0xbb", &fund)),
+            with(view(900, "0xaa", &former)),
+            row("B", "0xb", 1),
+        ];
+        assert_eq!(in_flight(&rows, &fund), vec![("0xaa".to_string(), n(200)), ("0xbb".to_string(), n(70))], "by token; a case that gave its deposit back counts nothing; a deposit going back to a former key's fund is not this fund's");
+        assert!(in_flight(&[], &fund).is_empty());
+    }
+
+    #[test]
     fn a_past_case_is_listed_only_with_the_switch_on() {
         assert!(!shown(true, false));
         assert!(shown(true, true));
@@ -607,6 +771,7 @@ mod tests {
 
     fn row(number: &str, case_id: &str, placed: u64) -> Row {
         Row {
+            chain_id: 1,
             instance: String::new(),
             case_id: case_id.into(),
             record: String::new(),
@@ -673,14 +838,24 @@ mod tests {
     #[test]
     fn amount_words() {
         let rows = tokens::factory();
-        let usdc = tokens::on_chain(&rows, tokens::chain()).into_iter().find(|r| r.label == "USDC").map(|r| r.address).expect("钉住那一行的结算币表里有 USDC");
+        let usdc = tokens::on_chain(&rows, 1).into_iter().find(|r| r.label == "USDC").map(|r| r.address).expect("钉住那一行的结算币表里有 USDC");
         let full = tokens::Form::Full;
-        assert_eq!(amount_word(&rows, "12500000", None, &usdc, full), "12.5 USDC", "登载了的取登载表的位数");
-        assert_eq!(amount_word(&rows, "5", Some(6), &usdc, full), "0.000005 USDC");
-        assert_eq!(amount_word(&rows, "1234000000", Some(6), &usdc, full), "1,234 USDC");
+        assert_eq!(amount_word(&rows, 1, "12500000", None, &usdc, full), "12.5 USDC", "登载了的取登载表的位数");
+        assert_eq!(amount_word(&rows, 1, "5", Some(6), &usdc, full), "0.000005 USDC");
+        assert_eq!(amount_word(&rows, 1, "1234000000", Some(6), &usdc, full), "1,234 USDC");
         let other = format!("0x{}", "4e".repeat(20));
-        assert_eq!(amount_word(&rows, "7", Some(0), &other, full), "7 未登载 0x4e4e…4e4e");
-        assert_eq!(amount_word(&rows, "7", None, &other, full), "7 最小单位 · 未登载 0x4e4e…4e4e");
-        assert_eq!(amount_word(&rows, "123456789", Some(8), &other, tokens::Form::Short), "1.234567… 未登载 0x4e4e…4e4e");
+        assert_eq!(amount_word(&rows, 1, "7", Some(0), &other, full), "7 未登载 0x4e4e…4e4e");
+        assert_eq!(amount_word(&rows, 1, "7", None, &other, full), "7 最小单位 · 未登载 0x4e4e…4e4e");
+        assert_eq!(amount_pair_in(&rows, 1, &tokens::ZH, "123456789", Some(8), &other), ("1.234567… 未登载 0x4e4e…4e4e".to_string(), "1.23456789 未登载 0x4e4e…4e4e".to_string()));
+    }
+
+    #[test]
+    fn an_order_number_carries_its_chains_short_name_and_mainnet_numbers_stay_as_they_were() {
+        let n = a3::OrderNo { case_id: String::new(), instance: String::new(), month: "2026-11".into(), seq: 7 };
+        assert_eq!(number_on(1, &n), number(&n), "mainnet numbers are unchanged");
+        assert_eq!(number_on(1, &n), "202611-007");
+        assert_eq!(number_on(10, &n), "OP-202611-007");
+        assert_eq!(number_on(11_155_111, &n), "SEP-202611-007");
+        assert_eq!(number_on(4242, &n), "4242-202611-007", "victim: a seller with the same number on two chains and no way to tell them apart");
     }
 }

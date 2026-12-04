@@ -158,7 +158,7 @@ fn run(args: &[String]) -> Result<Value, Misuse> {
             if !k1::hexform::is_hex20(token) {
                 return Err(Misuse::bad("token", token, eravon_literals::misuse::HEX20));
             }
-            let chain = k5::pool::standard_chain_id();
+            let chain = eravon_literals::constants::default_network().chain_id;
             Ok(
                 match k5::pool::pool_candidate(
                     &logs, &book, chain, pointer, &terms_text, token, &parties, now, u64::MAX,

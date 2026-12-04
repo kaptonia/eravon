@@ -11,6 +11,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     Some(match a.step {
         Step::CandsTab | Step::CandTab | Step::CandBack => local(sh, a),
         Step::CandOpen => open(sh, a),
+        Step::CandAudit => audit(sh, a),
         Step::CandAdd => match (a.arg("kind").or_else(|_| a.arg("t")), a.arg("a")) {
             (Ok(kind), Ok(input)) => match Side::of(&kind) {
                 Some(side) => write(sh, a, Write::Add(side, input, a.opt("label").unwrap_or_default().to_string())),
@@ -71,6 +72,43 @@ fn open(sh: &mut Shell, a: &Act) -> Said {
     let say = format!("{} {who}", if member { "成员" } else { "打开" });
     sh.desk.tr.push(Step::CandOpen, eravon_cands::mark::FEATURE, say.clone());
     Ok(say)
+}
+
+fn asking(sh: &Shell, who: &str) -> Option<(crate::chainx::audit::Key, crate::house::audits::Ask)> {
+    let same = |a: &str| a.eq_ignore_ascii_case(who);
+    let (data, now) = (sh.desk.data.clone(), sh.desk.now());
+    let me = sh.cands_key();
+    let settled: Vec<u64> = sh.settings.chains.iter().map(|c| c.chain_id).collect();
+    let ask = |root: &str, basis: &eravon_galeed::Value, me: &str, chains: &[u64]| {
+        (crate::house::audits::key_of(root, basis, chains), crate::house::audits::Ask { data: data.clone(), me: me.to_string(), registries: crate::house::orders::injected(), now, root: root.to_string(), basis: basis.clone(), chain: None })
+    };
+    if let Some(c) = sh.desk.sh.seller.cands.as_ref() {
+        if let Some((_, Ok(eravon_cands::view::Detail::Judge(j)), _)) = c.detail.as_ref() {
+            if same(&j.address) || same(&j.listed) {
+                return Some(ask(&j.root, &j.basis, &me, &c.chains));
+            }
+        }
+    }
+    let cards = [
+        sh.desk.sh.seller.orders.as_ref().and_then(|o| o.judge.as_ref()),
+        sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).and_then(|o| o.judge.as_ref()),
+    ];
+    for c in cards.into_iter().flatten().filter_map(|c| c.as_ref().ok()) {
+        if same(&c.address) {
+            return Some((c.key, c.ask.ask()));
+        }
+    }
+    let seated = sh.desk.sh.seller.orders.as_ref().and_then(|o| o.entries.as_ref()).and_then(|e| e.as_ref().ok()).map(|e| e.seated.clone()).unwrap_or_default();
+    seated.iter().find(|s| same(&s.judge)).map(|s| ask(&s.root, &s.basis, &me, &settled))
+}
+
+fn audit(sh: &mut Shell, a: &Act) -> Said {
+    let who = a.arg("a")?;
+    let (key, ask) = asking(sh, &who).ok_or_else(|| format!("先打开 {who} 的详情、本案判官或争议页签"))?;
+    let started = crate::house::audits::start(key, ask);
+    let say = format!("{} {who}", crate::house::i18n::t(crate::house::i18n::Key::AuditKey));
+    sh.desk.tr.push(Step::CandAudit, eravon_cands::mark::FEATURE, say.clone());
+    Ok(if started { say } else { format!("{say} · {}", crate::house::i18n::t(crate::house::i18n::Key::AuditRunning)) })
 }
 
 #[derive(Clone, Debug)]

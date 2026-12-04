@@ -29,13 +29,13 @@ fn word_dec(w: &[u8]) -> String {
     eravon_terms::u256::U256::from_be(w.try_into().unwrap_or(&[0u8; 32])).to_dec()
 }
 
-pub fn book<T: Transport>(t: &T, table: &Table) -> R<eravon_galeed::book::Logs> {
+pub fn book<T: Transport>(t: &T, table: &Table, keys: &[String]) -> R<eravon_galeed::book::Logs> {
     let (code, _) = eravon_chain::read::code(t, table, k7::SUCCESSION_BOOK, eravon_chain::seam::TAG_LATEST)?;
     let hash = hex_of(&eravon_terms::derive::keccak(&code));
     if code.is_empty() || !hash.eq_ignore_ascii_case(k7::BOOK_CODE_HASH) {
         return Ok(eravon_galeed::book::Logs::default());
     }
-    crate::succession::logs(t, table)
+    crate::succession::lines(t, table, keys)
 }
 
 fn posted_rec(p: &crate::board::Post, l: &Log) -> Rec {
@@ -50,12 +50,13 @@ pub fn for_listing<T: Transport>(t: &T, table: &Table, chain_id: u64, terms_hash
     crate::mark::mark(crate::mark::FEATURE);
     let posts = crate::board::by_key(t, table, terms_hash, 0, eravon_chain::seam::Upto::Latest)?;
     let posted = posts.iter().map(|p| posted_rec(p, &post_log(p))).collect();
-    Ok(Records { chain_id, posted, book: book(t, table)?, ..Records::default() })
+    let posters: Vec<String> = posts.iter().map(|p| p.poster.clone()).collect();
+    Ok(Records { chain_id, posted, book: book(t, table, &posters)?, ..Records::default() })
 }
 
 pub fn for_record<T: Transport>(t: &T, table: &Table, chain_id: u64, logic: &str, a: &str) -> R<Records> {
     crate::mark::mark(crate::mark::FEATURE);
-    let book = book(t, table)?;
+    let book = book(t, table, &[a.to_string()])?;
     let mut keys = eravon_galeed::book::record_keys(&book, a).into_iter().map(|k| k.to_ascii_lowercase()).collect::<Vec<_>>();
     if keys.is_empty() {
         keys.push(a.to_ascii_lowercase());
@@ -115,15 +116,15 @@ pub fn for_record<T: Transport>(t: &T, table: &Table, chain_id: u64, logic: &str
         }
     }
     instances.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-    let reads: Vec<(Vec<String>, u64, a2::seam::Upto)> = instances
+    let reads: Vec<a2::read::LogAsk> = instances
         .chunks(a2::seam::FILTER_FAN)
-        .map(|part| (part.iter().map(|(i, _)| i.clone()).collect(), part.iter().map(|(_, b)| a2::read::instance_from(*b)).min().unwrap_or(0), a2::seam::Upto::Latest))
+        .map(|part| a2::read::LogAsk::instances(&part.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(), part.iter().map(|(_, b)| a2::read::instance_from(*b)).min().unwrap_or(0), a2::seam::Upto::Latest))
         .collect();
-    a2::read::logs_at_any_ahead(t, table, &reads);
+    a2::read::logs_asked_ahead(t, table, &reads, false);
     for part in instances.chunks(a2::seam::FILTER_FAN) {
         let addrs: Vec<String> = part.iter().map(|(i, _)| i.clone()).collect();
         let from = part.iter().map(|(_, b)| a2::read::instance_from(*b)).min().unwrap_or(0);
-        let (rows, _) = a2::read::logs_at_any(t, table, &addrs, from, a2::seam::Upto::Latest)?;
+        let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::instances(&addrs, from, a2::seam::Upto::Latest))?;
         for row in &rows {
             let l = Log::read(row)?;
             if !part.iter().any(|(i, b)| i.eq_ignore_ascii_case(&l.address) && l.block >= a2::read::instance_from(*b)) {

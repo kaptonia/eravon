@@ -30,7 +30,7 @@ differ, the answer holds. The product's other binaries are in `CLI-SCHEMA-PEERS.
 - A refusal exits by `downToken` when it passes one through, else by `reason`; through the desktop, by the name it answers.
 - A refusal carrying `txs` already sent exits 3, unless its name exits 4.
 - Exit 3: `E_V_UNCONFIRMED`, `E_QUEUED`. Every name not listed for 3 or 4 exits 1.
-- Exit 4: `E_CHAIN_TRANSPORT`, `E_CHAIN_ENDPOINT`, `E_CHAIN_DISAGREE`, `E_CHAIN_WRONG`, `E_CHAIN_ECHO`, `E_CHAIN_OVER_ASKS`, `E_CHAIN_UNREAD`, `E_STORE_IO`, `E_STORE_LOCKED`, `E_STORE_MACHINE`, `E_VAULT_IO`, `E_V_IO`, `E_APP_IO`, `E_ZK_IO`, `E_QUOTE_FEED`, `E_UNREACHABLE`, `E_TX_NOT_YET`, `E_DESKTOP`, `E_OUTCOME_LOST`, `E_NO_ENDPOINT`, `E_DISAGREE`, `E_SCAN_REFUSED`, `E_CHAIN_SHAPE`, `E_NODE_TLS`, `E_PROXY_UNREACHABLE`, `E_PROXY_CREDENTIALS_MISSING`, `E_PROXY_CREDENTIALS_REFUSED`, `E_NODE_TIMEOUT`, `E_ANSWER_TOO_LONG`, `E_ANSWER_NOT_JSON`, `E_RATE_LIMITED`, `E_METHOD_MISSING`, `E_NODE_AUTH`, `E_SERVICE_UNSERVED`, `E_SERVICE_KEY_MISSING`, `E_WRONG_CHAIN`, `E_NODE_REFUSED`.
+- Exit 4: `E_CHAIN_TRANSPORT`, `E_CHAIN_ENDPOINT`, `E_CHAIN_DISAGREE`, `E_CHAIN_WRONG`, `E_CHAIN_ECHO`, `E_CHAIN_OVER_ASKS`, `E_CHAIN_UNREAD`, `E_STORE_IO`, `E_STORE_LOCKED`, `E_STORE_MACHINE`, `E_VAULT_IO`, `E_V_IO`, `E_APP_IO`, `E_ZK_IO`, `E_QUOTE_FEED`, `E_UNREACHABLE`, `E_TX_NOT_YET`, `E_DESKTOP`, `E_OUTCOME_LOST`, `E_NO_ENDPOINT`, `E_DISAGREE`, `E_SCAN_REFUSED`, `E_CHAIN_SHAPE`, `E_NODE_TLS`, `E_PROXY_UNREACHABLE`, `E_PROXY_CREDENTIALS_MISSING`, `E_PROXY_CREDENTIALS_REFUSED`, `E_NODE_TIMEOUT`, `E_ANSWER_TOO_LONG`, `E_ANSWER_NOT_JSON`, `E_RATE_LIMITED`, `E_METHOD_MISSING`, `E_NODE_AUTH`, `E_SERVICE_UNSERVED`, `E_SERVICE_KEY_MISSING`, `E_WRONG_CHAIN`, `E_NODE_REFUSED`, `E_UNCHECKED`, `E_ACT_LEDGER_UNDECIDED`.
 
 ## 3 · Answer shapes
 
@@ -215,6 +215,16 @@ Cases under an earlier generation of the standard:
 
 - A case made under an earlier generation of the standard is written only while the machine-wide switch is on (settings **Show past contracts**, `settings-past-cases --on true|false` on either seat, through the desktop too; off by default).
 - Switch off, the case is not listed and a verb that would write it is refused before anything is signed or sent: `E_V_DOWN` `downToken` `E_A1_PAST_CONTRACT`, exit 1; a listing of an earlier generation opens no new case whatever the switch: `downToken` `E_A1_PAST_LISTING`, exit 1.
+- `E_CHAIN_NOT_ADDED` 1: `--chain` names a chain this home has not added; nothing read or sent.
+- `E_TEST_MODE_FIXED` 1: a test-mode home stays on its one chain: no chain added, none other named.
+- `E_CHAIN_PICK` 1: the home has more than one chain and the verb needs `--chain` to say which.
+- `E_CHAIN_CELL` 1: `chain-check`, `chain-add`: a chain cell missing or not a whole number.
+- `E_CHAIN_PRESET` 1: `--preset` names no preset chain.
+- `E_CONTRACT_CHECK` 1: `chain-add`: a contract on the chain did not pass; the chain is not saved (`detail` names each). No node answered for the chain: `E_UNREACHABLE` 4, the chain not saved.
+- `E_NETWORK_LISTED` 1: `chain-add`: the home already has this chain.
+- `E_CHAIN_KEPT` 1: `chain-remove`: the chain is mainnet or the only one, a key rotation stopped on it, it keeps open orders, goods on sale or money left, or cannot be read to tell; it stays.
+- `E_PAYOUT_OWN_SEAT` 1: `payout-set --own`: a buyer seat has no seller key to pay out to.
+- `E_CLI_QUEUE_ONLY` 1: `face-consent`: putting on chain from the command line goes through the desktop and queues only; nothing signed.
 
 ## 5 · Verbs
 
@@ -240,9 +250,13 @@ Both seats (`seller-<verb>` and `buyer-<verb>`):
 - `<seat>-vault-reset`: makes a new identity (new words, or `--phrase`) and sets it as primary; the passcode stays; `address`, `endpoints`, `endpointsFrom`, `identities`, `phrase`, `trouble`?.
 - `<seat>-vault-restore`: always refused (`E_VAULT_PARTY_KEY`): a backup key file (`--file`) enters no seat; nothing added.
 - `<seat>-vault-switch`: switches this seat's active key to `--address`; `current`, `home`, `seat`.
-- `<seat>-vault-rotate`: rotates this seat's key: lists the rotation, or with `--send true` runs it; `--continue false` only makes a new key; listing: `continue`, `old`, `unfinished`, and while a change goes on `cases`, `casesUnread`, `chains`, `deposits`, `fund`, `handed`, `historyLinked`, `offers`, `orders`, `owed`, `owedOther`, `refunds`, `refused`, `stranded`, `terms`, `txs`, `txsAtMost`, `unswept`; with `--send true`: `backupAgain`, `chains`, `continue`, `funds`, `left`, `letExpire`, `new`, `old`, `owed`, `owedOther`, `sent`, `swept`, `unswept`, `phrase`?, `leftOn`?; with `--export-proposal`: `accede`, `declare` (each company members), `new`, `old`, `state`.
-- `<seat>-payout-set`: sets a key's payout address (`--address`, repeated in `--again`, EIP-55 checked) for terms signed afterwards; `key`, `payout`, `resignsPending`.
-- `<seat>-payout-show`: the stored payout address of a key; `key`, `payout`.
+- `<seat>-vault-rotate`: rotates this seat's key on every chain of the home: lists the rotation, or with `--send true` runs it; `--continue false` only makes a new key; `--chain` naming a chain the home has not added: `E_CHAIN_NOT_ADDED` (`E_TEST_MODE_FIXED` in test mode), nothing sent; a run records its chains, and a run again does only the chains left; listing: `continue`, `old`, `unfinished`, and while a change goes on `byChain` (per chain: `chainId`, `name`, `seats` with `state` and `stop`, `orders`, `offers`, `deposits`, `cases`, `handed`, `unread`), `cases`, `casesUnread`, `chains` (each with `stop`), `deposits`, `formerOn`, `fund`, `handed`, `historyLinked`, `offers`, `orders`, `owed`, `owedOther`, `refunds`, `refused`, `stranded`, `terms`, `txs`, `txsAtMost`, `unswept`; with `--send true`: `backupAgain`, `chains`, `continue`, `funds`, `left`, `letExpire`, `new`, `old`, `owed`, `owedOther`, `sent`, `swept`, `unswept`, `phrase`?, `leftOn`?; with `--export-proposal`: `accede`, `declare` (each company members), `new`, `old`, `state`.
+- `<seat>-payout-set`: sets a key's payout address (`--address`, repeated in `--again`, EIP-55 checked) for terms signed afterwards; or `--own true|false` (seller only, else `E_PAYOUT_OWN_SEAT`): the seller key in office is the payout address; `key`, `payout` (in force), `payoutOwn`?, `resignsPending`.
+- `<seat>-payout-show`: the payout address in force for a key; `key`, `payout`, `payoutOwn`.
+- `<seat>-face-consent`: signs, with this seat's key in office, a consent that `--address` joins the Zikaron identity `--identity` in `--role`; refused `E_CLI_QUEUE_ONLY` when putting on chain from the command line goes through the desktop and queues only; `consent`, `identity`, `role`.
+- `<seat>-home-measure`: the size of this home, read by the measure its opening starts; `bytes`, `records`, `items`.
+- `<seat>-home-change`: moves this seat's home to `--new-home`; `--address` must be the seat's key in office (`E_DOOR_OTHER_KEY`); `home`, `mode`.
+- `<seat>-self-check`: fonts and trace of the process that runs it, no home needed; `process` (`command-line` or `desktop`), `pid`, `faces`, `missing`, `sink`, `traceLines`, `marks`.
 - `<seat>-home-stand`: whether this data root is writable: mirror and staleness, writer lock, writer mark; `data`, `heldBy`, `heldPid`, `markUnread`, `mirrorCutAt`, `mirrorFrom`, `otherMachine`, `stale`, `staleSays`, `writable`.
 - `<seat>-history`: a record's whole history on this chain, read off the chain; `--who` names it, else this seat's key; `chainId`, `history` (`attempts`, `cases`, `consents`, `documents`, `keys`), `who`. The buyer reads a seller's, a judge's or a guild's record before paying.
 - `<seat>-deploy`: opens the case of order `--id`: the instance deployment, then `init`; sent with `--send true`; seller: `agreement`, `balance`, `caseId`, `funded`, `instance`, `need`, `deployTx`, `expireTx`, `gap`, `gapNote`, `id`, `note`, `notice`, `say`, `state`, `verdict`, `sent`, `txs`, send members; buyer: `caseId`, `instance`, `initTx`, `txs`?, `init`?, send members; company members with `--export-proposal`. The seller opens through its watch round; the buyer opens only where the terms let the buyer open (`buyerMayOpen`) and refuses a company's order (`E_V_COMPANY_PROPOSES`).
@@ -252,14 +266,23 @@ Both seats (`seller-<verb>` and `buyer-<verb>`):
 - `<seat>-sweep`: builds or sends `sweep`: tokens that reached the instance after the case ended; `action`, `instance`, send members; buyer adds `needsSeller`. The seller pays `--token` to `--who`, both required; the buyer pays the case's refund address, `--who` if given must be it (`E_P6_SWEEP_WHO`).
 - `<seat>-advance`: builds or sends `advance`, stamping an expired seat (`--case`, `--seat`) so the case moves on; `action`, `instance`, send members; buyer adds `needsSeller`.
 - `<seat>-redraw`: builds or sends the guild track `redraw` with the panel the case froze; `--member`, `--amanah` must match it; `action`, `instance`, send members; buyer adds `needsSeller`.
-- `<seat>-complaint-open`: where a complaint about the seated judge of order `--instance` goes: the guilds, each with its card; `complaint` (`caseId`, `guilds` (each `address`, `card`, `pointer`; not read: `refused`), `instance`, `judge`, `said`). The buyer also refuses an order it holds read-only (`E_P6_READONLY`).
+- `<seat>-complaint-open`: where a complaint about the seated judge of order `--instance` goes: the guild the deal drew from, else the guilds of the order's listing and the seat's candidates whose roster lists the judge, each with its card; `complaint` (`caseId`, `guilds` (each `address`, `card`, `pointer`; not read: `refused`), `instance`, `judge`, `said`). The buyer also refuses an order it holds read-only (`E_P6_READONLY`).
 - `<seat>-complaint-write`: signs the complaint `--text` about order `--instance`'s judge and writes one `eravon.complaint/1` file into `--out`; nothing sent; `complaint` (as `complaint-open`, with `written`), `file`.
 - `<seat>-vault-rename`: renames one of this seat's keys (`--address`) to `--label`, taken as given; `address`, `label`.
 - `<seat>-seat-set`: lays this seat out for a key (`--address`, else the current one) and makes it current; `address`, `endpointCount`, `seat`.
 - `<seat>-backup-export`: writes a whole-machine backup into `--out` under `--file-passcode`, typed twice, at least eight characters; `count`, `file`.
 - `<seat>-backup-restore`: restores a whole-machine backup over this machine; refused while the desktop holds the data root (`E_STORE_LOCKED`); `count`, `file`.
-- `<seat>-settings-endpoints`: replaces the key's nodes on its home's network with `--nodes`; other networks' nodes stay; `address`, `endpointCount`.
-- `<seat>-settings-network`: puts the key's home on the known network `--chain` names (mainnet or Sepolia); `address`, `chainId`, `endpointCount`.
+- `<seat>-settings-endpoints`: replaces the nodes of chain `--chain` (absent: the home's first chain) with `--nodes`; other chains' nodes stay; `address`, `endpointCount`.
+- `<seat>-settings-network`: retired; refused `E_ARGS`, naming `<seat>-chain-add`.
+- `<seat>-chain-list`: the chains this home added; `chains` (each `chainId`, `name`, `fromBlock`, `nodes`, `rest`, `guildLane`, `blockMs`, `removable`?, `kept`?).
+- `<seat>-chain-check`: checks the nine contracts on a chain without saving it: `--preset`, or `--chain`, `--label`, `--from-block`, `--nodes`, `--token` (a cell missing or malformed: `E_CHAIN_CELL`); `added` (false), `chainId`, `contracts` (each verdict), `passed`, `guildLane`, `blockMs`.
+- `<seat>-chain-add`: as `chain-check`, then saves the chain when every contract passed, else `E_CONTRACT_CHECK`; a chain already added `E_NETWORK_LISTED`; a test-mode home `E_TEST_MODE_FIXED`; `added` (true) and the `chain-check` keys.
+- `<seat>-chain-remove`: removes chain `--chain` when nothing keeps it, else `E_CHAIN_KEPT` naming what does: Ethereum mainnet, the home's only chain, an unfinished key rotation on it (`rotating`), open orders, goods on sale, money left, or a chain that cannot be read to tell; `chainId`, `removed`.
+- `<seat>-settings-rest-add`: adds a REST row (`--base`, key read from `--rest-key-file`) to chain `--chain`; `added`, `base`, `chainId`.
+- `<seat>-settings-rest-remove`: removes REST row `--base` from chain `--chain`; `base`, `chainId`, `left`.
+- `<seat>-settings-rest-mode`: turns REST reading on or off for every chain (`--on`); `on`.
+- `<seat>-settings-log-asks`: sets the most asks one log read sends a node (`--asks`); `asks`.
+- While the desktop holds the seat's home, `chain-add`, `chain-remove`, `settings-rest-add`, `settings-rest-remove`, `settings-rest-mode`, `settings-log-asks` and `home-change` are refused as any other write: `E_STORE_LOCKED` (with a credential `E_CREDENTIAL_DESKTOP_HOLDS`); nothing written.
 - `<seat>-settings-zikaron`: sets the ZIKARON machine folder (`--zikaron-dir`; empty: found automatically); `address`, `dir`.
 - `<seat>-settings-zikaron-link`: turns the ZIKARON link on or off (`--on`); `address`, `on`.
 - `<seat>-settings-zone`: sets the key's time zone (`--zone`); `address`, `zone`.
@@ -274,9 +297,9 @@ Both seats (`seller-<verb>` and `buyer-<verb>`):
 - `<seat>-note-handle`: marks a reminder (`--reminder`) handled; `address`, `reminder`.
 - `<seat>-export`: the export page: an order's case dossier or statement (`--tab`) into `--out`; `compliance`?, `counts`?, `files`, `instance`, `report`?, `selfcheck`?, `shape`?, `statement`?, `tab`.
 - `<seat>-seal`: seals an evidence manifest this seat kept (`--manifest`, `--manifest-file`) to the seated judge, into `--out`; nothing sent; `dir`, `files`, `instance`, `judge` (`address`, `name`, `pick`: `state`, with `recipient` and `seq` for `one`, `count` and `reason` for `candidates`), `manifest`.
-- `<seat>-direct-check`: checks a direct send (`--tx`) whose end is not known: its receipt, else the void rule; `block`?, `state`, `tx`.
+- `<seat>-direct-check`: checks a direct send (`--tx`) whose end is not known, on the chain it was sent on: its receipt, else the void rule; a send whose chain this machine did not keep is judged void only in a home of one chain; `block`?, `state`, `tx`.
 - `<seat>-direct-give-up`: gives a direct send (`--tx`) up, only when it can never be included (`E_WATCH_NOT_VOID` otherwise); `state`, `tx`.
-- `<seat>-wallet-send`: transfers `--token` from this seat's key to `--to`, after the payout-address and funds checks; `amount`, `balance`, `to`, `token`, `amountText`?, `amountDecimals`?, `balanceText`?, `balanceDecimals`?, send members. The seller also needs `--to-again`, repeating `--to`.
+- `<seat>-wallet-send`: transfers `--token` from this seat's key to `--to`, after the payout-address and funds checks; without `--token` the native coin, its fee cap and tip (`--max-fee`, `--priority-fee`, `--gas-limit` when given, else the node's) pinned and kept back (`--amount` absent: all of it less that fee; more than that: `E_P7_OVER`); `amount`, `balance`, `to`, `token` (empty for the native coin), `available`?, `feeKept`?, `amountText`?, `amountDecimals`?, `balanceText`?, `balanceDecimals`?, send members. The seller also needs `--to-again`, repeating `--to`.
 - `<seat>-wallet-former-move`: moves what a former key (`--former`) holds to the key in office: the `--token`, then its ETH; `address`, `from`, `moves`, `sent`, `moved`?, `paid`?, `why`?, `endpointCount`, `endpointSource`.
 
 Seller only:
@@ -299,29 +322,29 @@ Seller only:
 - `seller-zikaron-kits`: lists the ZIKARON disclosure kits, read-only, found as `seller-zikaron-status` finds them; absence is an answer; `absent`, `at`, `connected`, `kits`, `layer`.
 - `seller-product-new`: saves a product as `seller-product-save` does; as `seller-product-save`.
 - `seller-product-edit`: saves a product as `seller-product-save` does; as `seller-product-save`.
-- `seller-product-save`: saves a product's draft from `--draft-file` or disk, fields changed by `--title`, `--price`, `--note`; answers fees; signs nothing; `companyRefused`, `companyRefusedDetail`, `createdAt`, `draft`, `excluded`, `fees`, `id`, `link`, `linkState`, `linkStateDetail`, `missing`, `pending`, `series`, `termsHash`, `updatedAt`, `version`.
-- `seller-product-publish`: saves, generates terms, pre-signs offers and builds the listing; `--send` posts it on the board at once; `companyRefused`, `companyRefusedDetail`, `createdAt`, `draft`, `excluded`, `fees`, `id`, `link`, `linkState`, `linkStateDetail`, `missing`, `pending`, `postedHash`, `postedTx`, `sent`, `why`, `txs`, `termsHash`, `updatedAt`, `version`.
-- `seller-product-list`: lists stored products on the home's chain (or `--chain`), optionally filtered by `--draft`; `count`, `products`.
-- `seller-product-show`: shows one stored product record (`--id`); `product`.
-- `seller-product-live`: reads back a product's current draft field by field, including fields buyers do not see; `cands`, `deliveryNote`, `deliveryPrivate`, `description`, `draft`, `goodsPrivate`, `id`, `ladder`, `name`, `price`, `t1`, `t1h`, `t1m`, `t2`, `t2h`, `t2m`, `token`.
+- `seller-product-save`: saves a product's draft from `--draft-file` or disk, fields changed by `--title`, `--price`, `--note`, on every piece of its group (one piece per chain; `--publish-chain` or `--every-chain true` sets the chains; another chain's piece takes the coin of the lead's symbol there, else the one `--chain-token` set for it); answers fees; signs nothing; the top members answer `--id`'s piece; `chainId`, `chains`, `companyRefused`, `companyRefusedDetail`, `createdAt`, `draft`, `everyChain`, `excluded`, `fees`, `group`, `id`, `link`, `linkState`, `linkStateDetail`, `missing`, `pending`, `series`, `termsHash`, `updatedAt`, `version`.
+- `seller-product-publish`: saves, generates terms, pre-signs offers and builds the listing on every piece of the group, each on its own chain; `--send` posts each on its chain's board at once; one piece refused refuses the whole answer with `--id`'s reason (else the first chain's) and `chains`; `chainId`, `chains`, `companyRefused`, `companyRefusedDetail`, `createdAt`, `draft`, `everyChain`, `excluded`, `fees`, `group`, `id`, `link`, `linkState`, `linkStateDetail`, `missing`, `pending`, `postedHash`, `postedTx`, `sent`, `why`, `txs`, `termsHash`, `updatedAt`, `version`.
+- `seller-product-list`: lists stored products on every chain of the home, a piece a row with `chainId` and `group`, and the groups (`--chain` keeps one chain's pieces), optionally filtered by `--draft`; `count`, `groups`, `products`.
+- `seller-product-show`: shows one stored product record (`--id`) and its group's pieces; `group`, `product`.
+- `seller-product-live`: reads back the current draft of the group's piece on `--chain` (needed when the group has more than one) field by field, including fields buyers do not see; `cands`, `chainId`, `deliveryNote`, `deliveryPrivate`, `description`, `draft`, `goodsPrivate`, `id`, `ladder`, `name`, `price`, `t1`, `t1h`, `t1m`, `t2`, `t2h`, `t2m`, `token`.
 - `seller-product-link`: builds a product's listing from its terms and signatures and reads it back; `--out` writes it; `bytes`, `id`, `termsHash`.
-- `seller-product-qr`: writes the QR code PNG of a product's payment link to `--out` when it fits and reads back; `budget`, `bytes`, `id`, `out`, `px`, `version`.
+- `seller-product-qr`: writes the QR code PNG of the payment link of the group's piece on `--chain` (needed when the group has more than one) to `--out` when it fits and reads back; `budget`, `bytes`, `chainId`, `id`, `out`, `px`, `version`.
 - `seller-product-resign`: rebuilds a product's terms from `--block` and signs the offers over it in one step; `offers`, `terms`.
 - `seller-candidate-add`: adds a judge (by address) or a guild (by pointer) with a label to the candidate table; `candidate`, `count`, `kind`.
 - `seller-candidate-list`: lists the candidate table and each entry read again on chain, with pill and state; `--registry` names the registries; `count`, `candidates`, `rows`.
-- `seller-candidate-show`: shows one candidate row and its detail as read on chain; `addedAt`, `address`, `detail`, `kind`, `label`.
+- `seller-candidate-show`: shows one candidate row and its detail as read on chain, deciding the judge's ledger on the entries that decide it (`detail.judge.ledger`: `amanahFound`, `inLineage`, `ok`, `unadded`, `undecided`?, `broken`?); the whole ledger's audit is `erx ledger` (`CLI-SCHEMA-PEERS.md` §12); `addedAt`, `address`, `detail`, `kind`, `label`.
 - `seller-candidate-remove`: removes one candidate from the table; `count`, `removed`.
 - `seller-order-list`: lists orders from the local archive joined with a chain scan, filtered by `--tab`, searched by `--q`; `agreement`, `count`, `foreign`, `rows`.
 - `seller-order-show`: shows one order: overview, history, moments, fees, terms, the live status row and the order card's tabs; `agreement`, `detail`, `fee`, `handOver`?, `history`, `instance`, `moments`, `order`, `status`, `terms`, `said`?.
 - `seller-payways-set`: saves the case-opening settings in one edit: `--auto-open`, `--open-window`, `--fund`, among others; `address`, `saved`.
-- `seller-fund-check`: reads the vault's state for this seller key on `--token`: binding, balance, allowance, the deposit it stands; `agreement`, `allowance`, `available`, `balance`, `bound`, `fund`, `logic`, `token`, `deposit`?, `orders`?, `act`?, `hints`.
+- `seller-fund-check`: reads the vault's state for this seller key on `--token`: binding, balance, allowance, the deposit it stands; with its own vault, the deposits cases hold back on that token; `--usd true`: the available deposit in US dollars; `agreement`, `allowance`, `available`, `balance`, `bound`, `fund`, `logic`, `token`, `inFlight`?, `availableUsd`?, `availableUnpriced`?, `deposit`?, `orders`?, `act`?, `hints`.
 - `seller-fund-setup`: builds or sends the vault's allowance (`--amount`) and `acceptFunding`; `--export-proposal` writes two company proposals; `agreement`, `allowance`, `available`, `balance`, `bound`, `fund`, `calls`, `sent`, `why`, `txs`.
 - `seller-candidate-rename`: renames a candidate; `candidate`, `label`.
-- `seller-product-listed`: puts a product on this machine's list or takes it off (`--on`); `id`, `listed`.
-- `seller-product-post`: posts a live version's listing on the board (`post(termsHash, listing)`) and answers the link; fees shown are checked first; `expiry`, `id`, `link`, `postedHash`, `postedTx`, `sent`, `why`, `txs`.
-- `seller-product-revoke`: revokes a version's terms on chain (`revoke(termsHash)`) and reads it back; a company's version is refused; `id`, `revoked`, `sent`, `why`, `txs`.
-- `seller-product-delete`: deletes a draft; a published product is refused; `removed`.
-- `seller-product-export-proposal`: writes a product's company proposal into `--out`; `file`, `id`, `timeShort`?.
+- `seller-product-listed`: puts every piece of a product's group on this machine's list or takes it off (`--on`; `--chain` for one piece); a revoked piece stays off; `chains`, `id`, `listed`.
+- `seller-product-post`: posts each unposted piece's listing on its chain's board (`post(termsHash, listing)`; `--chain` for one piece); a transaction sent but not read back is read back before any resend; fees shown are checked first; `chains`, `expiry`, `id`, `link`, `postedHash`, `postedTx`, `sent`, `why`, `txs`.
+- `seller-product-revoke`: revokes each piece's terms on its chain (`revoke(termsHash)`; `--chain` for one piece) and reads it back; a company's version is refused; `chains`, `id`, `revoked`, `sent`, `why`, `txs`.
+- `seller-product-delete`: deletes a group whose pieces are all drafts; one published piece refuses it; `removed`, `removedAll`.
+- `seller-product-export-proposal`: writes the company proposal of the group's piece on `--chain` (needed when the group has more than one) into `--out`; `file`, `id`, `timeShort`?.
 - `seller-pending-bump`: raises the fees of an order's pending transaction, at its nonce; `instance`, `note`, send members.
 - `seller-pending-void`: gives up an order's pending transaction, only when it can never be included; `instance`, `note`.
 - `seller-order-label`: labels a buyer on this seat's orders; `buyer`, `label`.
@@ -331,7 +354,7 @@ Buyer only:
 
 - `buyer-open`: opens a payment link (`--link`): reads its board post, checks terms and candidates, stores the listing, answers the offer facts; `chainId`, `candidates`, `expiry`, `guilds`, `judges`, `kind`, `logic`, `amount`, `sellerKey`, `sellerPayout`, `openWindow`, `termsHash`, `token`, `stored`, `storedWhy`, `gate`, `choosable`, `acts`?, `openBy`?, `segments`?, `standing`?, `page`?.
 - `buyer-choose`: picks a candidate (`--candidate`) from a link and hands over its quote hash and offer signature; `candidate`, `offerSig`, `quoteHash`, `sellerKey`.
-- `buyer-order-sign`: signs the order for the chosen candidate (`--candidate`), writes its receipt and case pack; `--export-proposal` writes a company proposal instead; `budget`, `caseId`, `depositShort`, `id`, `instance`, `openBy`, `orderDigest`, `prev`, `receiptText`, `segmentsMissing`, `sig`, company members.
+- `buyer-order-sign`: signs the order for the chosen candidate (`--candidate`), writes its receipt and case pack; `--export-proposal` writes a company proposal instead; `budget`, `caseId`, `depositShort`, `id`, `instance`, `openBy`, `orderDigest`, `prev`, `receiptText`, `segmentsMissing`, `sig`, `unadded`? (the chains the judge's basis holds that the home never added, when the decision held on the chains read), company members.
 - `buyer-pay`: transfers the settlement token to the order's budget address (`--to`, `--id`) after a funds check; sends with `--send true`; `balance`, `amount`, `to`, `token`, `amountText`?, `amountDecimals`?, `balanceText`?, `balanceDecimals`?, send members, company members.
 - `buyer-import`: imports a case pack (`--pack`) under this seat's key; `--tx` rebuilds the order from on-chain calldata; `caseId`, `id`, `instance`, `rebuilt`.
 - `buyer-list`: lists this seat's orders from one chain scan plus local orders not yet on chain; `--tab` and `--q` filter; `agreement`, `cases`, `count`, `foreign`, `pending`, `rows`.
@@ -343,7 +366,7 @@ Buyer only:
 - `buyer-dispute`: requests the refund while the case awaits confirmation: the litigation fee owed goes to the instance, then `dispute`; `action`, `fee`, `feeTx`, `dispute`, `instance`, `needsSeller`, `bySig`?, `pull`, `txs`, send members, company members.
 - `buyer-settle-sign`: countersigns a settlement offer (`--settle`, a file or board link) and answers the settlement with both signatures; `buyerBps`, `digest`, `expiry`, `instance`, `sigBuyer`, `sigSeller`, company members.
 - `buyer-withdraw-to`: transfers the settlement token from the buyer key to `--to`, the whole balance without `--amount`, after a funds check; `amount`, `balance`, `to`, `token`, `amountText`?, `amountDecimals`?, `balanceText`?, `balanceDecimals`?, send members.
-- `buyer-wallet-balance`: reads the buyer key's balance of `--token`, or its native balance; without `--address` also lists movable former keys; `address`, `agreement`, `balance`?, `formers`?, `native`?, `token`?.
+- `buyer-wallet-balance`: reads the buyer key's balance of `--token`, or its native balance; without `--address` also lists movable former keys; `--usd true` reads price feeds: with `--token` that token's `usd` or `unpriced`, else `coins` (each listed token's `have`, `usd` or `unpriced`), `usd` (the chain's tokens, no ETH) and `unpriced` (how many held tokens are not priced); `address`, `agreement`, `balance`?, `formers`?, `native`?, `token`?.
 - `buyer-wallet-tx`: reads one transaction by hash (`--tx`): its block, sender, recipient and value; `agreement`, `blockNumber`, `from`, `hash`, `to`, `value`.
 
 No seat:
@@ -395,8 +418,10 @@ Each line: flag, value. A secret flag's file form (`--<flag>-file`) stands for t
 - `--amanah`: hex32, repeatable: a guild roster's frozen terms hashes; absent: the frozen panel read from the instance.
 - `--amount`: an amount in the token's smallest units; absent: the whole balance (`withdraw-to`, `wallet-send`), else refused.
 - `--amount-text`: the same amount in whole tokens, converted by the token's decimals; with `--amount`, misuse.
+- `--asks`: `settings-log-asks`: the most asks one log read sends a node, a whole number.
 - `--attach`: a complaint attachment `kind:path` (`dispatch`, `pass`, `audit-input`, `other`), repeatable.
 - `--auto-open`: `true` or `false`: the desktop's automatic rounds open the case once the budget address holds the full amount; absent: the saved setting.
+- `--base`: `settings-rest-add`, `settings-rest-remove`: a REST row's base address.
 - `--block`: path to the terms block file.
 - `--buyer`: a buyer's key address (hex20): whose orders the label names.
 - `--buyer-bps`: the buyer's share in basis points.
@@ -406,14 +431,16 @@ Each line: flag, value. A secret flag's file form (`--<flag>-file`) stands for t
 - `--by-call`: `true`: submit a settlement by call, sent by the buyer key; absent: by signature.
 - `--candidate`: repeatable: a candidate's index on the link, or a judge address or guild pointer for the candidate table.
 - `--case`: the case id (hex32) or the case's index on the instance.
-- `--chain`: chain id; `settings-network`: `1` mainnet or `11155111` Sepolia; the run keeps to it throughout; absent: the network of the run's home.
+- `--chain`: chain id the action stands on; product verbs: the group's piece on that chain; a verb with `--link` or `--settle`: absent takes the link's chain, given and different is refused; a verb with `--instance`, `--pack`, or `--id` that sends: absent takes the order's chain, given and different `E_CHAIN_PICK`; a list read with `--token`: absent reads the chains whose coin table lists it, none `E_CHAIN_PICK`; absent otherwise: the home's chain. Given and not added to the home, without `--endpoint` or `--table`: `E_CHAIN_NOT_ADDED`, naming `<seat>-chain-add`.
 - `--company`: the company address (hex20); absent: the identity's setting.
 - `--continue`: `true` or `false`: a key rotation hands the record on, or makes a new key only; absent: `false`.
 - `--data`: path to the data root folder; every seller and buyer verb must be given it.
 - `--decimals`: a token's decimals typed by hand, 0 to 77, for a contract that answers no `decimals()`; absent: read on chain.
 - `--desktop`: path to the data root the desktop holds: the running desktop does the verb, which then takes its home flags only.
 - `--draft`: `true` or `false`: filter products by draft state; absent: every product.
+- `--chain-token`: repeatable: `<chain>=<coin>`, the coin (address or label listed on that chain) of a product's piece on that chain; kept until the lead's coin has a row of its symbol there; a coin not listed there or a chain not published on: `E_GOODS_TOKEN_NOT_ON_CHAIN`; a coin other than the one the lead's symbol gives there: `E_GOODS_TOKEN_FOLLOWS`.
 - `--draft-file`: path to a product draft file; absent: the draft on disk.
+- `--every-chain`: `true` or `false`: a product is listed on every chain of the home; with `--publish-chain` refused; absent: as stored.
 - `--endpoint`: an RPC endpoint URL, repeatable, never echoed; absent: `--table`, else the identity's stored endpoints.
 - `--expiry`: an expiry time, Unix seconds.
 - `--expiry-word`: `seller-settle`: the expiry as one 32-byte word, hex.
@@ -428,13 +455,14 @@ Each line: flag, value. A secret flag's file form (`--<flag>-file`) stands for t
 - `--fund-own`: `true` or `false`: the seller key is its own vault; absent: the saved setting.
 - `--gas-limit`: the transaction's gas limit; absent: one and a half times the agreed estimate, rounded up.
 - `--guild`: the guild a complaint goes to (hex20), where several guilds list the judge; absent: the only one, else refused.
-- `--guild-panel`: the guild's panel hash (hex32), one value.
-- `--guild-seq`: the guild's roster sequence; absent: 0.
-- `--guild-sig`: the guild's signature (hex65), one value.
+- `--guild-panel`: each guild's panel hash (hex32), one per guild in the terms' order.
+- `--guild-seq`: each guild's roster sequence, one per guild in the terms' order; absent: 0.
+- `--guild-sig`: each guild's signature (hex65), one per guild in the terms' order.
 - `--home`: path of the ZIKARON home (`claim`, `commit`, `seal`, `zikaron-status`, `zikaron-kits`).
 - `--id`: a local record id (order, product, terms); absent: a new id where the verb makes one, else refused.
+- `--identity`: `face-consent`: the Zikaron identity's root (hex20, the `zikaron:` prefix allowed).
 - `--instance`: the case instance address (hex20).
-- `--judge-sig`: the judge's signature (hex65), one value.
+- `--judge-sig`: each judge's signature (hex65), one per judge in the terms' order.
 - `--key`: a private key, 64 hex digits (`0x` allowed), in [1, n−1]; a secret, file form `--key-file`; malformed: `E_KEY`.
 - `--key-file`: a file holding the private key as `--key` takes it; white space at either end dropped.
 - `--kind`: `judge` or `guild`, for the candidate table.
@@ -452,14 +480,16 @@ Each line: flag, value. A secret flag's file form (`--<flag>-file`) stands for t
 - `--max-fee`: max fee per gas, wei; absent: from the head block's base fee and recent tips.
 - `--media-type`: the delivery's media type; absent: none.
 - `--member`: a roster member address (hex20), repeatable; absent: the frozen panel read from the instance.
+- `--new-home`: `home-change`: the folder the seat's home moves to.
 - `--new-passcode`: the new vault passcode; a secret, file form `--new-passcode-file`.
 - `--new-passcode-file`: a file holding `--new-passcode`'s value.
-- `--nodes`: `settings-endpoints`: the endpoint table as typed, node addresses separated by spaces or commas.
+- `--nodes`: `settings-endpoints`, `chain-check`, `chain-add`: the endpoint table as typed, node addresses separated by spaces or commas.
 - `--note`: prose; absent: empty.
 - `--now`: the current time, Unix seconds; every seller and buyer verb must be given it.
 - `--on`: `true` or `false`: a switch turned on or off.
 - `--open-by`: the order's `openBy`, seconds, later than now; absent: `min(expiry, now + openWindow)` where the verb computes it.
 - `--open-window`: the opening window in seconds (uint32), counted from the buyer's signature; absent: the saved setting.
+- `--own`: `payout-set`: `true` makes the seller key in office the payout address, `false` the address kept.
 - `--out`: output path, a file (`vault-backup`: a folder); absent: nothing written where the verb allows it, else refused.
 - `--out-pack`: path to write the case pack to; absent: not written.
 - `--out-receipt`: path to write the receipt to; absent: not written.
@@ -469,18 +499,21 @@ Each line: flag, value. A secret flag's file form (`--<flag>-file`) stands for t
 - `--payout`: a refund address (hex20, EIP-55 checked in mixed case); absent: the buyer key.
 - `--phrase`: twelve recovery words; a secret, file form `--phrase-file`.
 - `--phrase-file`: a file holding `--phrase`'s value.
+- `--preset`: `chain-check`, `chain-add`: a preset chain by name, its cells filled; `--chain`, `--label`, `--from-block`, `--nodes`, `--token` given override them; a name not preset: `E_CHAIN_PRESET`.
 - `--price`: a price in the token's smallest units; absent: unchanged.
 - `--price-feed`: a price feed address (hex20); absent: no price reading.
 - `--priority-fee`: priority fee per gas, wei; absent: from recent tips.
 - `--proxy`: `system`, `none`, or `scheme://[user[:password]@]host:port` (`http`, `https`, `socks5`, `socks5h`, `socks4`, `socks4a`); credentials never echoed; absent: `system`.
+- `--publish-chain`: repeatable: a chain id a product is published on; each must be a chain of the home; absent: the group's chains, else `--chain`.
 - `--pull`: `true`: top up the litigation fee from the buyer key by permit or approve; absent: `false`.
 - `--q`: search text; absent: no search.
 - `--receipt`: a receipt: `eravon-receipt:…` text or a file holding it.
 - `--registry`: a candidate registry address (hex20), repeatable; absent: the literal registry slot.
 - `--reminder`: a reminder's key, as the home and alerts pages list it.
+- `--rest-key-file`: `settings-rest-add`: a file holding the REST row's key.
 - `--rest-keys`: a file of `<service> <key>` lines (`etherscan`, `blockscout`, `etherscan-like`); read once, never said back; `mcp` hands it on.
 - `--revoke`: repeatable: a product's id a key rotation takes down instead of registering its offers.
-- `--role`: a derivation role.
+- `--role`: a derivation role; `face-consent`: `eravon-seller` or `eravon-buyer`.
 - `--roots`: path to a PEM file of one root certificate, trusted beside the compiled-in table; absent: that table only.
 - `--scan`: `true` or `false`: run the startup scan over stored orders; absent: `false`.
 - `--seat`: a seat name on the case.
@@ -511,6 +544,7 @@ Each line: flag, value. A secret flag's file form (`--<flag>-file`) stands for t
 - `--token`: a token address (hex20); absent: the native coin (`wallet-balance`) or the order's token.
 - `--tx`: a transaction hash (hex32).
 - `--units-text`: `true`: amounts are also answered in whole tokens; absent: smallest units only.
+- `--usd`: `true`: reads price feeds and answers US dollar values; absent: no feed is read.
 - `--wait`: seconds to wait for the receipt (absent: 60); through a queue-only desktop, for the person's decision (absent: `E_QUEUED` at once).
 - `--way`: this machine's way out: `system`, `none`, or a proxy address as `--proxy` takes; answered without its password.
 - `--who`: an address (hex20) the verb acts for or pays to; absent: the seat's active key (`buyer-sweep`: the case's refund address).
@@ -545,7 +579,7 @@ Each line: flag, value. A secret flag's file form (`--<flag>-file`) stands for t
 - A data root another machine writes has no door: `E_V_DOWN`, `downToken` `E_STORE_OTHER_MACHINE`, exit 1, nothing written.
 - A refusal of the desktop is the command line's name of the same cause, else `E_` and the desktop's code; `token` the desktop's code where it differs from the name, `detail` its evidence; it exits as that name exits run directly (section 4); a code this version does not know is `E_DESKTOP` `BROKEN`.
 - The door's own causes (`E_DOOR_UNREAD`, `E_IN_FLIGHT`, `E_OUTCOME_LOST`, `E_REKEYING`, `E_LOCKED`, `E_NO_HOME`, `E_DOOR_SHUT`): section 4.
-- `--chain` naming a known network other than the desktop's: `E_V_DOWN`, `layer` `desk`, `downToken` `E_DOOR_OTHER_CHAIN`, exit 1, nothing read or sent; not for `settings-network`, `settings-endpoints`, `vault-rotate`.
+- `--chain` naming a chain this home has not added: `E_V_DOWN`, `layer` `desk`, `downToken` `E_CHAIN_NOT_ADDED`, exit 1, nothing read or sent; not for `chain-add`, `chain-check`, `chain-remove`, `settings-endpoints`, `settings-rest-add`, `settings-rest-remove`, `vault-rotate`, which judge their own `--chain`.
 - Requests are done one at a time, in the order they reach the door.
 - A request that signs or sends (`--send true`; always `seller-offer-sign`, `seller-product-publish`, `seller-product-resign`, `seller-settle-offer`, `buyer-order-sign`, `buyer-confirm`, `buyer-dispute`, `buyer-settle-sign`, each seat's `complaint-write`, and `buyer-settle` unless `--by-call true`) follows the desktop's command-line send setting; one that only reads runs at once.
 - *Send automatically* (the default): it runs at once; *Queue only*: it waits on the desktop for the person to approve or decline it on a card.

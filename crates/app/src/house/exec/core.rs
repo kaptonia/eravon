@@ -119,7 +119,7 @@ pub(super) fn switch_seat(sh: &mut Shell, s: Seat) -> Result<bool, String> {
         if !sh.desk.sh.go(crate::house::seller::Leave::Seat(s)) {
             return Ok(false);
         }
-        if let crate::action::Applied::Trouble(f) = crate::action::apply_settled(sh, crate::action::Action::SwitchRole) {
+        if let crate::action::Applied::Trouble(f) = crate::action::apply_settled(sh, crate::action::Action::SwitchRole { to: eravon_vault::vault::role_of(s.store()) }) {
             return Err(format!("{} · {}", f.said(), f.tail()));
         }
     }
@@ -130,7 +130,7 @@ pub(super) fn refresh(sh: &mut Shell) -> String {
     sh.desk.sh.read_forget();
     sh.refresh_for(crate::house::refresh::Cause::Key, None);
     sh.orders_catch_up();
-    sh.desk.sh.sync.table.name().to_string()
+    sh.desk.sh.sync().table.name().to_string()
 }
 
 fn door_answer(sh: &mut Shell, go: bool) -> Said {

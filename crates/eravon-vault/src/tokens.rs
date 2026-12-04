@@ -1,7 +1,10 @@
-use eravon_literals::constants::{current_network, NETWORKS};
+use eravon_literals::constants::PRESETS;
 use eravon_literals::units;
 
-pub use eravon_literals::units::{EN, Form, Words, ZH, amount, figure, short};
+pub use eravon_literals::units::{Form, Words, amount, figure, pair, short};
+
+pub const ZH: Words<'static> = eravon_literals::constants::UNITS_ZH;
+pub const EN: Words<'static> = eravon_literals::constants::UNITS_EN;
 
 use eravon_store::settings::{self, TokenRow};
 use crate::store as settings_io;
@@ -20,16 +23,12 @@ pub const R_IN_USE: &str = "token-in-use";
 pub const R_NO_CODE: &str = "token-no-code";
 pub const R_DECIMALS_BAD: &str = "token-decimals-bad";
 
-pub fn chain() -> u64 {
-    current_network().standard.chain_id
-}
-
 pub fn factory() -> Vec<TokenRow> {
-    NETWORKS
+    PRESETS
         .iter()
         .flat_map(|n| {
             n.tokens.iter().map(move |t| TokenRow {
-                chain: n.standard.chain_id,
+                chain: n.chain_id,
                 address: t.address.to_ascii_lowercase(),
                 label: t.symbol.to_string(),
                 decimals: Some(t.decimals),
@@ -133,7 +132,7 @@ pub fn look() -> bool {
     }
 }
 
-fn with_unseen_networks(mut rows: Vec<TokenRow>) -> Vec<TokenRow> {
+pub fn with_unseen_networks(mut rows: Vec<TokenRow>) -> Vec<TokenRow> {
     let seen: Vec<u64> = rows.iter().map(|r| r.chain).collect();
     rows.extend(factory().into_iter().filter(|r| !seen.contains(&r.chain)));
     rows
@@ -230,6 +229,10 @@ pub fn manual_decimals(text: &str) -> Result<u8, &'static str> {
 mod tests {
     use super::*;
 
+    fn main_chain() -> u64 {
+        eravon_literals::constants::default_network().chain_id
+    }
+
     #[test]
     fn a_stored_row_is_bounded_like_a_chain_answer() {
         let row = |a: &str, d: Option<u8>, s: &str| TokenRow { chain: 1, address: a.into(), label: "X".into(), decimals: d, source: s.into() };
@@ -247,13 +250,15 @@ mod tests {
     #[test]
     fn the_factory_table_is_every_networks_rows_with_their_decimals() {
         let f = factory();
-        let want: Vec<(u64, &eravon_literals::constants::Token)> = NETWORKS.iter().flat_map(|n| n.tokens.iter().map(move |t| (n.standard.chain_id, t))).collect();
+        let want: Vec<(u64, &eravon_literals::constants::Token)> = PRESETS.iter().flat_map(|n| n.tokens.iter().map(move |t| (n.chain_id, t))).collect();
         assert_eq!(f.len(), want.len());
         for (r, (c, t)) in f.iter().zip(want) {
             assert_eq!((r.label.as_str(), r.address.as_str(), r.decimals, r.source.as_str(), r.chain), (t.symbol, t.address.to_ascii_lowercase().as_str(), Some(t.decimals), FROM_FACTORY, c));
             assert!(builtin(r));
         }
-        assert_eq!(on_chain(&f, chain()).len(), current_network().tokens.len(), "选币只列当前网那几行");
+        for n in PRESETS {
+            assert_eq!(on_chain(&f, n.chain_id).len(), n.tokens.len(), "选币只列那一条链那几行");
+        }
     }
 
     #[test]
@@ -261,37 +266,37 @@ mod tests {
         let mine = TokenRow { chain: 1, address: format!("0x{}", "ab".repeat(20)), label: "MINE".into(), decimals: Some(6), source: FROM_MANUAL.into() };
         let rows = with_unseen_networks(vec![mine.clone()]);
         assert_eq!(on_chain(&rows, 1), vec![mine]);
-        for n in NETWORKS.iter().filter(|n| n.standard.chain_id != 1) {
-            assert_eq!(on_chain(&rows, n.standard.chain_id), on_chain(&factory(), n.standard.chain_id));
+        for n in PRESETS.iter().filter(|n| n.chain_id != 1) {
+            assert_eq!(on_chain(&rows, n.chain_id), on_chain(&factory(), n.chain_id));
         }
     }
 
     #[test]
     fn names_and_amounts_come_from_the_registry_or_say_unlisted() {
         let rows = factory();
-        let usdc = on_chain(&rows, chain()).into_iter().find(|r| r.label == "USDC").expect("每一网都有 USDC").address;
-        assert_eq!(name(&rows, chain(), &usdc.to_ascii_uppercase().replacen("0X", "0x", 1), &ZH), "USDC");
+        let usdc = on_chain(&rows, main_chain()).into_iter().find(|r| r.label == "USDC").expect("每一网都有 USDC").address;
+        assert_eq!(name(&rows, main_chain(), &usdc.to_ascii_uppercase().replacen("0X", "0x", 1), &ZH), "USDC");
         let other = format!("0x{}", "4e".repeat(20));
-        assert_eq!(name(&rows, chain(), &other, &ZH), "未登载 0x4e4e…4e4e");
-        assert_eq!(name(&rows, chain() + 1, &usdc, &EN), format!("Not listed {}", short(&usdc)));
-        assert_eq!(decimals_of(&rows, chain(), &usdc, Some(18)), Some(6), "登载了的取登载表");
-        assert_eq!(decimals_of(&rows, chain(), &other, Some(18)), Some(18), "没登载的取记录自带");
-        assert_eq!(decimals_of(&rows, chain(), &other, Some(78)), None, "记录里出界的不收");
+        assert_eq!(name(&rows, main_chain(), &other, &ZH), "未登载 0x4e4e…4e4e");
+        assert_eq!(name(&rows, main_chain() + 1, &usdc, &EN), format!("Not listed {}", short(&usdc)));
+        assert_eq!(decimals_of(&rows, main_chain(), &usdc, Some(18)), Some(6), "登载了的取登载表");
+        assert_eq!(decimals_of(&rows, main_chain(), &other, Some(18)), Some(18), "没登载的取记录自带");
+        assert_eq!(decimals_of(&rows, main_chain(), &other, Some(78)), None, "记录里出界的不收");
         assert_eq!(amount("1234560000", Some(6), "USDC", Form::Full, &ZH), "1,234.56 USDC");
-        assert_eq!(amount("123456789012345678", Some(18), "WETH", Form::Short, &ZH), "0.123456… WETH");
+        assert_eq!(pair("123456789012345678", Some(18), Some("WETH"), &ZH).0, "0.123456… WETH");
         assert_eq!(amount("1234560000", Some(6), "USDC", Form::Plain, &ZH), "1234.56 USDC");
-        assert_eq!(amount("300", None, &name(&rows, chain(), &other, &ZH), Form::Short, &ZH), "300 最小单位 · 未登载 0x4e4e…4e4e");
+        assert_eq!(pair("300", None, Some(&name(&rows, main_chain(), &other, &ZH)), &ZH).0, "300 最小单位 · 未登载 0x4e4e…4e4e");
         assert_eq!(amount("300", None, "X", Form::Full, &EN), "300 smallest units · X");
     }
 
     #[test]
     fn a_row_to_add_is_admitted_by_name() {
         let rows = factory();
-        let usdc = on_chain(&rows, chain()).into_iter().find(|r| r.label == "USDC").unwrap().address;
-        assert_eq!(admit(&rows, chain(), "0x12", "A"), Err(R_BAD_ADDRESS));
-        assert_eq!(admit(&rows, chain(), &format!("0x{}", "ab".repeat(20)), "  "), Err(R_LABEL_EMPTY));
-        assert_eq!(admit(&rows, chain(), &usdc.to_ascii_uppercase().replacen("0X", "0x", 1), "B"), Err(R_REPEATED));
-        assert_eq!(admit(&rows, chain(), &format!("0x{}", "AB".repeat(20)), " C "), Ok((format!("0x{}", "ab".repeat(20)), "C".to_string())));
+        let usdc = on_chain(&rows, main_chain()).into_iter().find(|r| r.label == "USDC").unwrap().address;
+        assert_eq!(admit(&rows, main_chain(), "0x12", "A"), Err(R_BAD_ADDRESS));
+        assert_eq!(admit(&rows, main_chain(), &format!("0x{}", "ab".repeat(20)), "  "), Err(R_LABEL_EMPTY));
+        assert_eq!(admit(&rows, main_chain(), &usdc.to_ascii_uppercase().replacen("0X", "0x", 1), "B"), Err(R_REPEATED));
+        assert_eq!(admit(&rows, main_chain(), &format!("0x{}", "AB".repeat(20)), " C "), Ok((format!("0x{}", "ab".repeat(20)), "C".to_string())));
         assert_eq!(manual_decimals("78"), Err(R_DECIMALS_BAD));
         assert_eq!(manual_decimals(" 77 "), Ok(77));
     }

@@ -14,8 +14,25 @@ pub struct Card {
     pub frozen_version: Option<u64>,
     pub frozen_text: Option<String>,
     pub frozen_discarded: bool,
-    pub pick: Pick,
+    pub key: crate::chainx::audit::Key,
+    pub ask: Asking,
     pub unread: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Asking {
+    pub data: String,
+    pub me: String,
+    pub now: u64,
+    pub root: String,
+    pub basis: eravon_galeed::Value,
+    pub chain: Option<u64>,
+}
+
+impl Asking {
+    pub fn ask(&self) -> crate::house::audits::Ask {
+        crate::house::audits::Ask { data: self.data.clone(), me: self.me.clone(), registries: crate::house::orders::injected(), now: self.now, root: self.root.clone(), basis: self.basis.clone(), chain: self.chain }
+    }
 }
 
 impl Card {
@@ -25,13 +42,14 @@ impl Card {
 
 }
 
-pub fn read(data: &str, me: &str, judge: &str, amanah: &str, now: u64) -> Result<Card, Said> {
+pub fn read(data: &str, me: &str, chain: u64, judge: &str, amanah: &str, now: u64) -> Result<Card, Said> {
     if judge.trim_start_matches("0x").chars().all(|c| c == '0') {
         return Err(Said::bad(eravon_cli::deskops::seal::R_NO_JUDGE, crate::house::i18n::t(crate::house::i18n::Key::ErrEJUDGENONE)));
     }
     on_table(data, me, judge)?;
-    let w = eravon_cands::wire::Wire::of(data, me, &crate::house::orders::injected(), now).map_err(|a| Said::bad(a.name(), a.detail()))?;
-    let r = eravon_cli::deskops::seal::read(&w, judge, amanah).map_err(|n| Said::bad(&n.name, n.detail()))?;
+    let w = eravon_cands::wire::Wire::of_chain(data, me, chain, &crate::house::orders::injected(), now).map_err(|a| Said::bad(a.name(), a.detail()))?;
+    let r = eravon_cli::deskops::seal::read(&w, judge, amanah, false).map_err(|n| Said::bad(&n.name, n.detail()))?;
+    let chains = eravon_cands::table::home_chains(data, me).unwrap_or_default();
     Ok(Card {
         address: r.address,
         name: r.name,
@@ -41,9 +59,27 @@ pub fn read(data: &str, me: &str, judge: &str, amanah: &str, now: u64) -> Result
         frozen_version: r.frozen_version,
         frozen_text: r.frozen_text,
         frozen_discarded: r.frozen_discarded,
-        pick: r.pick,
+        key: crate::house::audits::key_of(&r.root, &r.basis, &chains),
+        ask: Asking { data: data.to_string(), me: me.to_string(), now, root: r.root.clone(), basis: r.basis.clone(), chain: Some(chain) },
         unread: r.unread,
     })
+}
+
+impl Card {
+    pub fn audit(&self) -> crate::house::audits::Now {
+        crate::house::audits::state(&self.key)
+    }
+
+    pub fn pick(&self) -> Option<Pick> {
+        match self.audit() {
+            crate::chainx::audit::State::Done(r) => Some(crate::house::audits::pick(&r)),
+            _ => None,
+        }
+    }
+
+    pub fn audit_start(&self) -> bool {
+        crate::house::audits::start(self.key, self.ask.ask())
+    }
 }
 
 fn on_table(_data: &str, _me: &str, _judge: &str) -> Result<(), Said> {
@@ -58,7 +94,15 @@ pub struct Sealable {
 }
 
 pub fn export(card: &Card, s: &Sealable, dir: &str) -> Result<eravon_dispute::seal::Sealed, Said> {
-    eravon_dispute::seal::export(&s.origins, &s.manifest, std::slice::from_ref(&card.pick), dir).map_err(|(n, d)| Said::bad(&n, d))
+    let pick = match card.pick() {
+        Some(p) => p,
+        None => match crate::house::audits::settled(card.key, card.ask.ask()) {
+            crate::chainx::audit::State::Done(r) => crate::house::audits::pick(&r),
+            crate::chainx::audit::State::Failed(f) => return Err(Said::bad(crate::house::audits::ABORTED, f)),
+            _ => return Err(Said::bad(crate::house::audits::ABORTED, crate::house::i18n::t(crate::house::i18n::Key::AuditUnkept))),
+        },
+    };
+    eravon_dispute::seal::export(&s.origins, &s.manifest, std::slice::from_ref(&pick), dir).map_err(|(n, d)| Said::bad(&n, d))
 }
 
 pub fn pick_out(p: &Pick) -> Out {
@@ -76,8 +120,11 @@ pub fn card_out(c: &Result<Card, Said>) -> Out {
                 ("home", opt(&c.home)),
                 ("name", opt(&c.name)),
                 ("noteMd", Out::S(c.note().unwrap_or_default().to_string())),
-                ("pick", pick_out(&c.pick)),
+                ("audit", crate::house::audits::out(&c.audit(), &c.key)),
             ];
+            if let Some(p) = c.pick() {
+                r.push(("pick", pick_out(&p)));
+            }
             if let Some(v) = c.frozen_version {
                 r.push(("frozenVersion", Out::N(v)));
             }
@@ -97,12 +144,12 @@ pub fn sealed_out(s: &Result<eravon_dispute::seal::Sealed, Said>) -> Out {
     }
 }
 
-pub fn pick_said(c: &Card) -> String {
+pub fn pick_said(c: &Card) -> Option<String> {
     use crate::house::i18n::{Key, filln, t};
-    match &c.pick {
+    Some(match c.pick()? {
         Pick::One(_) => t(Key::JudgeRecipientOne),
         Pick::Candidates { reason, list, .. } => filln(Key::JudgeRecipientCandidates, &[reason.name(), &list.len().to_string()]),
         Pick::None => t(Key::JudgeRecipientNone),
         Pick::Unread => filln(Key::JudgeRecipientUnread, &[c.unread.as_deref().unwrap_or("")]),
-    }
+    })
 }

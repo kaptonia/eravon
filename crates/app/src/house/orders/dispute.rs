@@ -42,7 +42,7 @@ impl Orders {
 
     pub fn refund_open(&mut self, data: &str, addr: &str) {
         let Some(o) = self.need_order() else { return };
-        let r = wire(data, addr).and_then(|w| refund::card(data, addr, &sw(&w), &o).map_err(said));
+        let r = self.wire_sel(data, addr).and_then(|w| refund::card(data, addr, &sw(&w), &o).map_err(said));
         match r {
             Ok(c) => {
                 self.card = Some(CardView {
@@ -75,13 +75,13 @@ impl Orders {
             }
         };
         if co.is_some() {
-            let plan = wire(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| eravon_dispute::company::refund(&sw(&w), &o));
+            let plan = self.wire_sel(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| eravon_dispute::company::refund(&sw(&w), &o));
             if self.company_export(data, addr, 0, &o.id, plan, crate::house::ask::Post::None) {
                 self.card = None;
             }
             return;
         }
-        let w = match wire(data, addr) {
+        let w = match self.wire_sel(data, addr) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);
@@ -163,12 +163,13 @@ impl Orders {
     }
 
     pub(super) fn evidence_sheet(&self, addr: &str) -> Option<Result<evidence::Evidence, Said>> {
+        let chain_here = self.chain();
         let o = self.order.as_ref()?;
         let m = self.evidence.as_ref()?;
         if m.kit.is_none() && m.path.is_empty() {
             return None;
         }
-        let (chain_id, logic) = eravon_watch::standard();
+        let (chain_id, logic) = (chain_here, eravon_literals::constants::STANDARD_TABLE.logic);
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
         let drop = (!m.path.is_empty()).then_some(m.path.as_str());
         Some(evidence::sheet(&m.home, Some(&m.manual), m.kit.as_deref(), drop, addr, o, chain_id, logic, note).map_err(said))
@@ -181,13 +182,14 @@ impl Orders {
     }
 
     pub(super) fn evidence_resheet(&mut self, addr: &str) {
+        let chain_here = self.chain();
         let Some(o) = self.order.clone() else { return };
         let Some(m) = self.evidence.as_mut() else { return };
         let Some(items) = m.items.clone() else {
             m.sheet = None;
             return;
         };
-        let (chain_id, logic) = eravon_watch::standard();
+        let (chain_id, logic) = (chain_here, eravon_literals::constants::STANDARD_TABLE.logic);
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
         m.sheet = Some(
             items
@@ -219,7 +221,7 @@ impl Orders {
                 return;
             }
         };
-        let w = match wire(data, addr) {
+        let w = match self.wire_sel(data, addr) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);
@@ -266,6 +268,7 @@ impl Orders {
     }
 
     pub fn settle_make(&mut self, data: &str, addr: &str, now: u64, key: &Key, bps: &str, days: &str) {
+        let chain_here = self.chain();
         if !self.planned(data, addr, key, Plan::Settle(bps.to_string(), days.to_string())) {
             return;
         }
@@ -281,7 +284,7 @@ impl Orders {
             }
         };
         if co.is_some() {
-            let (chain_id, _) = eravon_watch::standard();
+            let chain_id = chain_here;
             let parsed = bps
                 .trim()
                 .parse::<u64>()
@@ -289,8 +292,8 @@ impl Orders {
                 .and_then(|b| settle::expiry_in(now, days).map(|e| (b, e)));
             let logic = self.row().map(|r| r.logic.clone()).unwrap_or_else(|| {
                 eravon_watch::poll::listed_logic(data, addr, &o)
-                    .filter(|l| eravon_literals::constants::generation_of_logic(l).is_some_and(|g| g.is_past()))
-                    .unwrap_or_else(|| eravon_watch::standard().1.to_string())
+                    .filter(|l| eravon_literals::constants::generation_of_logic(chain_here, l).is_some_and(|g| g.is_past()))
+                    .unwrap_or_else(|| eravon_literals::constants::STANDARD_TABLE.logic.to_string())
             });
             let made = parsed.and_then(|(b, e)| eravon_dispute::company::settle(chain_id, &logic, co.as_deref().unwrap_or_default(), &o.instance, &o.case_id, b, e));
             let (plan, of) = match made {
@@ -310,10 +313,10 @@ impl Orders {
             .parse::<u64>()
             .map_err(|_| Said::bad("E_DISPUTE_BPS", crate::fill!(crate::house::i18n::Key::OrdersBpsBad; bps.to_string())))
             .and_then(|b| settle::expiry_in(now, days).map(|e| (b, e)).map_err(said));
-        let (chain_id, _) = eravon_watch::standard();
+        let chain_id = chain_here;
         let sign = |d: &[u8; 32]| eravon_cli::shared::sign(&k, d).map_err(|e| (e.name().to_string(), e.detail()));
         let made = parsed.and_then(|(b, expiry)| {
-            let w = wire(data, addr)?;
+            let w = self.wire_sel(data, addr)?;
             settle::full_is_refund(&sw(&w), &o, b).map_err(said)?;
             let of = settle::offer(&sign, chain_id, &o.instance, b, expiry).map_err(said)?;
             settle::remember(data, seam::WRITER, now, addr, &o, &of).map_err(said)?;
@@ -371,7 +374,7 @@ impl Orders {
             return;
         }
         let Some(o) = self.need_order() else { return };
-        let w = match wire(data, addr) {
+        let w = match self.wire_sel(data, addr) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);
@@ -439,15 +442,15 @@ impl Orders {
                 Out::O(vec![
                     ("accepted", Out::B(c.accepted)),
                     ("amount", Out::S(c.amount.clone())),
-                    ("amountWord", Out::S(money(crate::house::i18n::Lang::Zh, self.order.as_ref(), &c.amount))),
+                    ("amountWord", Out::S(money(self.chain(), crate::house::i18n::Lang::Zh, self.order.as_ref(), &c.amount))),
                     ("bondBack", Out::S(c.bond_back.clone())),
-                    ("bondBackWord", Out::S(money(crate::house::i18n::Lang::Zh, self.order.as_ref(), &c.bond_back))),
+                    ("bondBackWord", Out::S(money(self.chain(), crate::house::i18n::Lang::Zh, self.order.as_ref(), &c.bond_back))),
                     ("judgeFee", Out::S(c.judge_fee.clone())),
-                    ("judgeFeeWord", Out::S(money(crate::house::i18n::Lang::Zh, self.order.as_ref(), &c.judge_fee))),
+                    ("judgeFeeWord", Out::S(money(self.chain(), crate::house::i18n::Lang::Zh, self.order.as_ref(), &c.judge_fee))),
                     ("lfBack", Out::S(c.lf_back.clone())),
-                    ("lfBackWord", Out::S(money(crate::house::i18n::Lang::Zh, self.order.as_ref(), &c.lf_back))),
+                    ("lfBackWord", Out::S(money(self.chain(), crate::house::i18n::Lang::Zh, self.order.as_ref(), &c.lf_back))),
                     ("toBuyer", Out::S(c.to_buyer.clone())),
-                    ("toBuyerWord", Out::S(money(crate::house::i18n::Lang::Zh, self.order.as_ref(), &c.to_buyer))),
+                    ("toBuyerWord", Out::S(money(self.chain(), crate::house::i18n::Lang::Zh, self.order.as_ref(), &c.to_buyer))),
                 ]),
             ));
         }
@@ -508,22 +511,34 @@ impl Orders {
             None => {}
         }
         match &self.entries {
-            Some(Ok(es)) => m.push((
-                "entries",
-                Out::A(
-                    es.iter()
-                        .map(|e| {
-                            Out::O(vec![
-                                ("block", Out::N(e.block)),
-                                ("kind", Out::S(e.kind.clone())),
-                                ("red", Out::S(e.red.clone().unwrap_or_default())),
-                                ("signer", Out::S(e.signer.clone())),
-                                ("word", Out::S(e.word.clone())),
-                            ])
-                        })
-                        .collect(),
-                ),
-            )),
+            Some(Ok(es)) => {
+                m.push((
+                    "entries",
+                    Out::A(
+                        es.rows
+                            .iter()
+                            .map(|e| {
+                                let mut x = vec![
+                                    ("block", Out::N(e.block)),
+                                    ("kind", Out::S(e.kind.clone())),
+                                    ("red", Out::S(e.red.clone().unwrap_or_default())),
+                                    ("signer", Out::S(e.signer.clone())),
+                                    ("word", Out::S(e.word.clone())),
+                                ];
+                                if let Some(u) = &e.undecided {
+                                    x.push(("undecided", Out::S(u.clone())));
+                                }
+                                Out::O(x)
+                            })
+                            .collect(),
+                    ),
+                ));
+                let mut l: Vec<(&'static str, Out)> = vec![("broken", Out::B(es.broken)), ("unadded", Out::A(es.unadded.iter().map(|c| eravon_cands::judge::unadded_out(*c)).collect()))];
+                if let Some(u) = &es.undecided {
+                    l.push(("undecided", Out::S(u.clone())));
+                }
+                m.push(("entriesLedger", Out::O(l)));
+            }
             Some(Err(s)) => m.push(("entries", s.out())),
             None => {}
         }

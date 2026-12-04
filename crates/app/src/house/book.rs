@@ -73,7 +73,6 @@ impl Book {
         self.key.eq_ignore_ascii_case(key) && self.chain_id == chain_id && self.logic.eq_ignore_ascii_case(logic)
     }
 
-
     pub fn chain_now(&self, wall: u64) -> Option<u64> {
         self.head.as_ref().map(|h| h.chain_time.saturating_add(wall.saturating_sub(h.read_wall)))
     }
@@ -114,6 +113,10 @@ impl Book {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
+        eravon_store::doc::seal(eravon_store::seam::V_READING, self.members())
+    }
+
+    fn members(&self) -> Vec<(&'static str, Out)> {
         let meta = |m: &Meta| Out::O(vec![("agreement", Out::S(m.agreement.clone())), ("at", Out::N(m.at)), ("block", Out::N(m.block))]);
         let opt = |s: &Option<String>| s.clone().map_or(Out::Null, Out::S);
         let mut m: Vec<(&'static str, Out)> = vec![
@@ -154,11 +157,15 @@ impl Book {
         ));
         m.push(("kept", self.kept.to_out()));
         m.push(("tokens", Out::A(self.tokens.iter().map(|(a, w)| Out::A(vec![Out::S(a.clone()), Out::S(w.clone())])).collect())));
-        eravon_store::doc::seal(eravon_store::seam::V_READING, m)
+        m
     }
 
     pub fn of_bytes(b: &[u8]) -> Option<Book> {
-        let v = eravon_store::doc::open(eravon_store::seam::V_READING, b).ok()?;
+        Book::of_in(&eravon_store::doc::open(eravon_store::seam::V_READING, b).ok()?)
+    }
+
+    fn of_in(v: &In) -> Option<Book> {
+        let v = v.clone();
         let s = |v: &In, k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
         let n = |v: &In, k: &str| match v.get(k) {
             Some(In::Int(i)) if *i >= 0 => Some(*i as u64),
@@ -252,11 +259,50 @@ pub fn stale(at: u64, now: u64) -> bool {
 }
 
 
-pub fn load(data: &str, key: &str) -> Option<Book> {
+pub fn same_book(b: &Book, key: &str, chain_id: u64) -> bool {
+    b.key.eq_ignore_ascii_case(key) && b.chain_id == chain_id
+}
+
+
+pub fn shelf_of(b: &[u8]) -> Vec<Book> {
+    let Ok(v) = eravon_store::doc::parse_any(b) else { return Vec::new() };
+    match v.get("v").and_then(|x| x.as_str()) {
+        Some(x) if x == eravon_store::seam::V_READING => Book::of_in(&v).into_iter().collect(),
+        Some(x) if x == eravon_store::seam::V_READINGS => match v.get("books") {
+            Some(In::Arr(a)) => a.iter().filter(|b| b.get("v").and_then(|x| x.as_str()) == Some(eravon_store::seam::V_READING)).filter_map(Book::of_in).collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+pub fn shelf_bytes(books: &[Book]) -> Vec<u8> {
+    match books {
+        [one] => one.to_bytes(),
+        _ => {
+            let each = |b: &Book| {
+                let mut m = b.members();
+                m.push(("v", Out::S(eravon_store::seam::V_READING.to_string())));
+                Out::O(m)
+            };
+            eravon_store::doc::seal(eravon_store::seam::V_READINGS, vec![("books", Out::A(books.iter().map(each).collect()))])
+        }
+    }
+}
+
+pub fn load(data: &str, key: &str, chain_id: u64) -> Option<Book> {
     if key.is_empty() {
         return None;
     }
-    eravon_vault::reading::get(data, key).and_then(|b| Book::of_bytes(&b)).filter(|b| b.key.eq_ignore_ascii_case(key))
+    shelf_of(&eravon_vault::reading::get(data, key)?).into_iter().find(|b| same_book(b, key, chain_id))
+}
+
+pub fn keep(data: &str, book: &Book) -> Result<(), eravon_store::fault::Fault> {
+    let mut books: Vec<Book> = eravon_vault::reading::get(data, &book.key).map(|b| shelf_of(&b)).unwrap_or_default();
+    books.retain(|b| b.key.eq_ignore_ascii_case(&book.key) && !same_book(b, &book.key, book.chain_id));
+    books.push(book.clone());
+    books.sort_by_key(|b| b.chain_id);
+    eravon_vault::reading::put(data, &book.key, &shelf_bytes(&books))
 }
 
 #[cfg(test)]
@@ -285,6 +331,21 @@ mod tests {
                 k
             }),
         }
+    }
+
+    #[test]
+    fn one_file_holds_a_book_for_each_chain_and_an_old_file_is_its_one_book() {
+        let main = Book { chain_id: 1, ..sample() };
+        let sep = Book { chain_id: 11_155_111, cursor: Some(12_000_100), ..sample() };
+        let old = main.to_bytes();
+        assert_eq!(shelf_bytes(std::slice::from_ref(&main)), old, "a key on one chain keeps the file it had");
+        assert_eq!(shelf_of(&old), vec![main.clone()], "a file written before reads as its one book, on the chain it recorded");
+        let both = shelf_bytes(&[main.clone(), sep.clone()]);
+        assert_eq!(shelf_of(&both), vec![main.clone(), sep.clone()], "two chains, two books, one file");
+        let key = main.key.clone();
+        assert!(same_book(&main, &key.to_ascii_uppercase().replacen("0X", "0x", 1), 1) && !same_book(&main, &key, 11_155_111), "a book is the key's on one chain");
+        assert_eq!(shelf_of(&both).into_iter().find(|b| same_book(b, &key, 11_155_111)).map(|b| b.cursor), Some(Some(12_000_100)));
+        assert!(shelf_of(b"{}").is_empty() && shelf_of(b"not json").is_empty());
     }
 
     #[test]

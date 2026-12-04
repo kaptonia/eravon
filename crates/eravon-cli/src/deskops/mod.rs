@@ -1,6 +1,7 @@
 pub mod buyerpage;
 pub mod cands;
 pub mod candsview;
+pub mod chain;
 pub mod company;
 pub mod complaint;
 pub mod direct;
@@ -56,7 +57,7 @@ pub fn write_identity(data: &str, writer: &str, now: u64, me: &str, f: impl FnOn
 
 pub fn write_global(data: &str, writer: &str, now: u64, f: impl FnOnce(&mut eravon_store::settings::Global)) -> Result<(), No> {
     let s = eravon_vault::store::open_write(data, writer, now).map_err(No::store)?;
-    let mut g = eravon_vault::store::read_global(s.data()).map_err(No::store)?;
+    let mut g = eravon_vault::store::global_to_change(s.data()).map_err(No::store)?;
     let was = g.clone();
     f(&mut g);
     if g == was {

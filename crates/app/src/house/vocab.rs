@@ -8,7 +8,7 @@ pub fn closed() -> Vec<(&'static str, Vec<&'static str>)> {
     vec![
         ("first.step", crate::nav::Step::ALL.iter().map(|s| s.name()).collect()),
         ("gate.card", crate::house::gatecard::Card::ALL.iter().map(|c| c.name()).collect()),
-        ("flight.kind", crate::task::Kind::ALL.iter().map(|k| k.as_str()).collect()),
+        ("flight.kind", crate::task::Kind::ALL.iter().filter(|k| k.shown() == **k).map(|k| k.as_str()).collect()),
         ("refresh.cause", crate::house::refresh::Cause::ALL.iter().map(|c| c.name()).collect()),
         ("said.tone", crate::house::seller::Tone::ALL.iter().map(|t| t.word()).collect()),
     ]

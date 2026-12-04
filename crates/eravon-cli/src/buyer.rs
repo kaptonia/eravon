@@ -35,6 +35,7 @@ pub use company::{CoDraft, CoOrder, co_draft, co_keep, co_registered, expire_exp
 use company::*;
 mod case;
 pub use case::{cancel_calls, cancel_lost, keep_part_in, record_confirm_in, Cancel};
+pub(crate) use case::{pack_chain_of_id, pack_chains};
 use case::*;
 mod standing;
 pub use standing::{may_open, pay_gate, place, sign_gate, standing, stands, Gate, Standing, E_OFFER_RETIRED, E_REVOKED};
@@ -42,20 +43,12 @@ const SEAT: Seat = Seat::Buyer;
 
 pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
     if crate::vaultverbs::VERBS.contains(&verb) {
-        let c = shared::ctx(f, SEAT)?;
-        return Ok(match crate::vaultverbs::run(verb, &c, f) {
-            Some(Ok(v)) => v,
-            Some(Err(e)) => crate::answer::refuse(&c.why_locked(e)),
-            None => return Err(Misuse::verb(Some(verb))),
-        });
+        let mut c = shared::ctx(f, SEAT)?;
+        return Ok(shared::per_chain(&mut c, f, |c, f| crate::vaultverbs::run(verb, c, f).unwrap_or_else(|| Err(crate::fault::Fault::Arg(verb.to_string())))));
     }
     if crate::deskverbs::VERBS.contains(&verb) {
-        let c = shared::ctx(f, SEAT)?;
-        return Ok(match crate::deskverbs::run(verb, &c, f) {
-            Some(Ok(v)) => v,
-            Some(Err(e)) => crate::answer::refuse(&c.why_locked(e)),
-            None => return Err(Misuse::verb(Some(verb))),
-        });
+        let mut c = shared::ctx(f, SEAT)?;
+        return Ok(shared::per_chain(&mut c, f, |c, f| crate::deskverbs::run(verb, c, f).unwrap_or_else(|| Err(crate::fault::Fault::Arg(verb.to_string())))));
     }
     match verb {
         "vault-init" => Ok(one(f, vault_init)?),
@@ -98,12 +91,9 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
     }
 }
 
-fn one(f: &Flags, g: impl FnOnce(&Ctx, &Flags) -> R<Out>) -> Result<Out, Misuse> {
-    let c = shared::ctx(f, Seat::Buyer)?;
-    Ok(match g(&c, f) {
-        Ok(v) => v,
-        Err(e) => crate::answer::refuse(&c.why_locked(e)),
-    })
+fn one(f: &Flags, g: impl Fn(&Ctx, &Flags) -> R<Out>) -> Result<Out, Misuse> {
+    let mut c = shared::ctx(f, Seat::Buyer)?;
+    Ok(shared::per_chain(&mut c, f, g))
 }
 
 
