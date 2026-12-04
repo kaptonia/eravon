@@ -4,7 +4,7 @@
 
 ## 0.1.1
 
-From this release a home can use several chains at once: beside Ethereum mainnet, the preset OP Mainnet or any custom chain can be added, every chain read side by side through its own nodes, and one product can be on sale on several chains. The wallet gives amounts in dollars, and the command line gains verbs for chains and networks.
+From this release a home can use several chains at once: beside Ethereum mainnet, the preset OP Mainnet or any custom chain can be added, every chain read side by side through its own nodes, and one product can be on sale on several chains. Judge ledgers are read on a fast path, so pages and payments no longer wait for a whole ledger. The wallet gives amounts in dollars, and the command line gains verbs for chains and networks.
 
 ### Networks
 
@@ -13,13 +13,22 @@ From this release a home can use several chains at once: beside Ethereum mainnet
 - **Test mode**: the first-run wizard's network step offers "Ethereum mainnet" or "Custom", with a "Test mode" switch under them. A home in test mode stays on Sepolia and adds no chain; filling in a custom chain in the wizard makes the home on that chain.
 - **Factory nodes**: each preset chain has three, PublicNode now among them.
 
+### Fast path
+
+Judge ledgers are read on a fast path: as a rule only the entries that decide the verdict are proved, and the whole ledger is audited when you press for it.
+
+- **Only the deciding entries**: the candidate judges' list and details, a buyer's payment and the Dispute tab read a judge's ledger by proving only the anchors that decide the verdict (the covenant entry its document offers, the first entry and every entry handing on authority), not the whole ledger each time, so pages and payments do not wait for it. The verdict says **Verified**, **Not verified** or **Undecided**.
+- **Not proved is not passed**: when one deciding entry cannot be proved the verdict is **Undecided**; the candidate's row is not offered as choosable, and a buyer's payment stops at this step with its name.
+- **The whole audit on request**: **Audit** on the **Ledger** row of a candidate judge's details reads the whole ledger in the background without holding up anything else; while it runs it shows the block reached, and when done the label and the counts of entries, discarded and unchecked; the result stays on this machine, and Audit can be pressed again. On the Dispute tab, exporting the sealed package first audits the whole ledger and then picks the recipient key; when the verdict entry for the case is not found it says **Undecided** and offers **Audit**.
+- **First chain not read**: a chain the judge declared that this home has not added is listed under **First chain not read**, each with a key that adds it in Settings.
+- **Command line**: each releasing verb proves only the entries that decide it; the whole audit is `erx ledger`.
+
 ### Seller
 
 - **One product, several chains**: the editor has a "Chains" section, with "Add a chain" and "List on every chain". A change is made on every chain at once, signed and sent chain by chain, each landing or not on its own: a chain not sent keeps its earlier version, whose link still takes orders until it lapses, and its row on the product page says why with "Send again"; a chain added after the switch was turned on shows "To publish", and you publish after seeing its fees.
 - **Publishing**: a complete form can be published from any of the five tabs, with no save first; going to several chains, the key reads "Publish to N chain(s)". Where the vault's deposit allowance or balance falls short of the least deposit, "Deposit short" comes first, to cancel or "Confirm and publish". Before the post, each chain's "Gas estimate" and the seller key's gas balance are listed, with an address and QR code to top up a chain short of gas, and the reason where no estimate can be made.
 - **Order numbers**: on chains other than mainnet, an order number starts with the chain's short name (`SEP-` for Sepolia, `OP-` for OP Mainnet).
 - **Payout address**: "Use the seller key as the payout address", in the wizard and the seller wallet, pays to the seller key in office.
-- **Judge ledgers**: only the entries that decide an order are judged as a rule, and one that cannot be is said so; the whole ledger is read, in the background, only when "Audit" is pressed, with the block reached shown as it reads and the count of each kind of entry when done. Where the judge's first chain is not added here, a key adds it.
 - **Complaints**: the guild taking a judge is looked for among the guilds already known, and the app says so when there is none.
 - **Stages are now called installments**; the rules are the same.
 
