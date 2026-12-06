@@ -20,12 +20,12 @@ The roles:
 
 ## 2. Building and starting
 
-Version 0.1.2 is released as packages on the [release page](https://github.com/kaptonia/eravon/releases/tag/v0.1.2), with [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/SHA256SUMS.txt) to check them; the README's Install section says how to install each:
+Version 0.1.2 is released as packages on the [release page](https://github.com/kaptonia/eravon/releases/tag/v0.1.2), with [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/SHA256SUMS.txt) to check them (for the Android APK, the [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2-android.2/SHA256SUMS.txt) on its own release page); the README's Install section says how to install each:
 
 - macOS 11 or later on Apple silicon: [`ERAVON-0.1.2-macos-arm64.dmg`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-macos-arm64.dmg) or [`ERAVON-0.1.2-macos-arm64.pkg`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-macos-arm64.pkg). The window opens from `Eravon.app`; the command line is `Eravon.app/Contents/MacOS/eravon`, and the pkg also installs `/usr/local/bin/eravon`. Data lives in `~/Library/Application Support/ERAVON/`.
 - Linux x86_64 with glibc 2.31 or later: [`eravon-app_0.1.2_amd64.deb`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/eravon-app_0.1.2_amd64.deb) (the window from the applications menu, `eravon-app` and `eravon` in `/usr/bin`) or [`ERAVON-0.1.2-x86_64.AppImage`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-x86_64.AppImage) (run it with `window`). Data lives in `~/.local/share/ERAVON/`.
 - Windows 10 and 11 on x86_64: [`ERAVON-0.1.2-windows-x86_64.zip`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-windows-x86_64.zip); unpack it and double-click `eravon-app.exe`, the command line being `eravon-cli.exe` beside it. Data lives in `%LOCALAPPDATA%\ERAVON\`.
-- Android 11 or later, arm64: [`ERAVON-0.1.2-android-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-android-arm64.apk) (buyer side only); how to install and check its signing certificate is under "Install" in the README.
+- Android 11 or later, arm64: [`ERAVON-0.1.2-android.2-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.2-android.2/ERAVON-0.1.2-android.2-arm64.apk) (buyer side only); how to install and check its signing certificate is under "Install" in the README.
 - The source: [`eravon-0.1.2-src.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/eravon-0.1.2-src.tar.gz), built as below.
 
 ### 2.1 Building
@@ -409,7 +409,7 @@ The buyer seat's **Wallet** works with the current key:
 
 ### 6.5 The phone app
 
-- Buyer side only: the Android app (Android 11 and later, arm64) does what a buyer does: open a payment link and pay, orders and after-sale actions, wallet and pending transactions, export and judge complaints, settings. Publishing products, taking and delivering orders, judges and guilds, payment ways, company mode, command-line and AI control and ZIKARON stay on the desktop.
+- Buyer side only: the Android app (Android 11 and later, arm64) does what a buyer does: open a payment link and pay, orders and after-sale actions, wallet and pending transactions, export and judge complaints, settings. Publishing products, taking and delivering orders, judges and guilds, payment ways, company mode, command-line and AI control, ZIKARON and key rotation stay on the desktop.
 - Install: only an APK is published; see "Install" in the README.
 - Data: all in the app's private storage, kept out of the system's cloud backup. To move phones, use the app's own whole-machine backup (Settings › Local data › Export backup); a backup exported on the desktop restores on the phone and the other way round. A file the app writes (whole-machine backup, key file, export, complaint file, evidence package) goes through the system's "Save to" to the place you pick; an export, complaint file or evidence package can be shared as well.
 - Background: the app does not keep running in the background. The automatic redraw of orders waiting for a draw and the deadline reminders run only while the app is open. Leaving the app does not lock it at once; idle time counts by the wall clock and the app locks when you come back after it ran out.

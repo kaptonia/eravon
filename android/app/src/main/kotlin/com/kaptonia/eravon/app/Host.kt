@@ -126,6 +126,7 @@ class Host(private val app: Context) : Listener {
     fun family(fields: JSONObject, face: String, done: (JSONObject) -> Unit = {}) {
         ui.asking = face
         ui.sayOn(face, null)
+        if (face.startsWith("settings")) ui.strip = Strips.dropped(ui.strip)
         run { e ->
             val got = JSONObject(e.family(fields.toString()))
             main.post {
@@ -158,7 +159,15 @@ class Host(private val app: Context) : Listener {
         }
     }
 
-    fun pushUrl(url: String) = run { e -> e.pushUrl(url) }
+    fun pushUrl(url: String) {
+        if (uniffi.eravon_mobile.isPayLink(url)) ui.payAfresh()
+        run { e -> e.pushUrl(url) }
+    }
+
+    fun openLink(link: String) {
+        ui.payAfresh()
+        step("pl-open", "link" to link, face = "paylink")
+    }
 
     fun foreground() {
         exec.execute {
@@ -208,6 +217,8 @@ class Host(private val app: Context) : Listener {
                 "export" -> ui.exports = page
                 "settings" -> ui.settings = page
             }
+            val said = ui.settings?.optJSONObject("settings")?.optJSONObject("said")
+            ui.strip = Strips.seen(ui.strip, unlocked, snap == "settings" && ui.stripLanded == ui.stripAsked && !ui.reading("settings"), said?.optString("detail"), said?.optString("tone"), System.currentTimeMillis())
             if (keyWaiting != null && ui.key.waiting) {
                 ui.key.waiting = false
                 ui.key.storing = File(keyWaiting)
@@ -273,9 +284,13 @@ class Host(private val app: Context) : Listener {
 
     fun keyStored(stored: Boolean) = run { e -> e.keyStored(stored) }
 
-    fun closeCard() = run { e -> e.closeCard() }
-
     fun section(s: String) = act("set-section", JSONObject().put("s", s))
+
+    fun setting(step: String, vararg args: Pair<String, String>) {
+        val asked = ++ui.stripAsked
+        ui.strip = Strips.asked(ui.strip)
+        step(step, *args, face = "settings") { ui.stripLanded = asked }
+    }
 
     fun applied(list: JSONArray) {
         for (a in list.objects()) {

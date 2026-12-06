@@ -27,10 +27,10 @@ The 0.1.2 packages ([release page](https://github.com/kaptonia/eravon/releases/t
 | macOS (Apple silicon, macOS 11 or later) | [`ERAVON-0.1.2-macos-arm64.dmg`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-macos-arm64.pkg) |
 | Windows 10 / 11 (x86_64) | [`ERAVON-0.1.2-windows-x86_64.zip`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-windows-x86_64.zip) |
 | Linux (x86_64, glibc 2.31 or later) | [`eravon-app_0.1.2_amd64.deb`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/eravon-app_0.1.2_amd64.deb) · [`AppImage`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-x86_64.AppImage) |
-| Android 11 or later (arm64) | [`ERAVON-0.1.2-android-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-android-arm64.apk) |
+| Android 11 or later (arm64) | [`ERAVON-0.1.2-android.2-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.2-android.2/ERAVON-0.1.2-android.2-arm64.apk) |
 | Source | [`eravon-0.1.2-src.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/eravon-0.1.2-src.tar.gz) |
 
-Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/SHA256SUMS.txt) first, then install as described under "Install" below.
+Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/SHA256SUMS.txt) first (for the Android APK, the [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2-android.2/SHA256SUMS.txt) on its own release page), then install as described under "Install" below.
 
 ## Platforms
 
@@ -75,7 +75,8 @@ turn on Test mode when you make a home.
 
 ## Install
 
-The 0.1.2 release provides macOS and Linux packages, a Windows zip and an Android APK. The desktop packages carry the third-party licences
+The desktop packages (macOS and Linux packages and a Windows zip) and the source stay at 0.1.2; the Android APK is now
+build 2 of 0.1.2 (version name "0.1.2 (2)"), on its own [release page](https://github.com/kaptonia/eravon/releases/tag/v0.1.2-android.2). The desktop packages carry the third-party licences
 (`THIRD-PARTY-LICENSES.txt`); the Android app carries them inside, under Settings › About › Third-party licences.
 
 **macOS.** Install `Eravon.app` from the `.dmg` (drag it into Applications) or with the `.pkg` installer. The app is

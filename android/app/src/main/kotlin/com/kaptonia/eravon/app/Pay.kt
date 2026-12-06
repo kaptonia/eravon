@@ -96,7 +96,7 @@ private fun LinkPage(host: Host, act: MainActivity, s: JSONObject) {
                     Spacer(Modifier.width(8.dp))
                     Text(w("OrdersPaste"))
                 }
-                BusyButton(opening, { ui.payLeft = ""; ui.payPage = ""; host.step("pl-open", "link" to link.trim(), face = "paylink") }, enabled = link.isNotBlank()) { Text(w("PlOpen")) }
+                BusyButton(opening, { host.openLink(link.trim()) }, enabled = link.isNotBlank()) { Text(w("PlOpen")) }
             }
         }
         if (opening) Loading()

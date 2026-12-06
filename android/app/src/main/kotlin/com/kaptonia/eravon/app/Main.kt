@@ -154,7 +154,7 @@ fun MainScreen(host: Host, act: MainActivity) {
                     navigationIcon = { if (back) IconButton(onClick = { goBack(host) }) { Icon(Sym.arrowBack, contentDescription = w("ModeBack")) } },
                     actions = {
                         if (page == "home") {
-                            val n = shell.optLong("badge")
+                            val n = listedNotes(ui.home?.obj("shown")).size
                             IconButton(onClick = { host.go("alerts") }) {
                                 BadgedBox(badge = { if (n > 0) Badge { Text("$n") } }) { Icon(Sym.notifications, contentDescription = w("NavAlerts")) }
                             }
@@ -184,7 +184,7 @@ fun MainScreen(host: Host, act: MainActivity) {
         },
         floatingActionButton = {
             if (page == "home" || page == "orders") {
-                ExtendedFloatingActionButton(onClick = { ui.payLeft = ""; ui.payPage = ""; host.go("paylink") }, icon = { Icon(Sym.addLink, contentDescription = null) }, text = { Text(w("TaskPaylink")) })
+                ExtendedFloatingActionButton(onClick = { ui.payAfresh(); host.go("paylink") }, icon = { Icon(Sym.addLink, contentDescription = null) }, text = { Text(w("TaskPaylink")) })
             }
         },
         snackbarHost = { SnackbarHost(snack) },

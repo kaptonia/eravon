@@ -2,6 +2,24 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.2 (2) · Android
+
+An Android package only; the desktop packages stay at 0.1.2. Install it straight over 0.1.2; your data stays as it is.
+
+- **Selectable text**: values, hashes, addresses and body text in details can be selected and copied with a long press; recovery words cannot.
+- **Scanning**: frames are taken at 1280×720 or more, only the part under the viewfinder is decoded, and each frame tries several readings in turn, one of them on the red channel alone, so the desktop's payment codes with blue finder corners read more easily; a photo from the gallery takes the same readings.
+- **Opening the same link again**: after viewing an order and going back, scanning the same code again or calling up the same link again from another app goes straight to the payment page instead of stopping at the link input page.
+- **Show recovery words**: the words show once the passcode is right.
+- **Eye icon**: the eye at passcode cells and at recovery words follows plain or hidden text, slashed while hidden.
+- **Settings result strip**: it says only what the setting just done came to; a success leaves by itself after a second or two, a refusal stays until the next setting or the lock; no empty green strip at the top after unlocking.
+- **Token details**: the result of saving decimals or removing the token shows on the sheet itself, so a refusal's reason is no longer hidden behind it.
+- **Icon**: the pale green plate fills the whole icon, the seal keeping its share of the plate as in the original.
+- **Reminders**: "Backup behind" stays out of the home page's For you, the Notifications page and the bell's count; the manual backup stays in "Settings > Local data".
+- **Notifications page**: no activity list there; activity stays at the foot of the home page.
+- **Key rotation**: the phone's key rotation entry is withdrawn for now; rotate keys on the desktop.
+- **Submitting evidence**: no ZIKARON line when it is not linked, as on the desktop.
+- **Version**: the Android package carries its own build number: this one is version code 10202, version name "0.1.2 (2)"; "Settings > About" shows the installed package's version name.
+
 ## 0.1.2
 
 From this release there is an Android app: a buyer can open a payment link and pay, follow orders and after-sale actions, keep the wallet, export and complain about a judge on an Android phone; another app can call Eravon to pay and the buyer comes back to it afterwards.

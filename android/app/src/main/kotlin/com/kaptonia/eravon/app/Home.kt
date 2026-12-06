@@ -175,7 +175,7 @@ fun HomePage(host: Host) {
                 }
             }
             val notes = s.obj("notes")
-            val rows = notes?.arr("rows")?.objects() ?: emptyList()
+            val rows = listedNotes(s)
             Head(w("PhoneTodo")) {
                 if (rows.isNotEmpty()) Text(Words.fill("PhoneAllN", "${rows.size}"), fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { host.go("alerts") })
             }
@@ -210,6 +210,11 @@ fun OrderLine(host: Host, o: JSONObject, home: Boolean) {
     )
 }
 
+fun listedNotes(shown: JSONObject?): List<JSONObject> {
+    val rows = shown?.obj("notes")?.arr("rows")?.objects() ?: return emptyList()
+    return Reminders.listed(rows.map { it.text("kind") }).map { rows[it] }
+}
+
 @Composable
 fun AlertsPage(host: Host) {
     val ui = host.ui
@@ -218,12 +223,11 @@ fun AlertsPage(host: Host) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         if (PageState(host, s)) return@Column
         val notes = s!!.obj("notes")
-        val rows = notes?.arr("rows")?.objects() ?: emptyList()
+        val rows = listedNotes(s)
         Gap(8)
         Section(notes?.obj("section")) {
             if (rows.isEmpty()) Empty(w("AlertsNone")) else for (r in rows) NoteRow(host, r, true)
         }
-        ActivitySection(host, s.obj("activity"))
         Gap(32)
     }
 }

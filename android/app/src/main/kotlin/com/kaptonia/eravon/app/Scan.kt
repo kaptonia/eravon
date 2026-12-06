@@ -7,6 +7,9 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -52,15 +55,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.LuminanceSource
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
+
+private const val FINDER_DP = 264
+private const val FINDER_TOP_DP = 136
 
 fun startScan(host: Host, act: MainActivity) {
     host.ui.scanBad = false
@@ -68,22 +66,26 @@ fun startScan(host: Host, act: MainActivity) {
     act.askCamera { ok -> host.ui.scan = if (ok) "live" else "denied" }
 }
 
-private fun reader(): MultiFormatReader = MultiFormatReader().apply { setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE))) }
-
-private fun decode(r: MultiFormatReader, src: LuminanceSource): String? = try {
-    r.decodeWithState(BinaryBitmap(HybridBinarizer(src))).text
-} catch (e: Exception) {
-    null
-} finally {
-    r.reset()
+private fun bytes(p: ImageProxy.PlaneProxy): ByteArray {
+    val buf = p.buffer
+    return ByteArray(buf.remaining()).also { buf.get(it) }
 }
 
-private fun frame(r: MultiFormatReader, img: ImageProxy): String? {
-    val plane = img.planes[0]
-    val buf = plane.buffer
-    val bytes = ByteArray(buf.remaining())
-    buf.get(bytes)
-    return decode(r, PlanarYUVLuminanceSource(bytes, plane.rowStride, img.height, 0, 0, img.width, img.height, false))
+private fun frame(img: ImageProxy, view: android.view.View): String? {
+    val (y, u, v) = img.planes
+    val f = Yuv(bytes(y), y.rowStride, bytes(u), bytes(v), v.rowStride, v.pixelStride, img.width, img.height)
+    val w = view.width.toFloat()
+    val h = view.height.toFloat()
+    val c = img.cropRect
+    val crop = Area(c.left, c.top, c.right, c.bottom)
+    if (w <= 0f || h <= 0f) return Qr.read(f, crop)
+    val d = view.resources.displayMetrics.density
+    val side = FINDER_DP * d
+    val pad = side / 8f
+    val left = (w - side) / 2f
+    val top = FINDER_TOP_DP * d
+    val box = Qr.box(crop, img.imageInfo.rotationDegrees, (left - pad) / w, (top - pad) / h, (left + side + pad) / w, (top + side + pad) / h)
+    return Qr.read(f, box)
 }
 
 private fun found(host: Host, text: String) {
@@ -93,7 +95,7 @@ private fun found(host: Host, text: String) {
         ui.scanBad = false
         ui.torch = false
         host.step("pl-tab", "v" to "pay")
-        host.step("pl-open", "link" to text.trim(), face = "paylink")
+        host.openLink(text.trim())
     } else {
         ui.scanBad = true
     }
@@ -107,7 +109,7 @@ private fun fromPhoto(host: Host, act: MainActivity) {
             val bmp = act.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return@runCatching null
             val px = IntArray(bmp.width * bmp.height)
             bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-            decode(reader(), RGBLuminanceSource(bmp.width, bmp.height, px))
+            Qr.read(px, bmp.width, bmp.height, Area(0, 0, bmp.width, bmp.height))
         }.getOrNull()
         if (text == null) host.ui.scanBad = true else found(host, text)
     }
@@ -121,8 +123,8 @@ fun ScanPage(host: Host, act: MainActivity) {
         if (ui.scan == "live") {
             Viewfinder(ui.torch) { found(host, it) }
             Canvas(Modifier.fillMaxSize()) {
-                val side = 264.dp.toPx()
-                val top = Offset((size.width - side) / 2f, 136.dp.toPx())
+                val side = FINDER_DP.dp.toPx()
+                val top = Offset((size.width - side) / 2f, FINDER_TOP_DP.dp.toPx())
                 val hole = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(top.x, top.y, top.x + side, top.y + side, CornerRadius(28.dp.toPx()))) }
                 clipPath(hole, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = 0.52f)) }
                 drawRoundRect(Color.White, top, Size(side, side), CornerRadius(28.dp.toPx()), style = Stroke(4.dp.toPx()))
@@ -134,7 +136,7 @@ fun ScanPage(host: Host, act: MainActivity) {
                 if (ui.scan == "live") IconButton(onClick = { ui.torch = !ui.torch }) { Icon(if (ui.torch) Sym.flashlightOn else Sym.flashlightOff, contentDescription = w("PhoneScanTorch"), tint = Color.White) }
             }
             if (ui.scan == "live") {
-                Spacer(Modifier.height(72.dp + 264.dp + 28.dp))
+                Spacer(Modifier.height(72.dp + FINDER_DP.dp + 28.dp))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     if (ui.scanBad) {
                         Icon(Sym.error, contentDescription = null, tint = Color(0xFFFFB4AB), modifier = Modifier.size(20.dp))
@@ -169,7 +171,6 @@ private fun Viewfinder(torch: Boolean, onText: (String) -> Unit) {
     val context = LocalContext.current
     var camera by remember { mutableStateOf<Camera?>(null) }
     val worker = remember { Executors.newSingleThreadExecutor() }
-    val r = remember { reader() }
     DisposableEffect(Unit) {
         onDispose {
             runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
@@ -182,15 +183,21 @@ private fun Viewfinder(torch: Boolean, onText: (String) -> Unit) {
             val future = ProcessCameraProvider.getInstance(c)
             future.addListener({
                 val provider = future.get()
-                val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-                val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-                analysis.setAnalyzer(worker) { img ->
-                    val text = runCatching { frame(r, img) }.getOrNull()
-                    img.close()
-                    if (text != null) view.post { onText(text) }
+                fun bind() {
+                    val port = view.viewPort ?: run { view.post { bind() }; return }
+                    val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
+                    val sharp = ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(android.util.Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()
+                    val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setResolutionSelector(sharp).build()
+                    analysis.setAnalyzer(worker) { img ->
+                        val text = runCatching { frame(img, view) }.getOrNull()
+                        img.close()
+                        if (text != null) view.post { onText(text) }
+                    }
+                    provider.unbindAll()
+                    val group = UseCaseGroup.Builder().setViewPort(port).addUseCase(preview).addUseCase(analysis).build()
+                    camera = runCatching { provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group) }.getOrNull()
                 }
-                provider.unbindAll()
-                camera = runCatching { provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis) }.getOrNull()
+                bind()
             }, ContextCompat.getMainExecutor(c))
         }
     }, modifier = Modifier.fillMaxSize())

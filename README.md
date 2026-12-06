@@ -17,10 +17,10 @@ Eravon 让卖家经付款链接出售商品：货款在链上托管到订单完�
 | macOS（Apple 芯片，macOS 11 起） | [`ERAVON-0.1.2-macos-arm64.dmg`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-macos-arm64.dmg) · [`.pkg` 安装包](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-macos-arm64.pkg) |
 | Windows 10 / 11（x86_64） | [`ERAVON-0.1.2-windows-x86_64.zip`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-windows-x86_64.zip) |
 | Linux（x86_64，glibc 2.31 起） | [`eravon-app_0.1.2_amd64.deb`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/eravon-app_0.1.2_amd64.deb) · [`AppImage`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-x86_64.AppImage) |
-| 安卓 11 起(arm64) | [`ERAVON-0.1.2-android-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-android-arm64.apk) |
+| 安卓 11 起(arm64) | [`ERAVON-0.1.2-android.2-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.2-android.2/ERAVON-0.1.2-android.2-arm64.apk) |
 | 源码 | [`eravon-0.1.2-src.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/eravon-0.1.2-src.tar.gz) |
 
-下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
+下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/SHA256SUMS.txt) 核对 SHA-256（安卓 APK 用它自己发布页上的 [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2-android.2/SHA256SUMS.txt)），再按下文「安装」一节安装。
 
 ## 平台
 
@@ -49,7 +49,7 @@ Eravon 让卖家经付款链接出售商品：货款在链上托管到订单完�
 
 ## 安装
 
-0.1.2 提供 macOS 与 Linux 安装包、Windows 的 zip 包与安卓 APK。桌面各包附带第三方组件许可（`THIRD-PARTY-LICENSES.txt`）；安卓的许可编在应用里，见「设置 › 关于 › 第三方组件许可」。
+桌面各包（macOS 与 Linux 安装包、Windows 的 zip 包）与源码仍是 0.1.2；安卓 APK 现为 0.1.2 的第 2 次构建（版本名「0.1.2 (2)」），在它自己的[发布页](https://github.com/kaptonia/eravon/releases/tag/v0.1.2-android.2)上。桌面各包附带第三方组件许可（`THIRD-PARTY-LICENSES.txt`）；安卓的许可编在应用里，见「设置 › 关于 › 第三方组件许可」。
 
 **macOS。** 从 `.dmg` 安装 `Eravon.app`（拖进「应用程序」），或用 `.pkg` 安装包安装。应用是自签的，未经 Apple 公证。从浏览器下载的文件带有 macOS 的隔离标记，系统会拒绝打开；在较新的 macOS 上，「系统设置 > 隐私与安全性」里的「仍要打开」也不一定有效。先用 `shasum -a 256 <文件>` 核对 SHA-256，再在「终端」里去掉隔离标记：
 

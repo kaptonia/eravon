@@ -400,9 +400,8 @@ private fun OrderSheets(host: Host, act: MainActivity, o: JSONObject) {
     o.obj("kits")?.let { k ->
         Sheet(w("OrdersEvidenceKey"), { close("kits") }) {
             SaidNote(k.obj("said"))
-            k.text("away")?.let { Note(it) }
             val kits = k.arr("list").objects()
-            if (kits.isEmpty() && k.has("none") && k.obj("said") == null && !k.has("away")) Text(k.optString("none"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
+            if (kits.isEmpty() && k.has("none")) Text(k.optString("none"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
             for (kit in kits) Item(kit.optString("id"), sub = kit.optString("sub"), onClick = { ui.evKit = if (ui.evKit == kit.optString("id")) null else kit.optString("id") }, leading = { RadioButton(selected = ui.evKit == kit.optString("id"), onClick = null) })
             Item(w("PickFile"), sub = ui.evPath?.name ?: "", lead = Sym.attachFile, onClick = { act.pick { p -> if (p != null) ui.evPath = p } })
             Item(w("PhonePickFolder"), lead = Sym.folderOpen, onClick = { act.pickFolder { p -> if (p != null) ui.evPath = p } })

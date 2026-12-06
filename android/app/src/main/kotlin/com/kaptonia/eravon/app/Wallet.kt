@@ -190,7 +190,7 @@ private fun CoinRow(name: String, worth: String, unpriced: Boolean, have: String
             }
             if (worth.isNotEmpty()) Text(worth, fontSize = 14.sp, lineHeight = 20.sp, color = if (unpriced) LocalTones.current.warn else c.onSurfaceVariant)
         }
-        Text(have, fontSize = 16.sp, lineHeight = 24.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(start = 12.dp))
+        Selectable(Modifier.padding(start = 12.dp)) { Text(have, fontSize = 16.sp, lineHeight = 24.sp, fontFamily = FontFamily.Monospace) }
     }
 }
 
@@ -227,7 +227,7 @@ private fun TxSheet(host: Host, act: MainActivity, t: JSONObject) {
 private fun ReceiveSheet(host: Host, act: MainActivity, r: JSONObject, chains: Int) {
     BottomSheet({ host.ui.receive = false }, w("WlReceive")) {
         Qr(r.optString("code"), 208)
-        Text(r.optString("address"), fontSize = 14.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp))
+        Selectable(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) { Text(r.optString("address"), fontSize = 14.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
         if (chains > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
             Icon(Sym.info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))

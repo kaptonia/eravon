@@ -20,12 +20,12 @@ Eravon 在以太坊上运行托管订单。每一笔订单是一个合约实例,
 
 ## 2. 构建与启动
 
-0.1.2 版以安装包发布在[发布页](https://github.com/kaptonia/eravon/releases/tag/v0.1.2),可用 [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/SHA256SUMS.txt) 核对;各包怎样安装见 README 的「安装」一节:
+0.1.2 版以安装包发布在[发布页](https://github.com/kaptonia/eravon/releases/tag/v0.1.2),可用 [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/SHA256SUMS.txt) 核对(安卓 APK 用它自己发布页上的 [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2-android.2/SHA256SUMS.txt));各包怎样安装见 README 的「安装」一节:
 
 - macOS 11 起,Apple 芯片:[`ERAVON-0.1.2-macos-arm64.dmg`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-macos-arm64.dmg) 或 [`ERAVON-0.1.2-macos-arm64.pkg`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-macos-arm64.pkg)。窗口从 `Eravon.app` 打开;命令行是 `Eravon.app/Contents/MacOS/eravon`,用 pkg 安装时另有 `/usr/local/bin/eravon`。数据在 `~/Library/Application Support/ERAVON/`。
 - Linux x86_64,glibc 2.31 起:[`eravon-app_0.1.2_amd64.deb`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/eravon-app_0.1.2_amd64.deb)(窗口从应用菜单打开,`eravon-app` 与 `eravon` 装在 `/usr/bin`)或 [`ERAVON-0.1.2-x86_64.AppImage`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-x86_64.AppImage)(带 `window` 运行)。数据在 `~/.local/share/ERAVON/`。
 - Windows 10 与 11,x86_64:[`ERAVON-0.1.2-windows-x86_64.zip`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-windows-x86_64.zip);解压后双击 `eravon-app.exe`,命令行是旁边的 `eravon-cli.exe`。数据在 `%LOCALAPPDATA%\ERAVON\`。
-- 安卓 11 起,arm64:[`ERAVON-0.1.2-android-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-android-arm64.apk)(只有买家端);装法与核签名证书见 README 的「安装」一节。
+- 安卓 11 起,arm64:[`ERAVON-0.1.2-android.2-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.2-android.2/ERAVON-0.1.2-android.2-arm64.apk)(只有买家端);装法与核签名证书见 README 的「安装」一节。
 - 源码:[`eravon-0.1.2-src.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/eravon-0.1.2-src.tar.gz),照下文构建。
 
 ### 2.1 构建
@@ -409,7 +409,7 @@ image <64 位小写十六进制的 SHA-256> 正面图.png
 
 ### 6.5 手机版
 
-- 只有买家端:安卓手机版(Android 11 起,arm64)只做买家的事:打开付款链接付款、订单与售后、钱包与待上链、导出与投诉判官、设置。发布商品、接单与交付、判官与行会、付款方式、公司模式的设置、命令行与 AI 控制、ZIKARON 都回桌面办。
+- 只有买家端:安卓手机版(Android 11 起,arm64)只做买家的事:打开付款链接付款、订单与售后、钱包与待上链、导出与投诉判官、设置。发布商品、接单与交付、判官与行会、付款方式、公司模式的设置、命令行与 AI 控制、ZIKARON、换钥都回桌面办。
 - 安装:只发 APK,装法见 README 的「安装」一节。
 - 数据:全在应用的私有存储里,不进系统的云备份;换机靠应用内的整机备份(设置 › 本机数据 › 导出备份),桌面导出的备份手机上能恢复,反向亦然。写出去的文件(整机备份、密钥文件、导出、投诉文件、证据密文包)一律先经系统的「存储到」交到你选的位置;导出、投诉文件与证据密文包另可分享。
 - 后台:应用不常驻后台。待抽签单的自动重抽与截止提醒只在应用开着时跑;切到后台不立即上锁,闲置时长照墙钟计,回到前台时到期即锁。

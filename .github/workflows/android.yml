@@ -34,3 +34,6 @@ jobs:
       - name: unsigned release package
         working-directory: android
         run: ./gradlew --no-daemon assembleRelease
+      - name: unit tests of the Kotlin host
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest

@@ -2,9 +2,7 @@ package com.kaptonia.eravon.app
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -77,7 +75,7 @@ fun Secret(label: String, value: String, onChange: (String) -> Unit, modifier: M
         isError = isError,
         visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        trailingIcon = { IconButton(onClick = { shown = !shown }) { Icon(Sym.visibility, contentDescription = null) } },
+        trailingIcon = { IconButton(onClick = { shown = !shown }) { EyeIcon(shown) } },
         supportingText = supporting?.let { s -> { Text(s, color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) } },
         modifier = (focus?.let { modifier.focusRequester(it) } ?: modifier).fillMaxWidth(),
     )
@@ -201,14 +199,7 @@ fun WordsGrid(words: List<String>, enabled: Boolean, hidden: Boolean = false, on
 
 @Composable
 fun EyeIcon(shown: Boolean, tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-        Icon(Sym.visibility, contentDescription = null, tint = tint)
-        if (shown) androidx.compose.foundation.Canvas(Modifier.size(24.dp)) {
-            val k = size.width / 24f
-            drawLine(androidx.compose.ui.graphics.Color.Transparent, androidx.compose.ui.geometry.Offset(3.5f * k, 2.5f * k), androidx.compose.ui.geometry.Offset(20.5f * k, 19.5f * k), strokeWidth = 4.5f * k, blendMode = androidx.compose.ui.graphics.BlendMode.Clear)
-            drawLine(tint, androidx.compose.ui.geometry.Offset(4f * k, 3f * k), androidx.compose.ui.geometry.Offset(20f * k, 19f * k), strokeWidth = 2f * k, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-        }
-    }
+    Icon(if (shown) Sym.visibility else Sym.visibilityOff, contentDescription = null, tint = tint)
 }
 
 private var secureHeld = 0

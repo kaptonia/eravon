@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +58,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val ROW_PAD = Modifier.padding(start = 16.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)
+
+@Composable
+fun Selectable(modifier: Modifier = Modifier, content: @Composable () -> Unit) = SelectionContainer(modifier = modifier, content = content)
 
 @Composable
 fun shadeColor(shade: String): Pair<Color, Color> {
@@ -101,8 +105,8 @@ fun Kv(k: String, v: String, mono: Boolean = false, quiet: Boolean = false, copy
     val stack = stacked ?: (sub.isNotEmpty() || longValue(v))
     val valueColor = if (quiet) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant
     val value = @Composable { align: TextAlign ->
-        if (v.isNotEmpty()) Text(v, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = if (mono) FontFamily.Monospace else null, color = valueColor, textAlign = align)
-        if (sub.isNotEmpty()) Text(sub, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = align, modifier = Modifier.padding(top = 2.dp))
+        if (v.isNotEmpty()) Selectable { Text(v, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = if (mono) FontFamily.Monospace else null, color = valueColor, textAlign = align) }
+        if (sub.isNotEmpty()) Selectable(Modifier.padding(top = 2.dp)) { Text(sub, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = align) }
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -150,13 +154,13 @@ fun Banner(text: String, icon: ImageVector = Sym.info, tone: String = "note", he
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             if (!head.isNullOrEmpty()) Text(head, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = fg)
-            if (text.isNotEmpty()) Text(text, fontSize = 14.sp, lineHeight = 20.sp, color = fg)
+            if (text.isNotEmpty()) Selectable { Text(text, fontSize = 14.sp, lineHeight = 20.sp, color = fg) }
             if (raw.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp).clickable { open = !open }) {
                     Text(rawTitle.ifEmpty { w("ToastDetail") }, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = fg)
                     Icon(if (open) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
                 }
-                if (open) Text(raw, fontSize = 12.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, color = fg.copy(alpha = 0.85f), modifier = Modifier.padding(top = 2.dp))
+                if (open) Selectable(Modifier.padding(top = 2.dp)) { Text(raw, fontSize = 12.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, color = fg.copy(alpha = 0.85f)) }
             }
         }
     }
@@ -216,7 +220,7 @@ fun Item(text: String, sub: String = "", lead: ImageVector? = null, leadTint: Co
             Text(text, fontSize = 16.sp, lineHeight = 24.sp, maxLines = if (wrap) Int.MAX_VALUE else maxLines, overflow = TextOverflow.Ellipsis, color = (if (danger) c.error else c.onSurface).copy(alpha = dim))
             if (sub.isNotEmpty()) Text(sub, fontSize = 14.sp, lineHeight = 20.sp, color = (subTint ?: c.onSurfaceVariant).copy(alpha = dim))
         }
-        if (tv.isNotEmpty()) Text(tv, fontSize = 14.sp, lineHeight = 20.sp, color = c.onSurfaceVariant.copy(alpha = dim), modifier = Modifier.padding(start = 16.dp))
+        if (tv.isNotEmpty()) Selectable(Modifier.padding(start = 16.dp)) { Text(tv, fontSize = 14.sp, lineHeight = 20.sp, color = c.onSurfaceVariant.copy(alpha = dim)) }
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
             trailing()
@@ -349,14 +353,14 @@ fun SheetKv(k: String, v: String, mono: Boolean = false, sub: String = "") {
     if (stack) {
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
             Text(k, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(v, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = if (mono) FontFamily.Monospace else null, modifier = Modifier.padding(top = 2.dp))
+            Selectable(Modifier.padding(top = 2.dp)) { Text(v, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = if (mono) FontFamily.Monospace else null) }
             if (sub.isNotEmpty()) Text(sub, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
         Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(k, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(16.dp))
-            Text(v, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = if (mono) FontFamily.Monospace else null, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+            Selectable(Modifier.weight(1f)) { Text(v, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = if (mono) FontFamily.Monospace else null, textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth()) }
         }
     }
 }
@@ -411,14 +415,16 @@ fun PageHead(title: String, sub: String = "", pill: (@Composable () -> Unit)? = 
 
 @Composable
 fun Prose(text: String, mono: Boolean = false) {
-    Text(
-        text,
-        fontSize = if (mono) 12.sp else 16.sp,
-        lineHeight = if (mono) 18.sp else 24.sp,
-        fontFamily = if (mono) FontFamily.Monospace else null,
-        color = if (mono) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
-    )
+    Selectable(Modifier.fillMaxWidth().padding(start = 16.dp, end = 24.dp, top = 8.dp, bottom = 8.dp)) {
+        Text(
+            text,
+            fontSize = if (mono) 12.sp else 16.sp,
+            lineHeight = if (mono) 18.sp else 24.sp,
+            fontFamily = if (mono) FontFamily.Monospace else null,
+            color = if (mono) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 fun splitAmount(shown: String): Pair<String, String> {

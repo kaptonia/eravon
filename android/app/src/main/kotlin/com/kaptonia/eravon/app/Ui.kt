@@ -146,9 +146,6 @@ class Ui {
     var receive by mutableStateOf(false)
     var exAt by mutableStateOf<java.io.File?>(null)
     var picker by mutableStateOf(false)
-    var letExpire by mutableStateOf<Set<String>>(emptySet())
-    var revoke by mutableStateOf<Set<String>>(emptySet())
-    var keepOn by mutableStateOf(true)
     var dialog by mutableStateOf("")
     var proxyPage by mutableStateOf(false)
     var licences by mutableStateOf(false)
@@ -186,6 +183,9 @@ class Ui {
     var enabling by mutableStateOf(false)
     var pinCheck by mutableStateOf<JSONObject?>(null)
     var trouble by mutableStateOf<Pair<String, String>?>(null)
+    var strip by mutableStateOf(StripState())
+    var stripAsked = 0
+    var stripLanded = 0
     var asking = ""
     var onScreen = ""
     private var claimed: Pair<List<String>, Long>? = null
@@ -199,6 +199,11 @@ class Ui {
         if (head.isEmpty()) return
         said.add(Said(head, next, bad, this.next++))
         while (said.size > 3) said.removeAt(0)
+    }
+
+    fun payAfresh() {
+        payLeft = ""
+        payPage = ""
     }
 
     fun troubleOn(face: String): String? = trouble?.takeIf { it.first == face }?.second
