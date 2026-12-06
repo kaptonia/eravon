@@ -192,11 +192,10 @@ pub struct Follow(Option<Base>);
 struct Base {
     id: String,
     shape: String,
-    whole: bool,
 }
 
 impl Follow {
-    pub fn moved(&mut self, full: bool, before: Option<(String, Option<String>)>, now: Option<(String, Option<String>)>) -> bool {
+    pub fn moved(&mut self, full: bool, before: Option<(String, Option<String>)>, now: Option<(String, Option<String>)>, reread: bool) -> bool {
         let Some((id, shape)) = now else {
             self.0 = None;
             return false;
@@ -206,6 +205,9 @@ impl Follow {
         }
         if let Some((_, Some(s))) = before.filter(|(b, _)| b.eq_ignore_ascii_case(&id)) {
             self.keep(&id, s);
+        }
+        if !reread {
+            return false;
         }
         if !full {
             if let Some(s) = shape {
@@ -218,14 +220,14 @@ impl Follow {
             _ => false,
         };
         if let Some(s) = shape {
-            self.0 = Some(Base { id, shape: s, whole: true });
+            self.0 = Some(Base { id, shape: s });
         }
         moved
     }
 
     fn keep(&mut self, id: &str, shape: String) {
-        if !self.0.as_ref().is_some_and(|b| b.whole) {
-            self.0 = Some(Base { id: id.to_string(), shape, whole: false });
+        if self.0.is_none() {
+            self.0 = Some(Base { id: id.to_string(), shape });
         }
     }
 }
@@ -812,28 +814,41 @@ mod tests {
     fn the_open_order_is_compared_only_on_a_whole_reading() {
         let at = |s: Option<&str>| Some(("0xaa".to_string(), s.map(str::to_string)));
         let mut f = Follow::default();
-        assert!(!f.moved(true, at(Some("a")), at(Some("a"))), "same row: nothing read again");
-        assert!(!f.moved(false, at(Some("a")), at(None)), "table unread: compares nothing");
-        assert!(!f.moved(false, at(None), at(Some("b"))), "scan incomplete: compares nothing");
-        assert!(f.moved(true, at(Some("b")), at(Some("b"))), "whole again: compared with the last whole reading");
-        assert!(!f.moved(true, at(Some("b")), at(Some("b"))));
-        assert!(!f.moved(true, None, None), "no order open");
-        assert!(!f.moved(true, at(None), at(Some("c"))), "first whole reading of a row that was not there: nothing to compare");
+        assert!(!f.moved(true, at(Some("a")), at(Some("a")), true), "same row: nothing read again");
+        assert!(!f.moved(false, at(Some("a")), at(None), true), "table unread: compares nothing");
+        assert!(!f.moved(false, at(None), at(Some("b")), true), "scan incomplete: compares nothing");
+        assert!(f.moved(true, at(Some("b")), at(Some("b")), true), "whole again: compared with the last whole reading");
+        assert!(!f.moved(true, at(Some("b")), at(Some("b")), true));
+        assert!(!f.moved(true, None, None, true), "no order open");
+        assert!(!f.moved(true, at(None), at(Some("c")), true), "first whole reading of a row that was not there: nothing to compare");
     }
 
     #[test]
     fn an_order_opened_on_a_part_reading_is_read_again_when_a_whole_one_finds_it_changed() {
         let at = |s: Option<&str>| Some(("0xaa".to_string(), s.map(str::to_string)));
         let mut f = Follow::default();
-        assert!(!f.moved(false, at(Some("a")), at(Some("a"))), "opened on a part reading: compares nothing");
-        assert!(!f.moved(false, at(Some("a")), at(None)), "the next read fails: compares nothing, keeps the row");
-        assert!(f.moved(true, at(None), at(Some("b"))), "whole and changed: read again");
-        assert!(!f.moved(true, at(Some("b")), at(Some("b"))));
-        assert!(!f.moved(false, at(Some("b")), at(Some("z"))), "a part reading after a whole one compares nothing");
-        assert!(!f.moved(true, at(Some("z")), at(Some("b"))), "against the whole pass's reading, not the part one");
-        assert!(!f.moved(true, at(Some("b")), Some(("0xbb".to_string(), Some("q".to_string())))), "another order: its own base");
-        assert!(!f.moved(false, None, Some(("0xbb".to_string(), Some("q".to_string())))));
-        assert!(f.moved(true, None, Some(("0xbb".to_string(), Some("r".to_string())))));
+        assert!(!f.moved(false, at(Some("a")), at(Some("a")), true), "opened on a part reading: compares nothing");
+        assert!(!f.moved(false, at(Some("a")), at(None), true), "the next read fails: compares nothing, keeps the row");
+        assert!(f.moved(true, at(None), at(Some("b")), true), "whole and changed: read again");
+        assert!(!f.moved(true, at(Some("b")), at(Some("b")), true));
+        assert!(!f.moved(false, at(Some("b")), at(Some("z")), true), "a part reading after a whole one compares nothing");
+        assert!(!f.moved(true, at(Some("z")), at(Some("b")), true), "against the whole pass's reading, not the part one");
+        assert!(!f.moved(true, at(Some("b")), Some(("0xbb".to_string(), Some("q".to_string()))), true), "another order: its own base");
+        assert!(!f.moved(false, None, Some(("0xbb".to_string(), Some("q".to_string()))), true));
+        assert!(f.moved(true, None, Some(("0xbb".to_string(), Some("r".to_string()))), true));
+    }
+
+    #[test]
+    fn a_landing_that_does_not_read_the_detail_again_leaves_the_change_for_the_next_one_that_does() {
+        let at = |s: Option<&str>| Some(("0xaa".to_string(), s.map(str::to_string)));
+        let mut f = Follow::default();
+        assert!(!f.moved(true, at(Some("a")), at(Some("a")), true), "the detail was read on row a");
+        assert!(!f.moved(true, at(Some("a")), at(Some("b")), false), "a self-read moved the row to b and does not read the detail");
+        assert!(f.moved(true, at(Some("b")), at(Some("b")), true), "victim: a seller whose order turned disputed under a self-read and whose sync then saw no change and kept the detail without its dispute tab");
+        assert!(!f.moved(true, at(Some("b")), at(Some("b")), true));
+        let mut g = Follow::default();
+        assert!(!g.moved(true, at(Some("a")), at(Some("b")), false), "opened on a, first landing moved it and does not read");
+        assert!(g.moved(true, at(Some("b")), at(Some("b")), true), "compared with the row the detail was read on");
     }
 
     #[test]

@@ -89,7 +89,10 @@ impl Win {
             if let Some(e) = &co_err {
                 said_note(ui, "order_cards-said-4", lang, &e.name, &e.detail);
             }
-            card::group_title(ui, &t(crate::house::i18n::Key::OrdersKits));
+            let away = matches!(&m.kits, Err(s) if crate::house::settings::zk_away(s).is_some());
+            if !away {
+                card::group_title(ui, &t(crate::house::i18n::Key::OrdersKits));
+            }
             match &m.kits {
                 Ok(ks) => {
                     let mut labels: Vec<String> = ks.iter().map(|(id, n, c)| format!("{id} · {n} · {}", crate::house::i18n::filln(crate::house::i18n::Key::BoFilesN, &[&c.to_string()]))).collect();
@@ -105,10 +108,11 @@ impl Win {
                         }
                     }
                 }
-                Err(s) => match crate::house::settings::zk_away(s) {
-                    Some(line) => states::note_box(ui, &line),
-                    None => said_note(ui, "order_cards-said-5", lang, &s.name, &s.detail),
-                },
+                Err(s) => {
+                    if !away {
+                        said_note(ui, "order_cards-said-5", lang, &s.name, &s.detail);
+                    }
+                }
             }
             chosen_row(ui, &m.path, lang);
             if m.reading {

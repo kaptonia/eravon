@@ -18,6 +18,7 @@ pub fn home(tag: &str) -> (String, Session) {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("the machine directory");
     let data = d.display().to_string();
+    eravon_store::writer::machine_at(Some(std::path::PathBuf::from(format!("{data}-machine"))));
     eravon_vault::kdf::set_light(None);
     eravon_vault::records::bind(&data).expect("the run binds its machine directory");
     eravon_vault::onboard::land(&data, eravon_vault::onboard::Mode::First, Seat::Seller, "主钥", false, eravon_vault::onboard::Source::Words(PHRASE), PIN, None, None, NOW).expect("a first run");

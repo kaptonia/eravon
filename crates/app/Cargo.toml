@@ -13,6 +13,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "eravon"
 path = "src/bin/eravon.rs"
+required-features = ["desktop"]
 
 [dependencies]
 eravon = { path = "../eravon" }
@@ -49,29 +50,31 @@ eravon-statement = { path = "../eravon-statement" }
 eravon-glue = { path = "../eravon-glue" }
 eravon-seal = { path = "../eravon-seal" }
 eravon-send = { path = "../eravon-send" }
-eframe = { version = "0.34", default-features = false, features = ["glow"] }
-arboard = { version = "3.6.1", default-features = false, features = ["image-data"] }
-raw-window-handle = "0.6"
+eframe = { version = "0.34", default-features = false, features = ["glow"], optional = true }
+arboard = { version = "3.6.1", default-features = false, features = ["image-data"], optional = true }
+raw-window-handle = { version = "0.6", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-eframe = { version = "0.34", default-features = false, features = ["glow", "x11", "wayland"] }
-rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
-log = "0.4"
-winit = { version = "0.30", default-features = false, features = ["x11"] }
-smithay-client-toolkit = { version = "0.19.2", default-features = false }
-wayland-client = { version = "0.31", features = ["system"] }
+eframe = { version = "0.34", default-features = false, features = ["glow", "x11", "wayland"], optional = true }
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"], optional = true }
+log = { version = "0.4", optional = true }
+winit = { version = "0.30", default-features = false, features = ["x11"], optional = true }
+smithay-client-toolkit = { version = "0.19.2", default-features = false, optional = true }
+wayland-client = { version = "0.31", features = ["system"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-rfd = { version = "0.17", default-features = false }
+rfd = { version = "0.17", default-features = false, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-eframe = { version = "0.34", default-features = false, features = ["glow", "wgpu_no_default_features"] }
-wgpu = { version = "29", default-features = false, features = ["std", "parking_lot", "metal", "wgsl"] }
+eframe = { version = "0.34", default-features = false, features = ["glow", "wgpu_no_default_features"], optional = true }
+wgpu = { version = "29", default-features = false, features = ["std", "parking_lot", "metal", "wgsl"], optional = true }
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSString"] }
 
 [features]
+default = ["desktop"]
+desktop = ["dep:eframe", "dep:arboard", "dep:raw-window-handle", "dep:rfd", "dep:log", "dep:winit", "dep:smithay-client-toolkit", "dep:wayland-client", "dep:wgpu"]
 real-notify = []
 
 [dev-dependencies]
@@ -83,3 +86,4 @@ eravon-pack = { path = "../eravon-pack" }
 [[bin]]
 name = "eravon-app"
 path = "src/bin/eravon-app.rs"
+required-features = ["desktop"]

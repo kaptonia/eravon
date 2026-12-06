@@ -26,9 +26,16 @@ pub(super) fn order_row(f: &Flags, tokens: &[eravon_store::settings::TokenRow], 
 
 pub(super) fn order_list(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
-    let w = shared::wire(f, c, Some(&who))?;
-    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    let t = eravon_orders::table::table(&c.data, &who, eravon_scan::scan::Side::Seller, &sw).and_then(eravon_orders::table::Table::complete).map_err(s2)?;
+    let (t, reach, unscanned) = if shared::no_nodes(f, c, &who)? {
+        let said = shared::no_nodes_said(c.chain);
+        let t = eravon_orders::table::table_unread(&c.data, &who, eravon_scan::scan::Side::Seller, c.chain, (said.name.clone(), said.detail.clone())).map_err(s2)?;
+        (t, shared::unread_wire(), Some(said.out()))
+    } else {
+        let w = shared::wire(f, c, Some(&who))?;
+        let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+        let t = eravon_orders::table::table(&c.data, &who, eravon_scan::scan::Side::Seller, &sw).and_then(eravon_orders::table::Table::complete).map_err(s2)?;
+        (t, w.rows(), None)
+    };
     let hits = eravon_orders::table::search(&t.rows, f.one("--q").unwrap_or(""), f.one("--from").unwrap_or(""), f.one("--to").unwrap_or("")).map_err(s2)?;
     let tab = f.opt("--tab");
     let book = eravon_vault::tokens::list(&c.data);
@@ -47,7 +54,8 @@ pub(super) fn order_list(c: &Ctx, f: &Flags) -> R<Out> {
         ("foreign", Out::N(t.foreign)),
         ("rows", Out::A(rows)),
     ];
-    out.extend(w.rows());
+    out.extend(unscanned.map(|u| ("unscanned", u)));
+    out.extend(reach);
     Ok(ok(out))
 }
 

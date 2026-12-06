@@ -11,7 +11,8 @@ pub struct Dispatched {
 }
 
 pub fn dispatch(text: &str) -> Dispatched {
-    match transport::decode(text.as_bytes(), transport::LINK_PREFIX, Token::LinkPrefix, Token::LinkB64) {
+    let inner = eravon_cli::deskops::launch::split(text).link;
+    match transport::decode(inner.as_bytes(), transport::LINK_PREFIX, Token::LinkPrefix, Token::LinkB64) {
         Ok(b) => Dispatched { kind: seam::LINK_OPEN, bytes: b.len(), body: b },
         Err(_) => Dispatched { kind: seam::LINK_UNKNOWN, bytes: 0, body: Vec::new() },
     }
@@ -48,5 +49,8 @@ mod tests {
         assert_eq!(dispatch("eravon://nope?x=AAAA"), Dispatched { kind: seam::LINK_UNKNOWN, bytes: 0, body: Vec::new() });
         assert_eq!(route(&dispatch(&url("eravon://open?e=", p))), Route::Pay);
         assert_eq!(route(&dispatch("eravon://nope?x=AAAA")), Route::Unknown);
+        let call = format!("{}{}{}{}", eravon_literals::literals::PREFIX_LAUNCH, form::b64url_encode(p), eravon_literals::literals::LAUNCH_BACK, form::b64url_encode(b"https://shop.example/"));
+        assert_eq!(dispatch(&call), Dispatched { kind: seam::LINK_OPEN, bytes: 10, body: p.to_vec() }, "a call form is the link it carries");
+        assert_eq!(route(&dispatch(&call)), Route::Pay);
     }
 }

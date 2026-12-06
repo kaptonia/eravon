@@ -10,7 +10,20 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     if !matches!(a.step, Step::ComplaintOpen | Step::ComplaintWrite) {
         return None;
     }
-    Some(if sh.desk.seat() == Seat::Buyer { buyer(sh, a) } else { seller(sh, a) })
+    if a.step == Step::ComplaintOpen {
+        sh.desk.complaint = Some(Form::default());
+        if let Some(o) = sh.desk.sh.seller.orders.as_mut() {
+            o.complaint = None;
+        }
+        if let Some(o) = sh.desk.sh.buyer_orders.as_mut().and_then(|b| b.open.as_mut()) {
+            o.complaint = None;
+        }
+    }
+    let said = if sh.desk.seat() == Seat::Buyer { buyer(sh, a) } else { seller(sh, a) };
+    if a.step == Step::ComplaintOpen && said.is_err() {
+        sh.desk.complaint = None;
+    }
+    Some(said)
 }
 
 fn form_of(a: &Act) -> Result<Form, String> {

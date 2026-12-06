@@ -116,7 +116,7 @@ fn link_chain(text: &str) -> R<u64> {
             Ok(st) => return Ok(st.chain_id),
             Err(_) => b,
         },
-        Err(_) => k3::transport::decode_link(text.trim().as_bytes()).map_err(Fault::from)?.0,
+        Err(_) => k3::transport::decode_link(crate::deskops::launch::split(text.trim()).link.as_bytes()).map_err(Fault::from)?.0,
     };
     Ok(k3::link::link(&bytes).map_err(Fault::from)?.chain_id)
 }
@@ -356,6 +356,22 @@ fn eth_after_fee(w: &Wire, to: &str, have: &str) -> R<Option<k2::u256::U256>> {
 
 pub fn wire(f: &Flags, ctx: &Ctx, who: Option<&str>) -> R<Wire> {
     wire_at(f, ctx, who, ctx.nodes_on, ctx.chain)
+}
+
+pub fn no_nodes(f: &Flags, ctx: &Ctx, who: &str) -> R<bool> {
+    if !f.many("--endpoint").is_empty() || f.one("--table").is_some() {
+        return Ok(false);
+    }
+    Ok(crate::home::or_missing(eravon_vault::store::endpoints(&ctx.data, who, ctx.nodes_on).map_err(Fault::from))?.is_empty())
+}
+
+pub fn no_nodes_said(chain: u64) -> crate::deskops::said::Said {
+    let detail = crate::out::pick(format!("链 {chain} 没有节点,列的是本机已有的单"), format!("Chain {chain} has no nodes; the orders listed are the ones on this machine"));
+    crate::deskops::said::Said::bad(eravon_watch::E_NO_ENDPOINT, detail)
+}
+
+pub fn unread_wire() -> Vec<(&'static str, Out)> {
+    vec![("endpointCount", Out::N(0)), ("endpointSource", Out::S(crate::home::Source::Identity.word().to_string()))]
 }
 
 pub fn wire_on(f: &Flags, ctx: &Ctx, who: Option<&str>, chain: u64) -> R<Wire> {
@@ -676,5 +692,18 @@ mod open_by_tests {
                 other => panic!("不晚于 E 要具名拒,得的是 {other:?}"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod launch_chain {
+    #[test]
+    fn a_call_form_stands_on_the_chain_of_the_link_it_carries() {
+        let doc = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../base/eravon-conformance/link-corpus/links/l002_ok_other_chain.json")).expect("the corpus link");
+        let e = eravon_terms::form::b64url_encode(&doc);
+        let plain = format!("{}{e}", eravon_literals::literals::PREFIX_LINK_SCHEME);
+        let call = format!("{}{e}{}{}", eravon_literals::literals::PREFIX_LAUNCH, eravon_literals::literals::LAUNCH_BACK, eravon_terms::form::b64url_encode(b"https://shop.example/"));
+        assert_eq!(super::link_chain(&plain).ok(), Some(11_155_111));
+        assert_eq!(super::link_chain(&call).ok(), Some(11_155_111), "victim: a home with several chains given a call form without --chain, which would stand on its first chain");
     }
 }

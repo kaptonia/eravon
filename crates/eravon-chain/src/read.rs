@@ -237,7 +237,9 @@ fn agreed_rows<T: Transport>(t: &T, table: &Table, method: &str, params: &Value)
     let mut last = false;
     loop {
         let nodes = table.nodes();
-        let came: Vec<(NodeAt, Asked)> = nodes.into_iter().zip(ask_each(t, &table.nodes(), method, params)).filter_map(|(n, a)| a.map(|a| (n, a))).collect();
+        let asked = ask_each(t, &nodes, method, params);
+        let unwaited: Vec<NodeAt> = nodes.iter().zip(&asked).filter(|(_, a)| a.is_none()).map(|(n, _)| n.clone()).collect();
+        let came: Vec<(NodeAt, Asked)> = nodes.into_iter().zip(asked).filter_map(|(n, a)| a.map(|a| (n, a))).collect();
         let faults: Vec<(NodeAt, Option<Fault>)> = came.iter().map(|(n, (_, f))| (n.clone(), f.clone())).collect();
         let mut answers: Vec<(String, Result<W, Trouble>)> = came.into_iter().map(|(n, (r, _))| (n.written().to_string(), r)).collect();
         shared_below_top(&mut answers);
@@ -255,7 +257,12 @@ fn agreed_rows<T: Transport>(t: &T, table: &Table, method: &str, params: &Value)
         match judged {
             Ok(j) => {
                 let rows = j.sources.clone();
-                return Ok((reading_of(j, &faults), rows));
+                let single = j.single_source;
+                let mut r = reading_of(j, &faults);
+                if single {
+                    r.left.extend(unwaited.iter().map(|n| (n.clone(), not_waited(n))));
+                }
+                return Ok((r, rows));
             }
             Err(NoReading::Differ(d)) => return Err(Fault::Disagree(differ(method, &d))),
             Err(NoReading::NoneAnswered(each)) => {
@@ -486,11 +493,12 @@ fn agreed_on<T: Transport>(t: &T, table: &Table, method: &str, params: &Value, c
         );
         let mut got: Vec<(NodeAt, In, In)> = Vec::new();
         let mut failed: Vec<(NodeAt, Fault)> = Vec::new();
+        let mut unwaited: Vec<NodeAt> = Vec::new();
         for (n, r) in nodes.into_iter().zip(asked) {
             match r {
                 Some(Ok((pt, v))) => got.push((n, pt, v)),
                 Some(Err(f)) => failed.push((n, f)),
-                None => {}
+                None => unwaited.push(n),
             }
         }
         if got.is_empty() {
@@ -517,7 +525,7 @@ fn agreed_on<T: Transport>(t: &T, table: &Table, method: &str, params: &Value, c
             Ok(j) => {
                 let lead = j.sources.first().cloned().unwrap_or_default();
                 let (pt, v) = got.iter().find(|(n, _, _)| n.written() == lead).map(|(_, pt, v)| (pt.clone(), v.clone())).unwrap_or((In::Null, In::Null));
-                let left = if j.single_source { failed.iter().map(|(n, f)| (n.clone(), format!("{UNANSWERED}{}:{}", f.name(), f.detail()))).collect() } else { Vec::new() };
+                let left = if j.single_source { failed.iter().map(|(n, f)| (n.clone(), format!("{UNANSWERED}{}:{}", f.name(), f.detail()))).chain(unwaited.iter().map(|n| (n.clone(), not_waited(n)))).collect() } else { Vec::new() };
                 let n = crate::endpoints::distinct_places(j.sources.iter().map(String::as_str));
                 Ok(Reading { value: if whole { v } else { pt }, agreement: agreement_of(n), endpoints: n, left })
             }
@@ -1318,6 +1326,12 @@ pub fn records_from(floor: u64, head: u64) -> u64 {
 
 pub const UNANSWERED: &str = "unanswered ";
 
+pub const NOT_WAITED: &str = "E_CHAIN_TRANSPORT:没等到:头一家答了之后它在宽限内没答";
+
+fn not_waited(n: &NodeAt) -> String {
+    format!("{UNANSWERED}{NOT_WAITED} · {}", n.said())
+}
+
 fn rest_unasked(t: &Trouble) -> bool {
     matches!(t, Trouble::Transport(crate::rpc::Broke::Unserved { .. } | crate::rpc::Broke::NoKey { .. }))
 }
@@ -1447,6 +1461,7 @@ fn apart<T: Transport>(t: &T, nodes: &[NodeAt], filter: &crate::scan::LogFilter,
     let mut lists: Vec<(NodeAt, Vec<W>)> = Vec::new();
     let mut left: Vec<(NodeAt, String)> = Vec::new();
     let mut failed: Vec<(NodeAt, Fault)> = Vec::new();
+    let mut unwaited = 0usize;
     for (n, g) in nodes.iter().zip(got) {
         match g {
             Some(Ok(l)) => lists.push((n.clone(), l)),
@@ -1455,7 +1470,10 @@ fn apart<T: Transport>(t: &T, nodes: &[NodeAt], filter: &crate::scan::LogFilter,
                 failed.extend(f.map(|f| (n.clone(), f)));
                 left.push((n.clone(), why));
             }
-            None => {}
+            None => {
+                unwaited += 1;
+                left.push((n.clone(), not_waited(n)));
+            }
         }
     }
     let facts = |l: &[W]| crate::wire::from_core(&Value::Arr(l.iter().filter_map(|x| crate::wire::to_core(&crate::wire::project(x, &crate::settled::LOG_FACTS))).collect()));
@@ -1486,13 +1504,18 @@ fn apart<T: Transport>(t: &T, nodes: &[NodeAt], filter: &crate::scan::LogFilter,
             Err(Fault::Disagree(crate::ask::split(seam::M_GET_LOGS, &ins).unwrap_or_else(|| differ(seam::M_GET_LOGS, &d))))
         }
         Err(_) => {
-            if !left.is_empty() && failed.len() == left.len() {
+            if none_heard(left.len(), unwaited, failed.len()) {
                 return Err(crate::ask::none_answered(failed));
             }
             let why: Vec<String> = left.iter().map(|(e, w)| format!("{e}:{w}")).collect();
             Err(Fault::Endpoint(format!("left 取日志每一家都出列了:{}", why.join(";"))))
         }
     }
+}
+
+fn none_heard(left: usize, unwaited: usize, failed: usize) -> bool {
+    let heard = left.saturating_sub(unwaited);
+    heard > 0 && failed == heard
 }
 
 fn tr_evidence(t: &Trouble) -> String {
@@ -1672,7 +1695,6 @@ fn head_at<T: Transport>(t: &T, table: &Table, tag: &str) -> R<u64> {
     let heads = || {
         let (tt, tg, seen) = (t.clone(), tag.to_string(), nodes.clone());
         let empty = Value::Arr(Vec::new());
-        let _all = crate::endpoints::all_answers();
         let got = asked_until(nodes.clone(), move |e| reached(&tt, &e, &tg), move |view: &[Option<&R<u64>>]| {
             let arrived: Vec<(String, Result<W, Missing>)> = seen.iter().zip(view).filter_map(|(n, h)| match h {
                 Some(Ok(h)) => Some((n.written().to_string(), Ok(crate::wire::from_core(&Value::Str(seam::quantity(*h)))))),
@@ -2295,6 +2317,41 @@ mod tests {
 
     fn table(ports: &[u16]) -> Table {
         Table::new(1, ports.iter().map(|p| format!("http://127.0.0.1:{p}")).collect()).unwrap()
+    }
+
+    #[derive(Clone)]
+    struct Late {
+        late: u16,
+    }
+
+    impl Transport for Late {
+        fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+            if url.port == self.late {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
+            let b = String::from_utf8_lossy(body).to_string();
+            let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
+            let result = if b.contains(seam::M_CHAIN_ID) { "\"0x7a69\"" } else { "\"0x1\"" };
+            Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
+        }
+    }
+
+    #[test]
+    fn logs_read_apart_count_as_nobody_answering_only_by_the_nodes_that_were_heard() {
+        assert!(super::none_heard(2, 1, 1), "victim: a buyer whose one node broke and whose other was not waited for is told no node answered, not that a node answered wrong");
+        assert!(super::none_heard(2, 0, 2), "every node broke: nobody answered");
+        assert!(!super::none_heard(2, 0, 1), "a node that answered and was refused is no silence");
+        assert!(!super::none_heard(2, 1, 0), "the one heard answered and was refused");
+        assert!(!super::none_heard(1, 1, 0), "nobody heard at all: no broken node to name");
+        assert!(!super::none_heard(0, 0, 0));
+    }
+
+    #[test]
+    fn a_node_not_waited_for_is_named_apart_from_one_that_failed() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let r = call(&Late { late: 31102 }, &table(&[31101, 31102]), "0x0000000000000000000000000000000000000001", "0x", "latest").expect("one answers").1;
+        assert_eq!((r.agreement, r.endpoints), (Agreement::Single, 1));
+        assert!(r.left.len() == 1 && r.left[0].0.said().ends_with(":31102") && r.left[0].1.starts_with(&format!("{UNANSWERED}{NOT_WAITED}")), "victim: a buyer whose second node hangs reads a single-source answer that names no node: {:?}", r.left);
     }
 
     #[test]

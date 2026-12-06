@@ -38,6 +38,7 @@ struct Drive {
     gate: gate::Gate,
     menu: Option<menu::Menu>,
     wiz: wizard::Wiz,
+    #[cfg(feature = "desktop")]
     win: Option<crate::window::house::windrive::WinDrive>,
     shown: Vec<crate::secret::Secret>,
 }
@@ -65,7 +66,10 @@ pub fn watch(budget_ms: u64, then: impl Fn(String) + Send + 'static) -> Result<(
 
 pub fn overdue_then(budget_ms: u64, then: impl FnOnce(String)) {
     let g = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(feature = "desktop")]
     let backstop = crate::window::house::windrive::SETTLE_SECS;
+    #[cfg(not(feature = "desktop"))]
+    let backstop = 0;
     let limit = std::time::Duration::from_millis(budget_ms.max(1).saturating_mul(STEP_SPANS)) + std::time::Duration::from_secs(backstop);
     if let Some((i, what, at)) = g.as_ref() {
         if at.elapsed() >= limit {
@@ -94,16 +98,19 @@ fn run_steps(script: &[u8], r: &Run<'_>) -> Result<Driven, String> {
     let booted = boot(r);
     clock_off();
     let mut sh = booted?;
-    let mut d = Drive { gate: gate::Gate::default(), menu: None, wiz: wizard::Wiz::default(), win: None, shown: Vec::new() };
+    crate::house::notice::log::turn(&mut sh);
+    let mut d = Drive { gate: gate::Gate::default(), menu: None, wiz: wizard::Wiz::default(), #[cfg(feature = "desktop")] win: None, shown: Vec::new() };
     for (i, st) in steps.iter().enumerate() {
         let what = st.get("do").and_then(|x| x.as_str()).ok_or_else(|| format!("第 {} 步上没有 do", i + 1))?;
-        let act = Action::of(what).ok_or_else(|| if d.win.is_some() { format!("窗步认不出:{what}") } else { format!("脚本上认不出这一步:{what}") })?;
+        let act = Action::of(what).ok_or_else(|| if d.windowed() { format!("窗步认不出:{what}") } else { format!("脚本上认不出这一步:{what}") })?;
         clock_on(i + 1, what);
+        #[cfg(feature = "desktop")]
         if let Some(w) = d.win.as_mut() {
             let say = w.step(act, st)?;
             w.shell_mut().desk.tr.push(act, eravon_literals::trace::Feature::H1, say);
             continue;
         }
+        #[cfg(feature = "desktop")]
         if act == Action::Win {
             let pass = st.get("passcode").and_then(|x| x.as_str()).map(str::to_string).or_else(|| r.passcode.clone());
             let shell = std::mem::replace(&mut sh, boot_bare());
@@ -123,6 +130,7 @@ fn run_steps(script: &[u8], r: &Run<'_>) -> Result<Driven, String> {
                 }
             }
         }
+        crate::house::notice::log::turn(&mut sh);
         let fresh = (sh.desk.tr.taken - before) as usize;
         let own = sh.desk.tr.steps.iter().rev().take(fresh).any(|x| x.what == act.name());
         if !own {
@@ -130,6 +138,7 @@ fn run_steps(script: &[u8], r: &Run<'_>) -> Result<Driven, String> {
         }
     }
     clock_on(steps.len() + 1, "finish");
+    #[cfg(feature = "desktop")]
     if let Some(w) = d.win.take() {
         sh = w.finish();
     }
@@ -158,7 +167,7 @@ fn boot(r: &Run<'_>) -> Result<Shell, String> {
         crate::lang::set(l);
     }
     if let Some(p) = &r.passcode {
-        match crate::action::apply_settled(&mut sh, Fam::Unlock { pin: crate::secret::Secret::of(p) }) {
+        match applied(&mut sh, Fam::Unlock { pin: crate::secret::Secret::of(p) }) {
             Applied::Unlocked => {}
             Applied::Trouble(f) => return Err(format!("开局口令没过:{} · {}", f.said(), f.tail())),
             other => return Err(format!("开局口令没过:{other:?}")),
@@ -169,14 +178,27 @@ fn boot(r: &Run<'_>) -> Result<Shell, String> {
 }
 
 fn boot_bare() -> Shell {
-    crate::window::house::shell_headless()
+    #[cfg(feature = "desktop")]
+    return crate::window::house::shell_headless();
+    #[cfg(not(feature = "desktop"))]
+    return Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+}
+
+impl Drive {
+    fn windowed(&self) -> bool {
+        #[cfg(feature = "desktop")]
+        return self.win.is_some();
+        #[cfg(not(feature = "desktop"))]
+        return false;
+    }
 }
 
 pub(crate) fn settle(sh: &mut Shell, budget_ms: u64) {
     let start = std::time::Instant::now();
     let until = start + std::time::Duration::from_millis(budget_ms.max(1));
     loop {
-        let _ = sh.drain_at(start.elapsed().as_secs_f64());
+        let landed = sh.drain_at(start.elapsed().as_secs_f64());
+        crate::house::notice::log::landed(sh, &landed);
         sh.house_tick();
         sh.goods_taken();
         let busy = sh.house_busy() || crate::task::Kind::ALL.iter().any(|k| sh.tasks.in_flight(*k)) || crate::house::audits::busy();
@@ -204,21 +226,33 @@ impl Drive {
         if let Some(said) = cli::step(&mut self.shown, sh, act, st) {
             return said;
         }
-        if let Some(said) = fam::step(sh, r, act, st) {
-            return said;
-        }
         if act == Action::DoorWait {
             return door_wait(sh, r, st);
         }
         if matches!(act, Action::Page | Action::PageMarked) {
             return page(sh, r, act, st);
         }
-        let a = act_of(act, st)?;
-        match crate::action::apply_settled(sh, Fam::House(a)) {
-            Applied::House(said) => said,
-            Applied::Trouble(f) => Err(format!("{} · {}", f.said(), f.tail())),
-            other => Ok(format!("{other:?}")),
+        match route(sh, act.name(), st)? {
+            Routed::Fam(f) => fam::applied_step(sh, act, f),
+            Routed::FamFace => fam::face_step(act),
+            Routed::House(a) => house_said(sh, a),
         }
+    }
+}
+
+pub enum Routed {
+    Fam(Fam),
+    FamFace,
+    House(Act),
+}
+
+pub fn route(sh: &mut Shell, name: &str, st: &In) -> Result<Routed, String> {
+    let act = Action::of(name).ok_or_else(|| format!("脚本上认不出这一步:{name}"))?;
+    match fam::fam_of(sh, act, st) {
+        Some(Ok(Some(f))) => Ok(Routed::Fam(f)),
+        Some(Ok(None)) => Ok(Routed::FamFace),
+        Some(Err(e)) => Err(e),
+        None => act_of(act, st).map(Routed::House),
     }
 }
 
@@ -233,17 +267,36 @@ fn page(sh: &mut Shell, r: &Run<'_>, act: Action, st: &In) -> Result<String, Str
         stand_mark(m, &format!("before:{to}"))?;
     }
     let before = eravon_chain::ask::asked();
-    let said = match crate::action::apply_settled(sh, Fam::House(act_of(act, st)?)) {
-        Applied::House(said) => said,
-        Applied::Trouble(f) => Err(format!("{} · {}", f.said(), f.tail())),
-        other => Ok(format!("{other:?}")),
-    };
+    let said = house_said(sh, act_of(act, st)?);
     settle(sh, r.budget_ms);
     sh.desk.sh.draw_asked = reading.then(|| eravon_chain::ask::asked().saturating_sub(before));
     if let Some(m) = &mark {
         stand_mark(m, &format!("after:{to}"))?;
     }
     said
+}
+
+pub(crate) fn applied(sh: &mut Shell, f: Fam) -> Applied {
+    let got = crate::action::apply_settled(sh, f);
+    crate::house::notice::log::applied(sh, &got);
+    got
+}
+
+fn house_said(sh: &mut Shell, a: Act) -> Result<String, String> {
+    let before = sh.desk.sh.toasts.clone();
+    match applied(sh, Fam::House(a)) {
+        Applied::House(said) => {
+            if let Err(e) = &said {
+                crate::house::notice::log::refused(sh, &before, e);
+            }
+            said
+        }
+        Applied::Trouble(f) => {
+            crate::house::notice::log::refused(sh, &before, f.said());
+            Err(format!("{} · {}", f.said(), f.tail()))
+        }
+        other => Ok(format!("{other:?}")),
+    }
 }
 
 fn stand_mark(control: &str, name: &str) -> Result<(), String> {
@@ -324,15 +377,8 @@ pub fn write_word(why: Option<&'static str>) -> &'static str {
     why.unwrap_or(crate::house::vocab::BLANK)
 }
 
-pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
-    let sh = &d.shell;
-    let mut m = sh.desk.sh.rows();
-    m.push(("queue", sh.desk.sh.queue.as_ref().map_or(Out::O(Vec::new()), |p| p.rows())));
-    m.push(("first", d.first.clone()));
-    m.push(("wizard", Out::S(sh.desk.wizard_up.unwrap_or_default().to_string())));
-    m.push(("write", d.write.clone()));
-    m.push(("gate", d.gate.clone()));
-    m.push(("idMenu", d.menu.clone()));
+pub fn settings_rows(sh: &Shell) -> Vec<(&'static str, Out)> {
+    let mut m = Vec::new();
     m.push(("setCard", sh.desk.set_card.as_ref().map_or(Out::Null, crate::house::cards::SetCard::out)));
     m.push((
         "chainCheck",
@@ -352,10 +398,36 @@ pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
             ]),
         },
     ));
-    m.push(("homeChains", Out::A(sh.settings.chains.iter().map(|c| Out::O(vec![("chainId", Out::N(c.chain_id)), ("fromBlock", Out::N(c.from_block)), ("name", Out::S(sh.house_chain_named(c.chain_id))), ("nodes", Out::A(c.nodes.iter().map(|x| Out::S(x.clone())).collect())), ("removable", match crate::action::chain::removable(sh, c.chain_id) {
+    let keys = &sh.machine.rest_keys.0;
+    let keyed = |b: &str| eravon_chain::rest::service_key(b).is_some_and(|svc| keys.iter().any(|(k, v)| k.eq_ignore_ascii_case(&svc) && !v.is_empty()));
+    m.push(("homeChains", Out::A(sh.settings.chains.iter().map(|c| Out::O(vec![("chainId", Out::N(c.chain_id)), ("fromBlock", Out::N(c.from_block)), ("name", Out::S(sh.house_chain_named(c.chain_id))), ("nodes", Out::A(c.nodes.iter().map(|x| Out::S(x.clone())).collect())), ("rest", Out::A(c.rest.iter().map(|b| Out::O(vec![("base", Out::S(b.clone())), ("keyHere", Out::B(keyed(b)))])).collect())), ("removable", match crate::action::chain::removable(sh, c.chain_id) {
         Ok(()) => Out::B(true),
         Err(k) => Out::S(k.word().to_string()),
     }), ("standing", Out::S(c.standing.word().to_string()))])).collect())));
+    m
+}
+
+pub fn shell_rows(sh: &Shell) -> Vec<(&'static str, Out)> {
+    vec![
+        ("wizard", Out::S(sh.desk.wizard_up.unwrap_or_default().to_string())),
+        ("write", write_rows(sh)),
+        (
+            "faults",
+            Out::A(sh.faults.iter().map(|f| Out::O(vec![("code", Out::S(f.which().map(|k| k.as_str().to_string()).unwrap_or_default())), ("human", Out::S(f.human().to_string())), ("raw", Out::S(f.raw()))])).collect()),
+        ),
+        ("flying", Out::A(crate::task::Kind::ALL.iter().filter(|k| sh.tasks.in_flight(**k)).map(|k| Out::S(k.as_str().to_string())).collect())),
+        ("routeNow", Out::S(crate::house::routing::now(sh).name())),
+    ]
+}
+
+pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
+    let sh = &d.shell;
+    let mut m = sh.desk.sh.rows();
+    m.push(("queue", sh.desk.sh.queue.as_ref().map_or(Out::O(Vec::new()), |p| p.rows())));
+    m.push(("first", d.first.clone()));
+    m.push(("gate", d.gate.clone()));
+    m.push(("idMenu", d.menu.clone()));
+    m.extend(settings_rows(sh));
     m.push(("cliPasses", cli::rows(sh, &d.shown)));
     m.push((
         "door",
@@ -364,14 +436,12 @@ pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
             None => Vec::new(),
         }),
     ));
-    m.push((
-        "faults",
-        Out::A(sh.faults.iter().map(|f| Out::O(vec![("code", Out::S(f.which().map(|k| k.as_str().to_string()).unwrap_or_default())), ("human", Out::S(f.human().to_string())), ("raw", Out::S(f.raw()))])).collect()),
-    ));
-    m.push(("flying", Out::A(crate::task::Kind::ALL.iter().filter(|k| sh.tasks.in_flight(**k)).map(|k| Out::S(k.as_str().to_string())).collect())));
+    m.extend(shell_rows(sh).into_iter().filter(|(k, _)| *k != "write"));
+    m.push(("write", d.write.clone()));
     m.push(("steps", Out::N(sh.desk.tr.taken)));
     m.push(("trace", sh.desk.tr.rows()));
     m.push(("tracePath", Out::S(d.path.clone())));
+    m.push(("notices", sh.desk.notices.out()));
     m.sort_by(|a, b| a.0.cmp(b.0));
     m
 }
@@ -448,5 +518,46 @@ mod write_tests {
         sh.desk.sh.on_mut(1).sync.table = Table::Ready;
         said.push(door_chain(&sh));
         assert_eq!(said, ["write.locked", "write.unheld", "write.noKey", "write.unread", ""], "victim: a user just unlocked whose chain is not read yet, let through by an entry while an anchor reading the door sees it held");
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::{route, Routed};
+    use crate::house::action::Action;
+    use crate::shell::Shell;
+    use eravon_literals::json::In;
+
+    fn kind(r: &Result<Routed, String>) -> &'static str {
+        match r {
+            Ok(Routed::Fam(_)) => "fam",
+            Ok(Routed::FamFace) => "face",
+            Ok(Routed::House(_)) => "house",
+            Err(_) => "fam-refused",
+        }
+    }
+
+    #[test]
+    fn every_step_goes_where_the_drive_door_sent_it() {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let none = In::Obj(Vec::new());
+        let mut seen = std::collections::BTreeMap::<&str, usize>::new();
+        for a in Action::ALL.iter().copied() {
+            let fam = super::fam::fam_of(&mut sh, a, &none);
+            let got = route(&mut sh, a.name(), &none);
+            let want = match fam {
+                Some(Ok(Some(_))) => "fam",
+                Some(Ok(None)) => "face",
+                Some(Err(_)) => "fam-refused",
+                None => "house",
+            };
+            assert_eq!(kind(&got), want, "{}", a.name());
+            *seen.entry(want).or_default() += 1;
+        }
+        assert!(matches!(route(&mut sh, "bo-open", &none), Ok(Routed::House(a)) if a.step == Action::BoOpen));
+        assert!(matches!(route(&mut sh, "set-key", &none), Ok(Routed::FamFace)));
+        assert!(matches!(route(&mut sh, "set-lang", &In::Obj(vec![("v".into(), In::Str("en".into()))])), Ok(Routed::Fam(crate::action::Action::SetLang { .. }))));
+        assert!(route(&mut sh, "no-such-step", &none).is_err());
+        assert!(seen.get("house").is_some_and(|n| *n > 150), "{seen:?}");
     }
 }

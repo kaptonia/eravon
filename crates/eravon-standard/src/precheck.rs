@@ -250,6 +250,21 @@ pub const PHASE_DISPUTED: u64 = 3;
 pub const PHASE_FIRST_TERMINAL: u64 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaseStage {
+    Unopened,
+    Live(u64),
+    Ended(u64),
+}
+
+pub fn case_stage(phase: u64) -> CaseStage {
+    match phase {
+        0 => CaseStage::Unopened,
+        p if p < PHASE_FIRST_TERMINAL => CaseStage::Live(p),
+        p => CaseStage::Ended(p),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeatExit {
     Open,
     ClockOnly,

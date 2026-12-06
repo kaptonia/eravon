@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "product": "ERAVON",
- "release": "0.1.1",
+ "release": "0.1.2",
  "components": [
   {
    "id": "transport",
@@ -596,11 +596,11 @@
     },
     {
      "path": "crates/app/tests/asking.rs",
-     "name": "the_questions_outside_a_read_still_ask_a_node_it_passed_over"
+     "name": "the_head_is_the_smallest_every_node_reached_however_late_the_one_behind_answers"
     },
     {
      "path": "crates/app/tests/asking.rs",
-     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
+     "name": "the_questions_outside_a_read_still_ask_a_node_it_passed_over"
     },
     {
      "path": "crates/app/tests/checks_more/backup_index.rs",
@@ -1571,11 +1571,11 @@
     },
     {
      "path": "crates/app/tests/asking.rs",
-     "name": "the_questions_outside_a_read_still_ask_a_node_it_passed_over"
+     "name": "the_head_is_the_smallest_every_node_reached_however_late_the_one_behind_answers"
     },
     {
      "path": "crates/app/tests/asking.rs",
-     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
+     "name": "the_questions_outside_a_read_still_ask_a_node_it_passed_over"
     },
     {
      "path": "crates/app/tests/checks_more/send_gates.rs",
@@ -2047,7 +2047,7 @@
     },
     {
      "path": "crates/eravon-chain/tests/asking.rs",
-     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds_and_a_single_answer_read_takes_the_first"
+     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds"
     },
     {
      "path": "crates/eravon-chain/tests/asking.rs",
@@ -2256,11 +2256,11 @@
     },
     {
      "path": "crates/app/tests/asking.rs",
-     "name": "the_questions_outside_a_read_still_ask_a_node_it_passed_over"
+     "name": "the_head_is_the_smallest_every_node_reached_however_late_the_one_behind_answers"
     },
     {
      "path": "crates/app/tests/asking.rs",
-     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
+     "name": "the_questions_outside_a_read_still_ask_a_node_it_passed_over"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -2584,7 +2584,7 @@
     },
     {
      "path": "crates/eravon-chain/tests/asking.rs",
-     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds_and_a_single_answer_read_takes_the_first"
+     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds"
     },
     {
      "path": "crates/eravon-chain/tests/asking.rs",
@@ -3068,12 +3068,12 @@
   },
   {
    "id": "durable-write",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
-    "by": "ZIKARON",
+    "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 17
+     "familyVersion": 18
     }
    },
    "home": [
@@ -3642,12 +3642,12 @@
   },
   {
    "id": "single-writer",
-   "familyVersion": 20,
+   "familyVersion": 21,
    "origin": {
-    "by": "ZIKARON",
+    "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 19
+     "familyVersion": 20
     }
    },
    "home": [
@@ -4844,12 +4844,12 @@
   },
   {
    "id": "ui-kit",
-   "familyVersion": 27,
+   "familyVersion": 28,
    "origin": {
-    "by": "ZIKARON",
+    "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 23
+     "familyVersion": 27
     }
    },
    "home": [
@@ -6008,12 +6008,12 @@
   },
   {
    "id": "bilingual-table",
-   "familyVersion": 20,
+   "familyVersion": 21,
    "origin": {
-    "by": "ZIKARON",
+    "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 18
+     "familyVersion": 20
     }
    },
    "home": [
@@ -6087,12 +6087,12 @@
   },
   {
    "id": "app-skeleton",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
-    "by": "ZIKARON",
+    "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 21
+     "familyVersion": 22
     }
    },
    "home": [
@@ -6399,12 +6399,12 @@
   },
   {
    "id": "cli-skeleton",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
-    "by": "ZIKARON",
+    "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 21
+     "familyVersion": 22
     }
    },
    "home": [
@@ -6685,12 +6685,12 @@
   },
   {
    "id": "packaging-release",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
-    "by": "ZIKARON",
+    "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 4
+     "familyVersion": 5
     }
    },
    "home": [
@@ -7244,12 +7244,12 @@
   },
   {
    "id": "cli-desktop",
-   "familyVersion": 27,
+   "familyVersion": 28,
    "origin": {
-    "by": "ZIKARON",
+    "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 25
+     "familyVersion": 27
     }
    },
    "home": [
@@ -8408,10 +8408,13 @@
   },
   {
    "id": "identity-page",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
-    "by": "ZIKARON",
-    "previous": null
+    "by": "ERAVON",
+    "previous": {
+     "by": "ZIKARON",
+     "familyVersion": 1
+    }
    },
    "home": [
     "crates/app/src/window/identity.rs",

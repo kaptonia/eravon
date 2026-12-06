@@ -10,7 +10,28 @@ pub const NOTIFY_FILE: &str = "notify.log";
 pub enum Notifier {
     #[cfg(feature = "real-notify")]
     Program(String),
+    Host,
     File(PathBuf),
+}
+
+type HostSay = std::sync::Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
+
+static HOST: std::sync::RwLock<Option<HostSay>> = std::sync::RwLock::new(None);
+
+pub fn set_host_notifier(f: impl Fn(&str, &str) -> Result<(), String> + Send + Sync + 'static) {
+    *HOST.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(f));
+}
+
+fn host_set(slot: &std::sync::RwLock<Option<HostSay>>) -> bool {
+    slot.read().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+fn host_say(slot: &std::sync::RwLock<Option<HostSay>>, title: &str, body: &str) -> Result<(), String> {
+    let say = slot.read().unwrap_or_else(|e| e.into_inner()).clone();
+    match say {
+        Some(f) => f(title, body),
+        None => Err("no notifier: the host has not handed one in".to_string()),
+    }
 }
 
 static STAND_IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -20,13 +41,14 @@ pub fn stand_in_notifier() {
 }
 
 pub fn notifier(data: &Path) -> Notifier {
-    chosen(data, std::env::var_os(NOTIFY_FILE_ENV), STAND_IN.load(std::sync::atomic::Ordering::SeqCst))
+    chosen(data, std::env::var_os(NOTIFY_FILE_ENV), STAND_IN.load(std::sync::atomic::Ordering::SeqCst), host_set(&HOST))
 }
 
-fn chosen(data: &Path, named: Option<std::ffi::OsString>, stand_in: bool) -> Notifier {
+fn chosen(data: &Path, named: Option<std::ffi::OsString>, stand_in: bool, hosted: bool) -> Notifier {
     match named.filter(|p| !p.is_empty()) {
         Some(p) => Notifier::File(PathBuf::from(p)),
         None if stand_in => Notifier::File(data.join(NOTIFY_FILE)),
+        None if hosted => Notifier::Host,
         #[cfg(feature = "real-notify")]
         None => Notifier::Program(program::NAME.to_string()),
         #[cfg(not(feature = "real-notify"))]
@@ -38,6 +60,7 @@ pub fn notify(to: &Notifier, title: &str, body: &str) -> Result<(), String> {
     match to {
         #[cfg(feature = "real-notify")]
         Notifier::Program(name) => program::say(name, title, body),
+        Notifier::Host => host_say(&HOST, title, body),
         Notifier::File(path) => {
             use std::io::{Seek, Write};
             let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -120,16 +143,21 @@ mod tests {
         let data = std::env::temp_dir().join(format!("eravon-app-notifier-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let named = data.join("named").join("notes.log");
-        assert_eq!(chosen(&data, Some(named.clone().into()), false), Notifier::File(named.clone()), "环境变量即替身档");
-        assert_eq!(chosen(&data, Some(named.clone().into()), true), Notifier::File(named.clone()));
-        assert_eq!(chosen(&data, None, true), Notifier::File(data.join(NOTIFY_FILE)), "门起的进程缺省即替身档");
-        let to = chosen(&data, None, true);
+        for hosted in [false, true] {
+            assert_eq!(chosen(&data, Some(named.clone().into()), false, hosted), Notifier::File(named.clone()), "环境变量即替身档");
+            assert_eq!(chosen(&data, Some(named.clone().into()), true, hosted), Notifier::File(named.clone()));
+            assert_eq!(chosen(&data, None, true, hosted), Notifier::File(data.join(NOTIFY_FILE)), "门起的进程缺省即替身档");
+        }
+        assert_eq!(chosen(&data, None, false, true), Notifier::Host, "宿主交了通知口即走它,在真通知程序之前");
+        assert_eq!(chosen(&data, Some("".into()), false, true), Notifier::Host);
+        let to = chosen(&data, None, true, false);
         notify(&to, "题\n目", "一句\t话").unwrap();
         notify(&to, "t", "b").unwrap();
         let path = match to {
             Notifier::File(path) => path,
             #[cfg(feature = "real-notify")]
             Notifier::Program(_) => unreachable!(),
+            Notifier::Host => unreachable!(),
         };
         let text = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
@@ -143,16 +171,33 @@ mod tests {
     #[test]
     fn without_the_feature_the_default_is_the_file() {
         let data = std::path::Path::new("/d");
-        assert_eq!(chosen(data, None, false), Notifier::File(data.join(NOTIFY_FILE)));
-        assert_eq!(chosen(data, Some("".into()), false), Notifier::File(data.join(NOTIFY_FILE)), "空值不算指了档");
+        assert_eq!(chosen(data, None, false, false), Notifier::File(data.join(NOTIFY_FILE)));
+        assert_eq!(chosen(data, Some("".into()), false, false), Notifier::File(data.join(NOTIFY_FILE)), "空值不算指了档");
     }
 
     #[cfg(feature = "real-notify")]
     #[test]
     fn with_the_feature_the_default_is_the_program() {
         let data = std::path::Path::new("/d");
-        assert_eq!(chosen(data, None, false), Notifier::Program(program::NAME.to_string()));
-        assert_eq!(chosen(data, Some("".into()), false), Notifier::Program(program::NAME.to_string()), "空值不算指了档");
+        assert_eq!(chosen(data, None, false, false), Notifier::Program(program::NAME.to_string()));
+        assert_eq!(chosen(data, Some("".into()), false, false), Notifier::Program(program::NAME.to_string()), "空值不算指了档");
+    }
+
+    #[test]
+    fn the_hosts_notifier_answers_each_notice_and_none_handed_in_is_a_failure_said() {
+        let slot = std::sync::RwLock::new(None);
+        assert!(!host_set(&slot));
+        assert!(host_say(&slot, "t", "b").is_err(), "没有交通知口:记为失败");
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        let kept = seen.clone();
+        *slot.write().unwrap() = Some(std::sync::Arc::new(move |t: &str, b: &str| {
+            kept.lock().unwrap().push((t.to_string(), b.to_string()));
+            if b == "refused" { Err("permission".to_string()) } else { Ok(()) }
+        }) as HostSay);
+        assert!(host_set(&slot));
+        assert_eq!(host_say(&slot, "题", "一句话"), Ok(()));
+        assert_eq!(host_say(&slot, "题", "refused"), Err("permission".to_string()), "宿主答的成败照原样交回");
+        assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
     #[test]

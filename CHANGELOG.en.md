@@ -2,6 +2,76 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.2
+
+From this release there is an Android app: a buyer can open a payment link and pay, follow orders and after-sale actions, keep the wallet, export and complain about a judge on an Android phone; another app can call Eravon to pay and the buyer comes back to it afterwards.
+
+### Android
+
+- **Buyer side**: home and alerts, payment links, orders and after-sale actions, wallet and pending transactions, export, judge complaints, settings (identity key, security, network, tokens, notifications, local data, language and time, appearance, about). Seller work stays on the desktop.
+- **Install**: an APK only (Android 11 and later, arm64). Data lives in the app's private storage and stays out of the system's cloud backup and out of device-to-device transfer; whole-machine backups move both ways between the desktop and the phone.
+- **Fingerprint unlock**: can be turned on in "Settings > Security"; every passcode gate inside the app still takes the passcode typed by hand.
+- **Scanning**: the payment link page reads a payment QR code with the camera or from a photo, decoded on the phone without Google Play services; the camera permission is asked for only the first time.
+- **Interface**: native Material 3, four tabs at the foot (Home, Orders, Wallet, Settings); pulling down on Home, Orders, an order's detail or Wallet reads the chain again; a running action spins on its key, and paying shows its four steps in turn (sign the order, check before opening, pay, open the case); states, to-dos and errors are put in short phrases.
+- **Recovery words**: covered everywhere until tapped; a screen showing them cannot be captured and shows no picture among recent apps.
+- **Avatar**: the Identity key page takes an avatar from the photo library or removes it; it stays on this phone only and goes with the identity when it is deleted or a backup is restored.
+- **Order detail**: reads itself every 15 seconds while open; ruled and settled orders get an outcome row; accepting a settlement takes one key.
+
+### Call and return
+
+- Another app or a web page can call Eravon to pay with `eravon://launch?e=…&back=…`; once the money lands, the buyer returns to the caller once, carrying the receipt and what the chain says (manual 5.13). The payment result card always has a Return key.
+
+### Paying
+
+- **One order per payment page**: pressing Pay again before the money lands carries on with the same order (paying what is missing and opening the case), so the order list keeps one row; opening the link again starts a new order. No second transfer goes out while the first is on its way; past the opening window it does not carry on; where the budget address already has a case, it counts as opened and pays nothing.
+- **After paying**: once the money lands on the order, the app goes to that order's detail with "Payment made"; where the money arrived but the opening was not sent, it says "Paid, case not opened yet". A payment called from another app, and one whose money did not land, stays on the payment page's result.
+- **Pay on an order awaiting payment**: an order signed with this device's key can be paid from its detail page; it pays that same order without signing a new one.
+- **The seller pays the judge fee**: the judge fee row on the buyer's order Fees tab, the payment confirmation and the confirm-receipt card reads "… · paid by the seller", before the case opens from the chosen candidate's quote; it reads 0 once a judge who accepted lets the ruling window pass and loses the fee, and after the case ends it shows the judge's share of the split.
+- **Refund address, two cases**: with Pay grey, an empty refund address reads "Enter a refund address" ("No refund address" on the phone), a wrong one "The refund address is not valid".
+- **Network fees in dollars**: network fees are given in dollars at the chain's ETH price feed, as an estimate, "< $0.01" under a cent; on a chain with no feed they stay in ETH. The ETH figure is in the hover, under Details, or on the field's second line on the phone.
+
+### Desktop
+
+- **Product editing, judges step**: one part per publishing chain, each listing the candidate judges and guilds with three estimates per row (judge fee, litigation fee, deposit) and a switch per network; the estimates follow the price and coin on the first page as you type, with no save first.
+- **Product editing, confirm step**: one card per chain listing the judges and guilds picked with their three estimates.
+- **Judge and guild details**: a "Networks" row in the basics.
+- **Publish sheet, gas top-up**: the label no longer runs over the address, and "Copy address" and "Read balance" sit on the same row as "Cancel" and "Publish".
+- **One product per editing**: while a save or publish has not landed, neither can start again, and a leave waits for it to land; a draft once published leaves no draft beside it.
+- **Buyer's candidate row**: the fees read "litigation fee … paid up front if you dispute" and "seller has prepaid a deposit of …".
+- **Pending**: an order transaction row names its kind (deploy, open case, refund unopened order) instead of the inner word.
+- **Export**: on the buyer seat, the order picker's search hint names the seller.
+- **Status line**: the sync mark at the bottom left turns while a chain is read; an action you started reads "In progress: …" throughout, a write named by its key (Paying, Opening the case, Publishing the product) and a read by what it reads (Reading the payment link, Reading orders).
+- **Keys spin while they run**: Pay, Open the case myself, Refund unopened order, Cancel order, the main keys of the order and product pages, and the confirm key of each sheet spin once pressed and take no second press.
+- **Opening settings live on the product**: the "Opening settings" section leaves Settings for a card under the publish chains in the product editor's Basics: Open on payment (saved at once, for every order of the product); Let the buyer open, paying the gas, and the Opening window (signed into the next version). A product that sets none takes what the command line's `seller-payways-set` wrote.
+- **Publish goes all the way to the board**: once signed, Publish shows one confirmation sheet (each chain's gas, balance and deposit) and posts in one go, saying "Product published" only once it is posted; a post that fails is named, that chain reads Not published, and the product page's main key still reads Publish and only posts. A published product shows its chains and payment links at the top of the product page. The "Publish only" key is gone (the command line and AI apps keep it).
+- **Grey keys say what is missing**: Publish can be pressed with cells missing, saving a draft and turning to the first missing cell, marked; pressing Pay on the payment page while it is grey for want of a candidate turns to the candidate judges; the red marks and the draft banner in the product editor follow what you fill in.
+- **Reading is not empty**: the order lists, the home order lists, judges and guilds, and pending transactions draw placeholders while reading and say "None" only once read empty; opening a payment link and landing on an order after paying draw placeholders until read.
+- **Order details read themselves**: an open order detail not yet final reads that order every 15 seconds while the window is in front, without waiting for input, updating the whole page (state, judge, main key) and saying what the state became; on a seller's order not yet opened, that read opens the case by the product's Open on payment switch; a seller's sync no longer flashes "Deployed".
+- **Header and outcome**: the header line stays only while the state it speaks of holds; a ruled or settled order's overview card has an outcome row (the share back to the buyer, what the buyer and the seller get).
+- **Orders whose receipt the seller lacks**: the product name is matched in the local products, and reads "Waiting for the buyer's receipt" only when none matches.
+- **Copy receipt while waiting to open**: in "Paid, waiting to open" where the buyer may not open the case, Copy receipt is the card's main key.
+- **Wording**: the evidence sheet draws no ZIKARON line when it is not linked; a buyer accepts a settlement with one key, Accept settlement (on chain, in effect at once), the signed form staying on the command line and AI apps; a judge reads by its note name on every page, the address only where there is none; the task names in the quit and busy notices are nouns (such as "Identity switch").
+- **Adjust allowance**: with the built-in vault the vault is read again once the change lands, so the row shows the new allowance without a manual refresh.
+- **Transaction hashes in notices**: shortened and kept in the sentence, the full hash under Details.
+- **Export not done**: the next step reads "Check the details and try again".
+- **Home**: entries of one second in the activity come in chain order (block, place in the block), and at the row limit the oldest on chain is cut (on the phone too); the In progress and Done cards count what the Orders tabs list, and pressing one before the orders are read lands on that tab.
+- **Web addresses**: a judge's or product's address without http or https opens as https; a host name without a dot, or one with @, is still refused.
+
+### Command line and AI apps
+
+- `eravon contract` lists the 34 lower-layer names among its reasons (given as the `downToken` of `E_V_DOWN`).
+- `buyer-pay` carrying on with an order, and a company order's export: where the budget address already has a case or the case has ended, refused `E_V_STATE`, nothing paid twice.
+- Changing a product on several chains (`seller-product-save`, `seller-product-publish --id`): each chain keeps its own candidates instead of taking the first chain's.
+- Where the seller lacks the receipt, an order row's product name is matched in the local products.
+- A single-source reading's `left` names the nodes not waited for.
+- `eravon-app drive`: the current route at the top of the answer is now `routeNow`.
+
+### Upgrading from 0.1.1
+
+- Install over the old one; the data carries on, with no step by hand. A 0.1.1 product has no opening settings of its own and keeps taking the home's (`seller-payways-set`); the "Opening settings" section has left the desktop's Settings, so the home's settings change on the command line only.
+- Once upgraded, do not open the same data with the old version again: 0.1.1 does not know a product's own opening settings, drops them when it saves that product, and signs the home's into what it publishes.
+- Android is new: install the APK. A release-signed app and one signed otherwise cannot be installed over each other; uninstall first, which deletes the data on the phone, so export a whole-machine backup before.
+
 ## 0.1.1
 
 From this release a home can use several chains at once: beside Ethereum mainnet, the preset OP Mainnet or any custom chain can be added, every chain read side by side through its own nodes, and one product can be on sale on several chains. Judge ledgers are read on a fast path, so pages and payments no longer wait for a whole ledger. The wallet gives amounts in dollars, and the command line gains verbs for chains and networks.

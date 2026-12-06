@@ -61,6 +61,7 @@ stage() {
   # The toolchain words in each binary's `.comment` (not loaded at run time) zeroed in the staged copies.
   "$PACK" elf-comment "$root/usr/bin/eravon-app" "$root/usr/bin/eravon"
   install -m644 packaging/linux/eravon-app.desktop "$root/usr/share/applications/eravon-app.desktop"
+  install -m644 packaging/linux/eravon-url.desktop "$root/usr/share/applications/eravon-url.desktop"
   for s in 16 24 32 48 64 128 256 512; do
     install -d "$root/usr/share/icons/hicolor/${s}x${s}/apps"
     install -m644 "packaging/icon/hicolor/$s.png" "$root/usr/share/icons/hicolor/${s}x${s}/apps/eravon-app.png"

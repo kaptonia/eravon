@@ -42,7 +42,7 @@ impl Win {
             }
         }
         for (i, o) in orders.iter().enumerate() {
-            if hit(&[&o.instance, &o.what, &o.tx]) {
+            if hit(&[&o.instance, &o.what, &crate::house::shown::queue::what_word(lang, &o.what), &o.tx]) {
                 kept.push((false, i));
                 picks.push(Pick::Order(o.instance.clone()));
             }
@@ -55,21 +55,20 @@ impl Win {
             }
             (false, j) => {
                 let o = &orders[j];
-                row(vec![table::Cell::Tag(t(crate::house::i18n::Key::QueueSrcOrder)), table::Cell::Tag(o.what.clone()), table::Cell::Text(o.tx.clone()), table::Cell::Mono(crate::house::orders::order_label(&o.instance)), table::Cell::Mark(M::Busy), table::Cell::Chev])
+                row(vec![table::Cell::Tag(t(crate::house::i18n::Key::QueueSrcOrder)), table::Cell::Tag(crate::house::shown::queue::what_word(lang, &o.what)), table::Cell::Text(o.tx.clone()), table::Cell::Mono(crate::house::orders::order_label(&o.instance)), table::Cell::Mark(M::Busy), table::Cell::Chev])
             }
         };
         let cols = [table::TYPE, table::TYPE, table::col("", table::Col::Fr(eravon_ui::house::COL_REST)), table::col("", table::Col::Px(eravon_ui::house::COL_QUEUED_AT)), table::MARK, table::CHEV];
         let all = direct.len() + orders.len();
         let empty = t(if all == 0 { crate::house::i18n::Key::QueueEmpty } else { crate::house::i18n::Key::QueueNoMatch });
         let generation = super::listed_gen(self.shell.desk.rows_gen, &n);
-        if let Some(i) = table::table_with(ui, "queue", table::Spec::new(&cols, generation).empty(&empty), kept.len(), make).clicked {
+        let unread = kept.is_empty() && (v.direct.is_none() || v.orders.is_none());
+        if unread {
+            states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO);
+        }
+        if let Some(i) = (!unread).then(|| table::table_with(ui, "queue", table::Spec::new(&cols, generation).empty(&empty), kept.len(), make)).and_then(|h| h.clicked) {
             match picks.get(i) {
-                Some(Pick::Direct(tx)) => {
-                    if let Some(x) = self.shell.desk.sh.queue.as_mut() {
-                        x.open_direct = Some(tx.clone());
-                        x.said = None;
-                    }
-                }
+                Some(Pick::Direct(tx)) => self.step(crate::house::action::Action::QueueDirectOpen, &[("tx", tx)]),
                 Some(Pick::Order(instance)) => self.step(crate::house::action::Action::HomeOrder, &[("i", instance)]),
                 None => {}
             }
@@ -78,10 +77,7 @@ impl Win {
     }
 
     fn queue_back(&mut self) {
-        if let Some(x) = self.shell.desk.sh.queue.as_mut() {
-            x.open_direct = None;
-            x.said = None;
-        }
+        self.step(crate::house::action::Action::QueueDirectOpen, &[("open", "false")]);
     }
 
     fn queue_direct(&mut self, ui: &mut egui::Ui, d: &crate::house::queue::Direct, said: Option<&crate::house::seller::Said>) {

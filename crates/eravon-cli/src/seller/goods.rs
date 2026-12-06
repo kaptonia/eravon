@@ -235,7 +235,12 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
     let make = |chain: u64| goods_ctx_on(c, f, &who, &signer, &registries, chain);
     let act = if publish { eravon_goods::goods::Act::Publish } else { eravon_goods::goods::Act::Save };
     let set = chain_tokens(f)?;
-    let (done, plan) = eravon_goods::goods::save_group(&make, id.as_deref(), &d, from, &chains, every, &set, act).map_err(goods_down)?;
+    let own = id.as_deref().and_then(|i| {
+        let pieces = eravon_goods::goods::pieces_of(&c.data, &who, i).ok()?;
+        let lead = eravon_goods::goods::load_edit(&c.data, &who, i).ok()?;
+        Some(eravon_goods::goods::own_cands(&c.data, &who, &pieces, i, &lead.cands))
+    });
+    let (done, plan) = eravon_goods::goods::save_group(&make, id.as_deref(), &d, from, &chains, every, &set, own.as_deref().unwrap_or_default(), act).map_err(goods_down)?;
     let mut each: Vec<(u64, R<(eravon_goods::goods::Saved, Vec<(&'static str, Out)>)>)> = Vec::new();
     for x in done {
         let got = match x.got {

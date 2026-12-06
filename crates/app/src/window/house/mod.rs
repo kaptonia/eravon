@@ -2,11 +2,10 @@ use super::*;
 use crate::house::act::Act;
 use crate::house::action::Action as Step;
 use crate::house::seller::Page as HPage;
+use crate::house::routing::{depth, follow, Follow};
 use crate::house::shell::Seat;
-pub(super) use crate::house::shell::Toast;
 
 mod widgets;
-pub(in crate::window) mod said;
 use widgets::*;
 mod home;
 use home::*;
@@ -51,12 +50,25 @@ pub(super) struct Hx {
     pub(super) reopen: Option<Route>,
     pub(super) reopen_tried: Option<Route>,
     pub(super) clipboard: Option<arboard::Clipboard>,
+    pub(super) opens: bool,
+    pub(super) woke: bool,
 }
 
 pub(super) enum Placed {
     Go(String),
     Close,
     Open,
+}
+
+const SHEET_ACTING: &str = "sheet-acting";
+
+fn sheet_acting(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::new(SHEET_ACTING)).unwrap_or(false))
+}
+
+fn go_key(ui: &mut egui::Ui, label: &str, tone: Role, on: bool, first: bool, acting: bool) -> egui::Response {
+    let busy = first && acting && matches!(tone, Role::Primary | Role::Commit | Role::Danger);
+    key::show(ui, key::Key::new(label, tone).enabled(on).phase(if busy { key::Phase::Busy { frac: None } } else { key::Phase::Idle }))
 }
 
 #[derive(Default)]
@@ -95,8 +107,8 @@ impl Win {
     fn ran(&mut self, a: Act) -> bool {
         let before = self.shell.desk.sh.toasts.clone();
         let Err(e) = self.house(a) else { return true };
-        if self.shell.desk.sh.toasts == before && !before.iter().any(|t| t.head == e) {
-            self.shell.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e, next: String::new(), detail: None });
+        if let Some(t) = crate::house::notice::step_fallback(&before, &self.shell.desk.sh.toasts, &e) {
+            self.shell.desk.sh.toast(t);
         }
         false
     }
@@ -107,74 +119,15 @@ impl Win {
     }
 
     pub(super) fn place_of(p: Option<HPage>) -> Place {
-        use crate::nav::View;
-        match p {
-            None => Place::Home,
-            Some(HPage::Settings) => Place::SettingsHome,
-            Some(HPage::Orders) => Place::View(View::Orders, 0),
-            Some(HPage::Queue) => Place::View(View::Queue, 0),
-            Some(HPage::Goods) => Place::View(View::Goods, 0),
-            Some(HPage::Cands) => Place::View(View::Cands, 0),
-            Some(HPage::Export) => Place::View(View::Export, 0),
-            Some(HPage::Payways) => Place::View(View::Payways, 0),
-            Some(HPage::Alerts) => Place::View(View::Alerts, 0),
-            Some(HPage::PayLink) => Place::View(View::PayLink, 0),
-            Some(HPage::Wallet) => Place::View(View::Wallet, 0),
-        }
+        crate::house::routing::place_of(p)
     }
 
     pub(super) fn page_of(place: Place) -> Option<Option<HPage>> {
-        use crate::nav::View;
-        Some(match place {
-            Place::Home => None,
-            Place::SettingsHome | Place::Settings(_) => Some(HPage::Settings),
-            Place::View(v, _) => Some(match v {
-                View::Orders => HPage::Orders,
-                View::Queue => HPage::Queue,
-                View::Goods => HPage::Goods,
-                View::Cands => HPage::Cands,
-                View::Export => HPage::Export,
-                View::Payways => HPage::Payways,
-                View::Alerts => HPage::Alerts,
-                View::PayLink => HPage::PayLink,
-                View::Wallet => HPage::Wallet,
-            }),
-            Place::Page(_) => return None,
-        })
+        crate::house::routing::page_of(place)
     }
 
     pub(super) fn house_detail(&self) -> Option<Route> {
-        let d = &self.shell.desk.sh;
-        let under = self.house_detail_under()?;
-        let inner = match (d.seat(), d.seller.page()) {
-            (Seat::Seller, Some(HPage::Orders)) => d.seller.orders.as_ref().and_then(|o| o.inner).map(|i| i.word().to_string()),
-            (Seat::Seller, Some(HPage::Goods)) => d.seller.goods.as_ref().and_then(|g| g.shown.as_ref()).and_then(|s| s.inner.as_ref()).map(|i| i.word().to_string()),
-            (Seat::Seller, Some(HPage::Cands)) => d.seller.cands.as_ref().and_then(|c| c.lapse.as_ref()).map(|_| "lapse".to_string()),
-            (Seat::Buyer, Some(HPage::Orders)) => d.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).and_then(|o| o.inner).map(|i| i.word().to_string()),
-            (Seat::Buyer, Some(HPage::PayLink)) => d.paylink.as_ref().and_then(|p| p.inner.as_ref()).map(|i| i.word().to_string()),
-            _ => None,
-        };
-        Some(match (under, inner) {
-            (Route::House(u), Some(w)) => Route::House(crate::nav::Detail::Inner(Box::new(u), w)),
-            (r, _) => r,
-        })
-    }
-
-    fn house_detail_under(&self) -> Option<Route> {
-        let d = &self.shell.desk.sh;
-        match (d.seat(), d.seller.page()) {
-            (Seat::Seller, Some(HPage::Orders)) => d.seller.orders.as_ref().and_then(|o| o.sel.clone()).map(|i| Route::House(crate::nav::Detail::Order(i))),
-            (Seat::Buyer, Some(HPage::Orders)) => d.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).map(|o| Route::House(crate::nav::Detail::BuyerOrder(o.instance.clone()))),
-            (Seat::Seller, Some(HPage::Goods)) => d.seller.goods.as_ref().and_then(|g| match (&g.edit, &g.shown) {
-                (Some(e), _) => Some(Route::House(crate::nav::Detail::Goods(e.id.clone().unwrap_or_default()))),
-                (None, Some(s)) => Some(Route::House(crate::nav::Detail::Goods(s.id.clone()))),
-                _ => None,
-            })
-            .or_else(|| self.hx.goods_open.clone().map(|id| Route::House(crate::nav::Detail::Goods(id)))),
-            (Seat::Seller, Some(HPage::Cands)) => d.seller.cands.as_ref().and_then(|c| c.detail.as_ref()).map(|(row, _, _)| Route::House(crate::nav::Detail::Cand(row.address.clone()))),
-            (Seat::Buyer, Some(HPage::PayLink)) => d.paylink.as_ref().and_then(|p| p.inner.as_ref()).map(|_| Route::House(crate::nav::Detail::PayLink)),
-            _ => None,
-        }
+        crate::house::routing::detail(&self.shell, self.hx.goods_open.as_deref())
     }
 
     pub(super) fn house_detail_open(&mut self, d: &crate::nav::Detail) {
@@ -241,10 +194,7 @@ impl Win {
     }
 
     fn under_open(&self, below: &Route) -> bool {
-        match below {
-            Route::House(crate::nav::Detail::PayLink) => self.shell.desk.seat() == Seat::Buyer && self.shell.desk.sh.seller.page() == Some(HPage::PayLink) && self.shell.desk.sh.paylink.is_some(),
-            _ => self.house_detail_under().as_ref() == Some(below),
-        }
+        crate::house::routing::under_open(&self.shell, below, self.hx.goods_open.as_deref())
     }
 
     fn inner_reopen(&mut self, at: &Route) {
@@ -256,7 +206,7 @@ impl Win {
     }
 
     fn goods_ready(&self) -> bool {
-        self.shell.desk.sh.seller.goods.is_some() && !self.shell.house_in_flight(crate::task::Kind::Goods)
+        crate::house::routing::goods_ready(&self.shell)
     }
 
     fn goods_follow(&mut self) {
@@ -303,14 +253,7 @@ impl Win {
     }
 
     fn back_step(route: &Route) -> Option<Step> {
-        match route {
-            Route::House(crate::nav::Detail::Order(_)) => Some(Step::OrderBack),
-            Route::House(crate::nav::Detail::BuyerOrder(_)) => Some(Step::OrderBack),
-            Route::House(crate::nav::Detail::Goods(_)) => Some(Step::PdBack),
-            Route::House(crate::nav::Detail::Cand(_)) => Some(Step::CandBack),
-            Route::House(crate::nav::Detail::Inner(..)) => Some(Step::InnerBack),
-            _ => None,
-        }
+        crate::house::routing::back_step(route)
     }
 
     pub(super) fn house_follow(&mut self, now: f64) {
@@ -368,77 +311,27 @@ impl Win {
     }
 
     fn house_inner_step(&self) -> Option<(Step, Vec<(&'static str, String)>)> {
-        use crate::house::orders::Inner;
-        let d = &self.shell.desk.sh;
-        let case = |i: Inner, history: Step| match i {
-            Inner::Judge(t) => (Step::CaseJudge, vec![("tab", t.to_string())]),
-            Inner::Docs(t) => (Step::CaseDocs, vec![("tab", t.to_string())]),
-            Inner::Lapse => (Step::LapseOpen, Vec::new()),
-            Inner::History => (history, Vec::new()),
-        };
-        let text = |goods: bool| (Step::PdDoc, vec![("k", if goods { "goods" } else { "delivery" }.to_string())]);
-        let lapse = |who: &str| (Step::LapseOpen, vec![("a", who.to_string())]);
-        match (d.seat(), d.seller.page()) {
-            (Seat::Seller, Some(HPage::Orders)) => d.seller.orders.as_ref().and_then(|o| o.inner).map(|i| case(i, Step::OrderHistory)),
-            (Seat::Buyer, Some(HPage::Orders)) => d.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).and_then(|o| o.inner).map(|i| case(i, Step::BoHistory)),
-            (Seat::Seller, Some(HPage::Goods)) => d.seller.goods.as_ref().and_then(|g| g.shown.as_ref()).and_then(|s| s.inner.as_ref()).map(|i| match i {
-                crate::house::seller::GoodsInner::Doc(g) => text(*g),
-                crate::house::seller::GoodsInner::Lapse(who) => lapse(who),
-            }),
-            (Seat::Seller, Some(HPage::Cands)) => d.seller.cands.as_ref().and_then(|c| c.lapse.as_deref()).map(lapse),
-            (Seat::Buyer, Some(HPage::PayLink)) => d.paylink.as_ref().and_then(|p| p.inner.as_ref()).map(|i| match i {
-                crate::house::paylink::PlInner::Doc(g) => text(*g),
-                crate::house::paylink::PlInner::Lapse(who) => lapse(who),
-                crate::house::paylink::PlInner::History(who) => (Step::PlHistory, vec![("a", who.clone())]),
-            }),
-            _ => None,
-        }
+        crate::house::routing::inner_step(&self.shell)
     }
 
     fn house_toasts(&mut self, now: f64) {
         self.hx.hush.set(&mut self.toasts, self.shell.covered(), now);
         let ms = std::time::Duration::from_secs_f64(now.max(0.0)).as_millis() as u64;
         self.shell.desk.sh.at(ms);
-        let lang = crate::lang::lang();
-        match self.shell.desk.sh.toasts.first().cloned() {
+        match crate::house::notice::toast_key(&self.shell.desk.sh) {
             None => self.hx.toast_fed = None,
-            Some(t) => {
-                let key = (t.head.clone(), t.next.clone(), self.shell.desk.sh.toast_bumps);
+            Some(key) => {
                 if self.hx.toast_fed.as_ref() != Some(&key) {
-                    let tone = match t.tone {
-                        crate::house::seller::Tone::Bad => Tone::Bad,
-                        crate::house::seller::Tone::Ok | crate::house::seller::Tone::Note => Tone::Note,
-                    };
-                    let refusal = match (&t.tone, t.detail.as_deref()) {
-                        (crate::house::seller::Tone::Bad, Some(name)) if !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') => Some(name),
-                        _ => None,
-                    };
-                    let t_head = match refusal {
-                        Some(name) => crate::house::refusal::line(lang, name, &t.head),
-                        None => crate::house::i18n::library(lang, &t.head),
-                    };
-                    let t_next = crate::house::i18n::library(lang, &t.next);
-                    let (head, raw_h) = split_raw(&t_head);
-                    let (next, raw_n) = split_raw(&t_next);
-                    let mut detail = match refusal {
-                        Some(name) if t_head != t.head && !t.head.is_empty() => format!("{name} · {}", t.head),
-                        _ => t.detail.as_deref().map(|d| crate::house::i18n::library(lang, d)).unwrap_or_default(),
-                    };
-                    for r in raw_h.iter().chain(&raw_n) {
-                        if !detail.is_empty() {
-                            detail.push_str(" · ");
-                        }
-                        detail.push_str(r);
+                    if let Some(t) = self.shell.desk.sh.toasts.first() {
+                        let n = crate::house::notice::of_toast(crate::lang::lang(), t);
+                        self.hx.hush.say_keys(&mut self.toasts, n.head, &n.next, &n.detail, super::notice_tone(n.tone), now, Vec::new());
                     }
-                    let head = if head.is_empty() { t_head } else { head };
-                    self.hx.hush.say_keys(&mut self.toasts, head, &next, &detail, tone, now, Vec::new());
                     self.hx.toast_fed = Some(key);
                 }
             }
         }
         if self.toast_gone() {
-            self.shell.desk.sh.toasts.clear();
-            self.shell.desk.sh.toast_bumps = 0;
+            self.shell.desk.sh.toast_done();
             self.hx.toast_fed = None;
         }
     }
@@ -449,10 +342,18 @@ impl Win {
 
 
     pub(super) fn sheet_said(ui: &mut egui::Ui, id: &str, said: Option<&crate::house::seller::Said>) {
-        if let Some(x) = said.filter(|x| x.tone == crate::house::seller::Tone::Bad) {
+        if let Some((line, raw)) = crate::house::shown::said::sheet_line(crate::lang::lang(), said) {
             ui.add_space(eravon_ui::metrics::CARD_GAP);
-            states::err_box(ui, id, &crate::house::refusal::line(crate::lang::lang(), &x.name, &x.detail), "", &crate::house::i18n::t(crate::house::i18n::Key::U3RawError), &raw_of(&x.name, &x.detail));
+            states::err_box(ui, id, &line, "", &crate::house::i18n::t(crate::house::i18n::Key::U3RawError), &raw);
         }
+    }
+
+    pub(super) fn none_yet(&self, ui: &mut egui::Ui, kind: crate::task::Kind, n: usize) -> bool {
+        let reading = n == 0 && self.shell.page_in_flight(kind);
+        if reading {
+            eravon_ui::states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO);
+        }
+        reading
     }
 
     pub(super) fn sheet_head(ui: &mut egui::Ui, title: &str, sub: &str) {
@@ -483,10 +384,11 @@ impl Win {
 
     pub(super) fn sheet_pick<B>(ctx: &egui::Context, id: &str, width: f32, body: impl FnOnce(&mut egui::Ui, &mut Keys) -> B) -> (B, Option<usize>, bool) {
         let mut keys = Keys::default();
+        let acting = sheet_acting(ctx);
         let out = sheet::show(ctx, sheet::Spec::new(id, width), &mut keys, body, |ui, k| {
             let mut hit = None;
             for (i, (label, tone, on)) in k.go.iter().enumerate() {
-                if key::key(ui, label, *tone, *on).clicked() {
+                if go_key(ui, label, *tone, *on, i == 0, acting).clicked() {
                     hit = Some(i);
                 }
             }
@@ -519,10 +421,11 @@ impl Win {
     pub(super) fn sheet_take<B>(&mut self, ctx: &egui::Context, id: &str, width: f32, kind: crate::platform::Pick, body: impl FnOnce(&mut egui::Ui, &mut Keys) -> B) -> (B, bool, bool, Option<String>) {
         let mut keys = Keys::default();
         let mut picked = None;
+        let acting = sheet_acting(ctx);
         let out = sheet::show(ctx, sheet::Spec::new(id, width), &mut keys, body, |ui, k| {
             let mut hit = false;
-            for (label, tone, on) in &k.go {
-                if key::key(ui, label, *tone, *on).clicked() {
+            for (i, (label, tone, on)) in k.go.iter().enumerate() {
+                if go_key(ui, label, *tone, *on, i == 0, acting).clicked() {
                     hit = true;
                 }
             }
@@ -650,29 +553,21 @@ impl Win {
 
     fn write_banner_said(&mut self, ui: &mut egui::Ui, cause: Option<&'static str>) -> bool {
         let Some(cause) = cause else { return true };
-        let why = crate::house::i18n::get_named(crate::lang::lang(), cause).0;
+        let why = crate::house::shown::said::write_why(crate::lang::lang(), cause);
         let _ = states::banner(ui, states::Banner::Warn, &why, |_| false);
         false
     }
 
     pub(super) fn said_box(&self, ui: &mut egui::Ui, id: &str, s: &crate::house::seller::Said, next: &str) {
-        let lang = crate::lang::lang();
-        let text = crate::house::refusal::line(lang, &s.name, &s.detail);
-        let (head, raw) = split_raw(&text);
-        if s.tone == crate::house::seller::Tone::Bad {
-            let mut detail = if text != s.detail && !s.detail.is_empty() { format!("{} · {}", s.name, s.detail) } else { s.name.clone() };
-            for r in &raw {
-                detail.push_str(" · ");
-                detail.push_str(r);
-            }
-            let next = if next.is_empty() { crate::house::i18n::t(crate::house::i18n::Key::SaidNext) } else { next.to_string() };
-            states::err_box(ui, id, if head.is_empty() { &text } else { &head }, &next, &crate::house::i18n::t(crate::house::i18n::Key::U3RawError), &detail);
+        let f = crate::house::shown::said::face(crate::lang::lang(), s, next);
+        if f.bad {
+            states::err_box(ui, id, &f.head, &f.next, &crate::house::i18n::t(crate::house::i18n::Key::U3RawError), &f.detail);
             return;
         }
-        states::okline(ui, Mark::Ok, if head.is_empty() { &text } else { &head });
-        if !raw.is_empty() {
+        states::okline(ui, Mark::Ok, &f.head);
+        if !f.raw.is_empty() {
             fold::fold(ui, &format!("{id}-raw"), &crate::house::i18n::t(crate::house::i18n::Key::ToastDetail), |ui| {
-                for r in &raw {
+                for r in &f.raw {
                     ui.add(egui::Label::new(egui::RichText::new(r).font(Type::Mono.font()).color(c(C::Ink2))).selectable(true).wrap());
                 }
             });
@@ -682,6 +577,9 @@ impl Win {
 
 impl Win {
     pub(in crate::window) fn house_layers(&mut self, ctx: &egui::Context) {
+        self.shell.desk.focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        let acting = self.shell.sheet_acting();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(SHEET_ACTING), acting));
         self.door_ask_modal(ctx);
         self.time_ask_modal(ctx);
     }
@@ -769,9 +667,7 @@ pub fn shell_headless() -> crate::shell::Shell {
     crate::shell::Shell::boot(eravon_ui::skin::dress(&ctx))
 }
 
-pub(super) fn unread(name: &str) -> bool {
-    name == eravon_chain::fault::Fault::Unread(String::new()).name()
-}
+pub(super) use crate::house::shown::order::{unread, unread_word};
 
 pub(super) fn money_tile(ui: &egui::Ui, title: &str, amounts: &[(String, String)]) -> (String, String) {
     let room = ui.available_width() - 2.0 * eravon_ui::tokens::CARD_PAD_X;
@@ -790,27 +686,11 @@ pub(super) fn money_tile(ui: &egui::Ui, title: &str, amounts: &[(String, String)
     }
 }
 
-pub(super) fn unread_word(syncing: bool) -> String {
-    crate::house::i18n::t(if syncing { crate::house::i18n::Key::SyncSyncing } else { crate::house::i18n::Key::SyncNotYet })
-}
-
 pub(super) fn unread_block(ui: &mut egui::Ui, syncing: bool, widths: &[f32]) {
     if syncing {
         eravon_ui::states::skeleton_lines(ui, widths);
     } else {
         eravon_ui::states::hint(ui, &unread_word(false));
-    }
-}
-
-#[cfg(test)]
-mod unread_tests {
-    #[test]
-    fn not_read_yet_is_no_failed_read() {
-        assert!(super::unread(eravon_chain::fault::Fault::Unread("x".into()).name()));
-        assert!(!super::unread("E_WATCH_NO_ENDPOINT"));
-        assert!(!super::unread(eravon_chain::fault::Fault::Disagree("x".into()).name()));
-        assert_ne!(super::unread_word(true), super::unread_word(false));
-        assert_eq!(super::unread_word(true), crate::house::i18n::t(crate::house::i18n::Key::SyncSyncing));
     }
 }
 
@@ -855,66 +735,4 @@ const HERO_TITLE_H: f32 = tk::S6;
 
 pub(super) fn hero_pill(words: &str, tone: eravon_ui::palette::Tone) -> card::HeroPill {
     card::HeroPill { words: words.to_string(), tone, live: false }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Follow {
-    Push,
-    Back,
-    Replace,
-}
-
-fn follow(to: &Route, at: &Route, behind: Option<&Route>) -> Follow {
-    match depth(to).cmp(&depth(at)) {
-        std::cmp::Ordering::Greater => Follow::Push,
-        std::cmp::Ordering::Less if behind == Some(to) => Follow::Back,
-        _ => Follow::Replace,
-    }
-}
-
-fn depth(r: &Route) -> usize {
-    match r {
-        Route::House(crate::nav::Detail::Inner(under, w)) => {
-            let over_order = matches!(**under, crate::nav::Detail::Order(_) | crate::nav::Detail::BuyerOrder(_));
-            1 + if over_order { crate::house::orders::Inner::depth_of(w) } else { 1 }
-        }
-        Route::House(_) => 1,
-        _ => 0,
-    }
-}
-
-#[cfg(test)]
-mod follow_tests {
-    use super::*;
-    use crate::nav::Detail;
-
-    fn over(d: Detail, w: &str) -> Route {
-        Route::House(Detail::Inner(Box::new(d), w.into()))
-    }
-
-    #[test]
-    fn the_history_goes_as_deep_as_the_desk_and_back_the_way_it_came() {
-        let order = Route::House(Detail::Order("0xa".into()));
-        let mine = Route::House(Detail::BuyerOrder("0xa".into()));
-        let item = Route::House(Detail::Goods("g1".into()));
-        let cand = Route::House(Detail::Cand("0xc".into()));
-        let list = Route::Root(Place::Home);
-        for (under, d) in [(&order, Detail::Order("0xa".into())), (&mine, Detail::BuyerOrder("0xa".into()))] {
-            let bench = over(d.clone(), "caseJudge");
-            let lapse = over(d.clone(), "lapse");
-            for page in [bench.clone(), over(d.clone(), "caseDocs"), over(d.clone(), "history")] {
-                assert_eq!(follow(&page, under, Some(&list)), Follow::Push, "{page:?}");
-                assert_eq!(follow(under, &page, Some(under)), Follow::Back, "{page:?}");
-            }
-            assert_eq!(follow(&lapse, &bench, Some(under)), Follow::Push);
-            assert_eq!(follow(&bench, &lapse, Some(&bench)), Follow::Back);
-            assert_eq!(follow(under, &lapse, Some(&bench)), Follow::Replace, "two pages up at once, the bench not behind");
-        }
-        for w in ["goodsText", "deliveryText", "lapse"] {
-            assert_eq!(follow(&over(Detail::Goods("g1".into()), w), &item, Some(&list)), Follow::Push, "{w}");
-        }
-        assert_eq!(follow(&over(Detail::Cand("0xc".into()), "lapse"), &cand, Some(&list)), Follow::Push);
-        assert_eq!(follow(&over(Detail::PayLink, "history"), &list, None), Follow::Push);
-        assert_eq!(follow(&Route::House(Detail::Order("0xb".into())), &order, Some(&list)), Follow::Replace, "another order, same depth");
-    }
 }

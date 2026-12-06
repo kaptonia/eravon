@@ -1,6 +1,6 @@
 use eravon_literals::json::In;
 
-use super::{arg, said_of, Run};
+use super::{arg, said_of};
 use crate::action::{Action as Fam, ImportForm, RestoreHow};
 use crate::house::action::Action;
 use crate::secret::Secret;
@@ -44,19 +44,17 @@ fn new_chain(sh: &mut Shell, st: &In) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn step(sh: &mut Shell, _r: &Run<'_>, act: Action, st: &In) -> Option<Result<String, String>> {
-    match fam_of(sh, act, st)? {
-        Err(e) => Some(Err(e)),
-        Ok(None) => Some(Ok(format!("{} · 窗面的单,门上没有它的状态", act.name()))),
-        Ok(Some(f)) => {
-            let got = crate::action::apply_settled(sh, f);
-            let (data, env) = (sh.desk.data.clone(), crate::house::settings::Env { home: sh.desk.sh.seller.field.home.clone() });
-            if let Some(st) = sh.desk.sh.seller.settings.as_mut() {
-                st.reload(&data, &env);
-            }
-            Some(Ok(format!("{} · {}", act.name(), said_of(&got))))
-        }
+pub(super) fn applied_step(sh: &mut Shell, act: Action, f: Fam) -> Result<String, String> {
+    let got = crate::house::drive::applied(sh, f);
+    let (data, env) = (sh.desk.data.clone(), crate::house::settings::Env { home: sh.desk.sh.seller.field.home.clone() });
+    if let Some(st) = sh.desk.sh.seller.settings.as_mut() {
+        st.reload(&data, &env);
     }
+    Ok(format!("{} · {}", act.name(), said_of(&got)))
+}
+
+pub(super) fn face_step(act: Action) -> Result<String, String> {
+    Ok(format!("{} · 窗面的单,门上没有它的状态", act.name()))
 }
 
 pub(crate) fn fam_of(sh: &mut Shell, act: Action, st: &In) -> Option<Result<Option<Fam>, String>> {

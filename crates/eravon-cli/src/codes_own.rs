@@ -466,6 +466,43 @@ pub const DESK: [(&str, &str); 301] = [
     ("unknown", "E_UNKNOWN"),
 ];
 
+pub const DOWN: [&str; 34] = [
+    "E_A1_READ",
+    "E_CANCEL_OPENED",
+    "E_CHAIN_CELL",
+    "E_CHAIN_PICK",
+    "E_CHAIN_PRESET",
+    "E_CLI_QUEUE_ONLY",
+    "E_CREDENTIAL_DESKTOP_HOLDS",
+    "E_DELIVER_ORIGINAL",
+    "E_EVIDENCE_NOT_KEPT",
+    "E_GOODS_FUND_SELLER",
+    "E_GOODS_FUND_UNSET",
+    "E_GOODS_GUILD_OPEN",
+    "E_GOODS_SERIES_PREV",
+    "E_JUDGE_NONE",
+    "E_LINK_UNPOSTED",
+    "E_NO_DESK",
+    "E_OPEN_OPENED",
+    "E_ORDER_OPENBY_BYCALL",
+    "E_P3_SERIES_PREV",
+    "E_P3_SERIES_SAME",
+    "E_P7_AGAIN",
+    "E_PAYOUT_OWN_SEAT",
+    "E_POOL_BOOK_UNREAD",
+    "E_S7_MISSING",
+    "E_S7_NONE",
+    "E_S9_COMPANY_FORM",
+    "E_S9_COMPANY_SHUT",
+    "E_S9_NETWORK_UNKNOWN",
+    "E_S9_ZK_OFF",
+    "E_SEGMENT_HASH",
+    "E_SEGMENT_INLINE",
+    "E_V_COMPANY_GUILD",
+    "E_V_COMPANY_PROPOSES",
+    "E_WATCH_NOT_VOID",
+];
+
 pub fn desk_names() -> Vec<&'static str> {
     Vec::new()
 }
@@ -1516,5 +1553,81 @@ mod exit_sets {
         assert_eq!(lacking(PARTIAL, &three), Vec::<String>::new(), "names through the door that exit 3");
         let was: &[&str] = &["E_V_UNCONFIRMED"];
         assert!(!lacking(was, &three).is_empty(), "the counter-example: the register as it stood lacks the queued write");
+    }
+}
+
+#[cfg(test)]
+mod down_names {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::Path;
+
+    fn sources(dir: &Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).expect("a source folder reads").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                sources(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(std::fs::read_to_string(&p).expect("a source file reads"));
+            }
+        }
+    }
+
+    fn name_like(s: &str) -> bool {
+        s.starts_with("E_") && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    }
+
+    fn consts(texts: &[String]) -> BTreeMap<String, String> {
+        let mut m = BTreeMap::new();
+        for t in texts {
+            for line in t.lines() {
+                let Some(rest) = line.trim().strip_prefix("pub ").or_else(|| line.trim().strip_prefix("pub(crate) ")).and_then(|l| l.strip_prefix("const ")) else { continue };
+                let Some((name, value)) = rest.split_once(": &str = \"") else { continue };
+                let Some(value) = value.strip_suffix("\";") else { continue };
+                if name_like(value) {
+                    m.insert(name.to_string(), value.to_string());
+                }
+            }
+        }
+        m
+    }
+
+    fn given(texts: &[String], known: &BTreeMap<String, String>) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for t in texts {
+            for head in ["token: ", "No::new("] {
+                for piece in t.split(head).skip(1) {
+                    let expr: String = piece.chars().take_while(|c| !matches!(c, ',' | '}' | ')')).collect();
+                    let expr = expr.trim().trim_end_matches(".into()").trim_end_matches(".to_string()");
+                    if let Some(lit) = expr.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+                        if name_like(lit) {
+                            out.insert(lit.to_string());
+                        }
+                        continue;
+                    }
+                    if let Some(v) = known.get(expr.rsplit("::").next().unwrap_or(expr)) {
+                        out.insert(v.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_name_the_command_line_gives_as_a_lower_token_is_in_the_contracts_list() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut mine = Vec::new();
+        sources(&root.join("src"), &mut mine);
+        let mut all = mine.clone();
+        for c in ["eravon-goods", "eravon-after", "eravon-pay", "eravon-orders", "eravon-watch", "eravon-cands", "eravon-dispute", "eravon-vault"] {
+            sources(&root.join("..").join(c).join("src"), &mut all);
+        }
+        let listed: BTreeSet<&str> = super::Reason::ALL.iter().map(|r| r.as_str()).chain(super::DOWN.iter().copied()).collect();
+        let missing: Vec<String> = given(&mine, &consts(&all)).into_iter().filter(|n| !listed.contains(n.as_str())).collect();
+        assert!(missing.is_empty(), "victim: a script that branches on the names `eravon contract` lists meets these unlisted: {missing:?}");
+        let reasons: BTreeSet<&str> = super::Reason::ALL.iter().map(|r| r.as_str()).collect();
+        let twice: Vec<&&str> = super::DOWN.iter().filter(|n| reasons.contains(**n)).collect();
+        assert!(twice.is_empty(), "a lower token that is already a reason is listed once: {twice:?}");
+        assert!(super::DOWN.windows(2).all(|w| w[0] < w[1]), "the list is in order with no name twice");
     }
 }

@@ -19,6 +19,14 @@ impl BOrders {
         }
     }
 
+    pub fn judge_named_read(&mut self, data: &str, me: &str) {
+        let Some(r) = self.open.as_ref().filter(|o| o.judge.is_none()).and_then(|o| self.find(&o.instance)).cloned() else { return };
+        let read = same_reading(data, me, &r, crate::house::desk::wall_now());
+        if let Some(o) = self.open.as_mut() {
+            o.judge = Some(read);
+        }
+    }
+
     pub fn case_judge(&mut self, data: &str, me: &str, now: u64, tab: u8, fresh: bool) {
         let Some(r) = self.open.as_ref().and_then(|o| self.find(&o.instance)).cloned() else {
             self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::BoOpenThatFirst)));

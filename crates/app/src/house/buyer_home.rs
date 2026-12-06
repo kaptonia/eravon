@@ -38,7 +38,7 @@ pub struct BHome {
 }
 
 fn active_of(rows: &[BRow]) -> u64 {
-    rows.iter().filter(|r| !table::done(&r.row)).count() as u64
+    crate::house::shown::order::counts(rows).0 as u64
 }
 
 
@@ -160,8 +160,9 @@ impl BHome {
         match &rows {
             Ok(v) => {
                 h.active = Some(Ok(active_of(v)));
-                h.done = Some(Ok(v.iter().filter(|r| table::done(&r.row)).count() as u64));
-                h.orders = v.iter().filter(|r| !table::done(&r.row)).take(ORDER_ROWS).cloned().collect();
+                h.done = Some(Ok(crate::house::shown::order::counts(v).1 as u64));
+                let all: Vec<table::Row> = v.iter().map(|r| r.row.clone()).collect();
+                h.orders = v.iter().filter(|r| !table::done_in(&all, &r.row)).take(ORDER_ROWS).cloned().collect();
             }
             Err(e) => {
                 h.active = Some(Err(e.clone()));
@@ -330,7 +331,7 @@ fn activity(w: &eravon_watch::Wire<'_>, data: &str, owners: &[String], rows: &Re
             }
             let order = rows.iter().find(|r| r.row.instance.eq_ignore_ascii_case(&tx.order)).map(name_of).unwrap_or_else(|| tx.order.clone());
             let say = eravon_wallet::tx::Kind::of(&tx.kind).map(|k| k.say().to_string()).unwrap_or_else(|| tx.kind.clone());
-            all.push(eravon_home::activity::Act { at: tx.at, order, say, tx: tx.hash.clone(), unread: None });
+            all.push(eravon_home::activity::Act { at: tx.at, block: tx.block.parse().unwrap_or(0), pos: 0, order, say, tx: tx.hash.clone(), unread: None });
         }
     }
     all.sort_by(eravon_home::activity::Act::order_of);

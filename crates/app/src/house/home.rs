@@ -351,7 +351,51 @@ mod merge_tests {
     use eravon_home::activity::Act;
 
     fn act(at: u64, tx: &str) -> Act {
-        Act { at, order: String::new(), say: String::new(), tx: tx.to_string(), unread: None }
+        Act { at, block: 0, pos: 0, order: String::new(), say: String::new(), tx: tx.to_string(), unread: None }
+    }
+
+    fn on(at: u64, block: u64, pos: u64, say: &str, tx: &str) -> Act {
+        Act { at, block, pos, order: String::new(), say: say.to_string(), tx: tx.to_string(), unread: None }
+    }
+
+    fn says(a: &[Act]) -> Vec<&str> {
+        a.iter().map(|x| x.say.as_str()).collect()
+    }
+
+    #[test]
+    fn two_events_of_one_transaction_come_newest_log_first_whatever_the_hash() {
+        for (h1, h2) in [("0x00", "0xff"), ("0xff", "0x00")] {
+            let mut a = vec![on(96, 106, 3, "seated", h1), on(96, 106, 4, "opened", h2)];
+            super::ranked(&mut a);
+            assert_eq!(says(&a), ["opened", "seated"], "victim: a buyer on a chain with many blocks a second reading one transaction's events out of order");
+        }
+    }
+
+    #[test]
+    fn same_second_other_blocks_come_newest_block_first_whatever_the_hash() {
+        for (pay, open) in [("0xff", "0x00"), ("0x00", "0xff")] {
+            let mut a = vec![on(96, 104, 0, "pay", pay), on(96, 106, 1, "open", open), on(96, 105, 0, "deploy", "0x77")];
+            super::ranked(&mut a);
+            assert_eq!(says(&a), ["open", "deploy", "pay"], "victim: a buyer on a chain with many blocks a second seeing an older payment above the case it opened");
+        }
+    }
+
+    #[test]
+    fn a_later_second_comes_first() {
+        let mut a = vec![on(95, 104, 9, "pay", "0xff"), on(96, 105, 0, "open", "0x00")];
+        super::ranked(&mut a);
+        assert_eq!(says(&a), ["open", "pay"]);
+    }
+
+    #[test]
+    fn the_cut_at_the_row_limit_drops_the_oldest_in_chain_order_whatever_the_hashes() {
+        let n = super::ACTIVITY_ROWS as u64;
+        for flip in [false, true] {
+            let mut a: Vec<Act> = (0..=n).map(|i| on(96, 100 + i, 0, &format!("row-{i}"), &format!("0x{:02x}", if flip { i } else { 255 - i }))).collect();
+            super::ranked(&mut a);
+            assert_eq!(a.len(), super::ACTIVITY_ROWS);
+            assert!(!a.iter().any(|x| x.say == "row-0") && a[0].say == format!("row-{n}"), "victim: a buyer whose newest event was cut behind an older one of the same second: {:?}", says(&a));
+        }
     }
 
     #[test]

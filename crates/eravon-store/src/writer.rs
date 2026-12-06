@@ -461,10 +461,11 @@ mod tests {
         let starters: Vec<_> = (0..4)
             .map(|_| {
                 let stop = stop.clone();
+                let me = std::env::current_exe().expect("this test binary");
                 std::thread::spawn(move || {
                     let mut n = 0usize;
                     while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-                        if let Ok(mut c) = eravon_os::spawn(std::process::Command::new("/usr/bin/true").stdin(std::process::Stdio::null())) {
+                        if let Ok(mut c) = eravon_os::spawn(std::process::Command::new(&me).arg("--list").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())) {
                             let _ = c.wait();
                             n += 1;
                         }

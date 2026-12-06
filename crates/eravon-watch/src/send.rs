@@ -84,9 +84,9 @@ pub fn after_send(tx: String, local: Result<(), Why>) -> Result<String, Why> {
     }
 }
 
-const PENDING_DEPLOY: &str = "deploy";
-const PENDING_INIT: &str = "init";
-const PENDING_EXPIRE: &str = "expire";
+pub const PENDING_DEPLOY: &str = "deploy";
+pub const PENDING_INIT: &str = "init";
+pub const PENDING_EXPIRE: &str = "expire";
 
 fn held(o: &mut Order, n: &str, what: &str, p: &dyn Post) {
     if n == "E_V_UNCONFIRMED" {
@@ -144,6 +144,7 @@ pub enum Opens {
     Yes,
     Off,
     Read,
+    Own,
 }
 
 impl Opens {
@@ -151,6 +152,11 @@ impl Opens {
         if on { Opens::Yes } else { Opens::Off }
     }
 }
+
+fn own_opens(data: &str, me: &str, terms_hash: &str) -> Opens {
+    Opens::auto(eravon_goods::opening::auto_open_for(data, me, terms_hash).unwrap_or(false))
+}
+
 
 pub fn draw(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &mut Order, post: Option<&mut dyn Post>) -> Result<Option<(&'static str, String)>, Why> {
     let mut sent = None;
@@ -489,6 +495,10 @@ pub fn tick(
         }
     }
     let d = poll::deal(data, me, &o, w)?;
+    let opens = match opens {
+        Opens::Own => own_opens(data, me, &a1::order::hex_of(&d.o.offer.terms_hash)),
+        o => o,
+    };
     let r = poll::read(w, &o, &d, now)?;
     let (state, gap, note) = poll::decide(&o, &r)?;
     if state == State::Deployed {

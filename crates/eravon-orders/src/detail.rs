@@ -61,6 +61,8 @@ pub struct Dispute {
 #[derive(Clone, Debug)]
 pub struct Moment {
     pub at: u64,
+    pub block: u64,
+    pub log_index: u64,
     pub say: String,
     pub name: String,
     pub tx: String,
@@ -233,7 +235,7 @@ pub fn record(w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Result<Vec<Moment>, W
     ahead_stamps(w, moments.iter().map(|m| m.block));
     moments
         .into_iter()
-        .map(|m| Ok(Moment { at: if m.block == 0 { 0 } else { chain_time(w, m.block)? }, say: say(&m.name).into(), name: m.name, tx: m.tx }))
+        .map(|m| Ok(Moment { at: if m.block == 0 { 0 } else { chain_time(w, m.block)? }, block: m.block, log_index: m.log_index, say: say(&m.name).into(), name: m.name, tx: m.tx }))
         .collect()
 }
 

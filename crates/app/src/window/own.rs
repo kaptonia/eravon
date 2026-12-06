@@ -1,9 +1,5 @@
 use super::*;
 
-pub(super) fn task_key(k: crate::task::Kind) -> Key {
-    crate::house::sync::task_key(k)
-}
-
 pub(super) fn task_long(k: crate::task::Kind) -> bool {
     use crate::task::Kind;
     !matches!(k, Kind::Vault | Kind::Sync | Kind::Home | Kind::BHome | Kind::Remind | Kind::Archive | Kind::Path | Kind::Keep)
@@ -12,8 +8,22 @@ pub(super) fn task_long(k: crate::task::Kind) -> bool {
 impl Win {
     pub(super) fn own_turn(&mut self, ctx: &egui::Context, now: f64) {
         let _ = now;
+        if !self.hx.woke {
+            self.hx.woke = true;
+            let wake = ctx.clone();
+            crate::house::openurl::on_arrival(move || {
+                wake.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                wake.send_viewport_cmd(egui::ViewportCommand::Focus);
+                #[cfg(target_os = "linux")]
+                wake.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+                wake.request_repaint();
+            });
+        }
         self.house_open_settings();
         self.shell.house_tick();
+        if self.hx.opens {
+            self.shell.desk.sh.open_back(&crate::house::platform::open_url);
+        }
         if self.shell.house_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
@@ -48,7 +58,8 @@ pub(super) const MENU_BAR: bool = true;
 pub(super) const GATE_KEY: Option<Key> = None;
 
 pub(super) fn own_stage(win: &mut Win, start: &Start) {
-    let _ = (win, start);
+    let _ = start;
+    win.hx.opens = true;
 }
 
 impl Win {
@@ -378,7 +389,25 @@ impl Win {
     }
 }
 
-pub(super) const IMPORT_TABS: &[super::identity::ImportTab] = &[super::identity::ImportTab::Words];
+const fn import_tab(w: crate::house::seam::ImportWay) -> super::identity::ImportTab {
+    match w {
+        crate::house::seam::ImportWay::Words => super::identity::ImportTab::Words,
+        crate::house::seam::ImportWay::KeyFile => super::identity::ImportTab::File,
+        crate::house::seam::ImportWay::PrivateKey => super::identity::ImportTab::Key,
+    }
+}
+
+const IMPORT_TAB_LIST: [super::identity::ImportTab; crate::house::seam::IMPORT_WAYS.len()] = {
+    let mut out = [super::identity::ImportTab::Words; crate::house::seam::IMPORT_WAYS.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = import_tab(crate::house::seam::IMPORT_WAYS[i]);
+        i += 1;
+    }
+    out
+};
+
+pub(super) const IMPORT_TABS: &[super::identity::ImportTab] = &IMPORT_TAB_LIST;
 
 pub(super) const IMPORT_SEAT_ROW: bool = false;
 

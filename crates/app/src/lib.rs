@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 pub mod action;
 pub mod app_name;
@@ -32,4 +33,5 @@ pub use eravon_qr as qr;
 pub mod shell;
 pub mod steps;
 pub mod task;
+#[cfg(feature = "desktop")]
 pub mod window;

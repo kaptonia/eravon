@@ -103,7 +103,7 @@ fn the_contract_answer_is_what_the_tables_say() {
         .collect();
     assert_eq!(exits, pinned);
     let reasons: Vec<String> = arr(member(&v, Contract::Reasons)).iter().map(text).collect();
-    let real: Vec<String> = Reason::ALL.iter().map(|r| r.as_str().to_string()).chain(eravon_cli::codes_own::desk_names().into_iter().map(str::to_string)).collect();
+    let real: Vec<String> = Reason::ALL.iter().map(|r| r.as_str().to_string()).chain(eravon_cli::codes_own::desk_names().into_iter().map(str::to_string)).chain(eravon_cli::codes_own::DOWN.iter().map(|n| n.to_string())).collect();
     assert_eq!(reasons, real);
     let stands = stands_for(&v);
     let real: Vec<(String, String)> = eravon_cli::args::STANDS_FOR.iter().map(|(f, o)| (f.to_string(), o.to_string())).collect();

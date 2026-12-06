@@ -112,8 +112,9 @@ fn the_places_are_set_only_where_the_data_root_is_bound() {
 #[test]
 fn every_secret_field_is_the_secret_type() {
     assert_eq!(plain_copies("let a = p.expose().to_string(); let b = q.expose().to_owned();"), 2, "the counter sees both forms");
-    let listed: [(&str, usize, &str); 4] = [
+    let listed: [(&str, usize, &str); 5] = [
         ("house/drive/cli.rs", 1, "the program key the drive door made, in that run's answer once"),
+        ("house/handset/mod.rs", 1, "the twelve words handed to the phone's screen while they are shown, by their own port only"),
         ("proxycells.rs", 1, "the transport's secret to the cells' secret"),
         ("window/drive.rs", 1, "the wizard-back probe's reading"),
         ("window/settings.rs", 1, "the program key shown this once on its sheet"),

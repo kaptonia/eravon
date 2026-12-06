@@ -3,39 +3,19 @@ use crate::house::action::Action as Step;
 use crate::house::buyer_orders::Tab;
 use eravon_literals::json::Out;
 
-fn pick(o: &Out, path: &[&str]) -> String {
-    let mut cur = o;
-    for k in path {
-        match cur {
-            Out::O(m) => match m.iter().find(|(n, _)| n == k) {
-                Some((_, v)) => cur = v,
-                None => return String::new(),
-            },
-            _ => return String::new(),
-        }
-    }
-    match cur {
-        Out::S(s) => s.clone(),
-        Out::N(n) => n.to_string(),
-        Out::B(b) => b.to_string(),
-        Out::O(m) if m.iter().any(|(n, _)| *n == "tone") => {
-            let at = |k: &str| m.iter().find(|(n, _)| *n == k).and_then(|(_, v)| if let Out::S(s) = v { Some(s.clone()) } else { None }).unwrap_or_default();
-            let (name, detail) = (at("name"), at("detail"));
-            said_line(&name, &crate::house::refusal::line(crate::lang::lang(), &name, &detail))
-        }
-        _ => String::new(),
-    }
-}
+use crate::house::shown::order::{judge_named, pick};
 
 impl Win {
     pub(super) fn buyer_orders_page(&mut self, ui: &mut egui::Ui) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let me = self.shell.desk.addr.clone();
+        if self.shell.desk.bo_opening.is_some() {
+            Self::home_skeleton(ui, 0);
+            return;
+        }
         let Some(b) = self.shell.desk.sh.buyer_orders.clone().filter(|b| b.fresh_for(&me)) else {
-            if !self.shell.page_in_flight(crate::task::Kind::Bo) {
-                self.shell.load_bo();
-            }
+            self.shell.ensure(crate::house::run::Due::Bo);
             Self::home_skeleton(ui, 0);
             return;
         };
@@ -88,21 +68,9 @@ impl Win {
                 cols.push(table::CHEV);
                 let make = |i: usize| {
                         let r = &rows[i];
-                        let mut name = if r.product.is_empty() { super::short(&r.row.instance) } else { r.product.clone() };
-                        if let Some(x) = &r.row.series {
-                            name = crate::fill_in!(lang, crate::house::i18n::Key::OrdersSeriesStage; name, x.stage.to_string(), x.stages.to_string());
-                        }
-                        if r.access == eravon_after::act::Access::ByCall {
-                            name = format!("{name} · {}", t(crate::house::i18n::Key::BoReadOnly));
-                        }
-                        let (say, tone) = match (pre_state(r, lang), r.row.status.as_ref()) {
-                            _ if r.row.past => (super::orders::past_pill(&r.row, lang).unwrap_or_default(), eravon_ui::palette::Tone::Grey),
-                            (Some(x), _) => x,
-                            (None, Ok(st)) if st.word.done() => (crate::house::i18n::order_word(lang, st.word), eravon_ui::palette::Tone::Grey),
-                            (None, Ok(st)) if matches!(st.word, eravon_orders::status::Word::Disputed | eravon_orders::status::Word::AwaitRedraw) => (crate::house::i18n::order_word(lang, st.word), eravon_ui::palette::Tone::Warn),
-                            (None, Ok(st)) => (crate::house::i18n::order_word(lang, st.word), eravon_ui::palette::Tone::Ok),
-                            (None, Err(e)) => super::orders::unread_say(lang, e),
-                        };
+                        let name = crate::house::shown::bo::list_name(r, lang);
+                        let (say, shade) = crate::house::shown::order::row_pill(r, lang, crate::house::shown::order::Past::Said);
+                        let tone = super::tone(shade);
                         let mut cells = vec![
                             table::Cell::Text(eravon_orders::table::short(&r.seller)),
                             table::Cell::Text(name),
@@ -121,7 +89,7 @@ impl Win {
                         table::Row { cells, click: true, gone: false, on: false }
                 };
                 let none = t(crate::house::i18n::Key::OrdersNone);
-                if let Some(i) = table::table_with(ui, "bo-list", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&none), rows.len(), make).clicked {
+                if let Some(i) = (!self.none_yet(ui, crate::task::Kind::Bo, rows.len())).then(|| table::table_with(ui, "bo-list", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&none), rows.len(), make)).and_then(|h| h.clicked) {
                     open = Some(rows[i].row.instance.clone());
                 }
                 if let Some(i) = open {
@@ -141,15 +109,8 @@ impl Win {
             return;
         }
         if let Some(r) = &row {
-            let goods = if r.product.is_empty() { t(crate::house::i18n::Key::BoUntitled) } else { r.product.clone() };
-            let mut sub = format!("{} · {} {}", crate::house::coin::pair(r.row.chain_id, lang, &r.row.amount, r.row.decimals, &r.row.token).0, t(crate::house::i18n::Key::BoKvPlaced), day_or(r.row.placed));
-            if r.row.chain.as_ref().is_some_and(|v| v.phase != 0) {
-                if let Some(w) = state_why(&r.row, lang) {
-                    sub = format!("{sub} · {w}");
-                }
-            }
-            let (say, tone) = pre_state(r, lang).unwrap_or_else(|| (state_say(&r.row, lang), state_tone(&r.row)));
-            Self::hero(ui, &goods, &sub, &[hero_pill(&say, tone)]);
+            let (goods, sub, say, shade) = crate::house::shown::bo::head(r, lang);
+            Self::hero(ui, &goods, &sub, &[hero_pill(&say, tone(shade))]);
         }
         let tabs = [Tab::Overview, Tab::Delivery, Tab::Dispute, Tab::Record, Tab::Fee];
         let labels: Vec<String> = tabs.iter().map(|x| crate::house::i18n::get_named(lang, &format!("bo.tab.{}", x.word())).0).collect();
@@ -159,78 +120,50 @@ impl Win {
             self.step(Step::BoTab, &[("v", tabs[i].word())]);
         }
         let mut hit: Option<&'static str> = None;
-        let money = |v: &str| match &row {
-            Some(r) if !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()) => crate::house::coin::amount(r.row.chain_id, lang, v, r.row.decimals, &r.row.token, crate::house::coin::Form::Full),
-            _ => v.to_string(),
-        };
         let co = row.as_ref().is_some_and(|r| r.access == eravon_after::act::Access::Company);
         let reading = self.shell.key_busy(crate::task::Kind::Bo, Step::ComplaintWrite);
         self.complaint_sheet(ui.ctx(), &o.instance, o.complaint.as_ref(), b.said.as_ref(), reading);
         match o.tab {
             Tab::Overview => {
                 if let Some(r) = &row {
-                    if let Some(x) = self.buyer_overview(ui, r, &d, co, &judge_named(o, &pick(&d, &["overview", "judge"])), o.advance.as_ref()) {
+                    if let Some(x) = self.buyer_overview(ui, r, &d, co, &judge_named(&self.shell.desk.cand_names.2, o, &pick(&d, &["overview", "judge"])), o.advance.as_ref()) {
                         hit = Some(x);
                     }
                 }
             }
             Tab::Delivery => {
-                let done = pick(&d, &["delivery", "done"]) == "true";
+                let (done, more) = crate::house::shown::bo::delivery_rows(&d, lang);
                 let mut rows = vec![(t(crate::house::i18n::Key::SetZkState), if done { kv::Val::Mark(mark::Mark::Ok, t(crate::house::i18n::Key::BoDelivered)) } else { kv::Val::Mark(mark::Mark::Todo, t(crate::house::i18n::Key::BoNotDelivered)) })];
-                if done {
-                    let note = pick(&d, &["delivery", "note"]);
-                    let files = pick(&d, &["delivery", "files"]);
-                    if !files.is_empty() {
-                        rows.push((t(crate::house::i18n::Key::OrdersFileSheet), kv::Val::Text(crate::house::i18n::filln(crate::house::i18n::Key::BoFilesN, &[&files]))));
-                    }
-                    rows.push((t(crate::house::i18n::Key::BoNote), if note.is_empty() { kv::Val::Quiet("·".into()) } else { kv::Val::Text(note) }));
-                }
+                rows.extend(more.into_iter().map(|(k, v)| (k, if v == "·" { kv::Val::Quiet(v) } else { kv::Val::Text(v) })));
                 let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
                 rows_section(ui, &t(crate::house::i18n::Key::BoTabDelivery), &refs);
             }
             Tab::Dispute => {
-                if pick(&d, &["dispute", "deadline"]).is_empty() {
-                    card::card(ui, |ui| eravon_ui::states::empty_pad(ui, eravon_ui::icons::Glyph::House(eravon_ui::page_marks::PageMark::Scale), &t(crate::house::i18n::Key::BoNoDispute), eravon_ui::house::EMPTY_PAD_CARD));
-                } else {
-                    let deadline = pick(&d, &["dispute", "deadline"]).parse::<u64>().unwrap_or(0);
-                    rows_section(ui, &t(crate::house::i18n::Key::OrdersClaimSection), &[
-                        (&t(crate::house::i18n::Key::BoRuleBy), kv::Val::Figure(day_or(deadline))),
-                        (&t(crate::house::i18n::Key::OrdersBuyerLf), kv::Val::Text(money(&pick(&d, &["dispute", "lf"])))),
-                        (&t(crate::house::i18n::Key::BoEvidence), kv::Val::Figure(pick(&d, &["dispute", "evidence"]))),
-                    ]);
+                if let Some(v) = crate::house::shown::bo::dispute_rows(row.as_ref(), &d, lang) {
+                    let refs: Vec<(&str, kv::Val)> = v.iter().enumerate().map(|(i, (k, x))| (k.as_str(), if i == 1 { kv::Val::Text(x.clone()) } else { kv::Val::Figure(x.clone()) })).collect();
+                    rows_section(ui, &t(crate::house::i18n::Key::OrdersClaimSection), &refs);
                     self.seal_card(ui, o.judge.as_ref(), o.sealable.is_some(), o.sealed.as_ref(), Step::BoEvidenceJudge, Step::BoEvidenceSeal);
+                } else {
+                    card::card(ui, |ui| eravon_ui::states::empty_pad(ui, eravon_ui::icons::Glyph::House(eravon_ui::page_marks::PageMark::Scale), &t(crate::house::i18n::Key::BoNoDispute), eravon_ui::house::EMPTY_PAD_CARD));
                 }
             }
             Tab::Record => {
-                let marks: Vec<(u64, String)> = match &d {
-                    Out::O(m) => match m.iter().find(|(k, _)| *k == "record").map(|(_, v)| v) {
-                        Some(Out::A(v)) => v.iter().map(|x| (pick(x, &["at"]).parse::<u64>().unwrap_or(0), pick(x, &["say"]))).collect(),
-                        _ => Vec::new(),
-                    },
-                    _ => Vec::new(),
-                };
-                let failed = pick(&d, &["record", "detail"]);
+                let (marks, failed) = crate::house::shown::bo::record_rows(&d);
                 let heads = [t(crate::house::i18n::Key::WlColTime), t(crate::house::i18n::Key::BoEvent)];
                 let cols = [table::col(&heads[0], table::Col::Px(eravon_ui::house::COL_RECORD_TIME)), table::col(&heads[1], eravon_ui::house::REST)];
                 let make = |i: usize| {
                     let (at, say) = &marks[i];
-                    table::Row { cells: vec![table::Cell::Mono(short_at(*at)), table::Cell::Text(say.clone())], ..Default::default() }
+                    table::Row { cells: vec![table::Cell::Mono(at.clone()), table::Cell::Text(say.clone())], ..Default::default() }
                 };
                 let empty = if failed.is_empty() { t(crate::house::i18n::Key::BoRecordNone) } else { failed.clone() };
                 table::table_with(ui, "bo-record", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&empty), marks.len(), make);
             }
             Tab::Fee => {
-                let mut v = vec![(t(crate::house::i18n::Key::ExPrice), kv::Val::Text(money(&pick(&d, &["fee", "amount"])))), (t(crate::house::i18n::Key::CandsQPremium), kv::Val::Text(money(&pick(&d, &["fee", "judgeFee"]))))];
-                let mine = pick(&d, &["fee", "mineFee"]);
-                if !mine.is_empty() {
-                    let said = pick(&d, &["fee", "mineTxs"]).is_empty();
-                    v.push((t(crate::house::i18n::Key::BoMineFee), if said { kv::Val::Text(mine) } else { kv::Val::Text(format!("{} · {}", crate::house::coin::eth(lang, &mine, crate::house::coin::Form::Full), crate::house::i18n::filln(crate::house::i18n::Key::BoTxs, &[&pick(&d, &["fee", "mineTxs"])]))) }));
-                }
-                let refs: Vec<(&str, kv::Val)> = v.iter().map(|(k, x)| (k.as_str(), x.clone())).collect();
+                let (v, split) = crate::house::shown::bo::fee_rows(row.as_ref(), &d, lang);
+                let mine = t(crate::house::i18n::Key::BoMineFee);
+                let raw = crate::house::shown::bo::mine_fee_raw(&d, lang);
+                let refs: Vec<(&str, kv::Val)> = v.iter().map(|(k, x)| (k.as_str(), if *k == mine && !raw.is_empty() { kv::Val::Amount(eravon_ui::layer::Amount::new(x.clone(), raw.clone())) } else { kv::Val::Text(x.clone()) })).collect();
                 rows_section(ui, &t(crate::house::i18n::Key::BoTabFee), &refs);
-                let later = t(crate::house::i18n::Key::OrdersSplitLater);
-                let part = |k: &str| { let x = pick(&d, &["fee", "split", k]); if x.is_empty() { later.clone() } else { money(&x) } };
-                let split = [(t(crate::house::i18n::Key::OrdersSplitBuyer), part("buyer")), (t(crate::house::i18n::Key::OrdersSplitSeller), part("seller")), (t(crate::house::i18n::Key::OrdersSplitJudge), part("judge")), (t(crate::house::i18n::Key::OrdersSplitBond), part("bondToBuyer"))];
                 let refs: Vec<(&str, kv::Val)> = split.iter().map(|(k, x)| (k.as_str(), kv::Val::Text(x.clone()))).collect();
                 rows_section(ui, &t(crate::house::i18n::Key::OrdersEvClosed), &refs);
             }
@@ -243,14 +176,10 @@ impl Win {
                 let tags: (Vec<&'static str>, Option<&'static str>);
                 Self::sheet_head(ui, &t(crate::house::i18n::Key::BoActConfirm), "");
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
-                let short = |v: &str| match &row {
-                    Some(r) if !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()) => crate::house::coin::pair(r.row.chain_id, lang, v, r.row.decimals, &r.row.token).0,
-                    _ => v.to_string(),
-                };
-                kv::kv(ui, &[(&t(crate::house::i18n::Key::BoToSeller), kv::Val::Text(c.to_seller.as_deref().map_or_else(|| t(crate::house::i18n::Key::BoFeeLater), short))), (&t(crate::house::i18n::Key::CandsQPremium), kv::Val::Text(c.judge_fee.as_deref().map_or_else(|| t(crate::house::i18n::Key::BoFeeLater), short)))]);
-                let raw = |v: Option<&str>| v.map_or_else(|| t(crate::house::i18n::Key::BoFeeLater), |v| format!("{} · {v}", money(v)));
+                let (rows, raw) = crate::house::shown::bo::confirm_rows(row.as_ref(), c, lang);
+                kv::kv(ui, &rows.iter().map(|(k, v)| (k.as_str(), kv::Val::Text(v.clone()))).collect::<Vec<_>>());
                 eravon_ui::fold::fold(ui, "bo-confirm-det", &t(crate::house::i18n::Key::ToastDetail), |ui| {
-                    kv::kv(ui, &[(&t(crate::house::i18n::Key::BoToSeller), kv::Val::Mono(raw(c.to_seller.as_deref()))), (&t(crate::house::i18n::Key::CandsQPremium), kv::Val::Mono(raw(c.judge_fee.as_deref())))]);
+                    kv::kv(ui, &raw.iter().map(|(k, v)| (k.as_str(), kv::Val::Mono(v.clone()))).collect::<Vec<_>>());
                 });
                 let send = if co { t(crate::house::i18n::Key::OrdersCompanyExportKey) } else { t(crate::house::i18n::Key::BoConfirmSend) };
                 Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&send, Role::Commit, true)));
@@ -268,32 +197,10 @@ impl Win {
                 let tags: (Vec<&'static str>, Option<&'static str>);
                 Self::sheet_head(ui, &t(crate::house::i18n::Key::BoActDispute), "");
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
-                let short = |v: &str| match &row {
-                    Some(r) if !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()) => crate::house::coin::pair(r.row.chain_id, lang, v, r.row.decimals, &r.row.token).0,
-                    _ => v.to_string(),
-                };
-                let judge = pick(&d, &["overview", "judge"]);
-                let range = rf.rungs.iter().map(|(b, _, _)| super::paylink::pct_word(*b)).collect::<Vec<_>>().join(" · ");
-                let by = row.as_ref().and_then(|r| r.row.chain.as_ref()).map(|v| v.window_end).unwrap_or(0);
-                let mut v = vec![
-                    (t(crate::house::i18n::Key::PlCands), kv::Val::Mono(if judge.is_empty() { "·".into() } else { judge_named(o, &judge) })),
-                    (t(crate::house::i18n::Key::BoLf), kv::Val::Text(crate::house::i18n::filln(crate::house::i18n::Key::BoLfNow, &[&short(&rf.lf)]))),
-                ];
-                if !range.is_empty() {
-                    v.push((t(crate::house::i18n::Key::BoRulingRange), kv::Val::Text(format!("{} {range}", t(crate::house::i18n::Key::PlToBuyer)))));
-                }
-                v.push((t(crate::house::i18n::Key::BoLapse), kv::Val::Text(match &rf.lapse {
-                    Ok((b, _, _)) => crate::house::i18n::filln(crate::house::i18n::Key::BoLapseSay, &[&format!("{} {}", t(crate::house::i18n::Key::PlToBuyer), super::paylink::pct_word(*b))]),
-                    Err(e) => e.clone(),
-                })));
-                if by != 0 {
-                    v.push((t(crate::house::i18n::Key::BoApplyBy), kv::Val::Text(crate::house::i18n::filln(crate::house::i18n::Key::BoApplyBySay, &[&short_at(by)]))));
-                }
-                let refs: Vec<(&str, kv::Val)> = v.iter().map(|(k, x)| (k.as_str(), x.clone())).collect();
-                kv::kv(ui, &refs);
-                let raw = |v: &str| format!("{} · {v}", money(v));
+                let (v, raw) = crate::house::shown::bo::refund_rows(&self.shell.desk.cand_names.2, row.as_ref(), o, &d, rf, lang);
+                kv::kv(ui, &v.iter().enumerate().map(|(i, (k, x))| (k.as_str(), if i == 0 { kv::Val::Mono(x.clone()) } else { kv::Val::Text(x.clone()) })).collect::<Vec<_>>());
                 eravon_ui::fold::fold(ui, "bo-dispute-det", &t(crate::house::i18n::Key::ToastDetail), |ui| {
-                    kv::kv(ui, &[(&t(crate::house::i18n::Key::BoLf), kv::Val::Mono(raw(&rf.lf))), (&t(crate::house::i18n::Key::BoStray), kv::Val::Mono(raw(&rf.stray))), (&t(crate::house::i18n::Key::BoNeed), kv::Val::Mono(raw(&rf.need)))]);
+                    kv::kv(ui, &raw.iter().map(|(k, x)| (k.as_str(), kv::Val::Mono(x.clone()))).collect::<Vec<_>>());
                 });
                 if co {
                     paint::text(ui, &t(crate::house::i18n::Key::BoFirstEvidence), eravon_ui::tokens::Type::Note, c(C::Ink2));
@@ -338,7 +245,10 @@ impl Win {
             let (tags, go, back) = Self::sheet_pick(&ctx, "bo-evidence", eravon_ui::metrics::MODAL_WIDE_W, |ui, keys| {
                 let tags: (Vec<&'static str>, Option<&'static str>);
                 Self::sheet_head(ui, &t(crate::house::i18n::Key::OrdersEvidenceKey), "");
-                ui.add_space(eravon_ui::metrics::CARD_GAP);
+                let away = matches!(k, Err(e) if crate::house::settings::zk_away(e).is_some());
+                if !away {
+                    ui.add_space(eravon_ui::metrics::CARD_GAP);
+                }
                 match k {
                     Ok(ks) if ks.is_empty() => eravon_ui::states::empty_pad(ui, eravon_ui::icons::Glyph::Kit, &t(crate::house::i18n::Key::BoKitsNone), eravon_ui::house::EMPTY_PAD_INLINE),
                     Ok(ks) => {
@@ -351,10 +261,11 @@ impl Win {
                             }
                         });
                     }
-                    Err(e) => match crate::house::settings::zk_away(e) {
-                        Some(line) => states::note_box(ui, &line),
-                        None => said_hint(ui, "buyer_orders-said-3", lang, &e.name, &e.detail, true),
-                    },
+                    Err(e) => {
+                        if !away {
+                            said_hint(ui, "buyer_orders-said-3", lang, &e.name, &e.detail, true);
+                        }
+                    }
                 }
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 chosen_row(ui, &input, lang);
@@ -383,14 +294,14 @@ impl Win {
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 match &o.offer {
                     Some(Ok(of)) => {
-                        let seller = t(if of.seller_by_call { crate::house::i18n::Key::BoOfferSellerByCall } else { crate::house::i18n::Key::BoOfferSellerSigned });
-                        kv::kv(ui, &[(&t(crate::house::i18n::Key::BoBuyerBps), kv::Val::Text(bps_word(u64::from(of.st.buyer_bps)))), (&t(crate::house::i18n::Key::BoExpiry), kv::Val::Mono(day_or(of.st.expiry))), (&t(crate::house::i18n::Key::BoOfferSeller), kv::Val::Text(seller))]);
+                        let v = crate::house::shown::bo::offer_rows(of, lang);
+                        kv::kv(ui, &v.iter().enumerate().map(|(i, (k, x))| (k.as_str(), if i == 1 { kv::Val::Mono(x.clone()) } else { kv::Val::Text(x.clone()) })).collect::<Vec<_>>());
                         if co {
                             Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::OrdersCompanyExportKey), Role::Commit, true)));
                             tags = (vec!["settleCall"], Some("offer"));
                         } else {
-                            Self::sheet_keys_n(keys, &t(crate::house::i18n::Key::CfBack), &[(&t(crate::house::i18n::Key::BoSettleSign), Role::Commit, true), (&t(crate::house::i18n::Key::BoSettleCall), Role::Secondary, true)]);
-                            tags = (vec!["settleSign", "settleCall"], Some("offer"));
+                            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::BoActSettle), Role::Commit, true)));
+                            tags = (vec!["settleCall"], Some("offer"));
                         }
                     }
                     other => {
@@ -416,21 +327,13 @@ impl Win {
                 Self::sheet_head(ui, &crate::house::i18n::get_named(lang, &format!("bo.act.{a}")).0, "");
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 if let Some(r) = &row {
-                    let goods = if r.product.is_empty() { t(crate::house::i18n::Key::BoTermsMissing) } else { r.product.clone() };
-                    let (say, tone) = pre_state(r, lang).unwrap_or_else(|| (state_say(&r.row, lang), state_tone(&r.row)));
-                    let mut v = vec![(t(crate::house::i18n::Key::PlTitle), kv::Val::Text(goods)), (t(crate::house::i18n::Key::OrdersAmount), kv::Val::Text(money(&r.row.amount))), (t(crate::house::i18n::Key::SetZkState), kv::Val::Mark(tone_mark(tone), say))];
-                    if let (Some(Ok(bg)), "cancel" | "expire") = (&r.budget, a) {
-                        v.push((t(crate::house::i18n::Key::BoArrived), kv::Val::Text(money(&bg.have))));
-                        v.push((t(crate::house::i18n::Key::BoRefundTo), kv::Val::Mono(bg.payout.clone())));
-                    }
-                    if let (Some(Ok(c)), "advance") = (&o.advance, a) {
-                        if let Some((b, s, j)) = &c.shares {
-                            v.push((t(crate::house::i18n::Key::OrdersSplitBuyer), kv::Val::Text(money(b))));
-                            v.push((t(crate::house::i18n::Key::OrdersSplitSeller), kv::Val::Text(money(s))));
-                            v.push((t(crate::house::i18n::Key::OrdersSplitJudge), kv::Val::Text(money(j))));
-                        }
-                    }
-                    let refs: Vec<(&str, kv::Val)> = v.iter().map(|(k, x)| (k.as_str(), x.clone())).collect();
+                    let (v, shade) = crate::house::shown::bo::timeout_rows(r, o, a, lang);
+                    let refund_to = t(crate::house::i18n::Key::BoRefundTo);
+                    let refs: Vec<(&str, kv::Val)> = v.iter().enumerate().map(|(i, (k, x))| (k.as_str(), match i {
+                        2 => kv::Val::Mark(tone_mark(tone(shade)), x.clone()),
+                        _ if *k == refund_to => kv::Val::Mono(x.clone()),
+                        _ => kv::Val::Text(x.clone()),
+                    })).collect();
                     kv::kv(ui, &refs);
                 }
                 let send = crate::house::i18n::get_named(lang, &format!("bo.act.{a}")).0;
@@ -489,22 +392,20 @@ impl Win {
                 let tags: (Vec<&'static str>, Option<&'static str>);
                 Self::sheet_head(ui, &t(crate::house::i18n::Key::BoActSweep), "");
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
-                let listed = eravon_vault::tokens::on_chain(&crate::house::coin::rows(), crate::house::coin::home(&self.shell.settings));
-                let mut names = vec![t(crate::house::i18n::Key::BoTokenOwn)];
-                names.extend(listed.iter().map(|r| r.label.clone()));
+                let listed = crate::house::shown::bo::sweep_tokens(&self.shell, row.as_ref(), lang);
+                let names: Vec<String> = listed.iter().map(|(_, l)| l.clone()).collect();
                 let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-                let at = listed.iter().position(|r| r.address.eq_ignore_ascii_case(input.trim())).map_or(0, |i| i + 1);
+                let at = listed.iter().skip(1).position(|(a, _)| a.eq_ignore_ascii_case(input.trim())).map_or(0, |i| i + 1);
                 field(ui, &t(crate::house::i18n::Key::BoToken), None, |ui| {
                     if let Some(i) = { let rows: Vec<eravon_ui::menu::Item> = refs.iter().enumerate().map(|(i, l)| eravon_ui::menu::Item::Row(eravon_ui::menu::Row { label: l, check: Some(i == at), ..Default::default() })).collect(); eravon_ui::menu::menu_key(ui, "bo-sweep-token", refs.get(at).copied().unwrap_or_default(), false, eravon_ui::house::DD_MENU_MIN_W, &rows).filter(|i| *i != at) } {
-                        input = if i == 0 { String::new() } else { listed[i - 1].address.clone() };
+                        input = listed[i].0.clone();
                     }
                 });
                 match &o.owed {
                     Some(Ok(ow)) => {
                         ui.add_space(eravon_ui::metrics::CARD_GAP);
-                        let tok = input.trim().to_string();
-                        let m = |v: &str| if tok.is_empty() { money(v) } else { crate::house::coin::amount(crate::house::coin::home(&self.shell.settings), lang, v, None, &tok, crate::house::coin::Form::Full) };
-                        kv::kv(ui, &[(&t(crate::house::i18n::Key::BoOwed), kv::Val::Text(m(&ow.amount))), (&t(crate::house::i18n::Key::BoBalance), kv::Val::Text(m(&ow.balance)))]);
+                        let v = crate::house::shown::bo::owed_rows(row.as_ref(), ow, &input, lang);
+                        kv::kv(ui, &v.iter().map(|(k, x)| (k.as_str(), kv::Val::Text(x.clone()))).collect::<Vec<_>>());
                         Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::BoActSweep), Role::Commit, true)));
                         tags = (vec!["sweepSend"], Some("owed"));
                     }
@@ -529,91 +430,13 @@ impl Win {
         }
         self.shell.desk.bo_input = input.clone();
         if let Some(w) = close {
-            if let Some(x) = self.shell.desk.sh.buyer_orders.as_mut().and_then(|x| x.open.as_mut()) {
-                match w {
-                    "card" => x.card = None,
-                    "refund" => x.refund = None,
-                    "kits" => x.kits = None,
-                    "offer" => x.offer = None,
-                    "handed" => x.handed = None,
-                    "timeout" => {}
-                    _ => x.owed = None,
-                }
-            }
-            self.shell.desk.bo_sheet = None;
-            self.shell.desk.bo_input.clear();
-            self.shell.desk.bo_kit = None;
-            self.shell.desk.bo_note.clear();
+            self.step(Step::BoSheetClose, &[("w", w)]);
             return;
         }
-        if hit == Some("export") {
-            self.step(Step::BoExport, &[]);
-            return;
+        let Some(hit) = hit else { return };
+        if let Some(a) = crate::house::buyer_orders::hit_act(&mut self.shell.desk, hit) {
+            self.run(a);
         }
-        if let Some(a @ ("settle" | "sweep" | "advance" | "expire" | "cancel" | "openCase" | "confirmHand")) = hit {
-            if self.shell.desk.bo_sheet != Some(a) {
-                self.shell.desk.bo_sheet = Some(a);
-                self.shell.desk.bo_input.clear();
-                return;
-            }
-        }
-        let Some(a) = hit else { return };
-        let text = input.trim().to_string();
-        let kit = if a == "commitSend" { self.shell.desk.bo_kit.take() } else { None };
-        let (first_kit, first_path) = if matches!(a, "disputeSend" | "disputePull") { (self.shell.desk.bo_kit.clone(), self.shell.desk.bo_first.trim().to_string()) } else { (None, String::new()) };
-        let kit = kit.or(first_kit).unwrap_or_default();
-        let mut args: Vec<(&str, String)> = Vec::new();
-        let step = match a {
-            "confirm" => Step::BoConfirmOpen,
-            "confirmSend" => Step::BoConfirm,
-            "confirmHandSend" => Step::BoConfirmHand,
-            "dispute" => Step::BoRefundOpen,
-            "disputeSend" | "disputePull" => {
-                args.push(("way", if a == "disputePull" { "pull" } else { "transfer" }.into()));
-                if !first_path.is_empty() {
-                    args.push(("path", first_path.clone()));
-                }
-                Step::BoDispute
-            }
-            "commit" => Step::BoEvidenceOpen,
-            "commitSend" => {
-                if !text.is_empty() {
-                    args.push(("path", text.clone()));
-                }
-                let note = std::mem::take(&mut self.shell.desk.bo_note);
-                if !note.trim().is_empty() {
-                    args.push(("note", note.trim().to_string()));
-                }
-                Step::BoCommit
-            }
-            "settle" => {
-                args.push(("v", text.clone()));
-                Step::BoOffer
-            }
-            "offersScan" => Step::BoOffersScan,
-            "settleSign" => Step::BoSettle,
-            "settleCall" => {
-                args.push(("mode", "call".into()));
-                Step::BoSettle
-            }
-            "advanceSend" => Step::BoAdvance,
-            "expireSend" => Step::BoExpire,
-            "cancelSend" => Step::BoCancel,
-            "openSend" => Step::BoOpenCase,
-            "sweep" => {
-                args.push(("token", text.clone()));
-                Step::BoOwed
-            }
-            _ => {
-                args.push(("token", text.clone()));
-                Step::BoSweep
-            }
-        };
-        if !kit.is_empty() && matches!(step, Step::BoCommit | Step::BoDispute) {
-            args.push(("kit", kit));
-        }
-        let refs: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        self.step(step, &refs);
     }
 }
 
@@ -673,20 +496,9 @@ impl Win {
         let can = !locked && self.write_banner_on(ui, if co { crate::house::shell::Write::Local } else { crate::house::shell::Write::Chain }, r.row.chain_id);
         let why = super::orders::past_why(locked, lang);
         let judge = pick(d, &["overview", "judge"]);
-        let judge_state = pick(d, &["overview", "judgeState"]);
         let opened = r.row.chain.as_ref().is_some_and(|v| v.phase != 0);
-        let judge_say = match (opened, judge_state.is_empty()) {
-            (false, _) => t(crate::house::i18n::Key::BoJudgeAtOpen),
-            (true, true) => named.to_string(),
-            (true, false) => crate::house::i18n::library(lang, &judge_state),
-        };
-        let chain_now = self.shell.desk.now();
-        let past_t2 = r.row.chain.as_ref().is_some_and(|v| v.window_end != 0 && v.window_end <= chain_now);
-        let redraw = r.row.status.as_ref().is_ok_and(|s| s.word == eravon_orders::status::Word::AwaitRedraw);
-        let due_now = advance.is_some_and(|c| c.as_ref().is_ok_and(|c| c.due.ran_out()));
-        let stamp = redraw || advance.is_some_and(|c| c.as_ref().map_or(true, |c| c.due.moves()));
-        let acts: Vec<&'static str> = crate::house::buyer_orders::shown_acts(r).iter().copied().filter(|a| !(past_t2 && *a == "dispute") && (*a != "advance" || stamp)).collect();
-        let has = |a: &str| acts.contains(&a);
+        let judge_say = crate::house::shown::bo::judge_say(r, d, named, lang);
+        let crate::house::shown::bo::Acts { all: acts, main, .. } = crate::house::shown::bo::overview_acts(r, self.shell.desk.now(), advance);
         let amount = crate::house::coin::pair(r.row.chain_id, lang, &r.row.amount, r.row.decimals, &r.row.token).0;
         let mut used: Vec<&'static str> = Vec::new();
         match r.budget.as_ref() {
@@ -708,25 +520,12 @@ impl Win {
                     _ => (Glyph::Receipt, card::Tint::Blue),
                 };
                 let _ = tone;
-                let deadline = if r.row.deadline == 0 { String::new() } else { format!("{} {}", t(crate::house::i18n::Key::OrdersColDeadline), day_or(r.row.deadline)) };
-                let main: Vec<&'static str> = if done {
-                    vec!["export"]
-                } else if due_now && has("advance") {
-                    vec!["advance"]
-                } else if has("commit") {
-                    vec!["commit"]
-                } else if has("dispute") && has("confirm") {
-                    vec!["dispute", "confirm"]
-                } else if has("confirm") {
-                    vec!["confirm"]
-                } else {
-                    Vec::new()
-                };
+                let deadline = crate::house::shown::bo::deadline_line(r, lang);
                 used.extend(main.iter().copied());
                 card::form(ui, |ui, f| {
                     f.summary(ui, glyph, tint, &say, super::orders::past_pill(&r.row, lang).as_deref().map(|p| (mark::Mark::Todo, p)), &deadline, |ui| {
                         for a in &main {
-                            let (label, on) = if *a == "export" { (t(crate::house::i18n::Key::IdExportGroup), true) } else { (crate::house::i18n::get_named(lang, &format!("bo.act.{a}")).0, can) };
+                            let (label, on) = (crate::house::shown::bo::act_label(lang, a), *a == "export" || can);
                             if key::show(ui, key::Key::new(&label, if *a == "export" { Role::Secondary } else { Role::Guide }).enabled(on).why(&why)).clicked() {
                                 hit = Some(a);
                             }
@@ -737,6 +536,9 @@ impl Win {
                         (&t(crate::house::i18n::Key::PlCands), card::Fact::Text(&judge_say)),
                         (&t(crate::house::i18n::Key::BoKvPlaced), card::Fact::Mono(&eravon_orders::when::day(r.row.placed))),
                     ]);
+                    if let Some(x) = crate::house::shown::order::outcome(&r.row, &crate::house::case::pack_terms(r.pack.as_deref()), lang) {
+                        f.info(ui, &t(crate::house::i18n::Key::OrdersResult), card::Show::Text(&x));
+                    }
                 });
             }
         }
@@ -748,9 +550,9 @@ impl Win {
             card::form(ui, |ui, f| {
                 seller_copied = if r.seller.is_empty() { f.info(ui, &t(crate::house::i18n::Key::IdSeatAuthor), card::Show::Text("·")) } else { f.info(ui, &t(crate::house::i18n::Key::IdSeatAuthor), card::Show::Short(&r.seller)) };
                 history = f.go(ui, &t(crate::house::i18n::Key::PlHistory), "", !r.seller.is_empty(), "").clicked();
-                match &r.lf_gap {
-                    Some(Ok(g)) => f.info(ui, &t(crate::house::i18n::Key::BoColLfGap), card::Show::Text(&crate::house::coin::amount(r.row.chain_id, lang, g, r.row.decimals, &r.row.token, crate::house::coin::Form::Full))),
-                    Some(Err(e)) => f.info(ui, &t(crate::house::i18n::Key::BoColLfGap), card::Show::Mark(mark::Mark::Warn, &crate::house::refusal::line(lang, &e.name, &e.detail))),
+                match crate::house::shown::bo::lf_gap_line(r, lang) {
+                    Some((x, false)) => f.info(ui, &t(crate::house::i18n::Key::BoColLfGap), card::Show::Text(&x)),
+                    Some((x, true)) => f.info(ui, &t(crate::house::i18n::Key::BoColLfGap), card::Show::Mark(mark::Mark::Warn, &x)),
                     None => None,
                 };
                 f.info(ui, &t(crate::house::i18n::Key::OrdersColDeadline), card::Show::Mono(&day_or(r.row.deadline)));
@@ -760,12 +562,12 @@ impl Win {
                     f.info(ui, &t(crate::house::i18n::Key::PlCands), card::Show::Text(&judge_say));
                 }
                 if held {
-                    goods_doc = f.go(ui, &t(crate::house::i18n::Key::OrdersGoodsDetail), &t(if r.budget.is_some() { crate::house::i18n::Key::BoTermsSaved } else { crate::house::i18n::Key::CaseFrozen }), true, "").clicked();
+                    goods_doc = f.go(ui, &t(crate::house::i18n::Key::OrdersGoodsDetail), &crate::house::shown::bo::goods_doc_say(r, lang), true, "").clicked();
                 } else {
                     f.info(ui, &t(crate::house::i18n::Key::OrdersGoodsDetail), card::Show::Mark(mark::Mark::Warn, &t(crate::house::i18n::Key::BoTermsMissing)));
                 }
                 if let Some(Ok(bg)) = &r.budget {
-                    f.info(ui, &t(crate::house::i18n::Key::SetOpenWindow), card::Show::Text(&crate::house::i18n::filln(crate::house::i18n::Key::BoOpenByLapse, &[&short_at(bg.until)])));
+                    f.info(ui, &t(crate::house::i18n::Key::SetOpenWindow), card::Show::Text(&crate::house::shown::bo::open_by(lang, bg.until)));
                     f.info(ui, &t(crate::house::i18n::Key::BoRefundTo), card::Show::Short(&bg.payout));
                 }
                 if r.receipt.is_some() {
@@ -780,7 +582,7 @@ impl Win {
             tell_copied(ui.ctx(), Some(rc.clone()));
         }
         if receipt_qr {
-            self.shell.desk.bo_sheet = Some("receipt");
+            self.step(Step::BoSheet, &[("v", "receipt")]);
         }
         if bench {
             self.step(Step::CaseJudge, &[("tab", "0")]);
@@ -811,19 +613,9 @@ impl Win {
         if complain {
             self.complaint_start();
         }
-        let keys = [t(if r.budget.is_some() { crate::house::i18n::Key::BoPayAddr } else { crate::house::i18n::Key::SetContractAddr }), t(crate::house::i18n::Key::IdAddress), t(crate::house::i18n::Key::OrdersKvStateRaw), t(crate::house::i18n::Key::BoSellerAddr), t(crate::house::i18n::Key::OrdersKvJudgeAddr), t(crate::house::i18n::Key::PlToken), t(crate::house::i18n::Key::OrdersAmount)];
-        let mut rows = vec![(keys[0].as_str(), kv::Val::Mono(r.row.instance.clone())), (keys[1].as_str(), kv::Val::Mono(r.owner.clone()))];
-        if !r.seller.is_empty() {
-            rows.push((keys[3].as_str(), kv::Val::Mono(r.seller.clone())));
-        }
-        if !judge.is_empty() {
-            rows.push((keys[4].as_str(), kv::Val::Mono(judge.clone())));
-        }
-        rows.push((keys[5].as_str(), kv::Val::Mono(r.row.token.clone())));
-        rows.push((keys[6].as_str(), kv::Val::Text(crate::house::coin::amount(r.row.chain_id, lang, &r.row.amount, r.row.decimals, &r.row.token, crate::house::coin::Form::Full))));
-        if let Some(x) = super::state_raw(&r.row) {
-            rows.push((keys[2].as_str(), kv::Val::Figure(x)));
-        }
+        let mono = [t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::OrdersKvStateRaw)];
+        let det = crate::house::shown::bo::detail_rows(r, &judge, lang);
+        let rows: Vec<(&str, kv::Val)> = det.iter().map(|(k, v)| (k.as_str(), if *k == mono[0] { kv::Val::Text(v.clone()) } else if *k == mono[1] { kv::Val::Figure(v.clone()) } else { kv::Val::Mono(v.clone()) })).collect();
         details_card(ui, "bo-details", &rows);
         hit
     }
@@ -841,56 +633,69 @@ impl Win {
                 return None;
             }
         };
-        let m = |v: &str| crate::house::coin::pair(r.row.chain_id, lang, v, r.row.decimals, &r.row.token).0;
         let mut hit: Option<&'static str> = None;
         let mut open_uri: Option<String> = None;
         let mut copy: Option<String> = None;
-        let have = m(&b.have);
         let have_tip = crate::house::coin::amount_tip(r.row.chain_id, lang, &b.have, r.row.decimals, &r.row.token);
         let until = short_at(b.until);
         let payout = super::short(&b.payout);
+        let phase = |s: Step| self.shell.key_phase(crate::task::Kind::Bo, s);
+        let busy = |s: Step| self.shell.key_busy(crate::task::Kind::Bo, s);
         card::form(ui, |ui, f| {
-            if b.lapsed {
-                let sub = if b.revoked { t(crate::house::i18n::Key::BoRevokedTake) } else { crate::house::i18n::filln(crate::house::i18n::Key::BoNotOpenedBy, &[&until]) };
-                f.summary(ui, Glyph::Vault, card::Tint::Warn, &t(crate::house::i18n::Key::BoActExpire), None, &sub, |ui| {
-                    if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoActExpire), Role::Commit).enabled(can && !lacks("expire")).why(&why_of("expire"))).clicked() {
-                        hit = Some("expire");
-                    }
-                });
-                f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
-                return;
+            use crate::house::shown::bo::Budget;
+            match crate::house::shown::bo::budget_of(r, b, lang) {
+                Budget::Lapsed { sub } => {
+                    f.summary(ui, Glyph::Vault, card::Tint::Warn, &t(crate::house::i18n::Key::BoActExpire), None, &sub, |ui| {
+                        if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoActExpire), Role::Commit).enabled(can && !lacks("expire") && !busy(Step::BoExpire)).phase(phase(Step::BoExpire)).why(&why_of("expire"))).clicked() {
+                            hit = Some("expire");
+                        }
+                    });
+                    f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
+                    return;
+                }
+                Budget::Ended { title } => {
+                    f.summary(ui, Glyph::Vault, card::Tint::Blue, &title, None, &t(crate::house::i18n::Key::BoNothingLeft), |_| ());
+                    f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
+                    return;
+                }
+                Budget::Short { sub } => {
+                    f.summary(ui, Glyph::Vault, card::Tint::Warn, &t(crate::house::i18n::Key::PlTabPay), None, &sub, |_| ());
+                    f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
+                }
+                Budget::Pay { sub, uri, waiting } => {
+                    f.summary(ui, Glyph::Vault, card::Tint::Blue, &t(crate::house::i18n::Key::PlTabPay), None, &sub, |ui| {
+                        if r.access == eravon_after::act::Access::Key && key::show(ui, key::Key::new(&t(crate::house::i18n::Key::PlTabPay), Role::Commit).enabled(can && !r.row.past && !busy(Step::BoPay)).phase(phase(Step::BoPay)).why(&why_of("pay"))).clicked() {
+                            hit = Some("pay");
+                        }
+                        let wallet_role = if r.access == eravon_after::act::Access::Key { Role::Secondary } else { Role::Primary };
+                        if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoOpenInWallet), wallet_role).enabled(!r.row.past).why(&if r.row.past { crate::house::i18n::get_named(lang, "err.E_A1_PAST_LISTING").0 } else { why.clone() })).clicked() {
+                            open_uri = Some(uri.clone());
+                        }
+                        if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::IdDoCopy), Role::Secondary)).clicked() {
+                            copy = Some(r.row.instance.clone());
+                        }
+                    });
+                    f.free(ui, |ui| ui.vertical_centered(|ui| qr_plate(ui, &uri)));
+                    let copied = f.info(ui, &t(crate::house::i18n::Key::BoPayAddr), card::Show::Short(&r.row.instance));
+                    tell_copied(ui.ctx(), copied);
+                    f.info(ui, &t(crate::house::i18n::Key::BoArrived), card::Show::Mark(mark::Mark::Busy, &waiting));
+                }
+                Budget::Wait { sub, open } => {
+                    f.summary(ui, Glyph::Vault, card::Tint::Blue, &t(crate::house::i18n::Key::WlKindOpen), None, &sub, |ui| {
+                        if let (false, Some(rc)) = (open, r.receipt.as_ref()) {
+                            if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::PlCopyReceipt), Role::Primary)).clicked() {
+                                copy = Some(rc.clone());
+                            }
+                        }
+                        if open && key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoActOpenCase), Role::Commit).enabled(can && !lacks("openCase") && !busy(Step::BoOpenCase)).phase(phase(Step::BoOpenCase)).why(&why_of("openCase"))).clicked() {
+                            hit = Some("openCase");
+                        }
+                    });
+                    f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::SetOpenWindow), card::Fact::Mono(&until)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
+                }
             }
-            if b.emptied.is_some() {
-                f.summary(ui, Glyph::Vault, card::Tint::Blue, &crate::house::i18n::order_word(lang, eravon_cli::deskops::buyerpage::ended_word(b)), None, &t(crate::house::i18n::Key::BoNothingLeft), |_| ());
-                f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
-                return;
-            }
-            if !b.paid() && b.deposit_short {
-                f.summary(ui, Glyph::Vault, card::Tint::Warn, &t(crate::house::i18n::Key::PlTabPay), None, &crate::house::i18n::filln(crate::house::i18n::Key::BhNoteDepositShort, &[&r.product]), |_| ());
-                f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
-            } else if !b.paid() {
-                f.summary(ui, Glyph::Vault, card::Tint::Blue, &t(crate::house::i18n::Key::PlTabPay), None, &crate::house::i18n::filln(crate::house::i18n::Key::BoPayScan, &[&m(&b.owe)]), |ui| {
-                    if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoOpenInWallet), Role::Primary).enabled(!r.row.past).why(&if r.row.past { crate::house::i18n::get_named(lang, "err.E_A1_PAST_LISTING").0 } else { why.clone() })).clicked() {
-                        open_uri = Some(b.pay_uri.clone());
-                    }
-                    if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::IdDoCopy), Role::Secondary)).clicked() {
-                        copy = Some(r.row.instance.clone());
-                    }
-                });
-                f.free(ui, |ui| ui.vertical_centered(|ui| qr_plate(ui, &b.pay_uri)));
-                let copied = f.info(ui, &t(crate::house::i18n::Key::BoPayAddr), card::Show::Short(&r.row.instance));
-                tell_copied(ui.ctx(), copied);
-                f.info(ui, &t(crate::house::i18n::Key::BoArrived), card::Show::Mark(mark::Mark::Busy, &crate::house::i18n::filln(crate::house::i18n::Key::BoWaitArrival, &[&have, &m(&b.need)])));
-            } else {
-                f.summary(ui, Glyph::Vault, card::Tint::Blue, &t(crate::house::i18n::Key::WlKindOpen), None, &crate::house::i18n::filln(crate::house::i18n::Key::BoWaitOpenBy, &[&until]), |ui| {
-                    if b.buyer_may_open && matches!(r.access, eravon_after::act::Access::Key | eravon_after::act::Access::Company) && key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoActOpenCase), Role::Commit).enabled(can && !lacks("openCase")).why(&why_of("openCase"))).clicked() {
-                        hit = Some("openCase");
-                    }
-                });
-                f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::SetOpenWindow), card::Fact::Mono(&until)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
-            }
-            let cancel = if b.paid() { crate::house::i18n::Key::BoActCancelRefund } else { crate::house::i18n::Key::BoActCancel };
-            if f.go(ui, &t(cancel), "", can && !lacks("cancel"), &why_of("cancel")).clicked() {
+            let cancel = crate::house::shown::bo::cancel_key(b);
+            if f.go(ui, &t(cancel), "", can && !lacks("cancel") && !busy(Step::BoCancel), &why_of("cancel")).clicked() {
                 hit = Some("cancel");
             }
         });
@@ -899,43 +704,12 @@ impl Win {
             tell_copied(ui.ctx(), Some(v));
         }
         if let Some(u) = open_uri {
-            match crate::house::platform::open_url(&u) {
-                Ok(()) => self.shell.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Ok, head: crate::house::i18n::t(crate::house::i18n::Key::BoHandoffSay), next: String::new(), detail: None }),
-                Err(e) => self.shell.desk.sh.toast(crate::house::shell::Toast {
-                    tone: crate::house::seller::Tone::Bad,
-                    head: crate::house::i18n::t(crate::house::i18n::Key::BoNoWallet),
-                    next: crate::house::i18n::t(crate::house::i18n::Key::BoNoWalletNext),
-                    detail: Some(format!("E_APP_BROWSER · {e}")),
-                }),
-            }
+            self.shell.desk.sh.open_wallet(&u, &crate::house::platform::open_url);
         }
         hit
     }
 }
 
 pub(super) fn pre_state(r: &crate::house::buyer_orders::BRow, lang: crate::lang::Lang) -> Option<(String, eravon_ui::palette::Tone)> {
-    use eravon_cli::deskops::buyerpage::Pre;
-    let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-    Some(match eravon_cli::deskops::buyerpage::pre_state(r)? {
-        Pre::RevokedOpen => (t(crate::house::i18n::Key::BoStateRevokedOpen), eravon_ui::palette::Tone::Warn),
-        Pre::Ended(w) => (crate::house::i18n::order_word(lang, w), eravon_ui::palette::Tone::Grey),
-        Pre::LapsedOpen => (t(crate::house::i18n::Key::BoStateLapsedOpen), eravon_ui::palette::Tone::Warn),
-        Pre::AwaitOpen => (t(crate::house::i18n::Key::BoStateAwaitOpen), eravon_ui::palette::Tone::Warn),
-        Pre::AwaitPay => (crate::house::i18n::order_word(lang, eravon_orders::status::Word::AwaitPay), eravon_ui::palette::Tone::Blue),
-    })
-}
-
-fn bps_word(bps: u64) -> String {
-    let (i, f) = (bps / 100, bps % 100);
-    if f == 0 { format!("{i}%") } else if f % 10 == 0 { format!("{i}.{}%", f / 10) } else { format!("{i}.{f:02}%") }
-}
-
-fn judge_named(o: &crate::house::buyer_orders::Open, addr: &str) -> String {
-    o.judge
-        .as_ref()
-        .and_then(|c| c.as_ref().ok())
-        .filter(|c| addr.is_empty() || c.address.eq_ignore_ascii_case(addr))
-        .and_then(|c| c.name.clone())
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| eravon_orders::table::short(addr))
+    crate::house::shown::order::pre_state(r, lang).map(|(said, shade)| (said, tone(shade)))
 }

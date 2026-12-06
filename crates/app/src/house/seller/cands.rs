@@ -65,6 +65,11 @@ impl Cands {
         eravon_cands::lapse::clocks(q).map(|c| (c, guild))
     }
 
+    pub fn practice(&self, address: &str) -> Vec<u64> {
+        let on: Vec<u64> = self.rows.as_ref().ok().and_then(|r| r.iter().find(|b| b.row.address.eq_ignore_ascii_case(address))).map(|b| b.on.iter().map(|o| o.chain).collect()).unwrap_or_default();
+        self.chains.iter().copied().filter(|c| on.contains(c)).collect()
+    }
+
     pub fn lapse_open(&mut self, token: &str) -> Result<(), String> {
         self.lapse_of(token)?;
         self.lapse = Some(token.to_string());
@@ -97,7 +102,7 @@ impl Cands {
 
     pub fn local(data: &str, addr: &str, tab: Side) -> Cands {
         let rows = eravon_cands::table::read(data, addr)
-            .map(|rows| rows.into_iter().map(|r| Brief { row: r.row, state: Err(eravon_cands::fault::Absent::Unreachable(String::new())), warn: None, flaw: r.flaw }).collect())
+            .map(|rows| rows.into_iter().map(|r| Brief { row: r.row, state: Err(eravon_cands::fault::Absent::Unreachable(String::new())), warn: None, flaw: r.flaw, on: Vec::new() }).collect())
             .map_err(|e| Said::bad(e.name(), e.detail()));
         Cands { tab, rows, detail: None, dtab: 0, said: None, me: addr.to_string(), codes: Vec::new(), lapse: None, unread: true, drawn: false, chains: eravon_cands::table::home_chains(data, addr).unwrap_or_default() }
     }
@@ -254,7 +259,7 @@ mod tests {
 
     fn page_of(state: Result<eravon_cands::view::Summary, eravon_cands::fault::Absent>, unread: bool, drawn: bool) -> Cands {
         let row = eravon_store::record::Candidate { kind: "judge".into(), address: "0x00000000000000000000000000000000000000b1".into(), label: "壬".into(), added_at: 0, seen: String::new() };
-        Cands { tab: Side::Judge, rows: Ok(vec![Brief { row, state, warn: None, flaw: None }]), detail: None, dtab: 0, said: None, me: "0xaa".into(), codes: Vec::new(), lapse: None, unread, drawn, chains: vec![1, 11_155_111] }
+        Cands { tab: Side::Judge, rows: Ok(vec![Brief { row, state, warn: None, flaw: None, on: Vec::new() }]), detail: None, dtab: 0, said: None, me: "0xaa".into(), codes: Vec::new(), lapse: None, unread, drawn, chains: vec![1, 11_155_111] }
     }
 
     fn summary(selectable: bool) -> eravon_cands::view::Summary {
@@ -320,7 +325,7 @@ mod tests {
         assert!(slot.as_ref().is_some_and(|c: &Cands| c.unread && c.rows.as_ref().is_ok_and(|r| r.len() == 1)), "the page has its rows before the chain is read");
         let mut read = listed.clone();
         read.unread = false;
-        read.rows = Ok(vec![Brief { row: rows[0].row.clone(), state: Err(eravon_cands::fault::Absent::NoDocument), warn: None, flaw: None }]);
+        read.rows = Ok(vec![Brief { row: rows[0].row.clone(), state: Err(eravon_cands::fault::Absent::NoDocument), warn: None, flaw: None, on: Vec::new() }]);
         assert!(!Cands::behind(slot.as_ref(), None, &read));
         crate::house::merge::land(&mut slot, crate::house::merge::Pass::new(None, read.clone(), true));
         let page = slot.as_ref().expect("kept");

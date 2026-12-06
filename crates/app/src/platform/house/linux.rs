@@ -9,7 +9,10 @@ pub const COMMAND_WORD: &str = "key.commandOther";
 pub const LINK_DELIVERY: &str = "argv";
 
 pub fn arm_links() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("登记不了 eravon:// 链接:找不到本程序的位置:{e}"))?;
+    let exe = match std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
+        Some(image) => std::path::PathBuf::from(image),
+        None => std::env::current_exe().map_err(|e| format!("登记不了 eravon:// 链接:找不到本程序的位置:{e}"))?,
+    };
     let scheme = eravon_literals::literals::URL_SCHEME;
     let base = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(|| std::path::Path::new(&system_home()).join(".local").join("share"));
     let dir = base.join("applications");

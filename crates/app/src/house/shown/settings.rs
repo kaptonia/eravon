@@ -1,0 +1,262 @@
+use eravon_literals::json::Out;
+
+use super::face::{obj, opt, pairs, s};
+use crate::house::i18n::{filln_in, get, Key, Lang};
+use crate::house::settings::Section;
+
+fn w(lang: Lang, k: Key) -> String {
+    get(lang, k).0
+}
+
+pub const PHONE_GROUPS: [&[&str]; 2] = [&["security", "network", "tokens", "notify", "data"], &["general", "look", "about"]];
+
+pub fn section_word(lang: Lang, id: &str) -> String {
+    w(
+        lang,
+        match id {
+            "security" => Key::PhoneSecSecurity,
+            "network" => Key::SetNetwork,
+            "tokens" => Key::SetSecTokens,
+            "notify" => Key::NavAlerts,
+            "data" => Key::SetSecData,
+            "general" => Key::SetSecGeneral,
+            "look" => Key::SetAppearance,
+            "about" => Key::PageAbout,
+            _ => Key::SetKeys,
+        },
+    )
+}
+
+pub fn phone_sections(lang: Lang) -> Out {
+    Out::A(PHONE_GROUPS.iter().map(|g| Out::A(g.iter().map(|id| obj(vec![("id", s(*id)), ("label", s(section_word(lang, id)))])).collect())).collect())
+}
+
+pub fn section_of(id: &str) -> Option<Section> {
+    match id {
+        "identity" => Some(Section::Identity),
+        "security" => None,
+        other => Section::of(other).filter(|x| !matches!(x, Section::Company | Section::Zikaron | Section::Opening)),
+    }
+}
+
+pub fn kind_word(lang: Lang, k: crate::identity::Kind) -> String {
+    w(
+        lang,
+        match k {
+            crate::identity::Kind::Words => Key::IdKindWords,
+            crate::identity::Kind::Existing => Key::IdKindExisting,
+        },
+    )
+}
+
+pub fn backed_word(lang: Lang, r: &crate::identity::Row) -> (String, bool) {
+    let k = match (r.backed_words, r.backed_file) {
+        (true, true) => Key::IdBackedBoth,
+        (true, false) => Key::IdBackedWords,
+        (false, true) => Key::IdBackedFile,
+        (false, false) => Key::IdNotBacked,
+    };
+    (w(lang, k), r.backed_words || r.backed_file)
+}
+
+pub fn created_word(lang: Lang, r: &crate::identity::Row) -> String {
+    if r.created == crate::identity::NO_CREATED { w(lang, Key::IdCreatedNone) } else { r.created.get(0..10).unwrap_or(&r.created).to_string() }
+}
+
+fn gas_lines(sh: &crate::shell::Shell, lang: Lang) -> Vec<String> {
+    let Some(st) = sh.desk.sh.seller.settings.as_ref() else { return Vec::new() };
+    let name = |c: u64| crate::house::coin::chain_name(c, sh.settings.chain(c).and_then(|x| x.name.as_deref()));
+    st.gas_chains
+        .iter()
+        .map(|(c, g)| match g {
+            Ok((wei, ..)) => format!("{} · {}", crate::house::coin::native(*c, lang, wei, crate::house::coin::Form::Full), name(*c)),
+            Err(e) => format!("{} · {}", name(*c), crate::house::refusal::line(lang, &e.name, &e.detail)),
+        })
+        .collect()
+}
+
+pub fn ledger_say(lang: Lang, seats: &[crate::roles::Role]) -> Option<String> {
+    let names: Vec<String> = seats.iter().map(|r| w(lang, if *r == crate::roles::Role::Author { Key::IdSeatRowAuthor } else { Key::IdSeatRowGrantee })).collect();
+    (!names.is_empty()).then(|| filln_in(lang, Key::IdDeleteLedgerSome, &[&names.join(" \u{b7} ")]))
+}
+
+pub fn identities(sh: &crate::shell::Shell, lang: Lang) -> Out {
+    let Some(reg) = sh.identities.as_ref() else { return Out::Null };
+    let now = reg.now().map(|(r, _)| r.id.clone());
+    let primary = sh.primary.as_ref().map(|(p, _)| p.clone());
+    let rows: Vec<Out> = reg
+        .rows
+        .iter()
+        .map(|r| {
+            let is_primary = primary.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(&r.id));
+            let (backed, ok) = backed_word(lang, r);
+            let sub = if is_primary { format!("{} · {}", kind_word(lang, r.kind()), w(lang, Key::IdPrimaryTag)) } else { kind_word(lang, r.kind()) };
+            obj(vec![
+                ("backed", s(backed)),
+                ("backedOk", Out::B(ok)),
+                ("backedWords", Out::B(r.backed_words)),
+                ("backedFile", Out::B(r.backed_file)),
+                ("created", s(created_word(lang, r))),
+                ("current", Out::B(now.as_deref() == Some(r.id.as_str()))),
+                ("id", s(r.id.clone())),
+                ("kind", s(if r.kind() == crate::identity::Kind::Words { "words" } else { "existing" })),
+                ("kindWord", s(kind_word(lang, r.kind()))),
+                ("name", s(crate::house::notice::applied::id_name(r))),
+                ("primary", Out::B(is_primary)),
+                ("sub", s(sub)),
+                ("words", Out::B(r.kind() == crate::identity::Kind::Words)),
+            ])
+        })
+        .collect();
+    let current = reg.now().map(|(r, _)| r.clone());
+    let primary_name = primary.as_ref().and_then(|p| reg.find(p)).map(crate::house::notice::applied::id_name).unwrap_or_else(|| w(lang, Key::IdNone));
+    let details = current.as_ref().map(|r| {
+        let mut v: Vec<(String, String)> = Vec::new();
+        for which in crate::roles::Role::ALL {
+            let key = if which == crate::roles::Role::Author { Key::IdSeatAuthor } else { Key::IdSeatGrantee };
+            v.push((w(lang, key), r.current(which).map(|a| a.hex()).unwrap_or_else(|| w(lang, Key::IdSeatEmpty))));
+        }
+        v.push((w(lang, Key::IdCreated), created_word(lang, r)));
+        v.push((w(lang, Key::IdStore), w(lang, Key::IdKeybox)));
+        if r.kind() == crate::identity::Kind::Words {
+            v.push((w(lang, Key::IdPaths), crate::roles::Role::ALL.iter().map(|x| crate::family::path_text(*x)).collect::<Vec<_>>().join(" · ")));
+        }
+        v
+    });
+    let ledgers = current.as_ref().map(|r| crate::action::seats_with_entries(r).0).unwrap_or_default();
+    obj(vec![
+        ("count", Out::N(reg.rows.len() as u64)),
+        ("countWord", s(if reg.rows.len() > 1 { filln_in(lang, Key::CountN, &[&reg.rows.len().to_string()]) } else { w(lang, Key::IdOnlyOne) })),
+        ("details", details.map_or(Out::Null, |d| pairs(&d))),
+        ("gas", Out::A(gas_lines(sh, lang).into_iter().map(s).collect())),
+        ("ledgerSay", s(ledger_say(lang, &ledgers).unwrap_or_else(|| w(lang, Key::IdDeleteLedgerNone)))),
+        ("ledgers", if ledgers.is_empty() { Out::Null } else { s(w(lang, Key::IdDeleteLedgers)) }),
+        ("primaryName", s(primary_name)),
+        ("rows", Out::A(rows)),
+    ])
+}
+
+pub fn rotate_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
+    let Some(st) = sh.desk.sh.seller.settings.as_ref() else { return Out::Null };
+    let open = matches!(sh.desk.set_card, Some(crate::house::cards::SetCard::Rotate { .. }));
+    let busy = sh.house_in_flight(crate::task::Kind::Settings);
+    let name = |c: u64| crate::house::coin::chain_name(c, sh.settings.chain(c).and_then(|x| x.name.as_deref()));
+    match &st.rotate {
+        None => obj(vec![("busy", Out::B(busy)), ("open", Out::B(open))]),
+        Some(Err(e)) => obj(vec![("busy", Out::B(busy)), ("open", Out::B(open)), ("refused", s(crate::house::refusal::line(lang, &e.name, &e.detail)))]),
+        Some(Ok(v)) => {
+            let chains: Vec<(String, String)> = v.chains.iter().map(|(n, c, st, d, seat)| (format!("{} · {}", if n.is_empty() { name(*c) } else { n.clone() }, w(lang, if *seat == eravon_store::vault::Seat::Seller { Key::IdSeatAuthor } else { Key::IdSeatGrantee })), if d.is_empty() { (*st).to_string() } else { format!("{st} · {d}") })).collect();
+            obj(vec![
+                ("awaiting", Out::B(v.awaiting())),
+                ("backupAgain", Out::B(v.backup_again)),
+                ("busy", Out::B(busy)),
+                ("chains", pairs(&chains)),
+                ("left", Out::A(v.left.iter().map(|x| s(x.clone())).collect())),
+                ("new", opt((!v.new.is_empty()).then(|| v.new.clone()))),
+                ("open", Out::B(open)),
+                ("orderIds", Out::A(v.order_ids.iter().map(|x| s(x.clone())).collect())),
+                ("phrase", Out::B(!v.phrase.is_empty())),
+                ("productIds", Out::A(v.product_ids.iter().map(|x| s(x.clone())).collect())),
+                ("refused", Out::A(v.refused.iter().map(|(_, n, why)| s(crate::house::refusal::line(lang, n, why))).collect())),
+                ("sent", Out::N(v.sent as u64)),
+                ("txs", Out::N(v.txs)),
+                ("unswept", Out::A(v.unswept.iter().map(|c| s(name(*c))).collect())),
+            ])
+        }
+    }
+}
+
+pub fn past_cases_shown(settings: &eravon_vault::settings::Settings) -> bool {
+    eravon_literals::constants::PRESETS.iter().any(|n| !n.past.is_empty() && settings.chain(n.chain_id).is_some())
+}
+
+pub fn proxy_out(sh: &crate::shell::Shell) -> Out {
+    let saved = sh.machine.proxy.as_deref().map(str::trim).unwrap_or_default().to_string();
+    match saved.as_str() {
+        "" | "system" => obj(vec![("choice", s("system"))]),
+        "none" => obj(vec![("choice", s("none"))]),
+        written => match crate::proxycells::of_saved(written) {
+            Some((c, pass)) => obj(vec![
+                ("choice", s("custom")),
+                ("host", s(c.host)),
+                ("kind", s(crate::proxycells::KINDS.iter().find(|(k, _)| *k == c.kind).map_or("HTTP", |(_, n)| *n))),
+                ("passSaved", Out::B(pass)),
+                ("port", s(c.port)),
+                ("user", s(c.user)),
+            ]),
+            None => obj(vec![("choice", s("system"))]),
+        },
+    }
+}
+
+pub fn chains_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
+    Out::A(
+        sh.settings
+            .chains
+            .iter()
+            .map(|c| {
+                let live = sh.desk.sh.on.iter().find(|x| x.chain == c.chain_id);
+                let (say, shade) = match live {
+                    Some(x) if x.failed.is_some() => (w(lang, Key::PhoneNetOffline), "bad"),
+                    Some(x) if x.late => (w(lang, Key::SyncSyncing), "warn"),
+                    Some(_) => (w(lang, Key::PhoneNetOnline), "ok"),
+                    None => (w(lang, Key::SyncSyncing), "grey"),
+                };
+                obj(vec![("chainId", Out::N(c.chain_id)), ("name", s(crate::house::coin::chain_name(c.chain_id, c.name.as_deref()))), ("say", s(say)), ("shade", s(shade)), ("test", Out::B(eravon_literals::constants::network_of(c.chain_id).is_some_and(|n| n.kind == eravon_literals::constants::PresetKind::Test)))])
+            })
+            .collect(),
+    )
+}
+
+pub fn zone_example(lang: Lang, now: u64) -> String {
+    let _ = lang;
+    eravon_orders::when::minute(now)
+}
+
+pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
+    let lang = crate::lang::lang();
+    let mut m: Vec<(&'static str, Out)> = vec![("sections", phone_sections(lang)), ("identities", identities(sh, lang)), ("rotate", rotate_out(sh, lang))];
+    m.push(("version", s(crate::about::VERSION)));
+    m.push(("proxy", proxy_out(sh)));
+    m.push(("net", chains_out(sh, lang)));
+    m.push(("pastShown", Out::B(past_cases_shown(&sh.settings))));
+    m.push(("logAsks", Out::N(sh.settings.log_asks())));
+    m.push(("base", s(crate::house::settings::about().1)));
+    m.push(("archive", sh.archive.as_ref().map_or(Out::Null, |a| obj(vec![("records", Out::N(a.records as u64)), ("size", s(super::figure::size_say(a.bytes)))]))));
+    m.push(("now", s(zone_example(lang, sh.desk.now()))));
+    m.push(("selfCheck", opt(sh.last.as_ref().map(|r| crate::house::notice::landed::self_checked(r).head))));
+    m.push(("chainAdd", super::pay::chain_add_out(sh, lang)));
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_delete_card_names_the_seats_holding_entries_or_says_none() {
+        use crate::house::i18n::{get, Key, Lang};
+        use crate::roles::Role;
+        assert_eq!(super::ledger_say(Lang::Zh, &[]), None, "no entries: the card says neither seat holds any");
+        let one = super::ledger_say(Lang::Zh, &[Role::Grantee]).expect("a seat with entries is named");
+        assert!(one.contains(&get(Lang::Zh, Key::IdSeatRowGrantee).0), "victim: a buyer deleting an identity not told which ledger loses its writer: {one}");
+        let both = super::ledger_say(Lang::En, &[Role::Author, Role::Grantee]).expect("both named");
+        assert!(both.contains(&get(Lang::En, Key::IdSeatRowAuthor).0) && both.contains(&get(Lang::En, Key::IdSeatRowGrantee).0), "{both}");
+    }
+
+    #[test]
+    fn the_phone_settings_list_no_desktop_section() {
+        for g in super::PHONE_GROUPS {
+            for id in g {
+                assert!(!["company", "zikaron", "opening", "cli"].contains(id), "victim: a phone buyer offered a section the phone refuses: {id}");
+                if *id != "security" {
+                    assert!(super::section_of(id).is_some(), "{id} opens a house section");
+                }
+                for lang in [crate::house::i18n::Lang::Zh, crate::house::i18n::Lang::En] {
+                    assert!(!super::section_word(lang, id).is_empty());
+                }
+            }
+        }
+        assert_eq!(super::section_of("company"), None);
+        assert_eq!(super::section_of("zikaron"), None);
+    }
+}

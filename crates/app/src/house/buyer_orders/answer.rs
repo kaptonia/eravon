@@ -5,6 +5,83 @@ pub(super) fn bad(f: eravon_after::fault::Fault) -> Said {
     Said::bad(&f.token, f.detail)
 }
 
+pub const SHEETS: [&str; 8] = ["settle", "sweep", "advance", "expire", "cancel", "openCase", "confirmHand", "receipt"];
+
+pub const HITS: [&str; 19] = ["confirm", "confirmSend", "confirmHandSend", "dispute", "disputeSend", "disputePull", "commit", "commitSend", "settle", "offersScan", "settleSign", "settleCall", "advanceSend", "expireSend", "cancelSend", "openSend", "pay", "sweep", "sweepSend"];
+
+pub const CLOSES: [&str; 7] = ["card", "refund", "kits", "offer", "handed", "owed", "timeout"];
+
+pub fn hit_act(desk: &mut crate::house::desk::Desk, hit: &str) -> Option<crate::house::act::Act> {
+    use crate::house::act::Act;
+    use crate::house::action::Action as Step;
+    if hit == "export" {
+        return Some(Act::with(Step::BoExport, &[]));
+    }
+    if let Some(a @ ("settle" | "sweep" | "advance" | "expire" | "cancel" | "openCase" | "confirmHand")) = Some(hit) {
+        if desk.bo_sheet != Some(a) {
+            return Some(Act::with(Step::BoSheet, &[("v", a)]));
+        }
+    }
+    let a = hit;
+    let text = desk.bo_input.trim().to_string();
+    let kit = if a == "commitSend" { desk.bo_kit.take() } else { None };
+    let (first_kit, first_path) = if matches!(a, "disputeSend" | "disputePull") { (desk.bo_kit.clone(), desk.bo_first.trim().to_string()) } else { (None, String::new()) };
+    let kit = kit.or(first_kit).unwrap_or_default();
+    let mut args: Vec<(String, String)> = Vec::new();
+    let mut arg = |k: &str, v: String| args.push((k.to_string(), v));
+    let step = match a {
+        "confirm" => Step::BoConfirmOpen,
+        "confirmSend" => Step::BoConfirm,
+        "confirmHandSend" => Step::BoConfirmHand,
+        "dispute" => Step::BoRefundOpen,
+        "disputeSend" | "disputePull" => {
+            arg("way", if a == "disputePull" { "pull" } else { "transfer" }.into());
+            if !first_path.is_empty() {
+                arg("path", first_path.clone());
+            }
+            Step::BoDispute
+        }
+        "commit" => Step::BoEvidenceOpen,
+        "commitSend" => {
+            if !text.is_empty() {
+                arg("path", text.clone());
+            }
+            let note = std::mem::take(&mut desk.bo_note);
+            if !note.trim().is_empty() {
+                arg("note", note.trim().to_string());
+            }
+            Step::BoCommit
+        }
+        "settle" => {
+            arg("v", text.clone());
+            Step::BoOffer
+        }
+        "offersScan" => Step::BoOffersScan,
+        "settleSign" => Step::BoSettle,
+        "settleCall" => {
+            arg("mode", "call".into());
+            Step::BoSettle
+        }
+        "advanceSend" => Step::BoAdvance,
+        "expireSend" => Step::BoExpire,
+        "cancelSend" => Step::BoCancel,
+        "openSend" => Step::BoOpenCase,
+        "pay" => Step::BoPay,
+        "sweep" => {
+            arg("token", text.clone());
+            Step::BoOwed
+        }
+        _ => {
+            arg("token", text.clone());
+            Step::BoSweep
+        }
+    };
+    if !kit.is_empty() && matches!(step, Step::BoCommit | Step::BoDispute) {
+        arg("kit", kit);
+    }
+    Some(Act { step, args })
+}
+
 pub fn acts(r: &BRow) -> Vec<&'static str> {
     eravon_cli::deskops::buyerpage::acts(r, read_only)
 }
@@ -65,6 +142,21 @@ mod budget_acts_tests {
         assert_eq!(acts(&row(Word::ConfirmHanded, Access::Key)), &["confirm", "advance"]);
         assert_eq!(acts(&row(Word::AwaitConfirm, Access::Company)), &["confirm", "dispute", "advance"]);
         assert!(acts(&row(Word::AwaitConfirm, Access::ByCall)).is_empty());
+    }
+
+    #[test]
+    fn only_a_keyed_order_with_a_seated_judge_may_be_complained_about() {
+        use eravon_orders::status::Word;
+        let z = eravon_terms::u256::U256::ZERO;
+        let seated = |access| {
+            let mut r = row(Word::Disputed, access);
+            r.row.chain = Some(eravon_dispute::view::CaseView { phase: 2, seats: 1, premium: z, deposit: z, lf_held: z, pending_redraw: false, redraw_deadline: 0, judge: format!("0x{}", "ab".repeat(20)), accepted: 0, window_end: 0, seat_state: None, amount: z, token: String::new(), buyer_payout: String::new(), seller_fund: String::new(), seller_payout: String::new(), lf: z, events: Vec::new(), past: false, logic: String::new() });
+            r
+        };
+        assert!(crate::house::complaint::buyer_may(&seated(Access::Key)).is_ok());
+        assert!(crate::house::complaint::buyer_may(&seated(Access::ByCall)).is_err(), "victim: a buyer viewing an order read-only offered a complaint that is then refused");
+        assert!(crate::house::complaint::buyer_may(&seated(Access::Company)).is_err(), "victim: a company-mode buyer offered a complaint that is then refused");
+        assert!(crate::house::complaint::buyer_may(&row(Word::Disputed, Access::Key)).is_err(), "no seated judge, nothing to complain about");
     }
 
     #[test]
@@ -130,6 +222,7 @@ pub(super) fn row_out(r: &BRow) -> Out {
 }
 
 pub(super) fn detail_rows(data: &str, r: &BRow, w: &eravon_cli::shared::Wire, owners: &[String]) -> Out {
+    crate::house::gasusd::read_on(w, crate::house::desk::wall_now());
     eravon_cli::deskops::buyerpage::detail_out(data, r, w, owners, fee_line)
 }
 

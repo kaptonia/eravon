@@ -278,6 +278,7 @@ fn orders_send(sh: &mut Shell, a: &Act, x: Sends) -> Said {
     }
     sh.desk.retry_on(crate::task::Kind::Orders, a.clone());
     let now = sh.desk.now();
+    sh.desk.act_company = sh.desk.sh.seller.orders.as_ref().is_some_and(|o| o.co.is_some());
     sh.spawn_orders(Site::Sheet(site), true, move |mut o, t| {
         let key = key.bound(t);
         match x {

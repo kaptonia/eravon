@@ -123,16 +123,21 @@ pub const LANE_POINTS: u64 = 3;
 pub const PACE_SPAN: u64 = 32;
 
 pub fn check<T: Transport>(t: &T, table: &Table, tokens: &[String]) -> Presence {
+    check_each(t, table, tokens, &|_| {})
+}
+
+pub fn check_each<T: Transport>(t: &T, table: &Table, tokens: &[String], done: &dyn Fn(usize)) -> Presence {
     crate::mark::mark(crate::mark::FEATURE);
     let mut verdicts = Vec::new();
     let mut decimals = Vec::new();
-    for c in Contract::ALL {
+    for (i, c) in Contract::ALL.into_iter().enumerate() {
         match (c.way(), c.at()) {
             (Way::Coin, _) => verdicts.extend(coins(t, table, tokens, &mut decimals)),
             (Way::CodeAt, Some(at)) => verdicts.push(code_at(t, table, c, at)),
             (Way::Pinned(pin), Some(at)) => verdicts.push(pinned(table, c, at, pin)),
             (_, None) => verdicts.push(Verdict { contract: c, at: String::new(), checked: Checked::NoContract, lack: Some(Lack::NoCode) }),
         }
+        done(i + 1);
     }
     Presence { verdicts, guild_lane: guild_lane(t, table), block_ms: block_ms(t, table), decimals }
 }

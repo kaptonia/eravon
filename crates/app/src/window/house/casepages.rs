@@ -1,6 +1,6 @@
 use super::*;
 use crate::house::i18n::{filln, Key as K};
-use eravon_cands::lapse::{Case, Clocks, Lapse, Outcome};
+use eravon_cands::lapse::Clocks;
 use eravon_ui::card::Show;
 
 fn w(k: K) -> String {
@@ -21,13 +21,7 @@ fn span(secs: u64) -> String {
     span_text(secs)
 }
 
-pub(in crate::window) fn lapse_word(l: Lapse) -> String {
-    w(match l {
-        Lapse::FullRefund => K::LapseFullRefund,
-        Lapse::Half => K::LapseHalf,
-        Lapse::ToSeller => K::LapseToSeller,
-    })
-}
+pub(in crate::window) use crate::house::shown::case::lapse_word;
 
 pub(in crate::window) fn link_row(ui: &mut egui::Ui, f: &mut card::Form, title: &str, url: &str) -> bool {
     let room = (f_width(ui) * 0.55).max(eravon_ui::house::ROW_VALUE_MIN_W);
@@ -109,10 +103,10 @@ pub(in crate::window) fn lapse_section(ui: &mut egui::Ui, rows: &[LapseRow]) -> 
     card::section(ui, &w(K::CandsQLapse), "", |ui| {
         card::form(ui, |ui, f| {
             for r in rows {
-                let title = format!("{} · {}", w(if r.guild { K::CandsGuild } else { K::PlCands }), r.name);
+                let title = crate::house::shown::case::lapse_who(&r.name, r.guild);
                 match &r.clocks {
                     Ok(ck) => {
-                        let sub = format!("{} · {}", filln(K::LapseOfferWindow, &[&span(ck.offer_window)]), filln(K::LapseRulingWindow, &[&span(ck.ruling_window)]));
+                        let sub = crate::house::shown::case::lapse_windows(ck);
                         let word = lapse_word(ck.lapse);
                         let (resp, _) = f.line(ui, None, &title, &sub, false, true, c_ink(), |ui| {
                             ui.label(egui::RichText::new(&word).font(Type::Note.font()).color(c(C::Ink2)));
@@ -135,29 +129,11 @@ fn c_ink() -> egui::Color32 {
     c(C::Ink)
 }
 
-fn outcome_word(o: Outcome) -> String {
-    match o {
-        Outcome::Refund => w(K::LapseFullRefund),
-        Outcome::Redraw => w(K::LapseRedraw),
-        Outcome::ConfirmAsUsual => w(K::LapseGoesOn),
-        Outcome::Lapse(l) => lapse_word(l),
-    }
-}
-
 pub(in crate::window) fn lapse_page(ui: &mut egui::Ui, name: &str, guild: bool, ck: &Clocks) {
-    Win::hero(ui, &format!("{} · {name}", w(if guild { K::CandsGuild } else { K::PlCands })), &w(K::CandsQLapse), &[]);
-    let to = lapse_word(ck.lapse);
+    Win::hero(ui, &crate::house::shown::case::lapse_who(name, guild), &w(K::CandsQLapse), &[]);
     card::section(ui, &w(K::LapseCases), "", |ui| {
         card::form(ui, |ui, f| {
-            for k in Case::ALL {
-                let (title, sub) = match k {
-                    Case::NotTaken => (filln(K::LapseNotTaken, &[&span(ck.offer_window)]), w(if guild { K::LapseNotTakenGuildSub } else { K::LapseNotTakenSub })),
-                    Case::ResignBeforeDelivery => (w(K::LapseBeforeDelivery), if guild { format!("{} · {}", w(K::LapseDepositBack), w(K::LapseNoRedraw)) } else { w(K::LapseDepositBack) }),
-                    Case::ResignAfterDelivery => (w(K::LapseAfterDelivery), filln(K::LapseAfterDeliverySub, &[&to])),
-                    Case::ResignInDispute => (w(K::LapseInDispute), w(K::LapseInDisputeSub)),
-                    Case::NoRuling => (filln(K::LapseNoRuling, &[&span(ck.ruling_window)]), w(K::LapseNoRulingSub)),
-                };
-                let word = outcome_word(k.outcome(ck.lapse, guild));
+            for (title, sub, word) in crate::house::shown::case::lapse_rows(ck, guild) {
                 let _ = f.line(ui, None, &title, &sub, false, false, c(C::Ink), |ui| {
                     ui.label(egui::RichText::new(&word).font(Type::Note.font()).color(c(C::Ink2)));
                 });
@@ -167,9 +143,7 @@ pub(in crate::window) fn lapse_page(ui: &mut egui::Ui, name: &str, guild: bool, 
     details_card(ui, "lapse-raw", &[("offerWindow", kv::Val::Figure(ck.offer_window.to_string())), ("rulingWindow", kv::Val::Figure(ck.ruling_window.to_string())), ("lapseDefault", kv::Val::Figure(ck.lapse.word().to_string()))]);
 }
 
-pub(in crate::window) fn text_state(on_board: bool) -> String {
-    w(if on_board { K::GoodsTextOnBoard } else { K::GoodsTextDigestOnly })
-}
+pub(in crate::window) use crate::house::shown::case::board_word as text_state;
 
 pub(in crate::window) fn description_section(ui: &mut egui::Ui, states: [&str; 2], page: Option<&str>) -> Option<Asked> {
     let mut hit = None;
@@ -257,22 +231,11 @@ pub(in crate::window) fn bench_page(
     fees: &Fees,
     sat: &str,
 ) -> Option<Asked> {
-    use crate::house::case::Track;
     let mut hit = None;
     let seated = card.and_then(|c| c.as_ref().ok());
+    let (title, sub, pill_say, shade, name, gname) = crate::house::shown::case::bench_head(crate::lang::lang(), bench, card, guild_name, sat);
     let sat = Some(sat).filter(|a| a.trim_start_matches("0x").chars().any(|x| x != '0'));
-    let guild = bench.and_then(|b| b.as_ref().ok()).and_then(|b| match &b.track {
-        Track::Guild(g) => Some(g.clone()),
-        Track::Named(_) => None,
-    });
-    let gname = guild.as_ref().map(|g| guild_name.map(str::to_string).unwrap_or_else(|| eravon_orders::table::short(g)));
-    let name = seated.map(|c| c.name.clone().unwrap_or_else(|| eravon_orders::table::short(&c.address))).or_else(|| sat.map(eravon_orders::table::short));
-    let (title, sub, pill) = match (&name, &gname) {
-        (Some(n), Some(g)) => (n.clone(), filln(K::CaseJudgeBy, &[g]), (w(K::OrdersJudgeAccepted), eravon_ui::palette::Tone::Ok)),
-        (Some(n), None) => (n.clone(), w(K::CaseJudgeTitle), (w(K::OrdersJudgeAccepted), eravon_ui::palette::Tone::Ok)),
-        (None, Some(g)) => (g.clone(), filln(K::CaseNotDrawn, &[g]), (w(K::OrdersFacePendingRedraw), eravon_ui::palette::Tone::Warn)),
-        (None, None) => (w(K::CaseJudgeTitle), String::new(), (w(K::OrdersFacePendingRedraw), eravon_ui::palette::Tone::Warn)),
-    };
+    let pill = (pill_say, tone(shade));
     Win::hero(ui, &title, &sub, &[hero_pill(&pill.0, pill.1)]);
     if let Some(t) = page_tabs(ui, "case-judge-tabs", &[w(K::CandsTabOverview), w(K::CandsLaw), w(K::CandsTabQuotes)], tab) {
         hit = Some(Asked::Tab(t));
@@ -328,7 +291,7 @@ pub(in crate::window) fn bench_page(
             }
             Some(Ok(b)) => {
                 if let Ok(cv) = &b.covenant {
-                    let head = format!("{} · {}", w(if guild.is_some() { K::CandsGuildLaw } else { K::CaseJudgeCovenant }), w(K::CaseBound));
+                    let head = format!("{} · {}", w(if gname.is_some() { K::CandsGuildLaw } else { K::CaseJudgeCovenant }), w(K::CaseBound));
                     card::section(ui, &head, "", |ui| text_whole(ui, &cv.text));
                     let version = cv.version.map(|v| v.to_string()).unwrap_or_default();
                     details_card(ui, "case-covenant-raw", &[(&w(K::CaseCovenantWord), kv::Val::Mono(cv.word.clone())), (&w(K::Version), kv::Val::Figure(version)), (&w(K::CasePublisher), kv::Val::Mono(cv.publisher.clone()))]);

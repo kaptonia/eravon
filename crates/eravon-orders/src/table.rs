@@ -460,6 +460,7 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
             .and_then(|b| eravon_link::receipt::receipt(&b).ok())
             .map(|r| r.terms_hash)
             .unwrap_or_default();
+        let product = product_named(data, me, product, &terms_hash, chain.as_ref());
         rows.push(Row {
             chain_id: reach.on(),
             instance,
@@ -564,6 +565,15 @@ pub fn status_of(r: &Row, chain: Option<&CaseView>) -> Result<Status, Why> {
 }
 
 pub const PART_GOODS_TEXT: &str = eravon_goods::goods::PART_GOODS_TEXT;
+
+fn product_named(data: &str, me: &str, product: String, terms_hash: &str, chain: Option<&CaseView>) -> String {
+    if !product.is_empty() {
+        return product;
+    }
+    let opened = chain.and_then(|v| v.events.iter().find(|e| e.name == "Opened")).map(|e| e.args.clone()).unwrap_or_default();
+    let hashes: Vec<&str> = std::iter::once(terms_hash).chain(opened.iter().map(String::as_str)).collect();
+    eravon_goods::goods::by_terms(data, me, &hashes).map(|d| d.name).unwrap_or_default()
+}
 
 fn terms_facts(data: &str, me: &str, o: &Order) -> (String, String) {
     let Ok(b) = order::part(data, me, &o.id, &order::part_terms()) else { return Default::default() };

@@ -249,6 +249,20 @@ pub fn pick_token(data: &str, chain: u64, cell: &str) -> Result<String, Fault> {
     }
 }
 
+pub fn own_cands(data: &str, me: &str, pieces: &[Row], lead: &str, lead_cands: &[String]) -> Vec<(u64, Vec<String>)> {
+    let mut lead_sorted = lead_cands.to_vec();
+    lead_sorted.sort();
+    pieces
+        .iter()
+        .filter(|r| r.id != lead)
+        .filter_map(|r| {
+            let mut c = super::view::load_edit(data, me, &r.id).ok()?.cands;
+            c.sort();
+            (c != lead_sorted).then_some((r.chain, c))
+        })
+        .collect()
+}
+
 pub fn token_set(data: &str, me: &str, id: &str) -> Option<String> {
     super::view::record(data, me, id).ok()?.field(field::TOKEN_SET).map(str::to_string)
 }
@@ -343,7 +357,8 @@ pub struct Done {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn save_group<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Draft, from: u64, chains: &[u64], every: bool, set: &[(u64, String)], act: Act) -> Result<(Vec<Done>, Plan), Fault> {
+#[allow(clippy::too_many_arguments)]
+pub fn save_group<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Draft, from: u64, chains: &[u64], every: bool, set: &[(u64, String)], cands_on: &[(u64, Vec<String>)], act: Act) -> Result<(Vec<Done>, Plan), Fault> {
     let first = make(from);
     let (lead_token, sets) = sets_of(first.data, from, &d.token, chains, set)?;
     let p = plan(first.data, first.me, lead, chains)?;
@@ -369,6 +384,11 @@ pub fn save_group<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Dra
         c.mark = Some(Mark { group: group.clone().unwrap_or_default(), every, token });
         let mut dd = d.clone();
         dd.token = piece_token(c.data, from, chain, &lead_token, own.as_deref());
+        if chain != from {
+            if let Some((_, cs)) = cands_on.iter().find(|(x, _)| *x == chain) {
+                dd.cands = cs.clone();
+            }
+        }
         let got = match act {
             Act::Save => save(&c, id.as_deref(), &dd),
             Act::Publish => publish_recorded(&c, id.as_deref(), &dd),
@@ -489,7 +509,7 @@ mod group_tests {
         let mut d = Draft::default();
         d.name = "两条链的货".into();
         d.price = "9".into();
-        let (done, _) = save_group(&make, None, &d, 1, &[1, 10], true, &[], Act::Save).expect("存得下");
+        let (done, _) = save_group(&make, None, &d, 1, &[1, 10], true, &[], &[], Act::Save).expect("存得下");
         assert_eq!(done.len(), 2);
         let ids: Vec<String> = done.iter().map(|x| x.got.as_ref().expect("每件存成").id.clone()).collect();
         let rows = list(&at.data, &at.me, "").expect("列得出");
@@ -499,15 +519,54 @@ mod group_tests {
         assert!(piece(&ids[0]).every && piece(&ids[1]).every, "the switch is written on every piece");
         assert_eq!(groups(rows, &[1, 10]).len(), 1, "one row in the table");
         d.price = "11".into();
-        let (again, _) = save_group(&make, Some(&ids[0]), &d, 1, &[1, 10], false, &[], Act::Save).expect("同改");
+        let (again, _) = save_group(&make, Some(&ids[0]), &d, 1, &[1, 10], false, &[], &[], Act::Save).expect("同改");
         assert_eq!(again.iter().map(|x| x.got.as_ref().expect("存成").id.clone()).collect::<Vec<_>>(), ids, "a change saves the same pieces");
         for id in &ids {
             assert_eq!(load(&at.data, &at.me, id).expect("读得回").price, "11", "every piece takes the change");
         }
-        let (_, plan) = save_group(&make, Some(&ids[0]), &d, 1, &[1], false, &[], Act::Save).expect("去掉一条链");
+        let (_, plan) = save_group(&make, Some(&ids[0]), &d, 1, &[1], false, &[], &[], Act::Save).expect("去掉一条链");
         assert_eq!(plan.drop_drafts, vec![(10, ids[1].clone())]);
         assert!(record(&at.data, &at.me, &ids[1]).is_err(), "a draft on a chain taken off is deleted");
         assert_eq!(pieces_of(&at.data, &at.me, &ids[0]).expect("还在").len(), 1);
+    }
+
+    #[test]
+    fn each_chain_keeps_its_own_candidates_and_a_chain_without_its_own_follows_the_first() {
+        let at = home(&[1, 10]);
+        let k = crate::sign::Signer::locked();
+        let make = |chain: u64| Ctx { data: &at.data, writer: "goods-test", now: NOW, me: &at.me, registries: &[], signer: &k, route: Err(("E_TEST".into(), "no route".into())), chain, mark: None };
+        let (a, b) = ("0x00000000000000000000000000000000000000a1".to_string(), "0x00000000000000000000000000000000000000b2".to_string());
+        let mut d = Draft::default();
+        d.name = "两条链各选判官".into();
+        d.cands = vec![a.clone()];
+        let (done, _) = save_group(&make, None, &d, 1, &[1, 10], false, &[], &[(10, vec![b.clone()])], Act::Save).expect("存得下");
+        let ids: Vec<String> = done.iter().map(|x| x.got.as_ref().expect("每件存成").id.clone()).collect();
+        assert_eq!(load_edit(&at.data, &at.me, &ids[0]).expect("首件").cands, vec![a.clone()], "the first chain keeps the draft's picks");
+        assert_eq!(load_edit(&at.data, &at.me, &ids[1]).expect("第二件").cands, vec![b], "victim: a seller who picked another judge on the second chain finds the first chain's judge there");
+        let _ = save_group(&make, Some(&ids[0]), &d, 1, &[1, 10], false, &[], &[], Act::Save).expect("再存");
+        assert_eq!(load_edit(&at.data, &at.me, &ids[1]).expect("第二件").cands, vec![a], "no picks of its own: the chain follows the first");
+    }
+
+    #[test]
+    fn an_edit_that_carries_each_pieces_own_candidates_keeps_them_and_one_that_follows_the_first_still_follows() {
+        let at = home(&[1, 10, 11155111]);
+        let k = crate::sign::Signer::locked();
+        let make = |chain: u64| Ctx { data: &at.data, writer: "goods-test", now: NOW, me: &at.me, registries: &[], signer: &k, route: Err(("E_TEST".into(), "no route".into())), chain, mark: None };
+        let (a, b, c) = ("0x00000000000000000000000000000000000000a1".to_string(), "0x00000000000000000000000000000000000000b2".to_string(), "0x00000000000000000000000000000000000000c3".to_string());
+        let mut d = Draft::default();
+        d.name = "三条链".into();
+        d.cands = vec![a.clone()];
+        let (done, _) = save_group(&make, None, &d, 1, &[1, 10, 11155111], false, &[], &[(10, vec![b.clone()])], Act::Save).expect("存得下");
+        let ids: Vec<String> = done.iter().map(|x| x.got.as_ref().expect("每件存成").id.clone()).collect();
+        let pieces = pieces_of(&at.data, &at.me, &ids[0]).expect("三件");
+        let lead = load_edit(&at.data, &at.me, &ids[0]).expect("首件");
+        let own = own_cands(&at.data, &at.me, &pieces, &ids[0], &lead.cands);
+        assert_eq!(own, vec![(10, vec![b.clone()])], "only the piece with picks of its own is carried");
+        d.price = "12".into();
+        d.cands = vec![c.clone()];
+        save_group(&make, Some(&ids[0]), &d, 1, &[1, 10, 11155111], false, &[], &own, Act::Save).expect("改价再存");
+        assert_eq!(load_edit(&at.data, &at.me, &ids[1]).expect("第二件").cands, vec![b], "victim: a seller who picked per chain in the window and then changed the price from the command line finds the second chain's judge replaced");
+        assert_eq!(load_edit(&at.data, &at.me, &ids[2]).expect("第三件").cands, vec![c], "a chain without picks of its own follows the first");
     }
 
     #[test]
@@ -515,7 +574,7 @@ mod group_tests {
         let at = home(&[1, 10]);
         let k = crate::sign::Signer::locked();
         let make = |chain: u64| Ctx { data: &at.data, writer: "goods-test", now: NOW, me: &at.me, registries: &[], signer: &k, route: Err(("E_TEST".into(), "no route".into())), chain, mark: None };
-        let (done, _) = save_group(&make, None, &Draft::default(), 1, &[1, 10], false, &[], Act::Publish).expect("走得完");
+        let (done, _) = save_group(&make, None, &Draft::default(), 1, &[1, 10], false, &[], &[], Act::Publish).expect("走得完");
         assert!(done.iter().all(|x| x.got.is_err()), "publishing a group unseen and locked writes no version anywhere");
         assert!(list(&at.data, &at.me, "").expect("列得出").is_empty());
     }
@@ -559,33 +618,33 @@ mod group_tests {
         d.name = "自定义链上的货".into();
         d.price = "2".into();
         d.token = addr("d5");
-        let (done, _) = save_group(&make, None, &d, 1, &[1, 10], false, &[], Act::Save).expect("存得下");
+        let (done, _) = save_group(&make, None, &d, 1, &[1, 10], false, &[], &[], Act::Save).expect("存得下");
         let ids: Vec<String> = done.iter().map(|x| x.got.as_ref().expect("每件存成").id.clone()).collect();
         let coin = |i: usize| load(&at.data, &at.me, &ids[i]).expect("读得回").token;
         assert_eq!(coin(1), "ONLYMAIN", "no coin of that symbol on the other chain and none set: the piece names the coin it lacks");
         let lead = Some(ids[0].as_str());
-        save_group(&make, lead, &d, 1, &[1, 10], false, &[(10, addr("ac"))], Act::Save).expect("设这一件的币");
+        save_group(&make, lead, &d, 1, &[1, 10], false, &[(10, addr("ac"))], &[], Act::Save).expect("设这一件的币");
         assert_eq!((coin(0), coin(1)), (addr("d5"), addr("ac")), "victim: a seller on a chain of their own; the piece takes the coin set for it and the lead keeps its own");
-        save_group(&make, lead, &d, 1, &[1, 10], false, &[], Act::Save).expect("再存一回");
+        save_group(&make, lead, &d, 1, &[1, 10], false, &[], &[], Act::Save).expect("再存一回");
         assert_eq!(coin(1), addr("ac"), "saved again without naming it: the coin set for the piece stays");
-        save_group(&make, lead, &d, 1, &[1, 10], false, &[(10, "OTHER".into())], Act::Save).expect("按币名设");
+        save_group(&make, lead, &d, 1, &[1, 10], false, &[(10, "OTHER".into())], &[], Act::Save).expect("按币名设");
         assert_eq!(coin(1), addr("f3"), "a coin named by its label on that chain");
-        let not_there = save_group(&make, lead, &d, 1, &[1, 10], false, &[(10, addr("99"))], Act::Save).map(|_| ()).expect_err("表外的币");
+        let not_there = save_group(&make, lead, &d, 1, &[1, 10], false, &[(10, addr("99"))], &[], Act::Save).map(|_| ()).expect_err("表外的币");
         assert_eq!(not_there.name(), E_GOODS_TOKEN_NOT_ON_CHAIN, "a coin not listed on that chain is refused by name");
         assert_eq!(coin(1), addr("f3"), "a refused set writes nothing");
-        let off = save_group(&make, lead, &d, 1, &[1, 10], false, &[(137, addr("ac"))], Act::Save).map(|_| ()).expect_err("发布链外");
+        let off = save_group(&make, lead, &d, 1, &[1, 10], false, &[(137, addr("ac"))], &[], Act::Save).map(|_| ()).expect_err("发布链外");
         assert_eq!(off.name(), E_GOODS_TOKEN_NOT_ON_CHAIN, "a chain the product is not published on is refused by name");
         let usdc = |c: u64| eravon_vault::tokens::list(&at.data).into_iter().find(|r| r.chain == c && r.label == "USDC").map(|r| r.address).expect("出厂表里有");
         let mut d2 = d.clone();
         d2.token = usdc(1);
-        save_group(&make, lead, &d2, 1, &[1, 10], false, &[], Act::Save).expect("首件换币");
+        save_group(&make, lead, &d2, 1, &[1, 10], false, &[], &[], Act::Save).expect("首件换币");
         assert_eq!(coin(1), usdc(10), "the lead's new coin has one row of its symbol on the other chain: the piece follows it");
-        let follows = save_group(&make, lead, &d2, 1, &[1, 10], false, &[(10, addr("ac"))], Act::Save).map(|_| ()).expect_err("推得出时另设");
+        let follows = save_group(&make, lead, &d2, 1, &[1, 10], false, &[(10, addr("ac"))], &[], Act::Save).map(|_| ()).expect_err("推得出时另设");
         assert_eq!(follows.name(), E_GOODS_TOKEN_FOLLOWS, "a set the lead's coin overrides is refused, not dropped in silence");
-        save_group(&make, lead, &d, 1, &[1, 10], false, &[], Act::Save).expect("首件换回");
+        save_group(&make, lead, &d, 1, &[1, 10], false, &[], &[], Act::Save).expect("首件换回");
         assert_eq!(coin(1), addr("f3"), "the lead's coin cannot be named there again: the coin the seller set comes back");
         put(vec![own(1, "d5", "ONLYMAIN"), own(10, "ac", "AC")]);
-        save_group(&make, lead, &d, 1, &[1, 10], false, &[], Act::Save).expect("币表删了那一枚");
+        save_group(&make, lead, &d, 1, &[1, 10], false, &[], &[], Act::Save).expect("币表删了那一枚");
         assert_eq!(coin(1), "ONLYMAIN", "the coin set for the piece is gone from its chain: the piece lacks a coin and names it; the lead's is not copied");
     }
 

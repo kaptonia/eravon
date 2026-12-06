@@ -216,8 +216,8 @@ fn route_of(addr: &str, seller: &str, company: Option<&str>, acting: &mut dyn Fn
 
 
 
-pub(crate) fn opens(data: &str, addr: &str) -> eravon_watch::send::Opens {
-    eravon_payways::ways::read(data, addr).map_or(eravon_watch::send::Opens::Off, |w| eravon_watch::send::Opens::auto(w.auto_open))
+pub(crate) fn opens() -> eravon_watch::send::Opens {
+    eravon_watch::send::Opens::Own
 }
 
 fn route_local(data: &str, addr: &str, o: &Order) -> Option<Result<Option<String>, Said>> {

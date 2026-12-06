@@ -14,7 +14,7 @@ pub(super) fn step(shown: &mut Vec<Secret>, sh: &mut Shell, act: Action, st: &In
                 Ok(p) => Secret::of(&p),
                 Err(e) => return Some(Err(e)),
             };
-            match crate::action::apply_settled(sh, Fam::CliPassAdd { note, pin }) {
+            match crate::house::drive::applied(sh, Fam::CliPassAdd { note, pin }) {
                 Applied::CliPassAdded { pass, row } => {
                     shown.push(pass);
                     Ok(format!("{} · {} · {}", act.name(), row.tag, row.note))

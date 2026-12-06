@@ -3,63 +3,68 @@ use super::*;
 pub(super) fn list(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let ks = eravon_vault::keyset::buyer(&*c.session(f.one("--passcode"))?, &who).map_err(home::down)?;
-    let w = shared::wire(f, c, Some(&who))?;
-    let from = f.int_or("--from-block", 0).map_err(|_| Fault::Arg("--from-block 要是整数".into()))?;
-    let to = shared::upto(f)?;
-    let sweep = eravon_scan::scan::by_keys(&w.t, &w.table, &w.logic, eravon_scan::scan::Side::Buyer, &ks.keys, from, to, &[])?;
-    let mut local = Vec::new();
-    for owner in &ks.owners {
-        local.extend(home::or_missing((|| Ok(c.read()?.list(owner, Box_::Packs)?))())?);
-    }
-    let on_chain: Vec<String> = sweep.cases.iter().map(|x| x.case_id.clone()).collect();
+    let unread = shared::no_nodes(f, c, &who)?;
+    let w = if unread { None } else { Some(shared::wire(f, c, Some(&who))?) };
+    let chain = w.as_ref().map_or(c.chain, |w| w.chain_id);
+    let sweep = match &w {
+        Some(w) => {
+            let from = f.int_or("--from-block", 0).map_err(|_| Fault::Arg("--from-block 要是整数".into()))?;
+            let to = shared::upto(f)?;
+            Some(eravon_scan::scan::by_keys(&w.t, &w.table, &w.logic, eravon_scan::scan::Side::Buyer, &ks.keys, from, to, &[])?)
+        }
+        None => None,
+    };
+    let on_chain: Vec<String> = sweep.iter().flat_map(|s| s.cases.iter().map(|x| x.case_id.clone())).collect();
     let pack_chain = |owner: &str, r: &eravon_store::record::Record| c.read().ok().and_then(|s| s.part(owner, Box_::Packs, &r.id, "pack.json").ok()).and_then(|b| k3::pack::pack(&b).ok()).map(|p| p.chain_id);
     let mut pending: Vec<Out> = Vec::new();
     for owner in &ks.owners {
         let held = home::or_missing((|| Ok(c.read()?.list(owner, Box_::Packs)?))())?;
         for r in held.iter().filter(|r| r.field("caseId").is_some_and(|c| !on_chain.iter().any(|x| x.eq_ignore_ascii_case(c)))) {
             let on = pack_chain(owner, r);
-            if on.is_some_and(|x| x != w.chain_id) {
+            if on.is_some_and(|x| x != chain) {
                 continue;
             }
             let Out::O(mut m) = r.row() else { continue };
-            m.push(("chainId", Out::N(on.unwrap_or(w.chain_id))));
+            m.push(("chainId", Out::N(on.unwrap_or(chain))));
             m.sort_by(|a, b| a.0.cmp(b.0));
             pending.push(Out::O(m));
         }
     }
-    let _ = &local;
+    let cases: Vec<Out> = sweep
+        .iter()
+        .flat_map(|s| s.cases.iter())
+        .map(|x| {
+            Out::O(vec![
+                ("block", Out::N(x.block)),
+                ("caseId", Out::S(x.case_id.clone())),
+                ("chainId", Out::N(chain)),
+                ("instance", Out::S(x.instance.clone())),
+                ("seller", Out::S(x.seller.clone())),
+                ("tx", Out::S(x.tx.clone())),
+            ])
+        })
+        .collect();
+    let count = cases.len() as u64;
     let mut rows = vec![
-        ("agreement", Out::S(sweep.agreement.to_string())),
-        ("chainId", Out::N(w.chain_id)),
-        (
-            "cases",
-            Out::A(
-                sweep
-                    .cases
-                    .iter()
-                    .map(|x| {
-                        Out::O(vec![
-                            ("block", Out::N(x.block)),
-                            ("caseId", Out::S(x.case_id.clone())),
-                            ("chainId", Out::N(w.chain_id)),
-                            ("instance", Out::S(x.instance.clone())),
-                            ("seller", Out::S(x.seller.clone())),
-                            ("tx", Out::S(x.tx.clone())),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        ("count", Out::N(sweep.cases.len() as u64)),
-        ("foreign", Out::N(sweep.foreign)),
+        ("agreement", Out::S(sweep.as_ref().map(|s| s.agreement.to_string()).unwrap_or_default())),
+        ("chainId", Out::N(chain)),
+        ("cases", Out::A(cases)),
+        ("count", Out::N(count)),
+        ("foreign", Out::N(sweep.as_ref().map_or(0, |s| s.foreign))),
         ("pending", Out::A(pending)),
-        ("rows", page_rows(c, f, &who, &w)?),
+        ("rows", page_rows(c, f, &who, w.as_ref(), chain)?),
     ];
-    rows.extend(w.rows());
+    match &w {
+        Some(w) => rows.extend(w.rows()),
+        None => {
+            rows.push(("unscanned", shared::no_nodes_said(chain).out()));
+            rows.extend(shared::unread_wire());
+        }
+    }
     Ok(ok(rows))
 }
 
-fn page_rows(c: &Ctx, f: &Flags, who: &str, w: &shared::Wire) -> R<Out> {
+fn page_rows(c: &Ctx, f: &Flags, who: &str, w: Option<&shared::Wire>, chain: u64) -> R<Out> {
     use crate::deskops::buyerpage as bp;
     let done = match f.opt("--tab").as_deref() {
         None => None,
@@ -72,7 +77,14 @@ fn page_rows(c: &Ctx, f: &Flags, who: &str, w: &shared::Wire) -> R<Out> {
     let shut = |at: String, kind: String, why: String| format!("{at} · {kind} · {why}");
     let page = bp::Page { tokens: &tokens, private_goods: "", company_shut: &shut, company_row: bp::Page::company_row_of, column_holder: bp::column_holder };
     let mut owners = Vec::new();
-    let t = match bp::rows_of(&session, &c.data, who, w, &page, &mut owners) {
+    let got = match w {
+        Some(w) => bp::rows_of(&session, &c.data, who, w, &page, &mut owners),
+        None => {
+            let said = shared::no_nodes_said(chain);
+            bp::rows_unread(&session, &c.data, who, chain, (said.name, said.detail), &page, &mut owners)
+        }
+    };
+    let t = match got {
         Ok(t) => t,
         Err(s) => return Ok(s.out()),
     };

@@ -72,6 +72,7 @@ pub(super) fn zk_of(data: &str, me: &str) -> Result<(bool, String), Said> {
 
 impl BOrders {
     pub fn confirm_open(&mut self, data: &str, me: &str) {
+        self.judge_named_read(data, me);
         let c = self.with_open(data, me, |w, r| act::confirm_card(w, &r.case()).map_err(bad));
         if let (Some(o), Some(c)) = (self.open.as_mut(), c) {
             o.card = Some(c);
@@ -79,6 +80,7 @@ impl BOrders {
     }
 
     pub fn refund_open(&mut self, data: &str, me: &str, home: &str) {
+        self.judge_named_read(data, me);
         let c = self.with_open(data, me, |w, r| act::refund_view(w, &r.case()).map_err(bad));
         let first = self.open_company().then(|| kits_of(data, me, home));
         if let (Some(o), Some(c)) = (self.open.as_mut(), c) {
@@ -95,6 +97,7 @@ impl BOrders {
     }
 
     pub fn offer_paste(&mut self, data: &str, me: &str, text: &str) {
+        self.judge_named_read(data, me);
         let c = self.with_open(data, me, |w, r| (act::offer(w, &r.case(), text).map_err(bad), r.clone(), eravon_standard::precheck::chain_now(&w.t, &w.table)));
         let Some((c, r, now)) = c else { return };
         if c.is_ok() {
@@ -110,6 +113,7 @@ impl BOrders {
     }
 
     pub fn offers_scan(&mut self, data: &str, me: &str) {
+        self.judge_named_read(data, me);
         let c = self.with_open(data, me, |w, r| {
             let case = r.case();
             let list = act::offers(w, &case).map_err(bad)?;
@@ -250,6 +254,39 @@ impl BOrders {
             Some(Err(f)) => self.said = Some(bad(f)),
             None => {}
         }
+    }
+
+    pub fn pay_here(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, registries: &[String], now: u64) {
+        if !self.ticket.live() {
+            self.said = Some(crate::house::stale());
+            return;
+        }
+        let Some(r) = self.open.as_ref().and_then(|o| self.find(&o.instance)).cloned() else {
+            self.said = Some(Said::bad("E_P5_NONE", crate::house::i18n::t(crate::house::i18n::Key::BoOpenFirst)));
+            return;
+        };
+        let t = self.ticket.clone();
+        let stop = move || !t.live();
+        let got = (|| -> Result<Said, Said> {
+            key_party(&r).map_err(|note| Said::bad(E_READONLY, note))?;
+            let bytes = r.pack.as_ref().ok_or_else(|| Said::bad("E_P6_NO_PACK", crate::house::i18n::t(crate::house::i18n::Key::BoTermsMissing)))?;
+            let pk = eravon_link::pack::pack(bytes).map_err(|f| Said::bad(f.token.name(), crate::house::i18n::t(crate::house::i18n::Key::BoTermsMissing)))?;
+            let (p, rc) = (&pk.listing, &pk.receipt);
+            let n = usize::try_from(rc.candidate).map_err(|_| Said::bad("E_P3_QUOTE", crate::house::i18n::t(crate::house::i18n::Key::BoTermsMissing)))?;
+            let sig = eravon_watch::poll::sig_bytes(&rc.sig).map_err(|(n, d)| Said::bad(&n, d))?;
+            let signed = eravon_cli::buyer::Signed { instance: pk.instance.clone(), case_id: pk.case_id.clone(), order_digest: String::new(), sig: eravon_cli::answer::hex(&sig), receipt: rc.bytes.clone(), pack: bytes.clone() };
+            let taken = eravon_pay::pay::Taken { candidate: n, payout: rc.buyer_payout.to_ascii_lowercase(), buyer_key: rc.buyer_key.to_ascii_lowercase(), bumped: false, open_by: rc.open_by, prev: rc.prev.clone(), signed, sent: String::new() };
+            let c = eravon_pay::check::Chain::of(data, me, p.chain_id, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
+            let mut took = Some(taken.clone());
+            let paid = eravon_pay::pay::pay(&eravon_pay::pay::PayIn { c: &c, s, link: &[], listing: &[], p, candidate: n, payout: &taken.payout, writer: crate::house::seam::WRITER, attachments: &[], stop: &stop, at: &|_| {}, taken: Some(&taken) }, &mut took).map_err(|f| Said::bad(&f.token, f.detail))?;
+            Ok(paid_said(&crate::house::paylink::paid_view(paid), &r))
+        })();
+        let ok = got.as_ref().is_ok_and(|x| x.tone != crate::house::seller::Tone::Bad);
+        if ok {
+            self.sent_close();
+            self.reread_open(data, me);
+        }
+        self.said = Some(got.unwrap_or_else(|e| e));
     }
 
     pub fn cancel(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, now: u64) {
@@ -556,4 +593,40 @@ fn act_of(a: &str) -> &str {
 fn keep_end(data: &str, r: &BRow, state: eravon_watch::order::State, now: u64) -> Result<(), eravon_store::fault::Fault> {
     let id = if r.record.is_empty() { eravon_import::import::record_id(&r.row.case_id) } else { r.record.clone() };
     eravon_orders::table::keep_ended(data, crate::house::seam::WRITER, &r.owner, &id, state, now)
+}
+
+fn paid_said(v: &crate::house::paylink::PaidView, r: &BRow) -> Said {
+    use crate::house::i18n::{t, Key};
+    let why = |s: &Option<Said>| s.clone().unwrap_or_else(|| Said::bad("E_P3_PAY", t(Key::PlPayFailed)));
+    match v.stop {
+        "opened" => Said::ok(t(Key::PlPaidOpened)),
+        "awaitSeller" => Said::ok(t(Key::PlPaidAwaitSeller)),
+        "awaitStage" => Said::ok(t(Key::PlPaidStage)),
+        "openMissed" => {
+            let s = why(&v.stale);
+            Said::bad(&s.name, format!("{} · {}", t(Key::PlPaidOpenMissed), s.detail))
+        }
+        "short" => {
+            let lang = crate::lang::lang();
+            let gap = crate::house::coin::amount(r.row.chain_id, lang, &v.gap, v.decimals.or(r.row.decimals), &r.row.token, crate::house::coin::Form::Full);
+            Said::bad("E_P3_SHORT", format!("{} {} · {} {gap}", t(Key::PlGapTo), eravon_orders::table::short(&v.short_address), t(Key::PlGapShort)))
+        }
+        _ => why(&v.stale),
+    }
+}
+
+#[cfg(test)]
+mod short_said_tests {
+    use super::*;
+
+    #[test]
+    fn the_short_balance_said_on_the_order_page_keeps_where_to_top_up_on_its_face() {
+        let r = crate::house::shown::bo::tests::row(eravon_orders::status::Word::AwaitPay, 1);
+        let me = "0x1234567890abcdef1234567890abcdef12345678";
+        let v = crate::house::paylink::PaidView { buyer_key: String::new(), bumped: false, instance: r.row.instance.clone(), case_id: String::new(), id: String::new(), stop: "short", pay_tx: String::new(), open_tx: String::new(), short_address: me.into(), gap: "12500000".into(), decimals: Some(6), stale: None, chain: 1, receipt: String::new(), funded: false };
+        let said = paid_said(&v, &r);
+        let face = crate::house::shown::said::face(crate::lang::lang(), &said, "");
+        let short = eravon_orders::table::short(me);
+        assert!(face.head.contains(&short), "victim: a phone buyer pressing Pay on an order with too little in the wallet is told to top up without being told where: {face:?}");
+    }
 }

@@ -1,26 +1,12 @@
 use super::*;
 use crate::house::action::Action as Step;
 
-pub(super) enum NoteGo {
-    Order(String),
-    Goods,
-    Account,
-}
-
-pub(super) fn note_go(n: &eravon_home::notes::Note) -> Option<(&'static str, NoteGo)> {
-    use eravon_home::notes::Kind;
-    match n.kind {
-        Kind::Backup => Some(("home.goSettings", NoteGo::Account)),
-        Kind::Link if n.instance.is_empty() => Some(("home.goGoods", NoteGo::Goods)),
-        _ if !n.instance.is_empty() => Some(("home.goOrder", NoteGo::Order(n.instance.clone()))),
-        _ => None,
-    }
-}
+pub(super) use crate::house::shown::home::{note_go, note_line, NoteGo};
 
 pub(super) fn notes_list(ui: &mut egui::Ui, notes: &[eravon_home::notes::Note], marks: &[(String, bool, bool)], item_words: &str) -> (Option<String>, Option<NoteGo>) {
     let lang = crate::lang::lang();
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-    let open: Vec<&eravon_home::notes::Note> = notes.iter().filter(|n| !marks.iter().any(|(k, d, _)| *k == n.key && *d)).collect();
+    let open = crate::house::shown::home::open_notes(notes, marks);
     let (mut handled, mut jump) = (None, None);
     if open.is_empty() {
         card::card_pad(ui, egui::vec2(ALL_CLEAR_PAD_X, ALL_CLEAR_PAD_Y), |ui| all_clear(ui, &t(crate::house::i18n::Key::AlertsNone)));
@@ -29,7 +15,7 @@ pub(super) fn notes_list(ui: &mut egui::Ui, notes: &[eravon_home::notes::Note], 
     card::form(ui, |ui, f| {
         for n in open {
             let target = note_go(n);
-            let sub = if n.instance.is_empty() || n.say.contains(&n.subject) { String::new() } else { crate::house::orders::order_label(&n.subject) };
+            let sub = crate::house::shown::home::note_sub(n);
             let hit = f
                 .row_with(ui, Some(mark::Mark::Warn), &note_line(lang, n), &sub, if target.is_some() { card::Value::Nav } else { card::Value::None }, |ui| {
                     if key::key(ui, &t(crate::house::i18n::Key::HomeHandle), Role::Plain, true).clicked() {
@@ -51,14 +37,6 @@ pub(super) fn notes_list(ui: &mut egui::Ui, notes: &[eravon_home::notes::Note], 
         }
     });
     (handled, jump)
-}
-
-pub(super) fn note_line(lang: crate::lang::Lang, n: &eravon_home::notes::Note) -> String {
-    let say = crate::house::i18n::library(lang, &n.say);
-    if n.instance.is_empty() || n.subject.is_empty() {
-        return say;
-    }
-    say.replace(&n.subject, &crate::house::orders::order_label(&n.subject))
 }
 
 use eravon_ui::house::{ALL_CLEAR_GAP, ALL_CLEAR_MARK as MARK, ALL_CLEAR_PAD_X, ALL_CLEAR_PAD_Y};
@@ -161,7 +139,7 @@ impl Win {
                             let cells = vec![
                                 table::Cell::Mono(if r.number.is_empty() { "·".into() } else { r.number.clone() }),
                                 table::Cell::Text(buyer),
-                                table::Cell::Text(if r.product.is_empty() { t(crate::house::i18n::Key::BoTermsMissing) } else { r.product.clone() }),
+                                table::Cell::Text(crate::house::shown::order::product_name(r, lang)),
                                 table::Cell::Mono(day_or(r.deadline)),
                                 table::Cell::Pill(state_say(r, lang), state_tone(r)),
                             ];
@@ -169,7 +147,7 @@ impl Win {
                     };
                     card::section(ui, &t(crate::house::i18n::Key::NavOrders), "", |ui| {
                         let none = t(crate::house::i18n::Key::HomeNone);
-                        if let Some(i) = table::table_with(ui, "home-orders", table::Spec::new(&cols, generation).head(true).empty(&none), h.orders.len(), make).clicked {
+                        if let Some(i) = (!self.none_yet(ui, crate::task::Kind::Home, h.orders.len())).then(|| table::table_with(ui, "home-orders", table::Spec::new(&cols, generation).head(true).empty(&none), h.orders.len(), make)).and_then(|h| h.clicked) {
                             row = Some(h.orders[i].instance.clone());
                         }
                     });

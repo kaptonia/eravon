@@ -225,6 +225,35 @@ Cases under an earlier generation of the standard:
 - `E_CHAIN_KEPT` 1: `chain-remove`: the chain is mainnet or the only one, a key rotation stopped on it, it keeps open orders, goods on sale or money left, or cannot be read to tell; it stays.
 - `E_PAYOUT_OWN_SEAT` 1: `payout-set --own`: a buyer seat has no seller key to pay out to.
 - `E_CLI_QUEUE_ONLY` 1: `face-consent`: putting on chain from the command line goes through the desktop and queues only; nothing signed.
+- `E_A1_READ` 1: an order's status read from the chain lacks a column the verb needs; nothing sent.
+- `E_CANCEL_OPENED` 1: `buyer-cancel`: the case was opened before the cancel landed; the cancel reverted.
+- `E_CREDENTIAL_DESKTOP_HOLDS` 1: with a credential: the desktop is open and holds this data root; quit it, or write through it with `--desktop`.
+- `E_DELIVER_ORIGINAL` 1: the seller's delivery record for the order is not on this machine.
+- `E_EVIDENCE_NOT_KEPT` 1: no evidence sheet with that manifest is kept on this machine for the order.
+- `E_GOODS_FUND_SELLER` 1: `acceptFunding` is sent by the vault, never by the seller key.
+- `E_GOODS_FUND_UNSET` 1: no vault is set up to fund the deposit.
+- `E_GOODS_GUILD_OPEN` 1: a company opens a guild-candidate order only when the terms let the buyer open (`--buyer-may-open true`).
+- `E_GOODS_SERIES_PREV` 1: an installment needs the one before written and signed first.
+- `E_JUDGE_NONE` 1: no judge is seated in the case yet.
+- `E_LINK_UNPOSTED` 1: the document linked is not on the board.
+- `E_NO_DESK` 1: this program does not carry the desktop's local actions.
+- `E_OPEN_OPENED` 1: the order's case is open already; nothing to open.
+- `E_ORDER_OPENBY_BYCALL` 1: a company's consent could land no earlier than the order's open-by, so the case could not open; nothing exported.
+- `E_P3_SERIES_PREV` 1: a later installment needs the one before signed and paid first.
+- `E_P3_SERIES_SAME` 1: this installment already has an order.
+- `E_P7_AGAIN` 1: the address typed twice differs.
+- `E_POOL_BOOK_UNREAD` 1: the guild's book does not read.
+- `E_S7_MISSING` 1: export: parts the order needs are missing (`detail` names them).
+- `E_S7_NONE` 1: export: the order is not in the table.
+- `E_S9_COMPANY_FORM` 1: a company address that is empty or not `0x` and forty hex digits.
+- `E_S9_COMPANY_SHUT` 1: the company's contract reads closed (`detail`: when, what, why).
+- `E_S9_NETWORK_UNKNOWN` 1: a chain number that is no known network.
+- `E_S9_ZK_OFF` 1: the ZIKARON link is off for this identity.
+- `E_SEGMENT_HASH` 1: an attached terms segment does not hash to what the terms say.
+- `E_SEGMENT_INLINE` 1: that terms segment is written inline; nothing to attach.
+- `E_V_COMPANY_GUILD` 1: on the guild track a company does not open by proposal; the seller opens.
+- `E_V_COMPANY_PROPOSES` 1: the order's buyer key is not this seat's key; that key opens it (a company exports a proposal with `--export-proposal`).
+- `E_WATCH_NOT_VOID` 1: a send asked to be marked void can still be included; not marked.
 
 ## 5 · Verbs
 
@@ -334,7 +363,7 @@ Seller only:
 - `seller-candidate-list`: lists the candidate table and each entry read again on chain, with pill and state; `--registry` names the registries; `count`, `candidates`, `rows`.
 - `seller-candidate-show`: shows one candidate row and its detail as read on chain, deciding the judge's ledger on the entries that decide it (`detail.judge.ledger`: `amanahFound`, `inLineage`, `ok`, `unadded`, `undecided`?, `broken`?); the whole ledger's audit is `erx ledger` (`CLI-SCHEMA-PEERS.md` §12); `addedAt`, `address`, `detail`, `kind`, `label`.
 - `seller-candidate-remove`: removes one candidate from the table; `count`, `removed`.
-- `seller-order-list`: lists orders from the local archive joined with a chain scan, filtered by `--tab`, searched by `--q`; `agreement`, `count`, `foreign`, `rows`.
+- `seller-order-list`: lists orders from the local archive joined with a chain scan, filtered by `--tab`, searched by `--q`; a chain with no nodes lists the local orders and answers `unscanned` (`E_WATCH_NO_ENDPOINT`); `agreement`, `count`, `foreign`, `rows`, `endpointCount`, `endpointSource`, `unscanned`?.
 - `seller-order-show`: shows one order: overview, history, moments, fees, terms, the live status row and the order card's tabs; `agreement`, `detail`, `fee`, `handOver`?, `history`, `instance`, `moments`, `order`, `status`, `terms`, `said`?.
 - `seller-payways-set`: saves the case-opening settings in one edit: `--auto-open`, `--open-window`, `--fund`, among others; `address`, `saved`.
 - `seller-fund-check`: reads the vault's state for this seller key on `--token`: binding, balance, allowance, the deposit it stands; with its own vault, the deposits cases hold back on that token; `--usd true`: the available deposit in US dollars; `agreement`, `allowance`, `available`, `balance`, `bound`, `fund`, `logic`, `token`, `inFlight`?, `availableUsd`?, `availableUnpriced`?, `deposit`?, `orders`?, `act`?, `hints`.
@@ -357,7 +386,7 @@ Buyer only:
 - `buyer-order-sign`: signs the order for the chosen candidate (`--candidate`), writes its receipt and case pack; `--export-proposal` writes a company proposal instead; `budget`, `caseId`, `depositShort`, `id`, `instance`, `openBy`, `orderDigest`, `prev`, `receiptText`, `segmentsMissing`, `sig`, `unadded`? (the chains the judge's basis holds that the home never added, when the decision held on the chains read), company members.
 - `buyer-pay`: transfers the settlement token to the order's budget address (`--to`, `--id`) after a funds check; sends with `--send true`; `balance`, `amount`, `to`, `token`, `amountText`?, `amountDecimals`?, `balanceText`?, `balanceDecimals`?, send members, company members.
 - `buyer-import`: imports a case pack (`--pack`) under this seat's key; `--tx` rebuilds the order from on-chain calldata; `caseId`, `id`, `instance`, `rebuilt`.
-- `buyer-list`: lists this seat's orders from one chain scan plus local orders not yet on chain; `--tab` and `--q` filter; `agreement`, `cases`, `count`, `foreign`, `pending`, `rows`.
+- `buyer-list`: lists this seat's orders from one chain scan plus local orders not yet on chain; `--tab` and `--q` filter; a chain with no nodes lists the local orders and answers `unscanned` (`E_WATCH_NO_ENDPOINT`); `agreement`, `cases`, `count`, `foreign`, `pending`, `rows`, `endpointCount`, `endpointSource`, `unscanned`?.
 - `buyer-show`: shows one order (`--instance`): live status, quoted fees, event history and its row on the orders page; `agreement`, `detail`, `feeQuoted`, `history`, `instance`, `row`, `status`.
 - `buyer-confirm`: builds or sends `confirm`; with `--passcode` also signs a `confirmBySig` for the seller to submit; `action`, `instance`, `needsSeller`, `bySig`?, send members, company members.
 - `buyer-cancel`: cancels the order `--id` before its case opens: the deployment where needed, then `cancel`; the budget returns to the buyer; `caseId`, `instance`, `initTx`, `txs`, send members.
@@ -470,7 +499,7 @@ Each line: flag, value. A secret flag's file form (`--<flag>-file`) stands for t
 - `--label`: a label for the key or candidate; absent: none.
 - `--leave-coins`: `true`: a key rotation goes on while the seller key holds tokens, leaving them on the former key; absent: `false`.
 - `--let-expire`: repeatable: a paid order's id a key rotation leaves to run out to its refund at `openBy`.
-- `--link`: a payment link: `eravon://open?e=…` text or a file holding the link document; `seller-link-decode` takes the text only.
+- `--link`: a payment link: `eravon://open?e=…` text or a file holding the link document; `seller-link-decode` takes the text only. An app's call form `eravon://launch?e=…&back=…` is read the same; the return address is not followed, and `buyer-open`, `buyer-order-sign` answer `backNotFollowed`.
 - `--listing`: path to a listing file (`eravon.listing/1`).
 - `--logic`: the logic contract address (hex20); absent: from the standard table.
 - `--machine`: path to a ZIKARON machine folder; absent: the settings' folder, else found as ZIKARON finds it.

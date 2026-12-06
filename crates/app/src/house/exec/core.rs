@@ -46,6 +46,9 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
                 return Ok(format!("{} · 闲置到时", crate::house::i18n::t(crate::house::i18n::Key::PinLockedTitle)));
             }
             sh.desk.clock = Some(at);
+            if sh.watch_open(at) {
+                return Ok(format!("详情自读 · {at}"));
+            }
             if sh.unlocked() && !sh.covered() && !sh.house_in_flight(crate::task::Kind::Sync) && crate::house::refresh::due(sh.desk.sh.refresh_at, at, sh.desk.sh.refresh_every) {
                 sh.refresh_for(crate::house::refresh::Cause::Period, None);
                 return Ok(format!("周期到 · {at}"));
@@ -86,8 +89,21 @@ fn page(sh: &mut Shell, a: &Act) -> Said {
             return Err(format!("这一席还没有当前钥,身份目录里的页开不了:{why}"));
         }
     }
+    let tab = match (p, a.opt("tab")) {
+        (_, None) => None,
+        (Some(Page::Orders), Some("done")) if seat == Seat::Buyer => Some(true),
+        (Some(Page::Orders), Some("active")) if seat == Seat::Buyer => Some(false),
+        (_, Some(v)) => return Err(format!("分段只在买家席订单页,取 active 或 done:{v}")),
+    };
     if !sh.go_page_now(p) {
         return Ok(crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave));
+    }
+    if let Some(done) = tab {
+        let me = sh.desk.addr.clone();
+        match sh.desk.sh.buyer_orders.as_mut().filter(|b| b.fresh_for(&me) && b.rows.is_some()) {
+            Some(b) => b.done_tab = done,
+            None => sh.desk.bo_tab_wish = Some(done),
+        }
     }
     use crate::house::i18n::Key as K;
     Ok(crate::house::i18n::t(match p {
@@ -199,26 +215,37 @@ fn export_from(sh: &mut Shell, a: &Act) -> Said {
     Ok(format!("{} · {instance}", a.step.name()))
 }
 
+pub(crate) fn buyer_order(sh: &mut Shell, instance: &str) -> Result<(), String> {
+    if !sh.desk.sh.go(crate::house::seller::Leave::Page(Some(Page::Orders))) {
+        return Err(crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave));
+    }
+    sh.desk.goto = Some(Some(Page::Orders));
+    sh.desk.bo_opening = Some(instance.to_string());
+    let v = instance.to_string();
+    let go = sh.spawn_bo_at(Site::Page, crate::house::flow::Ask::Asked, move |s, data, me, _| {
+        let mut b = crate::house::buyer_orders::BOrders::load(s, data, me);
+        b.open_row(data, me, &v, crate::house::buyer_orders::Tab::Overview);
+        b
+    });
+    sh.desk.bo_open_owed = !go;
+    if !go {
+        sh.desk.not_started = None;
+    }
+    Ok(())
+}
+
 fn home_order(sh: &mut Shell, a: &Act) -> Said {
     let i = a.arg("i")?;
     if sh.desk.addr.is_empty() {
         return Err("这一席还没有当前钥,身份目录里的页开不了".to_string());
     }
     if sh.desk.seat() == Seat::Buyer {
-        sh.desk.pending_url.clear();
-        if !sh.desk.sh.go(crate::house::seller::Leave::Page(Some(Page::Orders))) {
-            return Ok(crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave));
-        }
-        sh.desk.goto = Some(Some(Page::Orders));
         sh.desk.tr.push(Step::HomeOrder, crate::house::mark::FEATURE_P8, i.clone());
-        let v = i.clone();
-        let go = sh.spawn_bo_at(Site::Page, crate::house::flow::Ask::Asked, move |s, data, me, _| {
-            let mut b = crate::house::buyer_orders::BOrders::load(s, data, me);
-            b.open_row(data, me, &v, crate::house::buyer_orders::Tab::Overview);
-            b
-        });
-        sh.started(go)?;
-        return Ok(format!("首页订单那一行 · {i}"));
+        return match buyer_order(sh, &i) {
+            Ok(()) => Ok(format!("首页订单那一行 · {i}")),
+            Err(e) if e == crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave) => Ok(e),
+            Err(e) => Err(e),
+        };
     }
     sh.desk.tr.push(Step::HomeOrder, eravon_home::mark::FEATURE, i.clone());
     sh.go_page_now(Some(Page::Orders));

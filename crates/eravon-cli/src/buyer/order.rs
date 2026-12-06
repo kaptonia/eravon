@@ -5,21 +5,32 @@ pub(super) struct Linked {
     pub listing: Vec<u8>,
     pub s: k3::listing::Listing,
     pub kind: &'static str,
+    pub back: bool,
 }
 
 pub(super) fn linked(c: &Ctx, f: &Flags) -> R<Linked> {
     let text = f.opt("--link").ok_or_else(|| Fault::Arg("要 --link".into()))?;
-    let (link, kind) = match home::read_bounded(&text) {
-        Ok(b) => (b, "file"),
-        Err(_) => (k3::transport::decode_link(text.trim().as_bytes()).map_err(Fault::from)?.0, "link"),
+    let (link, kind, back) = match home::read_bounded(&text) {
+        Ok(b) => (b, "file", false),
+        Err(_) => {
+            let s = crate::deskops::launch::split(text.trim());
+            (k3::transport::decode_link(s.link.as_bytes()).map_err(Fault::from)?.0, "link", s.back.is_some())
+        }
     };
     let who = c.who(f.one("--address")).ok();
     let w = shared::wire(f, c, who.as_deref())?;
     let listing = posted(&w, &link)?;
     match k3::link::resolve(&link, &listing).map_err(Fault::from)? {
-        k3::link::Resolved::Listing(s) => Ok(Linked { link, listing, s: *s, kind }),
+        k3::link::Resolved::Listing(s) => Ok(Linked { link, listing, s: *s, kind, back }),
         k3::link::Resolved::Settle(_) => Err(Fault::Arg("这条链接指向和解要约,不是清单".into())),
     }
+}
+
+pub(super) fn back_unfollowed(l: &Linked) -> Option<(&'static str, Out)> {
+    l.back.then(|| {
+        let (zh, en) = eravon_vault::lang::both(eravon_vault::lang::Key::CliBackUnfollowed);
+        ("backNotFollowed", Out::S(crate::out::pick(zh.to_string(), en.to_string())))
+    })
 }
 
 pub const E_LINK_UNPOSTED: &str = "E_LINK_UNPOSTED";
@@ -276,6 +287,7 @@ pub(super) fn open(c: &Ctx, f: &Flags) -> R<Out> {
         rows.push(("page", page));
     }
     rows.extend(gate_rows(p, &gate, choosable.as_deref()));
+    rows.extend(back_unfollowed(&l));
     Ok(ok(rows))
 }
 
@@ -416,6 +428,7 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     if !unadded.is_empty() {
         answer.push(("unadded", Out::A(unadded.into_iter().map(eravon_cands::judge::unadded_out).collect())));
     }
+    answer.extend(back_unfollowed(&l));
     Ok(ok(answer))
 }
 

@@ -1,0 +1,28 @@
+[package]
+name = "eravon-mobile"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The ERAVON buyer's phone library: one engine thread holds the house, the host reaches it through UniFFI"
+
+[lib]
+name = "eravon_mobile"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "eravon-mobile-drive"
+path = "src/bin/drive.rs"
+
+[dependencies]
+app = { path = "../../../crates/app", default-features = false }
+eravon-literals = { path = "../../../crates/eravon-literals" }
+eravon-os = { path = "../../../crates/eravon-os" }
+eravon-orders = { path = "../../../crates/eravon-orders" }
+eravon-scan = { path = "../../../crates/eravon-scan" }
+eravon-ui = { path = "../../../crates/eravon-ui" }
+uniffi = "0.33"
+
+[build-dependencies]
+eravon-pack = { path = "../../../crates/eravon-pack" }

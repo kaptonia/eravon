@@ -83,15 +83,20 @@ fn addr_w(ctx: &egui::Context) -> f32 {
     ctx.fonts_mut(|f| f.layout_no_wrap("0".repeat(GAS_ADDR_LINE), tokens::Type::Mono.font(), egui::Color32::BLACK).size().x).ceil()
 }
 
-pub fn address_face_w(ctx: &egui::Context, plate_w: f32) -> f32 {
-    2.0 * tokens::SHEET_PAD + GAS_KEY_W + GAS_COL_GAP + addr_w(ctx) + GAS_GROUP_GAP + plate_w
+fn key_w(ctx: &egui::Context, word: &str) -> f32 {
+    ctx.fonts_mut(|f| f.layout_no_wrap(word.to_string(), tokens::Type::Body.font(), egui::Color32::BLACK).size().x).ceil().max(GAS_KEY_W)
+}
+
+pub fn address_face_w(ctx: &egui::Context, key_word: &str, plate_w: f32) -> f32 {
+    2.0 * tokens::SHEET_PAD + key_w(ctx, key_word) + GAS_COL_GAP + addr_w(ctx) + GAS_GROUP_GAP + plate_w
 }
 
 pub fn address_face(ui: &mut egui::Ui, key_word: &str, address: &str, caption: &str, plate_w: f32, plate: impl FnOnce(&mut egui::Ui)) {
     use tokens::Type;
     let aw = addr_w(ui.ctx());
+    let kw = key_w(ui.ctx(), key_word);
     let pw = plate_w;
-    let words_w = GAS_KEY_W + GAS_COL_GAP + aw;
+    let words_w = kw + GAS_COL_GAP + aw;
     let side = ui.available_width() + 0.5 >= words_w + GAS_GROUP_GAP + pw;
     let text = |s: &str, ty: Type, colour: egui::Color32, wrap: Option<f32>| {
         let mut job = egui::text::LayoutJob::single_section(s.to_string(), egui::TextFormat { font_id: ty.font(), color: colour, line_height: Some(Type::Body.line()), ..Default::default() });
@@ -122,7 +127,7 @@ pub fn address_face(ui: &mut egui::Ui, key_word: &str, address: &str, caption: &
         (rect.left_top(), egui::pos2(rect.center().x - pw / 2.0, rect.top() + words_h + GAS_ROW_GAP))
     };
     ui.painter().galley(egui::pos2(words_at.x, words_at.y + base - kb), kg, c(C::Ink2));
-    let at = egui::pos2(words_at.x + GAS_KEY_W + GAS_COL_GAP, words_at.y + base - vb);
+    let at = egui::pos2(words_at.x + kw + GAS_COL_GAP, words_at.y + base - vb);
     let mut line = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(at, vg.size())));
     line.add(egui::Label::new(vg).selectable(true));
     let mut code_ui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(code_at, egui::vec2(pw, code_h))).layout(egui::Layout::top_down(egui::Align::Center)));

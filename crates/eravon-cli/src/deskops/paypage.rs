@@ -143,6 +143,21 @@ pub fn act(c: &PayChain, o: &a1::order::Order) -> Result<eravon_cands::act::Pass
     eravon_watch::act::check(&sw, o)
 }
 pub fn quote_bytes_of(c: &PayChain, p: &k3::listing::Listing, n: usize) -> Result<Vec<u8>, Fail> {
+    c.registry.clone()?;
+    quote_bytes_on(c.w, p, n, c.buyer)
+}
+
+pub fn premium_of(q: &k2::quote::Quote, amount: &k2::u256::U256) -> Option<String> {
+    k2::fee::fee(q, amount).ok().map(|f| f.premium.to_dec())
+}
+
+pub fn signed_premium(w: &Wire, p: &k3::listing::Listing, n: usize, buyer: &str) -> Result<String, Fail> {
+    let b = quote_bytes_on(w, p, n, buyer)?;
+    let q = k2::quote::decode(&b).map_err(|f| ("E_P3_QUOTE".to_string(), format!("报价读不成:{:?}", f.token)))?;
+    premium_of(&q, &p.order.amount).ok_or_else(|| ("E_P3_QUOTE".to_string(), "报价算不出判官费".to_string()))
+}
+
+fn quote_bytes_on(w: &Wire, p: &k3::listing::Listing, n: usize, buyer: &str) -> Result<Vec<u8>, Fail> {
     let (judge, guild, amanah, want) = match n.checked_sub(p.judges.len()) {
         None => (p.judges[n].judge.clone(), String::new(), p.judges[n].amanah_hash.clone(), p.judges[n].quote_hash.clone()),
         Some(g) => {
@@ -150,16 +165,15 @@ pub fn quote_bytes_of(c: &PayChain, p: &k3::listing::Listing, n: usize) -> Resul
             (String::new(), g.address.clone(), g.amanah_hash.clone(), g.quote_hash.clone())
         }
     };
-    c.registry.clone()?;
     let zero = || "0x0000000000000000000000000000000000000000".to_string();
     let cand = eravon_cands::act::Candidate {
         judge: if judge.is_empty() { zero() } else { judge.to_ascii_lowercase() },
         guild: if guild.is_empty() { zero() } else { guild.to_ascii_lowercase() },
         amanah_hash: a1::order::b32_of("amanahHash", &amanah).map_err(|f| (f.name().to_string(), f.detail()))?,
         token: p.token.to_ascii_lowercase(),
-        parties: vec![p.order.seller_key.to_ascii_lowercase(), c.buyer.to_string()],
+        parties: vec![p.order.seller_key.to_ascii_lowercase(), buyer.to_ascii_lowercase()],
     };
-    let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     eravon_watch::act::quote_bytes(&sw, &cand, &want).map_err(|(name, why)| (name, why))
 }
 pub fn fees(c: &PayChain, p: &k3::listing::Listing, n: usize, quote: &[u8]) -> Result<a1::precheck::Quoted, Fail> {
@@ -472,7 +486,7 @@ pub fn page(p: &k3::listing::Listing, link: &[u8], steps: Vec<(&'static str, Sta
                 address,
                 amanah,
                 ruling_window: q.as_ref().map(|q| q.ruling_window).unwrap_or_default(),
-                premium: fee.map(|f| f.premium.to_dec()).unwrap_or_default(),
+                premium: q.as_ref().and_then(|q| premium_of(q, &p.order.amount)).unwrap_or_default(),
                 lf: fee.and_then(|f| f.lf).map(|x| x.to_dec()).unwrap_or_default(),
                 deposit: fee.and_then(|f| f.lf.map(|lf| f.premium.overflowing_add(&lf).0)).map(|d| d.to_dec()).unwrap_or_default(),
                 priced_at_open: q.as_ref().is_some_and(|q| !q.fee_unit_is_zero()),

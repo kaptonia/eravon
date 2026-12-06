@@ -1,169 +1,21 @@
 use super::*;
 use crate::house::action::Action as Step;
 
-pub(super) fn state_tone(r: &eravon_orders::table::Row) -> eravon_ui::palette::Tone {
-    use eravon_ui::palette::Tone;
-    use eravon_watch::order::State as L;
-    match &r.status {
-        Err(e) if crate::house::shell::not_read_yet(&e.0) => Tone::Grey,
-        Err(_) => Tone::Bad,
-        Ok(s) if s.word.done() => Tone::Grey,
-        Ok(s) if matches!(s.word, eravon_orders::status::Word::Disputed | eravon_orders::status::Word::AwaitRedraw) => Tone::Warn,
-        Ok(_) if !opened(r) => match r.local {
-            Some(L::Blocked) => Tone::Bad,
-            Some(L::PriceStale | L::DepositShort | L::PendingConsent | L::AwaitPrev) => Tone::Warn,
-            Some(L::Ready) if r.note == eravon_watch::send::OPEN_OFF_NOTE => Tone::Blue,
-            _ => Tone::Ok,
-        },
-        Ok(_) => Tone::Ok,
-    }
-}
+pub(super) use crate::house::shown::figure::{day_or, short_at, thousands};
+pub(super) use crate::house::shown::order::{drew_tx, lacks_why, note_say, opened, past_locked, past_pill, past_why, state_raw, state_say, state_why};
 
-fn opened(r: &eravon_orders::table::Row) -> bool {
-    r.chain.as_ref().is_some_and(|v| v.phase != 0)
+pub(super) fn state_tone(r: &eravon_orders::table::Row) -> eravon_ui::palette::Tone {
+    tone(crate::house::shown::order::state_shade(r))
 }
 
 pub(super) const STATE_COL: table::Col = table::Col::Auto { min: eravon_ui::house::COL_STATE, max: f32::MAX };
 
-pub(super) fn state_say(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> String {
-    match &r.status {
-        Ok(s) => crate::house::i18n::order_word(lang, s.word),
-        Err(e) => unread_say(lang, e).0,
-    }
-}
-
-pub(super) fn unread_say(lang: crate::lang::Lang, e: &(String, String)) -> (String, eravon_ui::palette::Tone) {
-    if crate::house::shell::not_read_yet(&e.0) {
-        (crate::house::i18n::get(lang, crate::house::i18n::Key::SyncNotYet).0, eravon_ui::palette::Tone::Grey)
-    } else {
-        (crate::house::i18n::get(lang, crate::house::i18n::Key::OrdersStateUnread).0, eravon_ui::palette::Tone::Bad)
-    }
-}
-
-pub(super) fn state_why(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> Option<String> {
-    use crate::house::i18n::Key as K;
-    use eravon_watch::order::State as L;
-    let t = |k: K| crate::house::i18n::get(lang, k).0;
-    if opened(r) {
-        if let Some(e) = r.chain.as_ref().and_then(eravon_orders::status::ended) {
-            return Some(t(ended_key(e)));
-        }
-        return r.status.as_ref().ok().filter(|s| !s.reason.is_empty()).map(|s| crate::house::i18n::library(lang, &s.reason));
-    }
-    let before = r.series.as_ref().filter(|x| x.stage > 1).map(|x| (x.stage - 1).to_string());
-    Some(match r.local? {
-        L::PriceStale => t(K::OrdersWhyPrice),
-        L::DepositShort => t(K::OrdersWhyDeposit),
-        L::PendingConsent => t(K::OrdersWhyConsent),
-        L::AwaitPrev => before.map_or_else(|| t(K::OrdersWhyPrevAny), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyPrev, &[&n])),
-        L::Blocked if r.note.contains(eravon_watch::poll::STAGE_LAPSED) => before.map_or_else(|| t(K::OrdersStateBlocked), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyStageLapsed, &[&n])),
-        L::Blocked => match (stage_share(&r.note), before) {
-            (Some(10_000), Some(n)) => crate::house::i18n::filln_in(lang, K::OrdersWhyStageRefunded, &[&n]),
-            (Some(bps), Some(n)) => crate::house::i18n::filln_in(lang, K::OrdersWhyStageShare, &[&n, &pct_of(bps)]),
-            (Some(_), None) => t(K::OrdersWhyStageOff),
-            (None, _) => named_in(&r.note).and_then(|n| crate::house::refusal::what(lang, n)).unwrap_or_else(|| t(K::OrdersStateBlocked)),
-        },
-        L::Ready if r.note == eravon_watch::send::OPEN_OFF_NOTE => t(K::OrdersAwaitOpen),
-        _ => return None,
-    })
-}
-
-fn ended_key(e: eravon_orders::status::Ended) -> crate::house::i18n::Key {
-    use crate::house::i18n::Key as K;
-    use eravon_orders::status::Ended as E;
-    match e {
-        E::DeliveryLate => K::OrdersEndDeliveryLate,
-        E::NotAccepted => K::OrdersEndNotAccepted,
-        E::SellerRefund => K::OrdersEndSellerRefund,
-        E::Declined => K::OrdersEndDeclined,
-        E::Resigned => K::OrdersEndResigned,
-        E::NoneDrawn => K::OrdersEndNoneDrawn,
-        E::ResignedInDispute => K::OrdersEndResignedInDispute,
-        E::DisputedAfterResign => K::OrdersEndDisputedAfterResign,
-        E::JudgeLate => K::OrdersEndJudgeLate,
-    }
-}
-
-pub(super) fn stage_share(note: &str) -> Option<u64> {
-    let head = note.split(STAGE_BPS).next().filter(|h| h.len() < note.len())?;
-    let digits: String = head.trim_end().chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
-    digits.parse().ok()
-}
-
-const STAGE_BPS: &str = " 基点:";
-
-pub(super) fn named_in(note: &str) -> Option<&str> {
-    note.split(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')).find(|w| w.starts_with("E_") && w.len() > 2)
-}
-
-pub(super) fn drew_tx(note: &str) -> Option<&str> {
-    note.strip_prefix(DREW).filter(|tx| tx.starts_with("0x"))
-}
-
-const DREW: &str = "已抽签:";
-
-pub(super) fn note_say(r: &eravon_orders::table::Row, note: &str, lang: crate::lang::Lang) -> String {
-    if let Some(w) = state_why(r, lang).filter(|_| !opened(r)) {
-        return w;
-    }
-    if let Some((name, detail)) = eravon_watch::send::missed_parts(note) {
-        return crate::house::refusal::line(lang, name, detail);
-    }
-    if let Some(w) = named_in(note).and_then(|n| crate::house::refusal::what(lang, n)) {
-        return w;
-    }
-    without_hex(&split_raw(&crate::house::i18n::library(lang, note)).0)
-}
-
-fn without_hex(s: &str) -> String {
-    let b: Vec<char> = s.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == '0' && b.get(i + 1) == Some(&'x') {
-            let n = b[i + 2..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
-            if n >= 20 {
-                i += 2 + n;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    out.replace("()", "").replace("\u{ff08}\u{ff09}", "").replace("  ", " ").trim().to_string()
-}
-
-pub(super) fn state_raw(r: &eravon_orders::table::Row) -> Option<String> {
-    r.status.as_ref().err().map(|(n, d)| format!("{n} · {d}"))
-}
-
 pub(super) fn pct_of(bps: u64) -> String {
-    let (i, f) = (bps / 100, bps % 100);
-    if f == 0 { format!("{i}%") } else if f % 10 == 0 { format!("{i}.{}%", f / 10) } else { format!("{i}.{f:02}%") }
+    crate::house::shown::figure::pct(bps)
 }
 
 pub(super) fn super_split(s: &str) -> String {
     split_raw(s).0
-}
-
-pub(super) fn thousands(n: u64) -> String {
-    let d = n.to_string();
-    let mut out = String::new();
-    for (i, c) in d.chars().enumerate() {
-        if i > 0 && (d.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-pub(super) fn day_or(t: u64) -> String {
-    if t == 0 { "—".to_string() } else { short_at(t) }
-}
-
-pub(super) fn short_at(t: u64) -> String {
-    eravon_orders::when::short(t)
 }
 
 impl Win {
@@ -257,7 +109,7 @@ impl Win {
                 let make = |i: usize| {
                         let r = &shown[i];
                         let buyer = if r.label.is_empty() { "—".to_string() } else { r.label.clone() };
-                        let product = if r.product.is_empty() { t(crate::house::i18n::Key::BoTermsMissing) } else { r.product.clone() };
+                        let product = crate::house::shown::order::product_name(r, lang);
                         let product = match &r.series {
                             Some(x) => crate::fill_in!(lang, crate::house::i18n::Key::OrdersSeriesStage; product, x.stage.to_string(), x.stages.to_string()),
                             None => product,
@@ -274,7 +126,7 @@ impl Win {
                         table::Row { cells, click: true, gone: false, on: false }
                 };
                 let empty = if os.search.on { t(crate::house::i18n::Key::OrdersNoHit) } else { t(crate::house::i18n::Key::HomeNone) };
-                if let Some(i) = table::table_with(ui, "orders", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&empty), shown.len(), make).clicked {
+                if let Some(i) = (!self.none_yet(ui, crate::task::Kind::Orders, shown.len())).then(|| table::table_with(ui, "orders", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&empty), shown.len(), make)).and_then(|h| h.clicked) {
                     open = Some(shown[i].instance.clone());
                 }
             }
@@ -313,7 +165,7 @@ impl Win {
             return;
         }
         {
-            let goods = if r.product.is_empty() { t(crate::house::i18n::Key::BoTermsMissing) } else { r.product.clone() };
+            let goods = crate::house::shown::order::product_name(&r, lang);
             let number = crate::house::orders::row_label(&r);
             let mut sub = format!("{number} · {}", crate::house::coin::pair(r.chain_id, lang, &r.amount, r.decimals, &r.token).0);
             if let Some(w) = state_why(&r, lang) {
@@ -358,7 +210,7 @@ impl Win {
                 super::casepages::bench_page(ui, tab, os.bench.as_ref(), os.judge.as_ref(), guild.as_deref(), &fees, r.chain.as_ref().map_or("", |v| v.judge.as_str()))
             }
             Inner::Docs(tab) => {
-                let goods = if r.product.is_empty() { crate::house::i18n::t(crate::house::i18n::Key::BoTermsMissing) } else { r.product.clone() };
+                let goods = crate::house::shown::order::product_name(r, crate::lang::lang());
                 let number = crate::house::orders::row_label(r);
                 super::casepages::papers_page(ui, tab, os.papers.as_ref(), &goods, &number, &coin, &names)
             }
@@ -392,14 +244,7 @@ impl Win {
     }
 
     pub(super) fn cand_label(&self, a: &str) -> String {
-        let seller = &self.shell.desk.sh.seller;
-        let paged: Vec<(String, String)> = seller.cands.as_ref().and_then(|c| c.rows.as_ref().ok()).map(|rows| rows.iter().filter(|b| !b.row.label.is_empty()).map(|b| (b.row.address.clone(), b.row.label.clone())).collect()).unwrap_or_default();
-        seller
-            .goods
-            .as_ref()
-            .and_then(|g| eravon_goods::goods::name_of(&g.names, a))
-            .or_else(|| eravon_goods::goods::name_of(&paged, a))
-            .unwrap_or_else(|| eravon_orders::table::short(a.rsplit(':').next().unwrap_or(a)))
+        self.shell.cand_label(a)
     }
 
     pub(super) fn open_foreign(&mut self, k: &'static str) {
@@ -411,15 +256,7 @@ impl Win {
             Some(a) => self.step(Step::UrlOpen, &[("k", k), ("a", a)]),
             None => self.step(Step::UrlOpen, &[("k", k)]),
         }
-        let Some((u, v)) = self.shell.desk.sh.url_asked.clone() else { return };
-        if v != "ok" {
-            return;
-        }
-        let said = match crate::house::platform::open_foreign(&u) {
-            Ok(()) => crate::house::shell::Toast { tone: crate::house::seller::Tone::Ok, head: crate::house::i18n::t(if k == "goods-page" { crate::house::i18n::Key::UrlPageOpened } else { crate::house::i18n::Key::UrlHomeOpened }), next: String::new(), detail: None },
-            Err(e) => crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: crate::house::i18n::t(crate::house::i18n::Key::UrlNotOpened), next: String::new(), detail: Some(e) },
-        };
-        self.shell.desk.sh.toast(said);
+        self.shell.desk.sh.open_asked(k, &crate::house::platform::open_url);
     }
 
     pub(super) fn overview_tab(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders, r: &eravon_orders::table::Row) {
@@ -482,13 +319,23 @@ impl Win {
                     Main::Open => (t(crate::house::i18n::Key::OrdersOpenKey), Role::Guide, can),
                     Main::Nothing => return,
                 };
-                main_hit = key::show(ui, key::Key::new(&label, role).enabled(on).why(&why)).clicked();
+                let step = match main {
+                    Main::Deliver => Step::DeliverOpen,
+                    Main::Evidence => Step::EvidenceOpen,
+                    Main::Export => Step::OrderExport,
+                    _ => Step::OrderDeploy,
+                };
+                let busy = self.shell.key_busy(crate::task::Kind::Orders, step);
+                main_hit = key::show(ui, key::Key::new(&label, role).enabled(on && !busy).phase(self.shell.key_phase(crate::task::Kind::Orders, step)).why(&why)).clicked();
             });
             f.facts(ui, &[
                 (&t(crate::house::i18n::Key::OrdersAmount), card::Fact::Amount(&crate::house::coin::amount_tip(r.chain_id, lang, &r.amount, r.decimals, &r.token))),
                 (&t(crate::house::i18n::Key::PlCands), card::Fact::Text(&judge)),
                 (&t(crate::house::i18n::Key::BoKvPlaced), card::Fact::Mono(&eravon_orders::when::day(r.placed))),
             ]);
+            if let Some(x) = crate::house::shown::order::outcome(r, &d.overview.terms, lang) {
+                f.info(ui, &t(crate::house::i18n::Key::OrdersResult), card::Show::Text(&x));
+            }
         });
         if main_hit {
             match main {
@@ -503,7 +350,7 @@ impl Win {
         let (mut rename, mut goods_doc, mut bench, mut history) = (false, false, false, false);
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
             card::form(ui, |ui, f| {
-                let product = if r.product.is_empty() { t(crate::house::i18n::Key::BoTermsMissing) } else { r.product.clone() };
+                let product = crate::house::shown::order::product_name(r, lang);
                 f.info(ui, &t(crate::house::i18n::Key::PlTitle), card::Show::Text(&product));
                 if watch.is_some() && !opened(r) {
                     let say = state_why(r, lang).unwrap_or_else(|| state_say(r, lang));
@@ -601,10 +448,12 @@ impl Win {
                         let title = if what.is_empty() { t(crate::house::i18n::Key::SendTx) } else { crate::house::i18n::library(lang, what) };
                         let sub = crate::house::i18n::filln(crate::house::i18n::Key::OrdersNoteSentWaiting, &[&eravon_orders::table::short(tx)]);
                         let _ = f.line(ui, Some(card::Lead::Mark(Mark::Busy)), &title, &sub, false, false, c(C::Ink), |ui| {
-                            if key::show(ui, key::Key::new(&crate::house::i18n::get_named(lang, "orders.bumpKey").0, Role::Secondary).enabled(can).why(&why)).clicked() {
+                            let (bump, void) = (crate::house::action::Action::PendingBump, crate::house::action::Action::PendingVoid);
+                            let free = |s| can && !self.shell.key_busy(crate::task::Kind::Orders, s);
+                            if key::show(ui, key::Key::new(&crate::house::i18n::get_named(lang, "orders.bumpKey").0, Role::Secondary).enabled(free(bump)).phase(self.shell.key_phase(crate::task::Kind::Orders, bump)).why(&why)).clicked() {
                                 ask = Some(crate::house::action::Action::PendingBump);
                             }
-                            if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::OrdersVoidKey), Role::Secondary).enabled(can).why(&why)).clicked() {
+                            if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::OrdersVoidKey), Role::Secondary).enabled(free(void)).phase(self.shell.key_phase(crate::task::Kind::Orders, void)).why(&why)).clicked() {
                                 ask = Some(crate::house::action::Action::PendingVoid);
                             }
                         });
@@ -613,7 +462,7 @@ impl Win {
                         f.field(ui, &t(crate::house::i18n::Key::OrdersSigHint), None, None, |ui, w| {
                             let live = can && (!sig.trim().is_empty() || eravon_dispute::settle::takes_empty(eravon_dispute::settle::Paste::Confirm));
                             let _ = w;
-                            sig_go = width::line_then(ui, &mut sig, &t(crate::house::i18n::Key::OrdersSigHint), false, |ui| key::key(ui, &t(crate::house::i18n::Key::OrdersSigConfirm), Role::Commit, live).clicked()).1;
+                            sig_go = width::line_then(ui, &mut sig, &t(crate::house::i18n::Key::OrdersSigHint), false, |ui| key::show(ui, key::Key::new(&t(crate::house::i18n::Key::OrdersSigConfirm), Role::Commit).enabled(live && !self.shell.key_busy(crate::task::Kind::Orders, Step::SigConfirm)).phase(self.shell.key_phase(crate::task::Kind::Orders, Step::SigConfirm))).clicked()).1;
                         });
                     }
                 });
@@ -642,13 +491,14 @@ impl Win {
         let mut go: Option<Step> = None;
         card::section(ui, &t(crate::house::i18n::Key::OrdersOps), "", |ui| {
             card::form(ui, |ui, f| {
-                if os.co.is_some() && unopened && f.go(ui, &t(crate::house::i18n::Key::OrdersCompanyOpenKey), "", can, &why).clicked() {
+                let free = |s: Step| can && !self.shell.key_busy(crate::task::Kind::Orders, s);
+                if os.co.is_some() && unopened && f.go(ui, &t(crate::house::i18n::Key::OrdersCompanyOpenKey), "", free(Step::OrderCompanyOpen), &why).clicked() {
                     go = Some(Step::OrderCompanyOpen);
                 }
-                if ready && main != Main::Open && f.go(ui, &t(crate::house::i18n::Key::OrdersOpenKey), "", can, &why).clicked() {
+                if ready && main != Main::Open && f.go(ui, &t(crate::house::i18n::Key::OrdersOpenKey), "", free(Step::OrderDeploy), &why).clicked() {
                     go = Some(Step::OrderDeploy);
                 }
-                if d.advance.as_ref().is_some_and(|a| a.as_ref().is_ok_and(|x| x.ran_out())) && f.go(ui, &t(crate::house::i18n::Key::BoActAdvance), "", can, &why).clicked() {
+                if d.advance.as_ref().is_some_and(|a| a.as_ref().is_ok_and(|x| x.ran_out())) && f.go(ui, &t(crate::house::i18n::Key::BoActAdvance), "", free(Step::OrderAdvance), &why).clicked() {
                     go = Some(Step::OrderAdvance);
                 }
                 if done && main != Main::Export && f.go(ui, &t(crate::house::i18n::Key::IdExportGroup), "", true, "").clicked() {
@@ -1143,182 +993,21 @@ impl Win {
 }
 
 pub(super) fn state_cell(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> eravon_ui::table::Cell {
-    match past_pill(r, lang) {
-        Some(p) => eravon_ui::table::Cell::Pill(p, eravon_ui::palette::Tone::Grey),
-        None => eravon_ui::table::Cell::Pill(state_say(r, lang), state_tone(r)),
-    }
-}
-
-pub(super) fn past_pill(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> Option<String> {
-    r.past.then(|| crate::house::i18n::get(lang, crate::house::i18n::Key::OrdersPastPill).0)
-}
-
-pub(super) fn past_locked(past: bool) -> bool {
-    past && !eravon_literals::constants::past_switch()
-}
-
-pub(super) fn lacks_why(past: bool, lang: crate::lang::Lang) -> String {
-    if past { crate::house::i18n::get(lang, crate::house::i18n::Key::ErrEP6PASTLACKS).0 } else { String::new() }
-}
-
-pub(super) fn past_why(past: bool, lang: crate::lang::Lang) -> String {
-    if past { crate::house::i18n::get_named(lang, "err.E_A1_PAST_CONTRACT").0 } else { String::new() }
+    let (said, shade) = crate::house::shown::order::state_pill(r, lang);
+    eravon_ui::table::Cell::Pill(said, tone(shade))
 }
 
 #[cfg(test)]
 mod past_tests {
     use super::*;
 
-    fn row(past: bool) -> eravon_orders::table::Row {
-        eravon_orders::table::Row {
-            chain_id: 1,
-            instance: String::new(),
-            case_id: String::new(),
-            record: String::new(),
-            number: String::new(),
-            buyer: String::new(),
-            label: String::new(),
-            product: String::new(),
-            amount: "0".into(),
-            token: String::new(),
-            status: Ok(eravon_orders::status::Status { word: eravon_orders::status::Word::AwaitConfirm, reason: String::new() }),
-            deadline: 0,
-            placed: 0,
-            block: None,
-            chain: None,
-            local: None,
-            handed: false,
-            note: String::new(),
-            terms_hash: String::new(),
-            decimals: None,
-            past,
-            logic: String::new(),
-            series: None,
-        }
-    }
-
     #[test]
-    fn a_case_on_an_older_contract_is_marked_read_only_and_its_keys_say_why() {
-        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
-            let pill = crate::house::i18n::get(lang, crate::house::i18n::Key::OrdersPastPill).0;
-            assert_eq!(past_pill(&row(true), lang).as_deref(), Some(pill.as_str()));
-            assert!(past_pill(&row(false), lang).is_none());
-            match state_cell(&row(true), lang) {
-                eravon_ui::table::Cell::Pill(s, eravon_ui::palette::Tone::Grey) => assert_eq!(s, pill),
-                other => panic!("{other:?}"),
-            }
-            assert!(matches!(state_cell(&row(false), lang), eravon_ui::table::Cell::Pill(s, _) if s == state_say(&row(false), lang)));
-            assert!(past_why(false, lang).is_empty());
-        }
-        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
-            let switch = crate::house::i18n::get(lang, crate::house::i18n::Key::SetPastCases).0;
-            assert!(past_why(true, lang).contains(switch.as_str()), "{lang:?}: {} names {switch}", past_why(true, lang));
-        }
-        assert!(crate::house::orders::acts(&row(true)).is_empty());
-        assert_eq!(crate::house::orders::shown_acts(&row(true)), crate::house::orders::acts(&row(false)));
-        assert_eq!(crate::house::i18n::get(crate::lang::Lang::Zh, crate::house::i18n::Key::OrdersPastPill).0, "往代合约");
-    }
-}
-
-#[cfg(test)]
-mod why_tests {
-    use super::*;
-    use crate::lang::Lang;
-    use eravon_watch::order::State as L;
-
-    fn row(local: Option<L>, note: &str, stage: Option<u64>) -> eravon_orders::table::Row {
-        eravon_orders::table::Row {
-            chain_id: 1,
-            instance: "0x00000000000000000000000000000000000000c1".into(),
-            case_id: String::new(),
-            record: "r".into(),
-            number: String::new(),
-            buyer: String::new(),
-            label: String::new(),
-            product: String::new(),
-            amount: "0".into(),
-            token: String::new(),
-            status: eravon_orders::status::judge_noted(local, None, false, note),
-            deadline: 0,
-            placed: 0,
-            block: None,
-            chain: None,
-            local,
-            handed: false,
-            note: note.into(),
-            terms_hash: String::new(),
-            decimals: None,
-            past: false,
-            logic: String::new(),
-            series: stage.map(|s| eravon_terms::doc::Series { id: "0x01".into(), stage: s, stages: 3 }),
-        }
-    }
-
-    fn stage_note(ended: bool, bps: u16) -> (L, String) {
-        let st = eravon_standard::chain::Stage { seller_key: String::new(), buyer_key: String::new(), ended, buyer_bps: bps, series_judge: String::new(), case_id: [0; 32], past: false, logic: String::new() };
-        eravon_watch::poll::stage_waits(&Some(("0x00000000000000000000000000000000000000d1".into(), Ok(st))), false).expect("a later stage waits")
-    }
-
-    fn machine(s: &str) -> bool {
-        s.contains("0x") || s.contains("E_") || s.contains("基点") || s.contains(':') || s.contains("RateStale")
-    }
-
-    #[test]
-    fn each_held_state_says_its_own_sentence_and_is_never_green() {
-        let (prev, prev_note) = stage_note(false, 0);
-        let (full, full_note) = stage_note(true, 10_000);
-        let (half, half_note) = stage_note(true, 5_000);
-        assert_eq!((prev, full, half), (L::AwaitPrev, L::Blocked, L::Blocked));
-        assert_eq!(stage_share(&full_note), Some(10_000));
-        assert_eq!(stage_share(&half_note), Some(5_000));
-        assert_eq!(stage_share(&prev_note), None);
-        let cases = [
-            (row(Some(L::PriceStale), "price:RateStale:feed 0x00000000000000000000000000000000000000e1;恢复后再发", None), crate::house::i18n::Key::OrdersWhyPrice),
-            (row(Some(L::DepositShort), "卖家押金不足,开不了案:E_ACT_BOND:差 3", None), crate::house::i18n::Key::OrdersWhyDeposit),
-            (row(Some(L::PendingConsent), "等待买家同意:unread", None), crate::house::i18n::Key::OrdersWhyConsent),
-            (row(Some(L::Ready), eravon_watch::send::OPEN_OFF_NOTE, None), crate::house::i18n::Key::OrdersAwaitOpen),
-            (row(Some(L::AwaitPrev), &prev_note, None), crate::house::i18n::Key::OrdersWhyPrevAny),
-            (row(Some(L::Blocked), &half_note, None), crate::house::i18n::Key::OrdersWhyStageOff),
-        ];
-        for lang in [Lang::Zh, Lang::En] {
-            for (r, k) in &cases {
-                let w = state_why(r, lang).expect("a held state has its sentence");
-                assert_eq!(w, crate::house::i18n::get(lang, *k).0, "{:?}", r.local);
-                assert!(!machine(&w), "{w}");
-                assert_eq!(state_say(r, lang), crate::house::i18n::order_word(lang, eravon_orders::status::Word::AwaitDeploy), "the pill is the word alone");
-            }
-            let w = state_why(&row(Some(L::AwaitPrev), &prev_note, Some(3)), lang).unwrap();
-            assert_eq!(w, crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersWhyPrev, &["2"]));
-            let w = state_why(&row(Some(L::Blocked), &full_note, Some(2)), lang).unwrap();
-            assert_eq!(w, crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersWhyStageRefunded, &["1"]));
-            let w = state_why(&row(Some(L::Blocked), &half_note, Some(2)), lang).unwrap();
-            assert_eq!(w, crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersWhyStageShare, &["1", "50%"]));
-            assert!(!machine(&w), "{w}");
-            let w = state_why(&row(Some(L::Blocked), "开案前核不过:judge:E_ACT_JUDGE_PAUSED:0x00000000000000000000000000000000000000f1 暂停接单", None), lang).unwrap();
-            assert_eq!(w, crate::house::refusal::what(lang, "E_ACT_JUDGE_PAUSED").unwrap());
-            assert!(state_why(&row(Some(L::Ready), "", None), lang).is_none(), "a plain ready order says its word alone");
-        }
-        use eravon_ui::palette::Tone;
-        assert_eq!(state_tone(&row(Some(L::Blocked), &half_note, None)), Tone::Bad);
-        for l in [L::PriceStale, L::DepositShort, L::PendingConsent, L::AwaitPrev] {
-            assert_eq!(state_tone(&row(Some(l), "x", None)), Tone::Warn, "{l:?}");
-        }
-        assert_eq!(state_tone(&row(Some(L::Ready), eravon_watch::send::OPEN_OFF_NOTE, None)), Tone::Blue);
-        assert_eq!(state_tone(&row(Some(L::Ready), "", None)), Tone::Ok);
-    }
-
-    #[test]
-    fn a_draw_is_said_with_its_transaction_and_a_note_never_raw() {
-        let src = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../eravon-watch/src/send.rs")).expect("the writer's source");
-        assert!(src.contains(&format!("format!(\"{DREW}{{tx}}\")")), "the draw's note is written as {DREW}{{tx}}");
-        let tx = "0x8c42ed5cb5009606594223c1e123785923ca64a4d238f9201e65c44b4636c966";
-        assert_eq!(drew_tx(&format!("{DREW}{tx}")), Some(tx));
-        assert_eq!(drew_tx("抽签未发:E_V_DOWN:x"), None);
-        let r = row(Some(L::Deployed), "", None);
-        for lang in [Lang::Zh, Lang::En] {
-            assert_eq!(note_say(&r, "抽签未发:E_POOL_GAS:差 0x00000000000000000000000000000000000000ab", lang), crate::house::refusal::what(lang, "E_POOL_GAS").unwrap());
-            let w = note_say(&r, &format!("实例已部署({tx}),下一轮发 init"), Lang::Zh);
-            assert!(!w.contains("0x"), "{w}");
-        }
+    fn a_case_on_an_older_contract_is_a_grey_pill_in_the_table() {
+        let mut r = crate::house::shown::order::tests_row(true);
+        let lang = crate::lang::Lang::Zh;
+        let pill = crate::house::i18n::get(lang, crate::house::i18n::Key::OrdersPastPill).0;
+        assert!(matches!(state_cell(&r, lang), eravon_ui::table::Cell::Pill(s, eravon_ui::palette::Tone::Grey) if s == pill));
+        r.past = false;
+        assert!(matches!(state_cell(&r, lang), eravon_ui::table::Cell::Pill(s, t) if s == state_say(&r, lang) && t == state_tone(&r)));
     }
 }

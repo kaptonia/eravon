@@ -55,6 +55,14 @@ pub fn secs_of(cell: &str, days: &str, hours: &str, minutes: &str, v: &mut Verdi
     Some(secs)
 }
 
+fn own_window(d: &Draft, v: &mut Verdict) {
+    match d.open_window {
+        Some(0) => v.miss(crate::draft::OPEN_WINDOW, "E_GOODS_EMPTY", "未填写"),
+        Some(n) if n > u64::from(u32::MAX) => v.miss(crate::draft::OPEN_WINDOW, "E_GOODS_FORM", "期限过长"),
+        _ => {}
+    }
+}
+
 pub fn span(secs: u64) -> (u64, u64, u64) {
     (secs / 86_400, secs % 86_400 / 3_600, secs % 3_600 / 60)
 }
@@ -99,6 +107,7 @@ pub fn local(d: &Draft, chain: u64) -> Verdict {
     let _ = token_of(d, chain, &mut v);
     let _ = secs_of("t1", &d.t1, &d.t1h, &d.t1m, &mut v);
     let _ = secs_of("t2", &d.t2, &d.t2h, &d.t2m, &mut v);
+    own_window(d, &mut v);
     for (i, t) in d.ladder.iter().enumerate() {
         if bps_of(&t.pct).is_none() {
             v.miss(format!("ladder.{i}"), "E_GOODS_FORM", "请输入 0–100 之间的数,最多两位小数");
@@ -131,6 +140,7 @@ pub fn judge_with(
     let token = token_of(d, chain, &mut v);
     let t1 = secs_of("t1", &d.t1, &d.t1h, &d.t1m, &mut v);
     let t2 = secs_of("t2", &d.t2, &d.t2h, &d.t2m, &mut v);
+    own_window(d, &mut v);
     let mut ladder: Vec<(String, u64)> = Vec::new();
     for (i, t) in d.ladder.iter().enumerate() {
         match bps_of(&t.pct) {
@@ -217,7 +227,8 @@ pub fn judge_with(
         return (v, resolved, None, decimals);
     };
     let mut expiry = c.now + u64::from(eravon_literals::constants::LINK_VALIDITY_DAYS) * 86_400;
-    let (mut open_window, mut buyer_may_open) = (ways.open_window, ways.buyer_may_open);
+    let own = crate::opening::of(Some(d), &ways);
+    let (mut open_window, mut buyer_may_open) = (own.open_window, own.buyer_may_open);
     if let Some(sr) = &series {
         let mates = crate::series::mates(c.data, c.me, &sr.id, id, chain);
         let picked: Vec<String> = resolved.judges.iter().map(|j| j.judge.to_ascii_lowercase()).chain(resolved.guilds.iter().map(|g| g.pointer.to_ascii_lowercase())).collect();
@@ -226,12 +237,11 @@ pub fn judge_with(
             Err((cell, name, say)) => v.miss(cell, name, say),
             Ok(None) => {}
             Ok(Some(before)) => {
-                buyer_may_open = false;
                 let quote = resolved.judges.first().map(|j| j.quote.clone()).or_else(|| resolved.guilds.first().map(|g| g.quote.clone())).unwrap_or_default();
                 match quote.strip_prefix("0x").and_then(|h| eravon_galeed::hexform::decode_digits(h.as_bytes())).and_then(|b| eravon_cands::lapse::of_bytes(&b).ok()) {
                     Some(clocks) => {
                         let (ow, ex) = crate::series::floors(before, &clocks);
-                        open_window = open_window.max(ow);
+                        (open_window, buyer_may_open) = crate::opening::staged(own, Some(ow));
                         expiry = expiry.max(ex);
                     }
                     None => v.miss("cands", crate::series::E_SERIES_PREV, "读不出候选的报价,推不出这一段的开案窗"),

@@ -240,7 +240,7 @@ impl Drop for LockFile {
 pub const HOME_VAR: &str = imp::HOME_VAR;
 
 pub fn user_home() -> Option<std::path::PathBuf> {
-    home_from(std::env::var_os(HOME_VAR), imp::home_dir)
+    house::hosted_home().or_else(|| home_from(std::env::var_os(HOME_VAR), imp::home_dir))
 }
 
 fn home_from(var: Option<std::ffi::OsString>, otherwise: impl FnOnce() -> Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
@@ -256,7 +256,7 @@ pub fn app_data_dir(user_home: &Path) -> std::path::PathBuf {
 }
 
 pub fn system_proxies() -> Option<Proxies> {
-    proxy::system()
+    house::system_or(proxy::system)
 }
 
 pub fn wipe(b: &mut [u8]) {

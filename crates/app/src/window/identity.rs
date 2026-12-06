@@ -632,13 +632,12 @@ impl Win {
             }
             IdModal::Delete(id) => {
                 let row = reg.find(&id).cloned();
-                let ledgers: Vec<&'static str> = self.ux.id_delete_ledgers.iter().map(|s| t(id_seat_row_key(*s))).collect();
                 let seen = self.ux.id_delete_backup.clone();
                 let pin_full = self.ux.id_pin.chars() == len;
                 let addr = row.as_ref().and_then(|r| r.current(seat).or_else(|| r.current(r.first_seat()))).map(|a| a.hex()).unwrap_or_default();
                 let name = row.as_ref().map(name_of).unwrap_or_default();
                 let effect = t(own_delete_effect(seat));
-                let ledgers_say = if ledgers.is_empty() { None } else { Some(fill1(Key::IdDeleteLedgerSome, &ledgers.join(" \u{b7} "))) };
+                let ledgers_say = crate::house::shown::settings::ledger_say(crate::lang::lang(), &self.ux.id_delete_ledgers);
                 let mut delete = false;
                 let out = sheet::show(
                     ctx,
@@ -854,16 +853,7 @@ fn key_file_passwords(st: &mut fields::Stack, ui: &mut egui::Ui, me: &mut Win) {
     st.field(ui, t(Key::IdPasswordAgain), None, None, |ui, w| secret_again(ui, "id-key-file-pw2", &mut me.ux.id_pw2, &me.ux.id_pw, w));
 }
 
-pub(super) fn id_name(r: &crate::identity::Row) -> String {
-    id_name_of(&r.label, crate::roles::Role::ALL.iter().find_map(|s| r.current(*s)))
-}
-
-fn id_name_of(label: &str, addr: Option<crate::key::Address>) -> String {
-    if !label.trim().is_empty() {
-        return label.to_string();
-    }
-    addr.map(|a| card::short(&a.hex())).unwrap_or_else(|| t(Key::Unnamed).to_string())
-}
+pub(super) use crate::house::notice::applied::id_name;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FileBackup {
@@ -885,6 +875,7 @@ pub(super) fn file_backup(b: &crate::identity::BackupSeen) -> FileBackup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::house::notice::applied::id_name_of;
 
     #[test]
     fn an_unnamed_identity_is_said_by_its_address_cut_short() {

@@ -184,7 +184,7 @@ fn url(sh: &mut Shell, a: &Act) -> Said {
     let k = a.arg("k")?;
     let u = url_of(sh, &k, a.opt("a"))?;
     let verdict = match crate::house::platform::foreign_ok(&u) {
-        Ok(()) => "ok".to_string(),
+        Ok(_) => "ok".to_string(),
         Err(name) => {
             let head = crate::house::i18n::t(if k == "goods-page" { crate::house::i18n::Key::ErrEAPPURLSCHEME } else { crate::house::i18n::Key::UrlHomeRefused });
             sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head, next: crate::house::i18n::t(crate::house::i18n::Key::ErrEAPPURLSCHEMENext), detail: Some(name.to_string()) });

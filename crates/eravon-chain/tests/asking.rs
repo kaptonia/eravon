@@ -618,20 +618,13 @@ fn enough_is_two_places_by_the_kind_of_read() {
 }
 
 #[test]
-fn once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds_and_a_single_answer_read_takes_the_first() {
+fn once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds() {
     let t = Instant::now();
     let got = endpoints::until_enough(vec![10u64, 8_000], |ms| { std::thread::sleep(Duration::from_millis(ms)); ms }, || u64::MAX, endpoints::every, |_: &u64| true);
     let took = t.elapsed();
     assert_eq!(got, vec![Some(10), Some(u64::MAX)], "the one not in by then is read as not answered");
     assert!(took >= endpoints::GRACE_LEAST && took < Duration::from_millis(5_000), "waited the least grace, not the whole time: {took:?}");
-    let t = Instant::now();
-    let got = {
-        let _one = endpoints::one_answer();
-        endpoints::until_enough(vec![10u64, 8_000], |ms| { std::thread::sleep(Duration::from_millis(ms)); ms }, || u64::MAX, endpoints::every, |_: &u64| true)
-    };
-    assert_eq!(got, vec![Some(10), Some(u64::MAX)]);
-    assert!(t.elapsed() < Duration::from_millis(1_000), "a read one answer stands for takes the first: {:?}", t.elapsed());
-    assert_eq!(endpoints::grace_after(Duration::from_secs(4), false), Duration::from_secs(8), "twice the first one's time");
+    assert_eq!(endpoints::grace_after(Duration::from_secs(4)), Duration::from_secs(8), "twice the first one's time");
     let t = Instant::now();
     let got = endpoints::until_enough(vec![10u64, 2_000], |ms| { std::thread::sleep(Duration::from_millis(ms)); ms }, || u64::MAX, endpoints::every, |_: &u64| false);
     assert_eq!(got, vec![Some(10), Some(2_000)], "an answer that is no answer starts no wait");

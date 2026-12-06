@@ -716,12 +716,7 @@ fn cli_span_said(span: Span, now: u64) -> (String, bool) {
     }
 }
 
-pub(super) fn cli_expiry_said(expires: Option<u64>) -> String {
-    match expires {
-        Some(at) => fill1(Key::CliAloneUntil, &crate::when::when(at)),
-        None => t(Key::CliLastsNever).to_string(),
-    }
-}
+pub(super) use crate::house::notice::applied::cli_expiry_said;
 
 #[cfg(test)]
 mod cli_lasts_tests {

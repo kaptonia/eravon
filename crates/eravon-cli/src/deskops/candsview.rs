@@ -337,7 +337,7 @@ mod page_tests {
     }
 
     fn brief(addr: &str, state: Result<Summary, Absent>, flaw: Option<String>) -> Brief {
-        Brief { row: row(addr), state, warn: None, flaw }
+        Brief { row: row(addr), state, warn: None, flaw, on: Vec::new() }
     }
 
     fn summary(accepting: bool, resign: bool, selectable: bool, current: &str) -> Summary {

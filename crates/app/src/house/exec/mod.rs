@@ -4,7 +4,7 @@ use crate::shell::Shell;
 mod bo;
 mod cands;
 mod complaint;
-mod core;
+pub(crate) mod core;
 mod export;
 pub(crate) mod first;
 mod goods;

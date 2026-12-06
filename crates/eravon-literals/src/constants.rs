@@ -119,6 +119,12 @@ pub const PRICE_FEEDS: &[PriceFeed] = &[
     PriceFeed { chain_id: 11_155_111, token: "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14", legs: &[leg("0x694AA1769357215DE4FAC081bf1f309aDC325306", 5_400)] },
 ];
 
+pub const NATIVE_PRICED_BY: &[(u64, &str)] = &[(1, "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"), (10, "0x4200000000000000000000000000000000000006"), (11_155_111, "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14")];
+
+pub fn native_feed(chain_id: u64) -> Option<&'static PriceFeed> {
+    NATIVE_PRICED_BY.iter().find(|(c, _)| *c == chain_id).and_then(|(c, t)| price_feed(*c, t))
+}
+
 pub fn price_feed(chain_id: u64, token: &str) -> Option<&'static PriceFeed> {
     PRICE_FEEDS.iter().find(|f| f.chain_id == chain_id && f.token.eq_ignore_ascii_case(token.trim()))
 }
@@ -441,6 +447,7 @@ pub const UNITS_ZH: crate::units::Words<'static> = crate::units::Words { smalles
 pub const UNITS_EN: crate::units::Words<'static> = crate::units::Words { smallest: "smallest units", unlisted: "Not listed" };
 
 pub const READ_REFRESH_SECS: u64 = 60;
+pub const DETAIL_READ_SECS: u64 = 15;
 pub const READ_STALE_SECS: u64 = 600;
 pub const SCAN_BACKOFF_BLOCKS: u64 = 64;
 

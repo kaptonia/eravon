@@ -1,4 +1,4 @@
-#[cfg(unix)]
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
 mod unix;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -12,7 +12,18 @@ use linux as sys;
 mod windows;
 #[cfg(windows)]
 use windows as sys;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+mod hosted;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use hosted as sys;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use hosted::{set_opener, set_outbox};
 pub mod frame_disk;
+
+pub fn set_home(dir: &str) -> Result<(), String> {
+    eravon_os::set_user_home(std::path::Path::new(dir))
+}
 
 pub fn home_dir(injected: &str) -> String {
     if injected.is_empty() { sys::system_home() } else { injected.to_string() }
@@ -32,25 +43,92 @@ pub fn open_url(url: &str) -> Result<(), String> {
 
 pub const E_URL_SCHEME: &str = "E_APP_URL_SCHEME";
 
-pub fn foreign_ok(url: &str) -> Result<(), &'static str> {
+pub fn foreign_ok(url: &str) -> Result<String, &'static str> {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    let rest = if lower.starts_with("https://") {
-        &url[8..]
+    let (full, rest) = if lower.starts_with("https://") {
+        (url.to_string(), &url[8..])
     } else if lower.starts_with("http://") {
-        &url[7..]
+        (url.to_string(), &url[7..])
+    } else if bare_host(url) {
+        (format!("https://{url}"), url)
     } else {
         return Err(E_URL_SCHEME);
     };
     if rest.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(E_URL_SCHEME);
     }
-    Ok(())
+    Ok(full)
+}
+
+fn bare_host(url: &str) -> bool {
+    let head = url.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match head.split_once(':') {
+        Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        Some(_) => return false,
+        None => head,
+    };
+    host.contains('.') && !host.starts_with('.') && !host.ends_with('.') && !host.contains("..") && !host.chars().any(|c| c.is_whitespace() || c.is_control() || c == '@')
 }
 
 
 pub fn open_foreign(url: &str) -> Result<(), String> {
-    foreign_ok(url).map_err(str::to_string)?;
-    sys::open_url(url)
+    let full = foreign_ok(url).map_err(str::to_string)?;
+    sys::open_url(&full)
+}
+
+pub const E_BACK_LONG: &str = "E_BACK_LONG";
+pub const E_BACK_CHARS: &str = "E_BACK_CHARS";
+pub const E_BACK_SCHEME: &str = "E_BACK_SCHEME";
+pub const E_BACK_HOST: &str = "E_BACK_HOST";
+
+pub const BACK_MAX: usize = 2048;
+
+const SYSTEM_SCHEMES: [&str; 10] = ["apple", "x-apple", "com.apple", "microsoft", "com.microsoft", "google", "com.google", "android", "com.android", "org.freedesktop"];
+
+pub fn back_ok(url: &str) -> Result<String, &'static str> {
+    if url.len() > BACK_MAX {
+        return Err(E_BACK_LONG);
+    }
+    if url.is_empty() || !url.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(E_BACK_CHARS);
+    }
+    let (scheme, rest) = url.split_once(':').ok_or(E_BACK_SCHEME)?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme == "https" {
+        return https_host(rest);
+    }
+    let labels: Vec<&str> = scheme.split('.').collect();
+    let named = labels.len() >= 2 && labels.iter().all(|l| l.starts_with(|c: char| c.is_ascii_alphabetic()) && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '+'));
+    let own = eravon_literals::literals::BUNDLE_ID;
+    let system = SYSTEM_SCHEMES.iter().chain(std::iter::once(&own)).any(|p| scheme == *p || scheme.starts_with(&format!("{p}.")));
+    if !named || system {
+        return Err(E_BACK_SCHEME);
+    }
+    Ok(scheme)
+}
+
+
+fn https_host(rest: &str) -> Result<String, &'static str> {
+    let after = rest.strip_prefix("//").ok_or(E_BACK_HOST)?;
+    let authority = after.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return Err(E_BACK_HOST);
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if port.is_some_and(|p| p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u32>().map_or(true, |n| n == 0 || n > 65535)) {
+        return Err(E_BACK_HOST);
+    }
+    let host = host.to_ascii_lowercase();
+    let labels: Vec<&str> = host.split('.').collect();
+    let label_ok = |l: &&str| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let last_word = labels.last().is_some_and(|l| l.starts_with(|c: char| c.is_ascii_alphabetic()));
+    if host.len() > 253 || labels.len() < 2 || !labels.iter().all(label_ok) || !last_word {
+        return Err(E_BACK_HOST);
+    }
+    Ok(host)
 }
 
 #[cfg(test)]
@@ -60,7 +138,15 @@ mod foreign_tests {
     #[test]
     fn only_http_and_https_addresses_from_others_documents_open() {
         for ok in ["https://chenheng.law", "http://a.example/x?y=1#z", "HTTPS://A.EXAMPLE", "Http://a"] {
-            assert_eq!(foreign_ok(ok), Ok(()), "{ok}");
+            assert_eq!(foreign_ok(ok), Ok(ok.to_string()), "{ok}");
+        }
+        for (bare, full) in [
+            ("chenheng.law", "https://chenheng.law"),
+            ("shop.example:8443/item/7?x=1#top", "https://shop.example:8443/item/7?x=1#top"),
+            ("a.example/path", "https://a.example/path"),
+            ("律师.中国/主页", "https://律师.中国/主页"),
+        ] {
+            assert_eq!(foreign_ok(bare), Ok(full.to_string()), "victim: a buyer clicking a judge's homepage written without https: {bare}");
         }
         for bad in [
             "",
@@ -76,11 +162,92 @@ mod foreign_tests {
             "https://a.example/a b",
             "https://a.example\n",
             "https://a.example\u{7}",
-            "chenheng.law",
+            "xhttps://a.example",
+            "localhost",
+            "localhost:8080/x",
+            "chenheng.law:http",
+            "a.example@b",
+            ".a.example",
+            "a.example.",
+            " a.example",
         ] {
             assert_eq!(foreign_ok(bad), Err(E_URL_SCHEME), "{bad:?}");
             assert_eq!(open_foreign(bad), Err(E_URL_SCHEME.to_string()), "nothing is handed to the system: {bad:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod back_tests {
+    use super::*;
+
+    #[test]
+    fn a_return_address_passes_as_https_to_a_domain_or_a_dotted_app_scheme_and_nothing_else() {
+        for (ok, shown) in [
+            ("https://shop.example/paid?o=123", "shop.example"),
+            ("HTTPS://SHOP.EXAMPLE/x", "shop.example"),
+            ("https://shop.example?o=1", "shop.example"),
+            ("https://shop.example:8443/x", "shop.example"),
+            ("https://xn--fsqu00a.xn--0zwm56d/", "xn--fsqu00a.xn--0zwm56d"),
+            ("https://a.shop.example#paid", "a.shop.example"),
+            ("com.example.shop://paid", "com.example.shop"),
+            ("COM.Example.Shop://paid", "com.example.shop"),
+            ("com.example.shop:/cb", "com.example.shop"),
+        ] {
+            assert_eq!(back_ok(ok), Ok(shown.to_string()), "{ok}");
+        }
+        for (bad, name) in [
+            ("http://shop.example/paid", E_BACK_SCHEME),
+            ("file:///etc/passwd", E_BACK_SCHEME),
+            ("javascript:alert(1)", E_BACK_SCHEME),
+            ("data:text/html,x", E_BACK_SCHEME),
+            ("intent://x#Intent;end", E_BACK_SCHEME),
+            ("eravon://open?e=AAAA", E_BACK_SCHEME),
+            ("eravon-receipt:AAAA", E_BACK_SCHEME),
+            ("myapp://cb", E_BACK_SCHEME),
+            ("ms-settings:privacy", E_BACK_SCHEME),
+            ("x-apple.systempreferences:com.apple.preference", E_BACK_SCHEME),
+            ("com.apple.x://y", E_BACK_SCHEME),
+            ("com.google.android.apps://y", E_BACK_SCHEME),
+            ("org.freedesktop.x://y", E_BACK_SCHEME),
+            ("com.kaptonia.eravon.app://paid", E_BACK_SCHEME),
+            (".example://x", E_BACK_SCHEME),
+            ("com.://x", E_BACK_SCHEME),
+            ("1com.example://x", E_BACK_SCHEME),
+            ("shop.example", E_BACK_SCHEME),
+            ("https:///x", E_BACK_HOST),
+            ("https:shop.example", E_BACK_HOST),
+            ("https://localhost/x", E_BACK_HOST),
+            ("https://127.0.0.1/x", E_BACK_HOST),
+            ("https://shop.example:0/", E_BACK_HOST),
+            ("https://shop.example:99999/", E_BACK_HOST),
+            ("https://shop.example:/", E_BACK_HOST),
+            ("https://-shop.example/", E_BACK_HOST),
+            ("https://shop_x.example/", E_BACK_HOST),
+            ("https://\u{4f8b}\u{5b50}.\u{6d4b}\u{8bd5}/", E_BACK_CHARS),
+            ("https://shop.example/\u{202e}gpj", E_BACK_CHARS),
+            ("https://shop.example/\u{200e}", E_BACK_CHARS),
+            ("https://shop.example/\u{2066}x", E_BACK_CHARS),
+            ("https://shop.example/a b", E_BACK_CHARS),
+            ("https://shop.example/\n", E_BACK_CHARS),
+            ("", E_BACK_CHARS),
+        ] {
+            assert_eq!(back_ok(bad), Err(name), "{bad:?}");
+        }
+        for userinfo in [["https://user:pw", "shop.example/"], ["https://shop.example", "evil.example/"]] {
+            assert_eq!(back_ok(&userinfo.join("@")), Err(E_BACK_HOST), "{userinfo:?}");
+        }
+        let long = format!("https://shop.example/{}", "a".repeat(BACK_MAX));
+        assert_eq!(back_ok(&long), Err(E_BACK_LONG));
+        let edge = format!("https://shop.example/{}", "a".repeat(BACK_MAX - "https://shop.example/".len()));
+        assert_eq!(back_ok(&edge), Ok("shop.example".to_string()), "exactly at the limit");
+    }
+
+    #[test]
+    fn the_gate_for_return_addresses_leaves_the_gate_for_others_links_as_it_was() {
+        assert_eq!(foreign_ok("http://a.example/x"), Ok("http://a.example/x".to_string()));
+        assert_eq!(back_ok("http://a.example/x"), Err(E_BACK_SCHEME));
+        assert_eq!(foreign_ok("com.example.shop://paid"), Err(E_URL_SCHEME));
     }
 }
 
@@ -119,7 +286,7 @@ pub(crate) fn take_start() -> Option<String> {
     (got.0.elapsed() < START_FRESH).then_some(got.1)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(feature = "desktop", not(target_os = "macos")))]
 pub(crate) fn dialog_in(d: rfd::FileDialog, start: Option<String>) -> rfd::FileDialog {
     match start {
         Some(dir) => d.set_directory(dir),

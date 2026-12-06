@@ -7,20 +7,7 @@ impl Win {
 
 }
 
-pub(super) fn appearance_label(a: &str) -> &'static str {
-    match a {
-        "dark" => t(Key::AppearanceDark),
-        "system" => t(Key::ZoneSystem),
-        _ => t(Key::AppearanceLight),
-    }
-}
-
-pub(super) fn cli_anchor_label(c: crate::machine::CliAnchor) -> Key {
-    match c {
-        crate::machine::CliAnchor::Send => Key::CliAnchorSend,
-        crate::machine::CliAnchor::Queue => Key::CliAnchorQueue,
-    }
-}
+pub(super) use crate::house::notice::applied::{appearance_label, cli_anchor_label, id_seat_key};
 
 pub(super) fn joined(words: &[crate::secret::Secret]) -> crate::secret::Secret {
     let mut out = crate::secret::Secret::new();
@@ -31,13 +18,6 @@ pub(super) fn joined(words: &[crate::secret::Secret]) -> crate::secret::Secret {
         out.push_str(w.expose().trim());
     }
     out
-}
-
-pub(super) fn id_seat_key(r: crate::roles::Role) -> Key {
-    match r {
-        crate::roles::Role::Author => Key::IdSeatAuthor,
-        crate::roles::Role::Grantee => Key::IdSeatGrantee,
-    }
 }
 
 pub(super) fn id_seat_row_key(r: crate::roles::Role) -> Key {
@@ -355,21 +335,7 @@ pub struct RailWalk {
     pub forward: Option<String>,
 }
 
-pub(super) fn size_say(n: u64) -> String {
-    let one = |x: u64, unit: u64| {
-        let tenths = (x * 10 + unit / 2) / unit;
-        if tenths % 10 == 0 { (tenths / 10).to_string() } else { format!("{}.{}", tenths / 10, tenths % 10) }
-    };
-    if n < 1000 {
-        fill1(Key::SizeBytes, &n.to_string())
-    } else if (n + 500) / 1000 < 1000 {
-        fill1(Key::SizeKb, &((n + 500) / 1000).to_string())
-    } else if n < 999_950_000 {
-        fill1(Key::SizeMb, &one(n, 1_000_000))
-    } else {
-        fill1(Key::SizeGb, &one(n, 1_000_000_000))
-    }
-}
+pub(super) use crate::house::shown::figure::size_say;
 
 pub(super) fn zone_label(z: crate::when::Zone) -> &'static str {
     match z {

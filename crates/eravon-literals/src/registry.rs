@@ -164,6 +164,7 @@ const S_SALT_VERIFIER: &[&str] =
     &["eravon-standard-v1.md, Shape"];
 const S_SALT_BOARD: &[&str] = &["eravon-standard-v1.md §7b", "base/eravon-standard/CODEHASH.md"];
 const S_PLATFORM: &[&str] = &["chosen by this product: URL scheme and bundle identifier"];
+const S_LAUNCH: &[&str] = &["chosen by this product: how another app calls it to pay and is returned to"];
 const S_NAMES: &[&str] = &["chosen by this product: key store format and file name derivation"];
 const S_COMPANY_VIEW: &[&str] =
     &["CHELEK standard (Chelek.sol)", "chosen by this product: company mode views"];
@@ -255,6 +256,15 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::SALT_BOARD, "eravon_literals::literals::SALT_BOARD", Role::DeploySalt, S_SALT_BOARD),
     e_at(lit::URL_SCHEME, "eravon_literals::literals::URL_SCHEME", &["eravon_os::cli_path::NAME", "eravon_vault::backup::EXT", "eravon_cli::verbs_own::PROGRAM"], Role::ProductName, S_LOWER_NAME),
     e(lit::BUNDLE_ID, "eravon_literals::literals::BUNDLE_ID", Role::PlatformIdentifier, S_PLATFORM),
+    e(lit::PREFIX_LAUNCH, "eravon_literals::literals::PREFIX_LAUNCH", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::LAUNCH_BACK, "eravon_literals::literals::LAUNCH_BACK", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::BACK_STATUS, "eravon_literals::literals::BACK_STATUS", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::BACK_RECEIPT, "eravon_literals::literals::BACK_RECEIPT", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::BACK_CHAIN, "eravon_literals::literals::BACK_CHAIN", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::BACK_ORDER, "eravon_literals::literals::BACK_ORDER", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::BACK_OPEN_TX, "eravon_literals::literals::BACK_OPEN_TX", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::BACK_OPENED, "eravon_literals::literals::BACK_OPENED", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::BACK_PAID, "eravon_literals::literals::BACK_PAID", Role::PlatformIdentifier, S_LAUNCH),
     e_at(lit::LOCAL_KEY_INFO, "eravon_literals::literals::LOCAL_KEY_INFO", &["eravon_seal::keybox::LOCAL_INFO"], Role::LocalData, S_LOCAL),
     e(lit::BACKUP_SUFFIX, "eravon_literals::literals::BACKUP_SUFFIX", Role::LocalData, S_LOCAL),
     e_at(lit::BACKUP_MAGIC, "eravon_literals::literals::BACKUP_MAGIC", &["eravon_vault::backup::MAGIC"], Role::LocalData, S_LOCAL),
@@ -523,7 +533,7 @@ mod tests {
         assert_eq!(n(Role::TerminalName), 6, "六终端名");
         assert_eq!(n(Role::ZikaronSeam), 7, "ZIKARON 接点七条字面(借读,进 foreign 节):六条发现与索引,加单档记录包的首行");
         assert_eq!(n(Role::DeploySalt), 4, "四段部署盐原像(逻辑、名单簿、验证器、公告板)");
-        assert_eq!(n(Role::PlatformIdentifier), 1, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at)");
+        assert_eq!(n(Role::PlatformIdentifier), 10, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径与回跳参数九条");
         assert_eq!(n(Role::LocalData), 20, "本机数据钥 info、备份魔数与后缀、封存魔数(两版)、封存层的删除标与主人域、位置域与位置摘要钥 info、密钥库格式字面第 2 版、绑定钥 info、金库的绑定域与成员和名两枚 info、命令行凭据域、直发记录封钥 info、已结单记录的形、块时刻记录与标准发射者记录的形,家设置里本家链附属格的成员名");
         assert_eq!(n(Role::LocalDataKind), lit::LOCAL_DATA_KINDS.len(), "档种类名表逐条登记");
         assert_eq!(n(Role::NameKind), lit::NAME_KINDS.len(), "出名函数的种类标签表逐条登记");

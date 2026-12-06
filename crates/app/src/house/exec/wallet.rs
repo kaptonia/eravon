@@ -55,6 +55,10 @@ pub(crate) fn coin_asked(w: &crate::house::wallet::Wallet, a: &Act) -> Result<(u
 
 fn local(sh: &mut Shell, a: &Act) -> Said {
     let wl = sh.desk.sh.wallet.as_mut().ok_or_else(|| "先打开钱包页".to_string())?;
+    if a.step == Step::WlTx && a.opt("open") == Some("false") {
+        wl.open_tx = None;
+        return Ok("false".to_string());
+    }
     let say = match a.step {
         Step::WlSheet => {
             let open = a.opt("open") != Some("false");
@@ -272,4 +276,20 @@ fn send(sh: &mut Shell, a: &Act) -> Said {
     });
     sh.desk.tr.push(Step::WlSend, eravon_wallet::mark::FEATURE, say.clone());
     Ok(say)
+}
+
+#[cfg(test)]
+mod tx_tests {
+    use crate::house::act::Act;
+    use crate::house::action::Action as Step;
+
+    #[test]
+    fn a_transaction_closed_leaves_no_step_behind() {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.sh.wallet = Some(crate::house::wallet::Wallet { open_tx: Some("0xab".into()), ..Default::default() });
+        let taken = sh.desk.tr.taken;
+        assert_eq!(super::local(&mut sh, &Act::with(Step::WlTx, &[("open", "false")])), Ok("false".into()));
+        assert_eq!(sh.desk.sh.wallet.as_ref().and_then(|w| w.open_tx.clone()), None);
+        assert_eq!(sh.desk.tr.taken, taken, "closing writes no step, as the window's close did not");
+    }
 }

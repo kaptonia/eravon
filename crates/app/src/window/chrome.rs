@@ -254,14 +254,14 @@ impl Win {
         use crate::task::Kind;
         let syncing = self.shell.house_in_flight(Kind::Sync);
         let wall = crate::house::desk::wall_now();
-        let sync = if syncing {
+        let sync = if self.shell.chain_reading() {
             rail::Sync::Busy
         } else if let Some(at) = self.shell.desk.sync_done_at.filter(|at| wall.saturating_sub(*at) <= 1) {
             rail::Sync::Done { at: self.ux.now - (wall.saturating_sub(at)) as f64 }
         } else {
             rail::Sync::Idle
         };
-        let mut doing: Vec<Kind> = Kind::ALL.iter().copied().filter(|k| self.shell.house_acting(*k)).collect();
+        let mut doing: Vec<Kind> = Kind::ALL.iter().copied().filter(|k| self.shell.house_doing(*k)).collect();
         let family: Vec<Kind> = self.ux.asked.iter().rev().copied().filter(|k| self.shell.tasks.in_flight(*k) && task_long(*k) && !doing.contains(k)).collect();
         doing.extend(family);
         let d = &self.shell.desk.sh;
@@ -271,7 +271,8 @@ impl Win {
             crate::house::sync::Say::Doing { kind, .. } => Some(crate::task::stage(*kind).and_then(|s| s.frac())),
             _ => None,
         };
-        let (words, voice) = crate::house::sync::say_words(crate::lang::lang(), &say);
+        let lang = crate::lang::lang();
+        let (words, voice) = crate::house::sync::say_words_by(lang, &say, &|k| self.shell.doing_word(lang, k));
         (words, voice, progress, sync)
     }
 

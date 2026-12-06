@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize};
 use std::sync::Arc;
 
 use crate::house::shell::Seat;
@@ -37,10 +37,21 @@ impl Site {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Watch {
+    pub instance: String,
+    pub word: String,
+    pub at: u64,
+    pub asked: bool,
+    pub said: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Flying {
     pub site: Site,
     pub act: bool,
+    pub shown: bool,
+    pub word: crate::house::i18n::Key,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -79,7 +90,6 @@ pub struct Desk {
     pub wl_again: String,
     pub wl_again_focus: bool,
     pub wl_all_fill: bool,
-    pub open_cells: Option<(String, String, String)>,
     pub vault_fund: Option<String>,
     pub vault_adjust: Option<(u64, String, String)>,
     pub wl_receive: bool,
@@ -101,22 +111,27 @@ pub struct Desk {
     pub wiz_custom: bool,
     pub pending_url: VecDeque<String>,
     pub pay_cancel: Option<Arc<AtomicBool>>,
+    pub pay_step: Arc<AtomicU8>,
+    pub chain_at: Arc<AtomicUsize>,
     pub remind: Vec<Remind>,
     pub reminding: Vec<Remind>,
     pub reminded: Vec<(String, String)>,
+    pub remind_told: Option<Vec<(String, String)>>,
     pub queue_query: String,
     pub order_label: Option<String>,
     pub complaint: Option<crate::house::complaint::Form>,
     pub add_form: Option<(eravon_cands::table::Side, String, String)>,
     pub info: Option<(&'static str, Vec<(String, String, bool)>)>,
     pub goods_bar: Option<bool>,
-    pub goods_publish: Option<bool>,
+    pub goods_publish: bool,
     pub goods_import: Option<&'static str>,
     pub settle_form: Option<(String, Option<usize>, String)>,
     pub pl_payout: Option<String>,
     pub pay_payout: Option<(String, String)>,
     pub bo_input: String,
     pub bo_sheet: Option<&'static str>,
+    pub bo_tab_wish: Option<bool>,
+    pub notices: crate::house::notice::log::Notices,
     pub rename: Option<String>,
     pub confirm_remove: bool,
     pub goods_after_leave: Option<crate::house::seller::Leave>,
@@ -132,6 +147,15 @@ pub struct Desk {
     pub reshow_open: bool,
     pub act_open: Option<(String, u64, String)>,
     pub pl_confirm: bool,
+    pub pl_seek: bool,
+    pub bo_opening: Option<String>,
+    pub bo_open_owed: bool,
+    pub focused: bool,
+    pub watch_read: bool,
+    pub cand_names: (u64, String, Vec<(String, String)>),
+    pub watch: Option<Watch>,
+    pub pl_paid_seen: u64,
+    pub act_company: bool,
     pub goods_confirm: Option<&'static str>,
     pub sync_done_at: Option<u64>,
     pub close_asked: bool,
@@ -170,7 +194,6 @@ impl Default for Desk {
             wl_again: String::new(),
             wl_again_focus: false,
             wl_all_fill: false,
-            open_cells: None,
             vault_fund: None,
             vault_adjust: None,
             wl_receive: false,
@@ -192,22 +215,27 @@ impl Default for Desk {
             wiz_custom: false,
             pending_url: VecDeque::new(),
             pay_cancel: None,
+            pay_step: Arc::new(AtomicU8::new(0)),
+            chain_at: Arc::new(AtomicUsize::new(0)),
             remind: Vec::new(),
             reminding: Vec::new(),
             reminded: Vec::new(),
+            remind_told: None,
             queue_query: String::new(),
             order_label: None,
             complaint: None,
             add_form: None,
             info: None,
             goods_bar: None,
-            goods_publish: None,
+            goods_publish: false,
             goods_import: None,
             settle_form: None,
             pl_payout: None,
             pay_payout: None,
             bo_input: String::new(),
             bo_sheet: None,
+            bo_tab_wish: None,
+            notices: Default::default(),
             rename: None,
             confirm_remove: false,
             goods_after_leave: None,
@@ -223,6 +251,15 @@ impl Default for Desk {
             reshow_open: false,
             act_open: None,
             pl_confirm: false,
+            pl_seek: false,
+            bo_opening: None,
+            bo_open_owed: false,
+            focused: true,
+            watch_read: false,
+            cand_names: (u64::MAX, String::new(), Vec::new()),
+            watch: None,
+            pl_paid_seen: 0,
+            act_company: false,
             goods_confirm: None,
             sync_done_at: None,
             clock: None,
@@ -351,6 +388,20 @@ impl Desk {
         self.reminding.clear();
         self.reminded.extend(sent.iter().filter(|(_, e)| e.is_none()).map(|(r, _)| (r.owner.clone(), r.key.clone())));
     }
+
+    pub fn remind_tell(&mut self, mut unsent: Vec<(String, String)>) -> bool {
+        unsent.sort();
+        unsent.dedup();
+        if unsent.is_empty() {
+            self.remind_told = None;
+            return false;
+        }
+        if self.remind_told.as_ref() == Some(&unsent) {
+            return false;
+        }
+        self.remind_told = Some(unsent);
+        true
+    }
 }
 
 pub fn wall_now() -> u64 {
@@ -410,5 +461,22 @@ mod remind_tests {
         sh.house_failed(crate::task::Kind::Remind, &crate::fault::Fault::known(crate::fault::Known::DialogUnavailable, String::new()));
         sh.desk.queue_remind("0xa1", &[note("due")]);
         assert_eq!(keys(&sh.desk.remind), ["due"], "a send task that failed frees its notices for the next read");
+    }
+}
+
+#[cfg(test)]
+mod remind_told_tests {
+    fn k(o: &str, key: &str) -> (String, String) {
+        (o.to_string(), key.to_string())
+    }
+
+    #[test]
+    fn a_batch_of_reminders_that_did_not_go_out_is_told_once_until_it_changes() {
+        let mut d = super::Desk::default();
+        assert!(d.remind_tell(vec![k("0xa", "n1"), k("0xa", "n2")]), "the first failure is told");
+        assert!(!d.remind_tell(vec![k("0xa", "n2"), k("0xa", "n1")]), "the same batch failing again a minute later is not told again");
+        assert!(d.remind_tell(vec![k("0xa", "n1"), k("0xa", "n2"), k("0xa", "n3")]), "a new reminder in the failed batch is a change");
+        assert!(!d.remind_tell(Vec::new()), "a batch that went out says nothing");
+        assert!(d.remind_tell(vec![k("0xa", "n1"), k("0xa", "n2"), k("0xa", "n3")]), "after one went out, the next failure is told again");
     }
 }

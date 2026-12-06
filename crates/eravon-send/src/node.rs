@@ -667,7 +667,6 @@ struct Heads {
 
 fn lowest_head(eps: &[Endpoint], chain: u64, floor: Option<u64>) -> Result<Heads, Trouble> {
     let _read = OneRead::open();
-    let _all = endpoints::all_answers();
     use eravon_chain::judge::{self, NoReading};
     let eps: Vec<Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
     if eps.is_empty() {

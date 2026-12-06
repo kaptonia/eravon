@@ -10,7 +10,7 @@ mod acts;
 pub use acts::{offer_text};
 mod judge;
 mod answer;
-pub use answer::{acts, shown_acts};
+pub use answer::{acts, hit_act, shown_acts, CLOSES, HITS, SHEETS};
 use answer::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -89,6 +89,7 @@ pub struct BOrders {
     pub ask: Option<crate::house::ask::TimeAsk>,
     pub seal_next: Option<crate::house::judge_card::Sealable>,
     pub export_why: Option<Said>,
+    pub queued: Option<usize>,
 }
 
 pub(crate) use eravon_cli::deskops::buyerpage::key_set;
@@ -151,6 +152,7 @@ impl BOrders {
 
     fn read(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, chains: &[u64]) {
         self.me = me.to_ascii_lowercase();
+        self.queued = Some(crate::house::queue::waiting(s, data, me));
         self.unscanned = None;
         let mut owners = Vec::new();
         let got = (|| {
@@ -350,7 +352,7 @@ mod rung_numbers {
 
 crate::house::merge::lands!(BOrders {
     whole: [me],
-    data: [co_other, ticket, rows, unscanned, follow, drew, owners, export_dir, exported, ask, seal_next, export_why],
+    data: [co_other, ticket, rows, unscanned, follow, drew, owners, export_dir, exported, ask, seal_next, export_why, queued],
     page: [done_tab, q, from, to],
     keyed(|_: &BOrders| ()): [],
     nested: [open],

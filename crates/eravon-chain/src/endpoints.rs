@@ -173,14 +173,13 @@ where
     let action = crate::action::current().map(|a| a.worker());
     let marks = STOPS.with(|s| s.borrow().clone());
     let reading = crate::oneread::is_open();
-    let one = one_answer_here();
     let carried = std::sync::Mutex::new((action, marks));
     eravon_together::read(
         chains,
         move |chain, part, stop| {
             let (action, mut marks) = carried.lock().unwrap_or_else(|e| e.into_inner()).clone();
             marks.push(stop.flag());
-            crate::action::within(action, || under(marks, || carrying(one, || if reading { crate::oneread::one_read(|| work(chain, part)) } else { work(chain, part) })))
+            crate::action::within(action, || under(marks, || if reading { crate::oneread::one_read(|| work(chain, part)) } else { work(chain, part) }))
         },
         land,
     )
@@ -195,57 +194,21 @@ where
     let action = crate::action::current().map(|a| a.worker());
     let marks = STOPS.with(|s| s.borrow().clone());
     let reading = crate::oneread::is_open();
-    let one = one_answer_here();
     let carried = std::sync::Mutex::new((action, marks));
     eravon_together::read_here(
         chains,
         |chain, part| {
             let (action, marks) = carried.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            crate::action::within(action, || under(marks, || carrying(one, || if reading { crate::oneread::one_read(|| work(chain, part)) } else { work(chain, part) })))
+            crate::action::within(action, || under(marks, || if reading { crate::oneread::one_read(|| work(chain, part)) } else { work(chain, part) }))
         },
         land,
     )
 }
 
-thread_local! {
-    static ONE_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub struct OneAnswer(bool);
-
-pub fn one_answer() -> OneAnswer {
-    OneAnswer(ONE_ANSWER.with(|c| c.replace(true)))
-}
-
-pub fn all_answers() -> OneAnswer {
-    OneAnswer(ONE_ANSWER.with(|c| c.replace(false)))
-}
-
-impl Drop for OneAnswer {
-    fn drop(&mut self) {
-        ONE_ANSWER.with(|c| c.set(self.0));
-    }
-}
-
-fn one_answer_here() -> bool {
-    ONE_ANSWER.with(|c| c.get())
-}
-
-fn carrying<R>(one: bool, work: impl FnOnce() -> R) -> R {
-    let was = ONE_ANSWER.with(|c| c.replace(one));
-    let got = work();
-    ONE_ANSWER.with(|c| c.set(was));
-    got
-}
-
 pub const GRACE_LEAST: std::time::Duration = std::time::Duration::from_secs(3);
 
-pub fn grace_after(first: std::time::Duration, one: bool) -> std::time::Duration {
-    if one {
-        std::time::Duration::ZERO
-    } else {
-        (first * 2).max(GRACE_LEAST)
-    }
+pub fn grace_after(first: std::time::Duration) -> std::time::Duration {
+    (first * 2).max(GRACE_LEAST)
 }
 
 pub fn until_enough<T, R>(items: Vec<T>, work: impl Fn(T) -> R + Send + Sync + 'static, lost: impl Fn() -> R, mut enough: impl FnMut(&[Option<R>]) -> bool, answered: impl Fn(&R) -> bool) -> Vec<Option<R>>
@@ -266,7 +229,6 @@ where
     let mark = Arc::new(AtomicBool::new(false));
     let mut marks = STOPS.with(|s| s.borrow().clone());
     marks.push(mark.clone());
-    let one = one_answer_here();
     let began = std::time::Instant::now();
     let work = Arc::new(work);
     let action = crate::action::current().map(|a| a.worker());
@@ -279,7 +241,7 @@ where
         let (work, action, marks, tx, taken) = (work.clone(), action.clone(), marks.clone(), tx.clone(), slot.clone());
         let thread = std::thread::Builder::new().name(format!("eravon-ask-{i}")).spawn(move || {
             let item = taken.lock().unwrap_or_else(|e| e.into_inner()).take();
-            let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::action::within(action, || under(marks, || carrying(one, || item.map(|t| work(t)))))));
+            let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::action::within(action, || under(marks, || item.map(|t| work(t))))));
             let _ = tx.send((i, got.ok().flatten()));
         });
         match thread {
@@ -303,7 +265,7 @@ where
             return stop(slots);
         }
     }
-    let mut until: Option<std::time::Instant> = slots.iter().flatten().any(&answered).then(|| std::time::Instant::now() + grace_after(began.elapsed(), one));
+    let mut until: Option<std::time::Instant> = slots.iter().flatten().any(&answered).then(|| std::time::Instant::now() + grace_after(began.elapsed()));
     for _ in 0..started {
         let came = match until {
             None => rx.recv().ok(),
@@ -315,7 +277,7 @@ where
             return stop(slots);
         }
         if until.is_none() && slots[i].as_ref().is_some_and(&answered) {
-            until = Some(std::time::Instant::now() + grace_after(began.elapsed(), one));
+            until = Some(std::time::Instant::now() + grace_after(began.elapsed()));
         }
     }
     for s in slots.iter_mut().filter(|s| s.is_none()) {

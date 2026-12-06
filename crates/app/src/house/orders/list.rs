@@ -144,6 +144,7 @@ impl Orders {
         if let Some(fresh) = self.order.as_ref().and_then(|o| order::load(data, addr, &o.id).ok()) {
             self.order = Some(fresh);
         }
+        self.read_face(data, addr);
         self.read_detail(data, addr);
     }
 
@@ -302,7 +303,7 @@ impl Orders {
     }
 
     pub fn scan(&mut self, data: &str, addr: &str, now: u64, key: &Key) {
-        let opens = opens(data, addr);
+        let opens = opens();
         let keys = eravon_watch::scan::party_keys(data, addr).unwrap_or_default();
         let mut count = 0usize;
         let mut bad: Option<Said> = None;
@@ -495,17 +496,21 @@ impl Orders {
     }
 
     pub fn poll(&mut self, data: &str, addr: &str, now: u64, key: &Key) {
-        self.round(data, addr, now, key, opens(data, addr));
+        self.round(data, addr, now, key, opens(), false);
+    }
+
+    pub fn poll_quiet(&mut self, data: &str, addr: &str, now: u64, key: &Key) {
+        self.round(data, addr, now, key, opens(), true);
     }
 
     pub fn deploy(&mut self, data: &str, addr: &str, now: u64, key: &Key) {
         if !self.planned(data, addr, key, Plan::Open) {
             return;
         }
-        self.round(data, addr, now, key, eravon_watch::send::Opens::Yes);
+        self.round(data, addr, now, key, eravon_watch::send::Opens::Yes, false);
     }
 
-    fn round(&mut self, data: &str, addr: &str, now: u64, key: &Key, opens: eravon_watch::send::Opens) {
+    fn round(&mut self, data: &str, addr: &str, now: u64, key: &Key, opens: eravon_watch::send::Opens, quiet: bool) {
         let Some(id) = self.order.as_ref().map(|o| o.id.clone()) else {
             self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersPasteFirst)));
             return;
@@ -531,6 +536,9 @@ impl Orders {
                     (None, Some((name, detail))) => Said::bad(name, detail.clone()),
                     (None, None) => Said::ok(t.order.state.say()),
                 });
+                if quiet && t.sent.is_none() && t.refused.is_none() {
+                    self.said = None;
+                }
                 let o = t.order;
                 if o.state == State::Deployed {
                     if let Err(e) = todo::check(data, seam::WRITER, now, addr, &sw(&w), &o, 0) {
@@ -655,4 +663,40 @@ pub(crate) fn home_views(data: &str, addr: &str) -> Vec<(u64, String, Option<std
     let chains = crate::house::sync::chains_of(data, addr);
     let named = chains.len() > 1;
     chains.into_iter().map(|c| (c, if named { crate::house::coin::chain_name(c, None) } else { String::new() }, None)).collect()
+}
+
+#[cfg(test)]
+mod reread_tests {
+    #[test]
+    fn reading_the_open_order_again_reads_its_seat_face_with_it() {
+        let data = std::env::temp_dir().join(format!("eravon-reread-face-{}", std::process::id())).display().to_string();
+        let order = eravon_watch::order::Order {
+            id: "o1".into(),
+            case_id: String::new(),
+            instance: "0x00000000000000000000000000000000000000b1".into(),
+            buyer_key: String::new(),
+            buyer_payout: String::new(),
+            verdict: String::new(),
+            token: String::new(),
+            need: "1".into(),
+            open_by: 0,
+            candidate: 0,
+            expiry: 0,
+            state: eravon_watch::order::State::Deployed,
+            balance: String::new(),
+            gap: String::new(),
+            note: String::new(),
+            notice: String::new(),
+            notice_at: 0,
+            deploy_tx: String::new(),
+            expire_tx: String::new(),
+            source: "paste".into(),
+            opened: 0,
+            extra: Vec::new(),
+        };
+        let stale = super::FaceView { word: "open", say: String::new(), phase: 2, refundable: true, disputed: false, redraw: None, sweep: None };
+        let mut o = super::Orders { me: "0x00000000000000000000000000000000000000a1".into(), order: Some(order), face: Some(Ok(stale)), ..Default::default() };
+        o.reread_detail(&data, "0x00000000000000000000000000000000000000a1");
+        assert!(!matches!(&o.face, Some(Ok(f)) if f.phase == 2 && !f.disputed), "victim: a seller whose order turned disputed under a self-read and whose overview card lost its Submit evidence key to the face read before");
+    }
 }

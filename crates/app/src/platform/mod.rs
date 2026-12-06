@@ -1,27 +1,29 @@
-#[cfg(unix)]
+#[cfg(all(unix, feature = "desktop"))]
 mod unix;
 
+#[cfg(feature = "desktop")]
 pub mod drops;
+#[cfg(feature = "desktop")]
 pub mod menubar;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "desktop"))]
 mod macos;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "desktop"))]
 use macos as imp;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 use linux as imp;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "desktop"))]
 mod windows;
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "desktop"))]
 use windows as imp;
 
 pub mod house;
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+#[cfg(all(feature = "desktop", not(any(target_os = "macos", target_os = "linux", target_os = "windows"))))]
 compile_error!("no platform implementation for this system: add one file beside platform/macos.rs, platform/linux.rs and platform/windows.rs");
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,14 +37,17 @@ pub type Wait = Box<dyn FnOnce() -> Result<Option<String>, crate::fault::Fault> 
 
 pub type Asker = fn(Pick) -> Result<Wait, crate::fault::Fault>;
 
+#[cfg(feature = "desktop")]
 pub fn ask_path(kind: Pick) -> Result<Wait, crate::fault::Fault> {
     imp::ask_path(kind)
 }
 
+#[cfg(feature = "desktop")]
 pub fn dialog_brings_folders() -> bool {
     imp::dialog_brings_folders()
 }
 
+#[cfg(feature = "desktop")]
 pub fn asks_file_or_folder() -> bool {
     imp::asks_file_or_folder()
 }
@@ -53,10 +58,12 @@ pub enum Backend {
     X11,
 }
 
+#[cfg(feature = "desktop")]
 pub fn window_backend() -> Backend {
     imp::window_backend()
 }
 
+#[cfg(feature = "desktop")]
 pub fn backend_of(devices: Option<drops::Devices>, display: Option<&std::ffi::OsStr>) -> Backend {
     match (devices, display) {
         (Some(drops::Devices::NewestOnly), Some(d)) if !d.is_empty() => Backend::X11,
@@ -80,6 +87,7 @@ pub fn app_data_dir(user_home: &std::path::Path) -> std::path::PathBuf {
     eravon_os::app_data_dir(user_home)
 }
 
+#[cfg(feature = "desktop")]
 pub fn zone_rules() -> Option<Zone> {
     imp::zone_rules()
 }
@@ -91,22 +99,27 @@ pub enum Zone {
     ByYear(Vec<(i64, String)>),
 }
 
+#[cfg(feature = "desktop")]
 pub fn say_without_window(line: &str, sentence: &str) {
     imp::say_without_window(line, sentence)
 }
 
+#[cfg(feature = "desktop")]
 pub fn user_temp_dir() -> Option<std::path::PathBuf> {
     imp::user_temp_dir()
 }
 
+#[cfg(feature = "desktop")]
 pub fn menu_bar(words: &menubar::Words) {
     imp::menu_bar(words)
 }
 
+#[cfg(feature = "desktop")]
 pub fn menu_takes_key(chars: &str) -> bool {
     imp::menu_takes_key(chars)
 }
 
+#[cfg(feature = "desktop")]
 pub fn menu_bar_read() -> Vec<(String, Vec<(String, String, bool)>)> {
     imp::menu_bar_read()
 }

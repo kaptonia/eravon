@@ -22,6 +22,8 @@ pub(crate) fn pass_kind(kind: Kind, ask: Ask) -> Kind {
     if ask == Ask::Read { kind.read_of().unwrap_or(kind) } else { kind }
 }
 
+pub const CHAIN_READS: [Kind; 9] = [Kind::PayLink, Kind::History, Kind::BoRead, Kind::OrdersRead, Kind::WalletRead, Kind::CandsRead, Kind::ExportRead, Kind::GoodsRead, Kind::BHome];
+
 impl From<bool> for Ask {
     fn from(act: bool) -> Ask {
         if act { Ask::Act } else { Ask::Read }
@@ -69,10 +71,11 @@ impl Shell {
             return false;
         }
         let kind = self.kind_for(kind, ask);
+        let word = kind.doing(ask.writes(), std::mem::take(&mut self.desk.act_company));
         match crate::action::spawn_for(self, kind, move || Ok(Done::House(Box::new(f(&crate::house::Ticket))))) {
             Spawned::Started => {
                 self.desk.flying.retain(|(k, _)| *k != kind);
-                self.desk.flying.push((kind, Flying { site, act: ask.writes() }));
+                self.desk.flying.push((kind, Flying { site, act: ask.writes(), shown: ask != Ask::Read, word }));
                 self.desk.launched(kind);
                 true
             }
@@ -105,6 +108,15 @@ impl Shell {
         self.tasks.in_flight(Kind::of_act(page, step))
     }
 
+    pub(crate) fn sheet_acting(&self) -> bool {
+        self.desk.flying.iter().any(|(k, f)| f.act && matches!(f.site, Site::Sheet(_)) && self.tasks.in_flight(*k))
+    }
+
+    pub(crate) fn key_phase(&self, page: Kind, step: crate::house::action::Action) -> eravon_ui::button::Phase {
+        let own = Kind::of_act(page, step);
+        if own != page && self.tasks.in_flight(own) { eravon_ui::button::Phase::Busy { frac: None } } else { eravon_ui::button::Phase::Idle }
+    }
+
     pub(crate) fn key_busy(&self, page: Kind, step: crate::house::action::Action) -> bool {
         self.act_in_flight(page, step) || self.tasks.in_flight(page)
     }
@@ -115,6 +127,18 @@ impl Shell {
 
     pub(crate) fn house_acting(&self, kind: Kind) -> bool {
         self.tasks.in_flight(kind) && self.desk.flying(kind).is_some_and(|f| f.act)
+    }
+
+    pub(crate) fn house_doing(&self, kind: Kind) -> bool {
+        self.tasks.in_flight(kind) && self.desk.flying(kind).is_some_and(|f| f.shown)
+    }
+
+    pub(crate) fn doing_line(&self, lang: crate::house::i18n::Lang) -> String {
+        let doing: Vec<Kind> = Kind::ALL.iter().copied().filter(|k| self.house_doing(*k)).collect();
+        match doing.last() {
+            Some(k) => crate::house::sync::say_words_by(lang, &crate::house::sync::Say::Doing { kind: *k, others: doing.len() - 1 }, &|k| self.doing_word(lang, k)).0,
+            None => String::new(),
+        }
     }
 
     pub(crate) fn page_acting(&self, page: Kind) -> bool {
@@ -162,7 +186,7 @@ impl Shell {
         self.home.is_none() && self.unlocked()
     }
 
-    pub(crate) fn refresh_addr(&mut self) {
+    pub fn refresh_addr(&mut self) {
         if self.take_addr() {
             self.refresh_for(crate::house::refresh::Cause::Switch, None);
         }
@@ -396,6 +420,14 @@ impl Shell {
         self.desk.tr.push(Step::Refresh, crate::house::mark::FEATURE, "起了一趟后台读".into());
     }
 
+    pub(crate) fn doing_word(&self, lang: crate::house::i18n::Lang, kind: Kind) -> String {
+        crate::house::i18n::get(lang, self.desk.flying(kind).map_or_else(|| kind.doing(false, false), |f| f.word)).0
+    }
+
+    pub(crate) fn chain_reading(&self) -> bool {
+        self.house_in_flight(Kind::Sync) || CHAIN_READS.iter().any(|k| self.tasks.in_flight(*k) && !self.house_acting(*k))
+    }
+
     pub(crate) fn rail_say(&self, doing: &[Kind], syncing: bool, status: bool, wall: u64) -> crate::house::sync::Say {
         let d = &self.desk.sh;
         let sync = d.sync();
@@ -476,7 +508,7 @@ impl Shell {
                     let before = cur.open_follow();
                     cur.take_readings(b);
                     let (whole, shape) = (cur.read_whole(), cur.open_follow());
-                    if cur.follow.moved(whole, before, shape) && reread {
+                    if cur.follow.moved(whole, before, shape, reread) {
                         cur.reopen(data, me);
                     } else {
                         cur.readvance(data, me);
@@ -825,13 +857,111 @@ impl Shell {
         let period = left(self.desk.sh.refresh_at, self.desk.sh.refresh_every);
         let missed = self.desk.probes.iter().any(|r| r.missed()).then(|| left(self.desk.missed_at, eravon_literals::constants::READ_REFRESH_SECS).unwrap_or(0));
         let door = crate::house::approve::next_due(self).map(|t| t.saturating_sub(now));
-        [period, missed, door].into_iter().flatten().min().map(|s| std::time::Duration::from_secs(s.max(1)))
+        let watch = self.desk.watch.as_ref().filter(|_| self.desk.focused).map(|w| w.at.saturating_add(eravon_literals::constants::DETAIL_READ_SECS).saturating_sub(now));
+        [period, missed, door, watch].into_iter().flatten().min().map(|s| std::time::Duration::from_secs(s.max(1)))
+    }
+
+    fn open_row(&self) -> Option<eravon_orders::table::Row> {
+        match self.desk.seat() {
+            Seat::Seller => {
+                let o = self.desk.sh.seller.orders.as_ref()?;
+                let i = o.sel.as_ref()?;
+                o.table.as_ref()?.as_ref().ok()?.iter().find(|r| r.instance.eq_ignore_ascii_case(i)).cloned()
+            }
+            Seat::Buyer => {
+                let b = self.desk.sh.buyer_orders.as_ref()?;
+                let i = &b.open.as_ref()?.instance;
+                b.rows.as_ref()?.as_ref().ok()?.iter().find(|r| r.row.instance.eq_ignore_ascii_case(i)).map(|r| r.row.clone())
+            }
+        }
+    }
+
+    pub(crate) fn names_fresh(&mut self) {
+        let (round, me) = (self.desk.rows_gen, self.desk.addr.to_ascii_lowercase());
+        if self.desk.cand_names.0 == round && self.desk.cand_names.1 == me {
+            return;
+        }
+        let names = if me.is_empty() || self.desk.data.is_empty() { Vec::new() } else { eravon_goods::goods::names(&self.desk.data, &me).unwrap_or_default() };
+        self.desk.cand_names = (round, me, names);
+    }
+
+    pub(crate) fn cand_label(&self, a: &str) -> String {
+        crate::house::shown::order::label_of(&self.desk.cand_names.2, a, None)
+    }
+
+    fn open_said(&self) -> Option<String> {
+        match self.desk.seat() {
+            Seat::Seller => self.desk.sh.seller.orders.as_ref()?.said.as_ref().map(|s| s.detail.clone()),
+            Seat::Buyer => self.desk.sh.buyer_orders.as_ref()?.said_here().map(|s| s.detail.clone()),
+        }
+    }
+
+    pub(crate) fn watch_open(&mut self, now: u64) -> bool {
+        let Some(r) = self.open_row() else {
+            self.desk.watch = None;
+            return false;
+        };
+        let word = crate::house::shown::order::state_say(&r, crate::lang::lang());
+        let reading = self.house_in_flight(Kind::Sync) || self.page_in_flight(Kind::Orders) || self.page_in_flight(Kind::Bo);
+        let mut said = self.open_said();
+        let Some(w) = self.desk.watch.as_mut().filter(|w| w.instance.eq_ignore_ascii_case(&r.instance)) else {
+            self.desk.watch = Some(crate::house::desk::Watch { instance: r.instance.clone(), word, at: now, asked: false, said });
+            return false;
+        };
+        let mut told = false;
+        let mut stale = false;
+        if w.word != word {
+            w.word = word.clone();
+            told = std::mem::take(&mut w.asked);
+            stale = said.is_some() && said == w.said;
+        } else if w.asked && !reading {
+            w.asked = false;
+        }
+        if stale {
+            said = None;
+        }
+        w.said = said;
+        if stale {
+            match self.desk.seat() {
+                Seat::Seller => {
+                    if let Some(o) = self.desk.sh.seller.orders.as_mut() {
+                        o.said = None;
+                    }
+                }
+                Seat::Buyer => {
+                    if let Some(b) = self.desk.sh.buyer_orders.as_mut() {
+                        b.said = None;
+                    }
+                }
+            }
+        }
+        if told {
+            self.desk.sh.toast(Toast { tone: Tone::Note, head: crate::house::i18n::filln(crate::house::i18n::Key::OrdersNowState, &[&word]), next: String::new(), detail: None });
+        }
+        if eravon_orders::table::done(&r) || !self.desk.focused || !self.unlocked() || reading {
+            return false;
+        }
+        let Some(w) = self.desk.watch.as_mut() else { return false };
+        if now.saturating_sub(w.at) < eravon_literals::constants::DETAIL_READ_SECS {
+            return false;
+        }
+        w.at = now;
+        w.asked = true;
+        if self.watch_round(&r.instance) {
+            return true;
+        }
+        self.desk.watch_read = true;
+        self.refresh_for(crate::house::refresh::Cause::Landed, Some(r.instance));
+        true
     }
 
     pub fn house_tick(&mut self) {
         if self.desk.data.is_empty() {
             return;
         }
+        let now = self.desk.pace_now();
+        self.names_fresh();
+        self.watch_open(now);
         for u in crate::house::openurl::drain() {
             self.take_url(&u);
         }
@@ -917,7 +1047,7 @@ impl Shell {
     }
 
     pub(crate) fn house_landed(&mut self, kind: Kind, got: Landed, stale: bool, failed: Option<crate::fault::Fault>) {
-        let fl = self.desk.flying(kind).unwrap_or(Flying { site: Site::Page, act: false });
+        let fl = self.desk.flying(kind).unwrap_or(Flying { site: Site::Page, act: false, shown: false, word: kind.doing(false, false) });
         if !self.tasks.in_flight(kind) {
             self.desk.flying.retain(|(k, _)| *k != kind);
         }
@@ -1080,6 +1210,24 @@ mod act_kinds_tests {
     use super::{Ask, Kind, Landed, Shell, Site};
     use crate::house::action::Action as Step;
     use std::sync::mpsc::{channel, Receiver};
+
+    #[test]
+    fn a_key_spins_while_its_own_action_runs_and_the_rail_says_what_it_does() {
+        use eravon_ui::button::Phase;
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let (go, wait) = channel();
+        sh.desk.acting = Some(Step::BoOpenCase);
+        assert!(sh.house_spawn(Kind::Bo, Site::Sheet("bo-act"), Ask::Act, move |_| {
+            let _ = wait.recv();
+            Landed::Sync(None, None)
+        }));
+        sh.desk.acting = None;
+        assert_eq!(sh.key_phase(Kind::Bo, Step::BoOpenCase), Phase::Busy { frac: None }, "victim: a buyer who pressed Open the case and saw nothing move");
+        assert_eq!(sh.key_phase(Kind::Bo, Step::BoPay), Phase::Idle, "another key on the page does not spin");
+        assert!(sh.sheet_acting(), "the sheet the action was sent from shows its key busy");
+        assert_eq!(sh.doing_line(crate::house::i18n::Lang::Zh), "进行中:正在开案");
+        let _ = go.send(());
+    }
 
     fn press(sh: &mut Shell, step: Step, wait: Receiver<()>) -> bool {
         press_on(sh, Kind::Wallet, step, wait)

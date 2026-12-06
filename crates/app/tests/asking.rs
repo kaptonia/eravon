@@ -301,10 +301,9 @@ fn the_head_is_the_smallest_and_a_node_too_far_behind_is_named() {
 }
 
 #[test]
-fn where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached() {
+fn the_head_is_the_smallest_every_node_reached_however_late_the_one_behind_answers() {
     quick();
     let (high, late) = (rpc_node(node_at_256), rpc_node(node_at_240_late));
-    let _one = eravon_chain::endpoints::one_answer();
     assert_eq!(head_block(&eps(&[&high, &late])).expect("a head"), (0xf0, 2), "the node a few blocks behind and later to answer still sets the head");
 }
 

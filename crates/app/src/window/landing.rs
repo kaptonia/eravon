@@ -1,5 +1,5 @@
 use super::*;
-use crate::landing::{self, Back, OnOk};
+use crate::landing::{self, Back};
 
 impl Win {
     pub(super) fn land(&mut self, ctx: &egui::Context, now: f64) {
@@ -19,27 +19,12 @@ impl Win {
             if !(o.stale && o.result.is_ok()) {
                 self.ux.landed.insert(kind, (good, now));
             }
-            if o.result.is_ok() && (landing::of(kind).ok == OnOk::Quiet || o.stale) {
+            if crate::house::notice::landed::quiet(&o) {
                 continue;
             }
-            let (said, tone) = match o.result {
-                Ok(Done::Check(r)) => super::house::said::self_checked(&r),
-                Ok(Done::Keystore(crate::task::Keystore::BackedUp { path, .. })) => (fill1(Key::SaidKeyBackedUp, &width::file_name(&path)), Tone::Note),
-                Ok(Done::BackupMade { path, .. }) => (fill1(Key::SaidBackupMade, &width::file_name(&path)), Tone::Note),
-                Ok(Done::BackupSeen { .. }) => continue,
-                Ok(Done::Vault(_)) => continue,
-                Ok(Done::House(_)) | Ok(Done::Archive { .. }) => continue,
-                Ok(Done::Path(_)) => continue,
-                Ok(Done::CliPath(eravon_os::cli_path::State::On)) => (t(Key::SaidCliPathOn).to_string(), Tone::Note),
-                Ok(Done::CliPath(eravon_os::cli_path::State::Off)) => (t(Key::SaidCliPathOff).to_string(), Tone::Note),
-                Ok(Done::CliPath(_)) => continue,
-                Ok(Done::Door(_)) => continue,
-                Ok(Done::Seated(_)) => continue,
-                Ok(Done::Kept(_)) => continue,
-                Err(_) => continue,
-            };
+            let Some(n) = crate::house::notice::landed::of_landed(&o) else { continue };
             let view = self.task_away(kind).then(|| vec![(t(Key::NavLook).to_string(), eravon_ui::toast::Act::Tag(kind as u64))]).unwrap_or_default();
-            self.toasts.say_keys(said, "", "", tone, now, view);
+            self.toasts.say_keys(n.head, "", "", super::notice_tone(n.tone), now, view);
         }
 
         for k in crate::task::Kind::ALL.into_iter().filter(|k| landing::goes_back(*k, Back::Said)) {

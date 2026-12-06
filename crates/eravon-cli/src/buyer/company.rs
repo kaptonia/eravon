@@ -65,6 +65,7 @@ pub(super) fn order_export(c: &Ctx, f: &Flags, who: &str, path: &str) -> R<Out> 
         m.push(("caseId", Out::S(d.case_id.clone())));
         m.push(("orderDigest", Out::S(hex(&d.order_digest))));
         m.push(("openBy", Out::N(opens_by)));
+        m.extend(back_unfollowed(&l));
     }
     Ok(answer)
 }

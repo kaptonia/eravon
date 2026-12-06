@@ -1,6 +1,6 @@
 use super::*;
 use crate::house::action::Action as Step;
-use crate::house::complaint::{Complaint, Form};
+use crate::house::complaint::Complaint;
 use eravon_dispute::complaint::Kind;
 
 fn kind_word(k: Kind) -> String {
@@ -19,20 +19,7 @@ fn last_of(p: &str) -> String {
 
 impl Win {
     pub(super) fn complaint_start(&mut self) {
-        self.shell.desk.complaint = Some(Form::default());
-        if let Some(o) = self.shell.desk.sh.seller.orders.as_mut() {
-            o.complaint = None;
-        }
-        if let Some(o) = self.shell.desk.sh.buyer_orders.as_mut().and_then(|b| b.open.as_mut()) {
-            o.complaint = None;
-        }
-        let before = self.shell.desk.sh.toasts.clone();
-        if let Err(e) = self.house(crate::house::act::Act::with(Step::ComplaintOpen, &[])) {
-            self.shell.desk.complaint = None;
-            if self.shell.desk.sh.toasts == before && !before.iter().any(|t| t.head == e) {
-                self.shell.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e, next: String::new(), detail: None });
-            }
-        }
+        self.run(crate::house::act::Act::with(Step::ComplaintOpen, &[]));
     }
 
     pub(super) fn complaint_sheet(&mut self, ctx: &egui::Context, instance: &str, c: Option<&Complaint>, said: Option<&crate::house::seller::Said>, reading: bool) {

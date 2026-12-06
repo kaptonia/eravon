@@ -1,20 +1,10 @@
 use super::*;
+pub(in crate::window) use crate::house::shown::figure::{date_of, short, span_text};
+pub(in crate::window) use crate::house::shown::said::{raw_of, said_first, said_line, split_raw};
 
 pub(in crate::window) fn card_keys<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     paint::rule(ui, eravon_ui::metrics::S3);
     keys_row(ui, add)
-}
-
-pub(in crate::window) fn said_line(name: &str, detail: &str) -> String {
-    if detail.is_empty() { name } else { detail }.to_string()
-}
-
-pub(in crate::window) fn raw_of(name: &str, detail: &str) -> String {
-    if detail.is_empty() { name.to_string() } else { format!("{name} · {detail}") }
-}
-
-fn said_first(lang: crate::lang::Lang, name: &str, detail: &str) -> String {
-    said_line(name, &crate::house::refusal::line(lang, name, detail))
 }
 
 fn said_more(ui: &mut egui::Ui, id: &str, name: &str, detail: &str, first: &str) {
@@ -42,6 +32,17 @@ pub(in crate::window) fn said_note(ui: &mut egui::Ui, id: &str, lang: crate::lan
     let first = said_first(lang, name, detail);
     states::note_box(ui, &first);
     said_more(ui, id, name, detail, &first);
+}
+
+pub(in crate::window) fn tone(s: crate::house::shown::Shade) -> eravon_ui::palette::Tone {
+    use crate::house::shown::Shade;
+    match s {
+        Shade::Ok => eravon_ui::palette::Tone::Ok,
+        Shade::Warn => eravon_ui::palette::Tone::Warn,
+        Shade::Bad => eravon_ui::palette::Tone::Bad,
+        Shade::Grey => eravon_ui::palette::Tone::Grey,
+        Shade::Blue => eravon_ui::palette::Tone::Blue,
+    }
 }
 
 pub(in crate::window) fn tone_mark(t: eravon_ui::palette::Tone) -> mark::Mark {
@@ -87,31 +88,9 @@ pub(in crate::window) fn chosen_name(p: &str) -> Option<String> {
 
 pub(in crate::window) fn pick_zone(ui: &mut egui::Ui, id: &str, title: &str, sub: &str, chosen: Option<(&str, u64)>, lang: crate::lang::Lang) -> eravon_ui::drop::Drop {
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-    let chosen = chosen.and_then(|(path, len)| chosen_name(path).map(|n| (n, super::super::faces::size_say(len))));
+    let chosen = chosen.and_then(|(path, len)| chosen_name(path).map(|n| (n, crate::house::shown::figure::size_say(len))));
     let change = t(crate::house::i18n::Key::DropClickSwap);
     eravon_ui::drop::zone(ui, id, Some(Glyph::Inbox), &[title, sub], chosen.as_ref().map(|(n, s)| (n.as_str(), s.as_str(), change.as_str())), eravon_ui::house::DROP_H, eravon_ui::drop::Shape::Column, true)
-}
-
-pub(in crate::window) fn split_raw(s: &str) -> (String, Vec<String>) {
-    let mut raw = Vec::new();
-    let mut kept: Vec<String> = Vec::new();
-    for part in s.split(" · ") {
-        let mut words: Vec<&str> = Vec::new();
-        for w in part.split_whitespace() {
-            let bare = w.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ':' | '\u{ff08}' | '\u{ff09}' | '\u{ff0c}' | '\u{ff1a}' | '\u{300c}' | '\u{300d}'));
-            let hex = bare.strip_prefix("0x").is_some_and(|h| h.len() >= 20 && h.chars().all(|c| c.is_ascii_hexdigit()));
-            let path = bare.starts_with('/') && bare.len() > 1;
-            if hex || path {
-                raw.push(bare.to_string());
-            } else {
-                words.push(w);
-            }
-        }
-        if !words.is_empty() {
-            kept.push(words.join(" "));
-        }
-    }
-    (kept.join(" · "), raw)
 }
 
 #[cfg(test)]
@@ -121,7 +100,7 @@ mod qr_one_door {
         let pats = [concat!("qr::", "encode("), concat!("paint::", "qr(")];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut dirs = vec![root.clone()];
-        let mut hits: Vec<String> = Vec::new();
+        let mut hits: Vec<(std::path::PathBuf, usize)> = Vec::new();
         while let Some(d) = dirs.pop() {
             for e in std::fs::read_dir(&d).expect("读得到源").flatten() {
                 let p = e.path();
@@ -130,7 +109,7 @@ mod qr_one_door {
                 } else if p.extension().is_some_and(|x| x == "rs") {
                     let text = std::fs::read_to_string(&p).unwrap_or_default();
                     for pat in pats {
-                        hits.extend(text.match_indices(pat).map(|(i, _)| format!("{}@{i}", p.strip_prefix(&root).unwrap_or(&p).display())));
+                        hits.extend(text.match_indices(pat).map(|(i, _)| (p.strip_prefix(&root).unwrap_or(&p).to_path_buf(), i)));
                     }
                 }
             }
@@ -138,23 +117,25 @@ mod qr_one_door {
         let here = include_str!("widgets.rs");
         let start = here.find(concat!("pub(in crate::window) fn ", "qr_plate(")).expect("qr_plate 在");
         let end = start + here[start..].find("\n}\n").expect("qr_plate 的尾");
-        let ok = |h: &String| h.rsplit_once('@').is_some_and(|(f, i)| f.ends_with("widgets.rs") && i.parse::<usize>().is_ok_and(|i| (start..end).contains(&i)));
-        let outside: Vec<&String> = hits.iter().filter(|h| !ok(h)).collect();
+        let figure = std::path::Path::new("shown").join("figure.rs");
+        let ok = |(f, i): &(std::path::PathBuf, usize)| (f.ends_with("widgets.rs") && (start..end).contains(i)) || f.ends_with(&figure);
+        let outside: Vec<String> = hits.iter().filter(|h| !ok(h)).map(|(f, i)| format!("{}@{i}", f.display())).collect();
         assert!(outside.is_empty(), "codes made outside the plate: {outside:?}");
-        assert_eq!(hits.len(), 2, "the plate encodes once and paints once");
+        assert_eq!(hits.len(), 2, "one door encodes for the window and the phone, the plate paints once");
     }
 }
 
 #[cfg(test)]
-mod split_raw_tests {
+mod shade_tone {
     #[test]
-    fn raw_hashes_and_paths_leave_the_front() {
-        let (h, r) = super::split_raw("到期戳 · 0x8c42ed5cb5009606594223c1e123785923ca64a4d238f9201e65c44b4636c966");
-        assert_eq!(h, "到期戳");
-        assert_eq!(r.len(), 1);
-        let (h, r) = super::split_raw("已导出提案 · /tmp/x/Downloads/p.json");
-        assert_eq!((h.as_str(), r[0].as_str()), ("已导出提案", "/tmp/x/Downloads/p.json"));
-        assert_eq!(super::split_raw("已保存").0, "已保存");
+    fn each_house_shade_has_its_own_window_tone() {
+        use crate::house::shown::Shade;
+        let all = [Shade::Ok, Shade::Warn, Shade::Bad, Shade::Grey, Shade::Blue];
+        let tones: Vec<_> = all.iter().map(|s| super::tone(*s)).collect();
+        for (i, a) in tones.iter().enumerate() {
+            assert!(tones.iter().skip(i + 1).all(|b| b != a), "{:?}", all[i]);
+        }
+        assert_eq!(super::tone(Shade::Grey), eravon_ui::palette::Tone::Grey);
     }
 }
 
@@ -170,25 +151,10 @@ mod pair_and_name {
     }
 }
 
-pub(in crate::window) fn date_of(secs: Option<u64>) -> String {
-    secs.map(eravon_orders::when::day).unwrap_or_default()
-}
-
-pub(in crate::window) fn short(a: &str) -> String {
-    let n = a.chars().count();
-    if n > 12 {
-        let head: String = a.chars().take(6).collect();
-        let tail: String = a.chars().skip(n - 4).collect();
-        format!("{head}…{tail}")
-    } else {
-        a.to_string()
-    }
-}
-
 pub(in crate::window) fn qr_plate(ui: &mut egui::Ui, text: &str) {
     let id = egui::Id::new(("eravon-qr", text));
     let code = ui.ctx().data_mut(|d| d.get_temp::<Option<std::sync::Arc<eravon_qr::Code>>>(id)).flatten().or_else(|| {
-        let c = eravon_qr::encode(text.as_bytes()).map(std::sync::Arc::new);
+        let c = crate::house::shown::figure::qr(text).map(std::sync::Arc::new);
         ui.ctx().data_mut(|d| d.insert_temp(id, c.clone()));
         c
     });
@@ -202,10 +168,6 @@ pub(in crate::window) fn qr_plate(ui: &mut egui::Ui, text: &str) {
 
 pub(in crate::window) fn qr_plate_w() -> f32 {
     eravon_ui::house::QR_PLATE_W
-}
-
-pub(in crate::window) fn span_text(secs: u64) -> String {
-    eravon_cands::quote::lasts(crate::lang::lang(), secs)
 }
 
 pub(in crate::window) fn desc_block(ui: &mut egui::Ui, text: &str) {

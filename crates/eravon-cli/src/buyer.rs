@@ -38,7 +38,7 @@ pub use case::{cancel_calls, cancel_lost, keep_part_in, record_confirm_in, Cance
 pub(crate) use case::{pack_chain_of_id, pack_chains};
 use case::*;
 mod standing;
-pub use standing::{may_open, pay_gate, place, sign_gate, standing, stands, Gate, Standing, E_OFFER_RETIRED, E_REVOKED};
+pub use standing::{case_at, case_of, may_open, paid_already, pay_gate, place, sign_gate, standing, stands, Case, Gate, Standing, E_OFFER_RETIRED, E_REVOKED};
 const SEAT: Seat = Seat::Buyer;
 
 pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {

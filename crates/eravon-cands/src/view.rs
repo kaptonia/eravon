@@ -13,6 +13,24 @@ pub struct Brief {
     pub state: Result<Summary, Absent>,
     pub warn: Option<String>,
     pub flaw: Option<String>,
+    pub on: Vec<On>,
+}
+
+#[derive(Clone, Debug)]
+pub struct On {
+    pub chain: u64,
+    pub quotes: Vec<crate::quote::Row>,
+}
+
+impl Brief {
+    pub fn practices(&self, chain: u64) -> bool {
+        self.on.iter().any(|o| o.chain == chain)
+    }
+
+    pub fn quote_on(&self, chain: u64, token: &str) -> Option<&eravon_terms::quote::Quote> {
+        let o = self.on.iter().find(|o| o.chain == chain)?;
+        o.quotes.iter().filter(|r| r.usable && r.token.eq_ignore_ascii_case(token)).find_map(|r| r.quote.as_ref().ok())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,7 +156,7 @@ fn rank<T>(r: &Result<T, Absent>) -> u8 {
 pub fn list(data: &str, me: &str, registries: &[String], now: u64, writer: &str, signed: &[Signed]) -> Result<Vec<Brief>, Fault> {
     let mut best: Vec<Brief> = Vec::new();
     for chain in table::home_chains(data, me)? {
-        for b in list_over(data, me, || Wire::of_chain(data, me, chain, registries, now), now, Some(writer), signed)? {
+        for b in list_over(data, me, || Wire::of_chain(data, me, chain, registries, now), now, Some(writer), signed, Some(chain))? {
             keep(&mut best, b);
         }
     }
@@ -147,17 +165,31 @@ pub fn list(data: &str, me: &str, registries: &[String], now: u64, writer: &str,
 
 fn keep(best: &mut Vec<Brief>, b: Brief) {
     match best.iter_mut().find(|x| x.row.address == b.row.address) {
-        Some(x) if rank(&b.state) > rank(&x.state) => *x = b,
-        Some(_) => {}
+        Some(x) => {
+            let mut on = std::mem::take(&mut x.on);
+            on.extend(b.on.iter().cloned());
+            if rank(&b.state) > rank(&x.state) {
+                *x = b;
+            }
+            x.on = on;
+        }
         None => best.push(b),
     }
 }
 
 pub fn list_on(data: &str, me: &str, route: &Result<(eravon_chain::transport::Auto, eravon_chain::endpoints::Table), (String, String)>, registries: &[String], now: u64, signed: &[Signed]) -> Result<Vec<Brief>, Fault> {
-    list_over(data, me, || Wire::on(route, registries, now), now, None, signed)
+    list_over(data, me, || Wire::on(route, registries, now), now, None, signed, None)
 }
 
-fn list_over(data: &str, me: &str, wire: impl FnOnce() -> Result<Wire, Absent>, now: u64, writer: Option<&str>, signed: &[Signed]) -> Result<Vec<Brief>, Fault> {
+fn quotes_of(d: &Detail) -> Vec<crate::quote::Row> {
+    match d {
+        Detail::Judge(j) => j.quotes.clone(),
+        Detail::Guild(g) => g.quotes.clone(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn list_over(data: &str, me: &str, wire: impl FnOnce() -> Result<Wire, Absent>, now: u64, writer: Option<&str>, signed: &[Signed], chain: Option<u64>) -> Result<Vec<Brief>, Fault> {
     let rows = table::read(data, me)?;
     if rows.is_empty() {
         return Ok(Vec::new());
@@ -174,14 +206,16 @@ fn list_over(data: &str, me: &str, wire: impl FnOnce() -> Result<Wire, Absent>, 
     let mut out = Vec::with_capacity(rows.len());
     for (table::Row { row, flaw }, read) in rows.into_iter().zip(reads) {
         let mut warn = None;
+        let mut on = Vec::new();
         let state = match read {
             Err(a) => Err(a),
             Ok(d) => Ok(d)
                 .map(|d| settle(d, signed, &row.address))
                 .inspect(|d| warn = writer.and_then(|w| baseline(data, w, now, me, &row, d)))
+                .inspect(|d| on.extend(chain.map(|c| On { chain: c, quotes: quotes_of(d) })))
                 .map(|d| summary_of(&d)),
         };
-        out.push(Brief { row, state, warn, flaw });
+        out.push(Brief { row, state, warn, flaw, on });
     }
     Ok(out)
 }
@@ -311,7 +345,7 @@ mod chain_tests {
     }
 
     fn read(address: &str, state: Result<Summary, Absent>) -> Brief {
-        Brief { row: row(address), state, warn: None, flaw: None }
+        Brief { row: row(address), state, warn: None, flaw: None, on: Vec::new() }
     }
 
     fn ok(current: &str) -> Result<Summary, Absent> {
@@ -334,5 +368,18 @@ mod chain_tests {
             vec![(a.to_string(), Ok("second".to_string())), (b.to_string(), Ok("first".to_string())), (c.to_string(), Err("E_CANDS_UNREACHABLE"))],
             "victim: a seller whose judge is published only on the second chain sees its standing; the first chain read keeps a candidate both hold; a chain down is not covered by another's no-document"
         );
+    }
+
+    #[test]
+    fn the_chains_a_candidate_practises_on_are_every_chain_it_was_read_on() {
+        let a = "0x00000000000000000000000000000000000000a1";
+        let on = |chain: u64, state: Result<Summary, Absent>| Brief { on: if state.is_ok() { vec![super::On { chain, quotes: Vec::new() }] } else { Vec::new() }, ..read(a, state) };
+        let mut best = Vec::new();
+        for x in [on(1, ok("first")), on(10, Err(Absent::NoDocument)), on(137, ok("third"))] {
+            keep(&mut best, x);
+        }
+        assert_eq!(best.len(), 1);
+        assert_eq!(best[0].on.iter().map(|o| o.chain).collect::<Vec<_>>(), vec![1, 137], "victim: a seller choosing a judge per network sees it offered only where it practises");
+        assert!(best[0].practices(137) && !best[0].practices(10));
     }
 }

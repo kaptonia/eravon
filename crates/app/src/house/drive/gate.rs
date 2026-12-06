@@ -144,17 +144,17 @@ pub(super) fn step(g: &mut Gate, sh: &mut Shell, r: &Run<'_>, act: Action, st: &
                     Card::None | Card::Damaged => None,
                 };
                 let Some(fam) = fam else { return Ok(format!("{} · 拒 · 门上没有可交的卡", card.name())) };
-                let got = crate::action::apply_settled(sh, fam);
+                let got = crate::house::drive::applied(sh, fam);
                 let ok = g.landed(&got);
                 format!("{} · {} · 还可再试 {} 次", card.name(), if ok { "过" } else { "拒" }, Gate::left(sh))
             }
             Action::Lock => {
-                let got = crate::action::apply_settled(sh, Fam::Lock);
+                let got = crate::house::drive::applied(sh, Fam::Lock);
                 *g = Gate::default();
                 format!("{} · 门 {} · {}", word(crate::house::i18n::Key::PinLockedTitle), g.card(sh).name(), said_of(&got))
             }
             Action::Aside => {
-                let got = crate::action::apply_settled(sh, Fam::SetMachineAside);
+                let got = crate::house::drive::applied(sh, Fam::SetMachineAside);
                 *g = Gate::default();
                 format!("门 {} · {}", g.card(sh).name(), said_of(&got))
             }
@@ -212,7 +212,7 @@ pub(super) fn step(g: &mut Gate, sh: &mut Shell, r: &Run<'_>, act: Action, st: &
                 }
             }
             _ => {
-                let got = crate::action::apply_settled(sh, Fam::TakeWriter);
+                let got = crate::house::drive::applied(sh, Fam::TakeWriter);
                 format!("{} · {}", word(crate::house::i18n::Key::SetTakeWriter), said_of(&got))
             }
         })

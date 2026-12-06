@@ -5,6 +5,7 @@ pub mod draft;
 pub mod fund;
 pub mod goods;
 pub mod link;
+pub mod opening;
 pub mod pool;
 pub mod refs;
 pub mod resign;

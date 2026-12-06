@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn the_candidates_in_hand_are_drawn_the_moment_the_page_is_entered() {
         let row = eravon_store::record::Candidate { kind: "judge".into(), address: "0xj".into(), label: "甲".into(), added_at: 0, seen: String::new() };
-        let brief = eravon_cands::view::Brief { row, state: Err(eravon_cands::fault::Absent::NoRegistry), warn: None, flaw: None };
+        let brief = eravon_cands::view::Brief { row, state: Err(eravon_cands::fault::Absent::NoRegistry), warn: None, flaw: None, on: Vec::new() };
         let cands = crate::house::seller::Cands { tab: eravon_cands::table::Side::Guild, rows: Ok(vec![brief]), detail: None, dtab: 2, said: None, me: "0xa".into(), codes: Vec::new(), lapse: Some("0xt".into()), unread: false, drawn: false, chains: vec![1] };
         let mut slot = Some(cands);
         crate::house::seller::Cands::entered(&mut slot, "0xa");

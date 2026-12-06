@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Eravon
+Exec=eravon-app window --url %u
+NoDisplay=true
+Terminal=false
+MimeType=x-scheme-handler/eravon;

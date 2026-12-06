@@ -102,7 +102,7 @@ pub(super) fn step(w: &mut Wiz, sh: &mut Shell, r: &Run<'_>, act: Action, st: &I
                     return Err("还没有口令与身份,向导没有退出口".to_string());
                 }
                 if sh.new_words.is_some() {
-                    if let crate::action::Applied::Trouble(f) = crate::action::apply_settled(sh, Fam::DropFresh) {
+                    if let crate::action::Applied::Trouble(f) = crate::house::drive::applied(sh, Fam::DropFresh) {
                         return Err(format!("{} · {}", f.said(), f.tail()));
                     }
                 }
@@ -126,7 +126,7 @@ pub(super) fn step(w: &mut Wiz, sh: &mut Shell, r: &Run<'_>, act: Action, st: &I
                         "口令 · 第一遍".to_string()
                     }
                     Some(first) => {
-                        let got = crate::action::apply_settled(sh, Fam::SetPin { pin: first, again: pin });
+                        let got = crate::house::drive::applied(sh, Fam::SetPin { pin: first, again: pin });
                         format!("口令 · 第二遍 · {}", w.landed(&got))
                     }
                 }
@@ -140,7 +140,7 @@ pub(super) fn step(w: &mut Wiz, sh: &mut Shell, r: &Run<'_>, act: Action, st: &I
                 match way.as_str() {
                     "gen" => {
                         w.confirming = false;
-                        let got = crate::action::apply_settled(sh, Fam::NewIdentity);
+                        let got = crate::house::drive::applied(sh, Fam::NewIdentity);
                         format!("新钥 · {}", w.landed(&got))
                     }
                     "keyFile" => {
@@ -169,12 +169,12 @@ pub(super) fn step(w: &mut Wiz, sh: &mut Shell, r: &Run<'_>, act: Action, st: &I
                     .enumerate()
                     .map(|(i, p)| (*p, st.get(&format!("a{i}")).and_then(|x| x.as_str()).map(Secret::of).unwrap_or_else(|| all.get(*p).cloned().unwrap_or_default())))
                     .collect();
-                let got = crate::action::apply_settled(sh, Fam::ConfirmIdentity { answers, label: w.label.clone() });
+                let got = crate::house::drive::applied(sh, Fam::ConfirmIdentity { answers, label: w.label.clone() });
                 w.confirming = false;
                 format!("核对 · {}", w.landed(&got))
             }
             Action::Cells => {
-                let got = crate::action::apply_settled(sh, Fam::ImportIdentity { form: ImportForm::Words(Secret::of(&arg(st, "w")?)), label: w.label.clone() });
+                let got = crate::house::drive::applied(sh, Fam::ImportIdentity { form: ImportForm::Words(Secret::of(&arg(st, "w")?)), label: w.label.clone() });
                 format!("导入 · {}", w.landed(&got))
             }
             Action::PickFile => {
@@ -188,7 +188,7 @@ pub(super) fn step(w: &mut Wiz, sh: &mut Shell, r: &Run<'_>, act: Action, st: &I
                     From::KeyFile => Fam::ImportIdentity { form: ImportForm::Keystore { path, password }, label: w.label.clone() },
                     From::Backup => Fam::RestoreBackup { path, password, how: RestoreHow::FirstRun },
                 };
-                let got = crate::action::apply_settled(sh, fam);
+                let got = crate::house::drive::applied(sh, fam);
                 format!("文件口令 · {}", w.landed(&got))
             }
             Action::Selfcheck => eravon_vault::onboard::self_check(&sh.desk.data, sh.desk.seat().store()).map_err(|e| format!("{}:{}", e.name(), e.detail()))?,

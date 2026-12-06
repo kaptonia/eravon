@@ -148,6 +148,11 @@ fn reasons_listed() -> &'static [Reason] {
 }
 
 
+fn down_listed() -> &'static [&'static str] {
+    &crate::codes_own::DOWN
+}
+
+
 pub(crate) fn contract(_a: &Args) -> Answer {
     let m = |k: Contract, v: Value| (k.as_str().to_string(), v);
     let names = |xs: &[&str]| Value::Arr(xs.iter().map(|x| s(x)).collect());
@@ -155,7 +160,7 @@ pub(crate) fn contract(_a: &Args) -> Answer {
         .iter()
         .map(|e| Value::Obj(vec![m(Contract::Code, Value::Int(e.code() as u64)), m(Contract::Name, s(e.name()))]))
         .collect();
-    let reasons = reasons_listed().iter().map(|r| r.as_str()).chain(crate::codes_own::desk_names()).map(s).collect();
+    let reasons = reasons_listed().iter().map(|r| r.as_str()).chain(crate::codes_own::desk_names()).chain(down_listed().iter().copied()).map(s).collect();
     let stands = args::STANDS_FOR
         .iter()
         .map(|(flag, of)| Value::Obj(vec![m(Contract::Flag, s(flag)), m(Contract::For, s(of))]))

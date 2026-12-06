@@ -28,6 +28,9 @@ pub struct Draft {
     pub series_id: String,
     pub stage: String,
     pub stages: String,
+    pub auto_open: Option<bool>,
+    pub buyer_may_open: Option<bool>,
+    pub open_window: Option<u64>,
 }
 
 impl Default for Draft {
@@ -60,6 +63,9 @@ impl Default for Draft {
             series_id: String::new(),
             stage: String::new(),
             stages: String::new(),
+            auto_open: None,
+            buyer_may_open: None,
+            open_window: None,
         }
     }
 }
@@ -71,6 +77,10 @@ pub fn pct_of(bps: u16) -> String {
 
 pub const PAGE: &str = "goodsPage";
 
+pub const AUTO_OPEN: &str = "autoOpen";
+pub const BUYER_MAY_OPEN: &str = "buyerMayOpen";
+pub const OPEN_WINDOW: &str = "openWindow";
+
 pub const FIELDS: [&str; 16] = [
     "name", "description", "price", "token", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "deliveryNote", "goodsPrivate", "deliveryPrivate", "seriesId", "stage",
     "stages",
@@ -78,6 +88,36 @@ pub const FIELDS: [&str; 16] = [
 
 impl Draft {
     pub fn set(&mut self, k: &str, v: &str) -> bool {
+        if let Some(b) = match k {
+            AUTO_OPEN => Some(&mut self.auto_open),
+            BUYER_MAY_OPEN => Some(&mut self.buyer_may_open),
+            _ => None,
+        } {
+            *b = match v {
+                "true" => Some(true),
+                "false" => Some(false),
+                "" => None,
+                _ => return false,
+            };
+            return true;
+        }
+        if k == OPEN_WINDOW {
+            let v = v.trim();
+            if v.is_empty() {
+                self.open_window = None;
+                return true;
+            }
+            if !v.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            return match v.parse::<u64>() {
+                Ok(n) => {
+                    self.open_window = Some(n);
+                    true
+                }
+                Err(_) => false,
+            };
+        }
         if let Some(b) = match k {
             "goodsPrivate" => Some(&mut self.goods_private),
             "deliveryPrivate" => Some(&mut self.delivery_private),
@@ -116,7 +156,10 @@ impl Draft {
 
     pub fn get(&self, k: &str) -> Option<&str> {
         let word = |b: bool| if b { "true" } else { "false" };
+        let opt = |b: Option<bool>| b.map_or("", word);
         Some(match k {
+            AUTO_OPEN => opt(self.auto_open),
+            BUYER_MAY_OPEN => opt(self.buyer_may_open),
             "name" => &self.name,
             "description" => &self.description,
             "price" => &self.price,
@@ -219,7 +262,17 @@ impl Draft {
 
     pub fn seal(&self) -> Vec<u8> {
         let s = |x: &str| Out::S(x.to_string());
-        eravon_literals::json::write(&Out::O(vec![
+        let mut own: Vec<(&str, Out)> = Vec::new();
+        if let Some(b) = self.auto_open {
+            own.push((AUTO_OPEN, Out::B(b)));
+        }
+        if let Some(b) = self.buyer_may_open {
+            own.push((BUYER_MAY_OPEN, Out::B(b)));
+        }
+        if let Some(n) = self.open_window {
+            own.push((OPEN_WINDOW, Out::N(n)));
+        }
+        let mut all = vec![
             ("cands", Out::A(self.cands.iter().map(|c| s(c)).collect())),
             ("deliveryNote", s(&self.delivery_note)),
             ("deliveryPrivate", Out::B(self.delivery_private)),
@@ -242,7 +295,10 @@ impl Draft {
             ("t2m", s(&self.t2m)),
             ("token", s(&self.token)),
             ("v", s(V_DRAFT)),
-        ]))
+        ];
+        all.extend(own);
+        all.sort_by(|a, b| a.0.cmp(b.0));
+        eravon_literals::json::write(&Out::O(all))
     }
 
     pub fn open(b: &[u8], chain: u64) -> Option<Draft> {
@@ -253,6 +309,16 @@ impl Draft {
         let st = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
         let more = |k: &str| st(k).unwrap_or_default();
         let switch = |k: &str| matches!(v.get(k), Some(In::Bool(true)));
+        let own = |k: &str| match v.get(k) {
+            None => Some(None),
+            Some(In::Bool(b)) => Some(Some(*b)),
+            Some(_) => None,
+        };
+        let open_window = match v.get(OPEN_WINDOW) {
+            None => None,
+            Some(In::Int(n)) if *n >= 0 => Some(*n as u64),
+            Some(_) => return None,
+        };
         let ladder = match v.get("ladder") {
             Some(In::Arr(a)) => a
                 .iter()
@@ -283,6 +349,9 @@ impl Draft {
             series_id: more("seriesId"),
             stage: more("stage"),
             stages: more("stages"),
+            auto_open: own(AUTO_OPEN)?,
+            buyer_may_open: own(BUYER_MAY_OPEN)?,
+            open_window,
         })
     }
 }

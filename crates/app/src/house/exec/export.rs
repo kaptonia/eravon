@@ -66,7 +66,7 @@ fn local(sh: &mut Shell, a: &Act) -> Said {
 
 fn export_run(sh: &mut Shell, a: &Act) -> Said {
     let Some(e) = sh.desk.sh.export.clone() else { return Err("先打开导出页".to_string()) };
-    let job = e.plan(&sh.desk.data, &sh.desk.sh.seller.field.registries, sh.desk.now());
+    let job = e.plan_at(a.opt("dir"), &sh.desk.data, &sh.desk.sh.seller.field.registries, sh.desk.now());
     let asked = match &job {
         Ok(_) => crate::house::asked(Ok(())),
         Err(x) => crate::house::asked(Err(x.clone())),

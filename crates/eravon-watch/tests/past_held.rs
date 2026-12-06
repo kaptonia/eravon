@@ -115,6 +115,7 @@ fn the_round_holds_a_past_order_by_the_one_gate() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the machine directory");
     let data = dir.display().to_string();
+    eravon_store::writer::machine_at(Some(std::path::PathBuf::from(format!("{data}-machine"))));
     eravon_vault::kdf::set_light(None);
     eravon_vault::records::bind(&data).expect("the run binds its machine directory");
     eravon_vault::onboard::land(&data, eravon_vault::onboard::Mode::First, Seat::Seller, "主钥", false, eravon_vault::onboard::Source::Words(PHRASE), PIN, None, None, NOW).expect("a first run");
@@ -146,4 +147,5 @@ fn the_round_holds_a_past_order_by_the_one_gate() {
     k7::set_past_switch(false);
     assert!(!past_held(&data, &me, &on_main), "no past row on the order's chain: nothing is a past order");
     std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(format!("{data}-machine")).ok();
 }

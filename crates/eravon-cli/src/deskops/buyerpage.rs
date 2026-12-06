@@ -624,11 +624,11 @@ impl Page<'_> {
 }
 
 #[cfg(test)]
-mod page_tests {
+pub(crate) mod page_tests {
     use super::*;
     use eravon_orders::status::{Status, Word};
 
-    fn row(word: Word, instance: &str, series: Option<eravon_terms::doc::Series>) -> BRow {
+    pub(crate) fn row(word: Word, instance: &str, series: Option<eravon_terms::doc::Series>) -> BRow {
         let row = Row {
             chain_id: 1,
             instance: instance.into(),
@@ -718,7 +718,7 @@ pub type FeeLine = fn(&Row, bool, String) -> String;
 
 pub fn fee_line(row: &Row, earns: bool, s2: String) -> String {
     match &row.chain {
-        Some(v) if !earns && !v.events.iter().any(|e| e.name == "Closed") => "0".to_string(),
+        Some(v) if v.accepted != 0 && !earns && !v.events.iter().any(|e| e.name == "Closed") => "0".to_string(),
         _ => s2,
     }
 }
@@ -782,9 +782,15 @@ pub fn detail_out(data: &str, r: &BRow, w: &Wire, owners: &[String], fee_line: F
         .map(|v| Out::A(v.iter().map(|m| Out::O(vec![("at", Out::N(m.at)), ("name", Out::S(m.name.clone())), ("say", Out::S(m.say.clone())), ("tx", Out::S(m.tx.clone()))])).collect()))
         .unwrap_or_else(|(n, d)| Said::bad(&n, d).out());
     let fee = eravon_orders::detail::fee(&r.row);
-    let judge_fee = match earns(w, r) {
-        Ok(e) => Out::S(fee_line(&r.row, e, fee.judge_fee.clone())),
-        Err(s) => s.out(),
+    let judge_fee = match (&r.row.chain, r.pack.as_deref().and_then(|b| k3::pack::pack(b).ok())) {
+        (None, Some(pk)) => match usize::try_from(pk.receipt.candidate) {
+            Ok(n) => crate::deskops::paypage::signed_premium(w, &pk.listing, n, &pk.receipt.buyer_key).map_or_else(|(n, d)| Said::bad(&n, d).out(), Out::S),
+            Err(_) => Said::bad("E_P3_QUOTE", "清单没有这一位候选").out(),
+        },
+        _ => match earns(w, r) {
+            Ok(e) => Out::S(fee_line(&r.row, e, fee.judge_fee.clone())),
+            Err(s) => s.out(),
+        },
     };
     let judge = if ov.judge.addr.is_empty() {
         r.pack.as_deref().and_then(|b| k3::pack::pack(b).ok()).and_then(|pk| eravon_orders::detail::chosen(&pk.listing, pk.receipt.candidate)).unwrap_or_default()
@@ -833,5 +839,58 @@ mod delivery_tab {
         let one = vec![("a.txt".to_string(), 8, "0x00".to_string())];
         assert!(matches!(super::delivery_files(&delivered(true, one)), Out::N(1)), "有记录:照数件数");
         assert!(matches!(super::delivery_files(&delivered(true, Vec::new())), Out::N(0)), "记录里零件:是 0");
+    }
+}
+
+#[cfg(test)]
+mod fee_line_tests {
+    use eravon_standard::precheck::{premium_to_judge, Close, Seat, PHASE_DISPUTED};
+    use eravon_terms::u256::U256;
+
+    const PREMIUM: &str = "125000";
+
+    fn on_chain(phase: u64, accepted: bool, closed: bool) -> super::Row {
+        let v = eravon_dispute::view::CaseView {
+            phase,
+            seats: 1,
+            premium: U256::from_dec(PREMIUM).expect("number"),
+            deposit: U256::ZERO,
+            lf_held: U256::ZERO,
+            pending_redraw: false,
+            redraw_deadline: 0,
+            judge: String::new(),
+            accepted: u64::from(accepted),
+            window_end: 1_000,
+            seat_state: Some(0),
+            amount: U256::ZERO,
+            token: String::new(),
+            buyer_payout: String::new(),
+            seller_fund: String::new(),
+            seller_payout: String::new(),
+            lf: U256::ZERO,
+            events: if closed { vec![eravon_dispute::view::Ev { name: "Closed".into(), block: 1, log_index: 0, tx: String::new(), args: Vec::new() }] } else { Vec::new() },
+            past: false,
+            logic: String::new(),
+        };
+        super::Row { chain: Some(v), ..super::page_tests::row(eravon_orders::status::Word::AwaitAccept, "0x00000000000000000000000000000000000000c1", None).row }
+    }
+
+    fn earns(r: &super::Row, now: u64) -> bool {
+        let v = r.chain.as_ref().expect("on chain");
+        premium_to_judge(Close::Settle, v.phase, v.seat_state.map(|state| Seat { state, accepted: v.accepted != 0, window_end: v.window_end }), now)
+    }
+
+    #[test]
+    fn the_judges_fee_line_is_this_cases_fee_until_the_judge_who_took_it_loses_it_by_the_rule() {
+        let waiting = on_chain(1, false, false);
+        assert!(!earns(&waiting, 500), "A1: a judge who has not accepted earns nothing yet");
+        assert_eq!(super::fee_line(&waiting, earns(&waiting, 500), PREMIUM.into()), PREMIUM, "victim: a buyer who paid and opened, looking at the fee tab before the judge accepts, told the judge's fee is zero");
+        let inside = on_chain(PHASE_DISPUTED, true, false);
+        assert_eq!(super::fee_line(&inside, earns(&inside, 500), PREMIUM.into()), PREMIUM, "accepted and within the ruling window: this case's fee");
+        let late = on_chain(PHASE_DISPUTED, true, false);
+        assert!(!earns(&late, 2_000), "A1: past the ruling window the judge who took the case earns nothing");
+        assert_eq!(super::fee_line(&late, earns(&late, 2_000), PREMIUM.into()), "0", "victim: a buyer settling after the judge let the ruling window pass, reckoning with a fee the judge no longer gets");
+        let closed = on_chain(PHASE_DISPUTED, true, true);
+        assert_eq!(super::fee_line(&closed, earns(&closed, 2_000), "40000".into()), "40000", "closed: the split's judge share, as read from S2");
     }
 }

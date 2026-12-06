@@ -59,7 +59,7 @@ fn every_page_and_its_verb_answer_from_one_build() {
 
 #[test]
 fn the_window_heads_and_rows_come_from_the_shared_build() {
-    let w = code("app/src/window/house/buyer_orders.rs");
+    let w = code("app/src/house/shown/order.rs");
     assert!(w.contains("eravon_cli::deskops::buyerpage::pre_state(r)"), "买家订单页的页头词不经共用构造");
     let p = code("app/src/house/paylink.rs");
     assert!(p.contains("pub use eravon_cli::deskops::paypage::{Cand, Opened, State};"), "付款链接页的行不是共用构造的型");

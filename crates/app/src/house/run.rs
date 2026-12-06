@@ -13,7 +13,53 @@ use crate::house::Ticket;
 use crate::shell::Shell;
 use crate::task::Kind;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Due {
+    Bo,
+    BHome,
+    Wallet,
+    Export,
+    Gas,
+}
+
 impl Shell {
+    pub fn ensure(&mut self, due: Due) -> Option<crate::house::act::Act> {
+        let me = self.desk.addr.clone();
+        match due {
+            Due::Bo => {
+                if !self.desk.sh.buyer_orders.as_ref().is_some_and(|b| b.fresh_for(&me)) && !self.page_in_flight(Kind::Bo) {
+                    self.load_bo();
+                }
+            }
+            Due::BHome => {
+                if !self.desk.sh.buyer_home.as_ref().is_some_and(|h| h.fresh_for(&me)) && !self.house_in_flight(Kind::BHome) {
+                    self.spawn_bhome();
+                }
+            }
+            Due::Wallet => {
+                if !self.desk.sh.wallet.as_ref().is_some_and(|w| w.me.eq_ignore_ascii_case(&me)) && !self.page_in_flight(Kind::Wallet) {
+                    self.load_wallet();
+                }
+            }
+            Due::Export => {
+                let buyer = self.desk.sh.seat() == Seat::Buyer;
+                if !self.desk.sh.export.as_ref().is_some_and(|e| e.buyer == buyer) && !self.page_in_flight(Kind::Export) {
+                    self.load_export();
+                }
+            }
+            Due::Gas => {
+                let ask = self.unlocked() && !self.page_in_flight(Kind::Settings) && self.desk.sh.seller.settings.as_ref().is_some_and(|s| s.gas.is_none() && !s.gas_asked && !s.me.is_empty());
+                if ask {
+                    if let Some(s) = self.desk.sh.seller.settings.as_mut() {
+                        s.gas_asked = true;
+                    }
+                    return Some(crate::house::act::Act::of(crate::house::action::Action::SetGas));
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn chain_views(&mut self) -> Vec<(u64, String, Option<std::sync::Arc<eravon_chain::recall::Recall>>)> {
         let chains = crate::house::sync::chains_of(&self.desk.data, &self.desk.addr);
         let named = chains.len() > 1;
@@ -153,7 +199,7 @@ impl Shell {
             let before = o.open_follow();
             o.list_tables(&data, &addr, &views);
             let (whole, shape) = (o.read_whole(), o.open_follow());
-            if o.follow.moved(whole, before, shape) && reread {
+            if o.follow.moved(whole, before, shape, reread) {
                 o.reread_detail(&data, &addr);
             } else {
                 o.readvance(&data, &addr);
@@ -210,12 +256,30 @@ impl Shell {
             let mut o = cur;
             o.scan(&data, &addr, now, &key);
             if round {
-                o.poll(&data, &addr, now, &key);
+                o.poll_quiet(&data, &addr, now, &key);
             }
             o
         });
         self.desk.tr.push(crate::house::action::Action::OrderScan, eravon_orders::mark::FEATURE, if round { "同步 · 补扫与本单一轮" } else { "同步 · 补扫" }.into());
     }
+
+    pub(crate) fn watch_round(&mut self, instance: &str) -> bool {
+        use eravon_watch::order::State;
+        let addr = self.desk.addr.clone();
+        let owed = self.desk.seat() == Seat::Seller
+            && self.desk.sh.seller.orders.as_ref().filter(|o| o.fresh_for(&addr)).and_then(|o| o.order.as_ref()).is_some_and(|o| o.instance.eq_ignore_ascii_case(instance) && !matches!(o.state, State::Deployed | State::Expired | State::Revoked | State::Cancelled));
+        if !owed {
+            return false;
+        }
+        let (data, now) = (self.desk.data.clone(), self.desk.now());
+        let key = crate::house::orders::Key::of(&self.desk.session, &addr);
+        self.spawn_orders(Site::Page, false, move |mut o, t| {
+            let key = key.bound(t);
+            o.poll_quiet(&data, &addr, now, &key);
+            o
+        })
+    }
+
 
     pub(crate) fn orders_said(&mut self, s: Said) {
         let t = Toast { tone: s.tone, head: s.detail.clone(), next: String::new(), detail: (s.tone == Tone::Bad).then(|| s.name.clone()) };
@@ -289,6 +353,7 @@ impl Shell {
             "pl-co" => x.co_open = Some(Err(s)),
             "pl-import" => x.import.said = Some(s),
             "pl-company" => x.company = Some(Err(s)),
+            "pl-pay" if !x.landed_for.is_empty() && x.landed_for == x.link.trim() => {}
             _ => x.paid = Some(Err(s)),
         }
     }

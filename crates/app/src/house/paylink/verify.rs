@@ -3,7 +3,7 @@ use super::*;
 pub use eravon_cli::deskops::paypage::NOT_LISTING;
 
 pub fn open_plan(text: &str) -> Result<(), Said> {
-    k3::transport::decode_link(text.trim().as_bytes())
+    k3::transport::decode_link(eravon_cli::deskops::launch::split(text.trim()).link.as_bytes())
         .map(|_| ())
         .map_err(|e| Said::bad(e.token.name(), crate::house::i18n::t(crate::house::i18n::Key::PlNotPayLink)))
 }
@@ -107,7 +107,7 @@ pub(super) fn done_rows(d: &eravon_import::import::Done) -> Out {
     ])
 }
 
-pub(super) fn paid_view(r: eravon_pay::pay::Paid) -> PaidView {
+pub(crate) fn paid_view(r: eravon_pay::pay::Paid) -> PaidView {
     use eravon_pay::pay::Stop;
     let mut v = PaidView {
         buyer_key: r.buyer_key,
@@ -122,11 +122,15 @@ pub(super) fn paid_view(r: eravon_pay::pay::Paid) -> PaidView {
         gap: String::new(),
         decimals: None,
         stale: None,
+        chain: 0,
+        receipt: String::new(),
+        funded: false,
     };
     match r.stop {
         Stop::Opened { pay_tx, open_tx } => {
             v.pay_tx = pay_tx;
             v.open_tx = open_tx;
+            v.funded = true;
         }
         Stop::Short { address, gap, decimals } => {
             v.stop = "short";
@@ -149,15 +153,29 @@ pub(super) fn paid_view(r: eravon_pay::pay::Paid) -> PaidView {
         Stop::AwaitSeller { pay_tx } => {
             v.stop = "awaitSeller";
             v.pay_tx = pay_tx;
+            v.funded = true;
         }
         Stop::AwaitStage { pay_tx, .. } => {
             v.stop = "awaitStage";
             v.pay_tx = pay_tx;
+            v.funded = true;
         }
         Stop::Locked { pay_tx, funded } => {
             v.stop = "locked";
             v.stale = Some(Said::bad("E_VAULT_LOCKED", if funded { crate::house::seam::PL_LOCKED_BETWEEN } else { crate::house::seam::PL_LOCKED_BEFORE }));
             v.pay_tx = pay_tx;
+            v.funded = funded;
+        }
+        Stop::OpenMissed { pay_tx, fault } => {
+            v.stop = "openMissed";
+            v.pay_tx = pay_tx;
+            v.stale = Some(Said::bad(&fault.token, fault.detail));
+            v.funded = true;
+        }
+        Stop::Unsure(f) => {
+            v.stop = "unsure";
+            v.stale = Some(Said::bad(&f.token, f.detail));
+            v.funded = true;
         }
     }
     v
@@ -168,10 +186,14 @@ pub(super) fn paid_rows(p: &PaidView) -> Out {
         ("buyerKey", Out::S(p.buyer_key.clone())),
         ("bumped", Out::B(p.bumped)),
         ("caseId", Out::S(p.case_id.clone())),
+        ("chain", Out::N(p.chain)),
         ("id", Out::S(p.id.clone())),
         ("instance", Out::S(p.instance.clone())),
         ("stop", Out::S(p.stop.into())),
     ];
+    if !p.receipt.is_empty() {
+        m.push(("receipt", Out::S(p.receipt.clone())));
+    }
     if p.stop == "opened" {
         m.push(("openTx", Out::S(p.open_tx.clone())));
     }
@@ -297,5 +319,42 @@ mod hidden_tests {
         let short = (0, "E_A1_PRECHECK".to_string(), "funds:金库 0 不足".to_string(), true);
         assert_eq!(super::deposit_step(&[0, 1], std::slice::from_ref(&short)).1, State::Pass);
         assert!(matches!(super::act_step(&[1], &[short, paced(1)]).1, State::Fail(n, _) if n == "E_ACT_JUDGE_PAUSED"));
+    }
+}
+
+#[cfg(test)]
+mod paid_tests {
+    use eravon_pay::fault::Fault;
+    use eravon_pay::pay::{Paid, Stop};
+
+    fn of(stop: Stop) -> super::PaidView {
+        super::paid_view(Paid { buyer_key: "0xb".into(), bumped: false, instance: "0xi".into(), case_id: "0xc".into(), sig: String::new(), id: "c".into(), stop })
+    }
+
+    #[test]
+    fn every_outcome_says_its_word_and_whether_the_money_is_at_the_budget_address() {
+        let f = || Fault::new("E_X", "x");
+        let table = [
+            (Stop::Opened { pay_tx: "0x1".into(), open_tx: "0x2".into() }, "opened", true),
+            (Stop::AwaitSeller { pay_tx: "0x1".into() }, "awaitSeller", true),
+            (Stop::AwaitStage { pay_tx: "0x1".into(), prev: "0xp".into() }, "awaitStage", true),
+            (Stop::OpenMissed { pay_tx: "0x1".into(), fault: f() }, "openMissed", true),
+            (Stop::Unsure(f()), "unsure", true),
+            (Stop::Locked { pay_tx: "0x1".into(), funded: true }, "locked", true),
+            (Stop::Locked { pay_tx: String::new(), funded: false }, "locked", false),
+            (Stop::Short { address: "0xb".into(), gap: "1".into(), decimals: Some(18) }, "short", false),
+            (Stop::Stale(f()), "stale", false),
+            (Stop::Revoked(f()), "revoked", false),
+            (Stop::DepositShort(f()), "depositShort", false),
+        ];
+        for (stop, word, funded) in table {
+            let v = of(stop);
+            assert_eq!((v.stop, v.funded), (word, funded), "{word}");
+        }
+        let missed = of(Stop::OpenMissed { pay_tx: "0x1".into(), fault: f() });
+        assert_eq!((missed.pay_tx.as_str(), missed.stale.map(|s| s.name)), ("0x1", Some("E_X".to_string())), "the opening's own fault is kept");
+        let rows = super::paid_rows(&super::PaidView { chain: 10, receipt: "eravon-receipt:AA".into(), ..of(Stop::AwaitSeller { pay_tx: "0x1".into() }) });
+        let text = String::from_utf8(eravon_literals::json::write(&rows)).expect("utf8");
+        assert!(text.contains("\"chain\":10") && text.contains("\"receipt\":\"eravon-receipt:AA\""), "{text}");
     }
 }

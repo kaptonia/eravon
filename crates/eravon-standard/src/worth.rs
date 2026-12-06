@@ -109,6 +109,12 @@ pub fn on<T: eravon_chain::transport::Transport>(t: &T, table: &eravon_chain::en
     worth_of(table.on, token, have, decimals, &reads, now)
 }
 
+pub fn native_legs<T: eravon_chain::transport::Transport>(t: &T, table: &eravon_chain::endpoints::Table, now: u64) -> Result<Vec<(U256, u8)>, &'static str> {
+    let Some(feed) = k7::native_feed(table.on) else { return Err(NO_FEED) };
+    let reads: Vec<Option<LegRead>> = feed.legs.iter().map(|l| leg_read(t, table, l.address)).collect();
+    legs_judged(feed, &reads, now)
+}
+
 pub fn ahead<T: eravon_chain::transport::Transport>(t: &T, table: &eravon_chain::endpoints::Table, tokens: &[String]) {
     let mut feeds: Vec<String> = Vec::new();
     for tok in tokens {

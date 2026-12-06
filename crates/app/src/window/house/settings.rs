@@ -24,7 +24,6 @@ impl Win {
         let live = self.shell.unlocked();
         let (mut open, mut act) = (None, None);
         match sec {
-            crate::nav::Own::Opening => self.set_opening(ui),
             crate::nav::Own::Company => self.set_company(ui, &s, company_busy, &mut open, &mut act),
             crate::nav::Own::Tokens => self.set_tokens(ui, &s, token_busy, live, &mut open, &mut act),
             crate::nav::Own::Zikaron => self.set_zikaron(ui, &s, live, &mut open, &mut act),
@@ -111,15 +110,7 @@ impl Win {
     }
 
     pub(in crate::window) fn house_keys(&mut self, ui: &mut egui::Ui, now: f64) {
-        let mut act = None;
-        let live = self.shell.unlocked();
-        let ask_gas = live && !self.shell.page_in_flight(crate::task::Kind::Settings) && self.shell.desk.sh.seller.settings.as_ref().is_some_and(|s| s.gas.is_none() && !s.gas_asked && !s.me.is_empty());
-        if ask_gas {
-            if let Some(s) = self.shell.desk.sh.seller.settings.as_mut() {
-                s.gas_asked = true;
-            }
-            act = Some(Act::of(Step::SetGas));
-        }
+        let act = self.shell.ensure(crate::house::run::Due::Gas);
         self.house_settle(ui.ctx(), None, act);
         self.house_consent(ui.ctx(), now);
     }
@@ -446,66 +437,6 @@ impl Win {
         }
     }
 
-    fn set_opening(&mut self, ui: &mut egui::Ui) {
-        use crate::house::i18n::Key;
-        let t = |k: Key| crate::house::i18n::get(crate::lang::lang(), k).0;
-        if self.shell.desk.sh.seller.pay.is_none() {
-            self.shell.open_pay();
-        }
-        let Some(pay) = self.shell.desk.sh.seller.pay.clone() else { return };
-        let (auto, buyer, window) = match &pay.ways {
-            Ok(w) => (w.auto_open, w.buyer_may_open, w.open_window),
-            Err(_) => (pay.auto_open == "true", pay.buyer_may_open == "true", pay.open_window.parse().unwrap_or(0)),
-        };
-        if self.shell.desk.open_cells.is_none() {
-            let (d, h, m) = eravon_goods::goods::span(window);
-            self.shell.desk.open_cells = Some((d.to_string(), h.to_string(), m.to_string()));
-        }
-        let mut flip: Option<(Step, bool)> = None;
-        card::form(ui, |ui, f| {
-            f.row_with(ui, None, &t(Key::SetOpenAuto), "", card::Value::None, |ui| {
-                if eravon_ui::toggle::switch(ui, auto, true).clicked() {
-                    flip = Some((Step::OpenAuto, !auto));
-                }
-            });
-            f.row_with(ui, None, &t(Key::SetOpenBuyer), "", card::Value::None, |ui| {
-                if eravon_ui::toggle::switch(ui, buyer, true).clicked() {
-                    flip = Some((Step::OpenBuyer, !buyer));
-                }
-            });
-        });
-        card::group_title(ui, &t(Key::SetOpenWindow));
-        let mut save = false;
-        let mut cells = self.shell.desk.open_cells.clone().unwrap_or_default();
-        card::card(ui, |ui| {
-            super::goods::period_cells(ui, [&mut cells.0, &mut cells.1, &mut cells.2], [false; 3]);
-            save = card_keys(ui, |ui| key::key(ui, &t(Key::ReadNetSave), Role::Primary, true).clicked());
-        });
-        self.shell.desk.open_cells = Some(cells.clone());
-        if let Some((step, on)) = flip {
-            self.step(step, &[("v", if on { "true" } else { "false" })]);
-            self.step(Step::OpeningSave, &[]);
-        }
-        if save {
-            let mut v = eravon_goods::verdict::Verdict::default();
-            match eravon_goods::goods::secs_of("openWindow", &cells.0, &cells.1, &cells.2, &mut v) {
-                Some(secs) => {
-                    self.step(Step::OpenWindow, &[("v", &secs.to_string())]);
-                    self.step(Step::OpeningSave, &[("what", "window")]);
-                    self.shell.desk.open_cells = None;
-                }
-                None => {
-                    let toast = crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: t(Key::SetOpenWindow), next: String::new(), detail: Some("E_PAYWAYS_OPEN_WINDOW".into()) };
-                    self.shell.desk.sh.toast(toast);
-                }
-            }
-        }
-        if let Some(s) = self.shell.desk.sh.seller.pay.as_mut().and_then(|p| p.said.take()) {
-            let toast = crate::house::shell::Toast { tone: s.tone, head: s.detail.clone(), next: String::new(), detail: (s.tone == crate::house::seller::Tone::Bad).then(|| s.name.clone()) };
-            self.shell.desk.sh.toast(toast);
-        }
-    }
-
     fn set_company(&mut self, ui: &mut egui::Ui, s: &Settings, busy: bool, open: &mut Option<SetCard>, act: &mut Option<Act>) {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(crate::lang::lang(), k).0;
         let c = &s.company;
@@ -681,7 +612,7 @@ impl Win {
     }
 
     pub(in crate::window) fn house_global_rows(&self, ui: &mut egui::Ui, f: &mut card::Form) -> Option<super::super::own::OwnChainPress> {
-        if !eravon_literals::constants::PRESETS.iter().any(|n| !n.past.is_empty() && self.shell.settings.chain(n.chain_id).is_some()) {
+        if !crate::house::shown::settings::past_cases_shown(&self.shell.settings) {
             return None;
         }
         let lang = crate::lang::lang();

@@ -49,6 +49,16 @@ pub const PREFIX_RECEIPT: &str = "eravon-receipt:";
 
 pub const TRANSPORT_PREFIXES: [&str; 2] = [PREFIX_LINK_SCHEME, PREFIX_RECEIPT];
 
+pub const PREFIX_LAUNCH: &str = "eravon://launch?e=";
+pub const LAUNCH_BACK: &str = "&back=";
+pub const BACK_STATUS: &str = "eravon_status";
+pub const BACK_RECEIPT: &str = "eravon_receipt";
+pub const BACK_CHAIN: &str = "eravon_chain";
+pub const BACK_ORDER: &str = "eravon_order";
+pub const BACK_OPEN_TX: &str = "eravon_open_tx";
+pub const BACK_OPENED: &str = "opened";
+pub const BACK_PAID: &str = "paid";
+
 pub const TRANSACTION_KINDS: [&str; 23] = [
     "post", "fund", "deploy", "init", "accept", "delivery", "confirm", "dispute", "commit", "settle", "rule", "resign",
     "refund", "expire", "cancel", "revoke", "advance", "redraw", "setPayout", "withdraw", "sweep", "consent", "fundBind",

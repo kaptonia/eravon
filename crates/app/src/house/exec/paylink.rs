@@ -18,6 +18,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::PlPayout
             | Step::PlAttach
             | Step::PlPay
+            | Step::PlBack
             | Step::PlForm
             | Step::PlCompanyOpen
     ) {
@@ -32,6 +33,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     Some(match s {
         Step::PlOpen => open(sh, a),
         Step::PlPay => pay(sh, a),
+        Step::PlBack => back(sh),
         Step::PlCompanyOpen => company_open(sh, a),
         Step::PlImport => import(sh),
         Step::PlBump => bump(sh, a),
@@ -129,16 +131,25 @@ fn pay(sh: &mut Shell, a: &Act) -> Said {
     sh.desk.pay_cancel = Some(cancel.clone());
     sh.desk.retry_on(crate::task::Kind::PayLink, a.clone());
     let at = a.opt("lock").unwrap_or_default().to_string();
+    let step = sh.desk.pay_step.clone();
+    step.store(0, std::sync::atomic::Ordering::SeqCst);
     sh.spawn_pl_act(site, move |pl, s, buyer, t| {
         let asked = std::cell::Cell::new(0u32);
         let stop = || {
             asked.set(asked.get() + 1);
             cancel.load(std::sync::atomic::Ordering::SeqCst) || !t.live() || matches!((at.as_str(), asked.get()), ("before", 1) | ("between", 2))
         };
-        pl.pay(s, buyer, &registries, now, &stop);
+        pl.pay(s, buyer, &registries, now, &stop, &|n| step.store(n, std::sync::atomic::Ordering::SeqCst));
     });
     sh.desk.tr.push(Step::PlPay, eravon_pay::mark::FEATURE, String::new());
     Ok(if company { "pl-company" } else { "pl-pay" }.into())
+}
+
+fn back(sh: &mut Shell) -> Said {
+    let u = sh.desk.sh.paylink.as_mut().and_then(crate::house::paylink::PayLink::back_again).ok_or_else(|| "这一次没有可回的地址".to_string())?;
+    sh.desk.sh.back_out = Some(u.clone());
+    sh.desk.tr.push(Step::PlBack, eravon_pay::mark::FEATURE, u.clone());
+    Ok(u)
 }
 
 fn export_here(sh: &mut Shell, a: &Act) {

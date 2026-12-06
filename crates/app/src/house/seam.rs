@@ -266,6 +266,7 @@ pub const STEP_DOOR_APPROVE: &str = "door-approve";
 pub const STEP_DOOR_DECLINE: &str = "door-decline";
 pub const STEP_QUEUE_DIRECT_CHECK: &str = "queue-direct-check";
 pub const STEP_QUEUE_DIRECT_GIVE_UP: &str = "queue-direct-give-up";
+pub const STEP_QUEUE_DIRECT_OPEN: &str = "queue-direct-open";
 pub const PAGE_QUEUE: &str = "queue";
 pub const STEP_SET_WAY: &str = "set-way";
 pub const STEP_SET_LOOK: &str = "set-look";
@@ -464,6 +465,7 @@ pub const STEP_WL_FUND_OWN: &str = "wl-fund-own";
 pub const STEP_BO_CANCEL: &str = "bo-cancel";
 
 pub const STEP_BO_OPEN_CASE: &str = "bo-open-case";
+pub const STEP_BO_PAY: &str = "bo-pay";
 
 pub const STEP_BO_OFFERS_SCAN: &str = "bo-offers-scan";
 
@@ -493,10 +495,11 @@ pub const PL_KEY_FAILED: &str = "链接未通过验证";
 pub const PICK_NO_PANEL: &str = "无法打开文件面板,可将文件拖入";
 pub const PL_KEY_NO_PICK: &str = "先择一位候选";
 pub const PL_KEY_NO_PAYOUT: &str = "请填写退款地址";
+pub const PL_KEY_PAYOUT_BAD: &str = "退款地址不合规";
 pub const PL_KEY_PAID: &str = "该订单已付款";
 
 pub const PL_LOCKED_BEFORE: &str = "锁定了:这一单已签并归档,转账与开案一笔也没发";
-pub const PL_LOCKED_BETWEEN: &str = "锁定了:钱已转到预算地址,开案那一笔没发(解锁之后可再付款开案,或过期退款)";
+pub const PL_LOCKED_BETWEEN: &str = "锁定了:钱已转到预算地址,开案那一笔没发(解锁之后到订单页按「我来开案」,或过期退款)";
 
 pub const BO_STEP_PREFIX: &str = "bo-";
 pub const STEP_BO_LIST_TAB: &str = "bo-list-tab";
@@ -516,6 +519,8 @@ pub const STEP_BO_OWED: &str = "bo-owed";
 pub const STEP_BO_SWEEP: &str = "bo-sweep";
 pub const STEP_BO_EVIDENCE_OPEN: &str = "bo-evidence-open";
 pub const STEP_BO_SEARCH: &str = "bo-search";
+pub const STEP_BO_SHEET: &str = "bo-sheet";
+pub const STEP_BO_SHEET_CLOSE: &str = "bo-sheet-close";
 
 pub const PAGE_WALLET: &str = "wallet";
 pub const WL_STEP_PREFIX: &str = "wl-";
@@ -549,6 +554,7 @@ pub const STEP_PL_BUMP: &str = "pl-bump";
 pub const STEP_PL_HISTORY: &str = "pl-history";
 pub const STEP_PL_PAYOUT: &str = "pl-payout";
 pub const STEP_PL_PAY: &str = "pl-pay";
+pub const STEP_PL_BACK: &str = "pl-back";
 pub const STEP_PL_FORM: &str = "pl-form";
 pub const STEP_PL_COMPANY_OPEN: &str = "pl-company-open";
 
@@ -593,10 +599,64 @@ mod tests {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportWay {
+    Words,
+    KeyFile,
+    PrivateKey,
+}
+
+impl ImportWay {
+    pub const ALL: [ImportWay; 3] = [ImportWay::Words, ImportWay::KeyFile, ImportWay::PrivateKey];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            ImportWay::Words => "words",
+            ImportWay::KeyFile => "key-file",
+            ImportWay::PrivateKey => "private-key",
+        }
+    }
+
+    pub fn of(form: &crate::action::ImportForm) -> ImportWay {
+        match form {
+            crate::action::ImportForm::Words(_) => ImportWay::Words,
+            crate::action::ImportForm::Keystore { .. } => ImportWay::KeyFile,
+            crate::action::ImportForm::PrivateKey { .. } => ImportWay::PrivateKey,
+        }
+    }
+}
+
+pub const IMPORT_WAYS: &[ImportWay] = &[ImportWay::Words];
+
 pub(crate) fn import_seat(form: &crate::action::ImportForm) -> Result<crate::roles::Role, crate::fault::Fault> {
-    match form {
-        crate::action::ImportForm::Words(_) => Ok(crate::roles::Role::Grantee),
-        _ => Err(crate::fault::Fault::known(crate::fault::Known::PartyKey, String::new())),
+    if IMPORT_WAYS.contains(&ImportWay::of(form)) {
+        Ok(crate::roles::Role::Grantee)
+    } else {
+        Err(crate::fault::Fault::known(crate::fault::Known::PartyKey, String::new()))
+    }
+}
+
+#[cfg(test)]
+mod import_way_tests {
+    use super::*;
+    use crate::action::ImportForm;
+    use crate::secret::Secret;
+
+    fn form(w: ImportWay) -> ImportForm {
+        match w {
+            ImportWay::Words => ImportForm::Words(Secret::of("abandon")),
+            ImportWay::KeyFile => ImportForm::Keystore { path: "/k.json".to_string(), password: Secret::of("pw") },
+            ImportWay::PrivateKey => ImportForm::PrivateKey { key: Secret::of("00"), keyfile: None },
+        }
+    }
+
+    #[test]
+    fn the_ways_offered_for_import_are_exactly_the_ways_the_import_takes() {
+        for w in ImportWay::ALL {
+            assert_eq!(ImportWay::of(&form(w)), w);
+            assert_eq!(import_seat(&form(w)).is_ok(), IMPORT_WAYS.contains(&w), "{w:?}: offered if and only if taken");
+        }
+        assert!(!IMPORT_WAYS.is_empty());
     }
 }
 

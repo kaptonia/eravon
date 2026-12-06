@@ -102,7 +102,7 @@ pub fn land(sh: &mut Shell, page: Page, on: Option<String>, got: Result<(String,
     sh.desk.flush();
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::*;
 

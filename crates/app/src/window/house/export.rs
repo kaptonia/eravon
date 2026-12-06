@@ -2,6 +2,7 @@ use super::*;
 use crate::house::action::Action as Step;
 use eravon_ui::states;
 use crate::house::export::Tab;
+use crate::house::shown::export::{item_said, pick_cols, pick_lines};
 
 impl Win {
     pub(super) fn export_seg(&mut self, ui: &mut egui::Ui) {
@@ -21,9 +22,7 @@ impl Win {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let buyer = self.shell.desk.sh.seat() == crate::house::shell::Seat::Buyer;
         let Some(e) = self.shell.desk.sh.export.clone().filter(|e| e.buyer == buyer) else {
-            if !self.shell.page_in_flight(crate::task::Kind::Export) {
-                self.shell.load_export();
-            }
+            self.shell.ensure(crate::house::run::Due::Export);
             Self::home_skeleton(ui, 2);
             return;
         };
@@ -119,7 +118,7 @@ impl Win {
         let mut pick_now: Option<String> = None;
         let (_, go, back) = Self::sheet_with(ctx, "ex-picker", PICK_WIDE_W, |ui, keys| {
             eravon_ui::sheet::title(ui, &t(crate::house::i18n::Key::ExChoose), "");
-            search_row(ui, "ex-picker-search", &mut q, &t(crate::house::i18n::Key::OrdersSearchHint), &mut range, crate::house::desk::wall_now());
+            search_row(ui, "ex-picker-search", &mut q, &crate::house::shown::export::search_hint(e.buyer, lang), &mut range, crate::house::desk::wall_now());
             if kept.is_empty() {
                 states::empty(ui, Glyph::Search, &t(crate::house::i18n::Key::ExNoMatch));
             } else {
@@ -170,27 +169,6 @@ impl Win {
             self.step(Step::ExPicker, &[("open", "false")]);
         }
     }
-}
-
-fn pick_cols(p: &eravon_export::pick::Pick, buyer_seat: bool, lang: crate::lang::Lang) -> (String, String, String) {
-    let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-    let r = &p.row;
-    let no = crate::house::orders::row_label(r);
-    let product = if r.product.is_empty() { t(crate::house::i18n::Key::ExNoProduct) } else { r.product.clone() };
-    let party = if buyer_seat { &r.label } else { &r.buyer };
-    let at = if r.placed == 0 { t(crate::house::i18n::Key::OrdersStateUnread) } else { eravon_orders::when::when(r.placed) };
-    (format!("#{no}"), format!("{product} · {}", eravon_orders::table::short(party)), at)
-}
-
-fn pick_lines(p: &eravon_export::pick::Pick, buyer_seat: bool, lang: crate::lang::Lang) -> (String, String) {
-    let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-    let r = &p.row;
-    let no = crate::house::orders::row_label(r);
-    let product = if r.product.is_empty() { t(crate::house::i18n::Key::ExNoProduct) } else { r.product.clone() };
-    let party = if buyer_seat { &r.label } else { &r.buyer };
-    let head = format!("{no} · {product} · {}", eravon_orders::table::short(party));
-    let state = r.status.as_ref().map(|s| crate::house::i18n::order_word(lang, s.word)).unwrap_or_else(|e| super::orders::unread_say(lang, e).0);
-    (head, format!("{state} · {}", eravon_orders::when::day(r.placed)))
 }
 
 fn result_card(ui: &mut egui::Ui, o: &crate::house::export::Outcome, e: &crate::house::export::Export, lang: crate::lang::Lang) {
@@ -256,33 +234,9 @@ fn result_card(ui: &mut egui::Ui, o: &crate::house::export::Outcome, e: &crate::
             }
             Tab::Statement => {
                 f.summary(ui, Glyph::Ok, card::Tint::Ok, &t(crate::house::i18n::Key::ExDoneStatement), None, "", |_| ());
-                if let Some(s) = &o.statement {
-                    let p = e.pick(&s.instance);
-                    let money = |a: &str| crate::house::coin::amount(p.map_or(eravon_literals::constants::default_network().chain_id, |p| p.row.chain_id), lang, a, p.and_then(|p| p.row.decimals), &s.token, crate::house::coin::Form::Full);
-                    let state = p.and_then(|p| p.row.status.as_ref().ok()).map(|x| crate::house::i18n::order_word(lang, x.word)).unwrap_or_else(|| crate::house::i18n::library(lang, &s.state));
-                    f.info(ui, &t(crate::house::i18n::Key::ExTerminal), card::Show::Text(&state));
-                    f.info(ui, &t(crate::house::i18n::Key::ExPrice), card::Show::Text(&money(&s.price)));
-                    if !s.judge_fee.is_empty() {
-                        let _ = f.row(ui, &t(crate::house::i18n::Key::CandsQPremium), "", card::Value::Text(&money(&s.judge_fee)));
-                    }
-                    if !s.deposit.is_empty() {
-                        f.info(ui, &t(crate::house::i18n::Key::OrdersKvBond), card::Show::Text(&money(&s.deposit)));
-                    }
-                    f.info(ui, &t(crate::house::i18n::Key::OrdersKvLf), card::Show::Text(&money(&s.lf)));
-                    f.info(ui, &t(crate::house::i18n::Key::ExLfFrom), card::Show::Empty(&t(if s.lf_source == "Priced" { crate::house::i18n::Key::ExLfFromPriced } else { crate::house::i18n::Key::ExLfFromQuoted })));
-                    for (k, v) in shares(s.split.as_ref()) {
-                        match v {
-                            Some(v) => f.info(ui, &t(k), card::Show::Text(&money(v))),
-                            None => f.info(ui, &t(k), card::Show::Empty(&t(crate::house::i18n::Key::OrdersSplitLater))),
-                        };
-                    }
-                    f.info(ui, &t(crate::house::i18n::Key::ExRows), card::Show::Text(&crate::house::i18n::filln(crate::house::i18n::Key::BoTxs, &[&s.rows.len().to_string()])));
+                for (k, v, quiet) in crate::house::shown::export::statement_rows(o, e, lang) {
+                    f.info(ui, &k, if quiet { card::Show::Empty(&v) } else { card::Show::Text(&v) });
                 }
-                match &o.compliance {
-                    Some(Ok(_)) => f.info(ui, &t(crate::house::i18n::Key::ExCompliance), card::Show::Text(&t(crate::house::i18n::Key::ExHas))),
-                    Some(Err(x)) => f.info(ui, &t(crate::house::i18n::Key::ExCompliance), card::Show::Empty(&crate::house::refusal::line(lang, &x.name, &x.detail))),
-                    None => None,
-                };
             }
         }
         if !wrote.is_empty() {
@@ -293,12 +247,6 @@ fn result_card(ui: &mut egui::Ui, o: &crate::house::export::Outcome, e: &crate::
     tell_copied(ui.ctx(), copied);
 }
 
-fn shares(split: Option<&[String; 4]>) -> [(crate::house::i18n::Key, Option<&str>); 4] {
-    use crate::house::i18n::Key;
-    let at = |i: usize| split.map(|m| m[i].as_str());
-    [(Key::OrdersSplitBuyer, at(0)), (Key::OrdersSplitSeller, at(1)), (Key::OrdersSplitJudge, at(2)), (Key::OrdersSplitBond, at(3))]
-}
-
 #[cfg(test)]
 mod share_rows {
     use crate::house::i18n::Key;
@@ -306,22 +254,8 @@ mod share_rows {
     #[test]
     fn each_party_reads_its_own_share_from_the_statement() {
         let split = ["1".to_string(), "2".to_string(), "3".to_string(), "4".to_string()];
-        assert_eq!(super::shares(Some(&split)), [(Key::OrdersSplitBuyer, Some("1")), (Key::OrdersSplitSeller, Some("2")), (Key::OrdersSplitJudge, Some("3")), (Key::OrdersSplitBond, Some("4"))]);
-        assert!(super::shares(None).iter().all(|(_, v)| v.is_none()));
-    }
-}
-
-pub(super) fn item_said(lang: crate::lang::Lang, item: eravon_recheck::report::Name, row: Option<&(usize, String)>) -> String {
-    let named = crate::house::i18n::get_named(lang, &format!("ex.item.{}", item.word())).0;
-    match row {
-        Some((i, kind)) => {
-            let place = crate::house::i18n::fill_phrase(&named, &[&(i + 1).to_string()]);
-            match crate::house::i18n::get_named(lang, &format!("ex.kind.{kind}")) {
-                (k, true) => format!("{place} · {k}"),
-                _ => place,
-            }
-        }
-        None => named,
+        assert_eq!(crate::house::shown::export::shares(Some(&split)), [(Key::OrdersSplitBuyer, Some("1")), (Key::OrdersSplitSeller, Some("2")), (Key::OrdersSplitJudge, Some("3")), (Key::OrdersSplitBond, Some("4"))]);
+        assert!(crate::house::shown::export::shares(None).iter().all(|(_, v)| v.is_none()));
     }
 }
 

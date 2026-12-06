@@ -96,7 +96,7 @@ pub(super) fn step(menu: &mut Option<Menu>, sh: &mut Shell, act: Action, st: &In
                     None => "仍是正在使用的那一把".to_string(),
                     Some(a) => {
                         let (row, _) = eravon_vault::records::seat_of(&a).map_err(|f| format!("{} · {}", f.said(), f.tail()))?;
-                        let got = crate::action::apply_settled(sh, Fam::SwitchIdentity { id: row.id });
+                        let got = crate::house::drive::applied(sh, Fam::SwitchIdentity { id: row.id });
                         format!("{} · {a} · {}", crate::house::i18n::get(lang, crate::house::i18n::Key::SetSwitched).0, said_of(&got))
                     }
                 }
@@ -107,7 +107,7 @@ pub(super) fn step(menu: &mut Option<Menu>, sh: &mut Shell, act: Action, st: &In
                     return Err(format!("菜单上没有这一项:{i}"));
                 }
                 *menu = None;
-                let got = crate::action::apply_settled(sh, Fam::Show(crate::shell::Page::Identity));
+                let got = crate::house::drive::applied(sh, Fam::Show(crate::shell::Page::Identity));
                 format!("{i} · 身份页 · {}", said_of(&got))
             }
         })

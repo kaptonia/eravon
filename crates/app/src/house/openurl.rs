@@ -14,6 +14,10 @@ pub fn on_arrival(f: impl Fn() + Send + Sync + 'static) {
     }
 }
 
+pub fn waiting() -> usize {
+    INBOX.lock().map(|q| q.len()).unwrap_or(0)
+}
+
 pub fn push(url: String) {
     if let Ok(mut q) = INBOX.lock() {
         q.push(url);

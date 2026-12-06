@@ -161,8 +161,158 @@ pub fn slots(phrase: &str) -> Vec<usize> {
     out
 }
 
+static PHONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn on_phone() {
+    PHONE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn is_phone() -> bool {
+    PHONE.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn joined(head: &str, tail: &str) -> String {
+    if is_phone() || tail.is_empty() { head.to_string() } else { format!("{head} · {tail}") }
+}
+
+pub const PHONE_WORDS: [(Key, Key); 104] = [
+    (Key::BoNoWallet, Key::PhoneBoNoWallet),
+    (Key::FaultNextHandedOver, Key::PhoneFaultNextHandedOver),
+    (Key::FaultNextKeyboxShape, Key::PhoneFaultNextKeyboxShape),
+    (Key::FaultWhatOutcomeLost, Key::PhoneFaultWhatOutcomeLost),
+    (Key::FaultNextMachineHeld, Key::PhoneFaultNextMachineHeld),
+    (Key::EvidenceNameCharset, Key::PhoneEvidenceNameCharset),
+    (Key::ErrEPLSEGMENTHASHNext, Key::PhoneErrEPLSEGMENTHASHNext),
+    (Key::ErrEPLSEGMENTREADNext, Key::PhoneErrEPLSEGMENTREADNext),
+    (Key::PlSegCheck, Key::PhonePlSegCheck),
+    (Key::GoodsImageCheck, Key::PhoneGoodsImageCheck),
+    (Key::ErrECASENOTHELDNext, Key::PhoneErrECASENOTHELDNext),
+    (Key::CpWritten, Key::PhoneCpWritten),
+    (Key::BhNoteConfirm, Key::PhoneBhNoteConfirm),
+    (Key::BhNoteDisputed, Key::PhoneBhNoteDisputed),
+    (Key::BhNoteOffer, Key::PhoneBhNoteOffer),
+    (Key::BhNoteRedraw, Key::PhoneBhNoteRedraw),
+    (Key::BhNoteDepositShort, Key::OrdersStateDepositShort),
+    (Key::BhNotePay, Key::PhoneBhNotePay),
+    (Key::BhNotePaid, Key::PhoneBhNotePaid),
+    (Key::BhNoteExpired, Key::OrdersStateExpired),
+    (Key::BhNoteOwed, Key::PhoneBhNoteOwed),
+    (Key::BhNoteUnread, Key::PhoneBhNoteUnread),
+    (Key::HomeNoteBackupSince, Key::PhoneHomeNoteBackupSince),
+    (Key::HomeNoteBackupNever, Key::PhoneHomeNoteBackupSince),
+    (Key::HomeNoteBackupNone, Key::PhoneHomeNoteBackupSince),
+    (Key::HomeActUnread, Key::PhoneHomeActUnread),
+    (Key::PlLinkBroken, Key::PhonePlLinkBroken),
+    (Key::PlNoKey, Key::PhonePlNoKey),
+    (Key::PlChainTestMode, Key::PhonePlChainTestMode),
+    (Key::PlChainNotAdded, Key::PhonePlChainNotAdded),
+    (Key::PlDepositShort, Key::OrdersStateDepositShort),
+    (Key::PlAllHiddenDocs, Key::PhonePlAllHiddenDocs),
+    (Key::ErrEP3QUOTE, Key::PhoneErrEP3QUOTE),
+    (Key::PlPriceStale, Key::OrdersStatePriceStale),
+    (Key::PlAllHiddenUnregistered, Key::PhonePlAllHiddenUnregistered),
+    (Key::PlAllHiddenRetired, Key::PhonePlAllHiddenRetired),
+    (Key::PlRevoked, Key::PhonePlRevoked),
+    (Key::ErrEP3SERIESSAME, Key::PhoneErrEP3SERIESSAME),
+    (Key::PlKeyNoPick, Key::PhonePlKeyNoPick),
+    (Key::PlKeyNoPayout, Key::PhonePlKeyNoPayout),
+    (Key::PlPaidStage, Key::PhonePlPaidStage),
+    (Key::PlPaidUnsure, Key::PhonePlPaidUnsure),
+    (Key::PlPaidStale, Key::OrdersStatePriceStale),
+    (Key::PlLockedBetween, Key::PhonePlLockedBetween),
+    (Key::PlLockedBefore, Key::PhonePlLockedBefore),
+    (Key::PlBackRefused, Key::PhonePlBackRefused),
+    (Key::WriteUnread, Key::SyncNotYet),
+    (Key::GoodsTextNotHeld, Key::PhoneGoodsTextNotHeld),
+    (Key::GoodsImageSame, Key::PhoneGoodsImageSame),
+    (Key::ErrEA1PASTCONTRACT, Key::OrdersPastPill),
+    (Key::BoRevokedTake, Key::PhoneBoRevokedTake),
+    (Key::BoNotOpenedBy, Key::PhoneBoNotOpenedBy),
+    (Key::BoNothingLeft, Key::PhoneBoNothingLeft),
+    (Key::BoWaitOpenBy, Key::PhoneBoNotOpenedBy),
+    (Key::BoOpenByLapse, Key::ZoneExample),
+    (Key::BoWaitArrival, Key::PhoneBoWaitArrival),
+    (Key::JudgeRecipientOne, Key::PhoneJudgeRecipientOne),
+    (Key::SealNothing, Key::PhoneSealNothing),
+    (Key::SealDone, Key::PhoneSealDone),
+    (Key::CaseNotDrawn, Key::PhoneCaseNotDrawn),
+    (Key::CaseJudgeCardUnread, Key::PhoneCaseJudgeCardUnread),
+    (Key::ErrEJUDGENONE, Key::PhoneErrEJUDGENONE),
+    (Key::ErrECOMPLAINTNOGUILD, Key::PhoneErrECOMPLAINTNOGUILD),
+    (Key::CpPickGuild, Key::PhoneCpPickGuild),
+    (Key::OrdersNoteSentWaiting, Key::PhoneOrdersNoteSentWaiting),
+    (Key::ExResEntryNone, Key::Nothing),
+    (Key::ExResCompNone, Key::Nothing),
+    (Key::ExDoneDossierDiff, Key::PhoneExDoneDossierDiff),
+    (Key::ExDoneDossier, Key::PhoneExDoneDossier),
+    (Key::ExRcBlockTime, Key::PhoneExRcBlockTime),
+    (Key::ExRcWhyNoLedgerLineage, Key::PhoneExRcWhyNoLedgerLineage),
+    (Key::ExRcWhyNoLedgerAmanah, Key::PhoneExRcWhyNoLedgerLineage),
+    (Key::IdNoWordsHint, Key::PhoneIdNoWordsHint),
+    (Key::BioNoneEnrolled, Key::PhoneBioNoneEnrolled),
+    (Key::BioNoStrong, Key::PhoneBioNoStrong),
+    (Key::ChainKeptOrders, Key::PhoneChainKeptOrders),
+    (Key::ChainKeptRotating, Key::PhoneChainKeptRotating),
+    (Key::IdRotateLeftOn, Key::PhoneIdRotateLeftOn),
+    (Key::IdRotateWords, Key::PhoneIdRotateWords),
+    (Key::IdRotateUnfinished, Key::PhoneIdRotateUnfinished),
+    (Key::PrimaryExportFirst, Key::PhonePrimaryExportFirst),
+    (Key::PinTooSimple, Key::PhonePinTooSimple),
+    (Key::BoHandoffSay, Key::PhoneBoHandoffSay),
+    (Key::OrdersEndDeliveryLate, Key::PhoneOrdersEndDeliveryLate),
+    (Key::BoAdvanceSaid, Key::OrdersWordLapsed),
+    (Key::BoExpired, Key::PhoneBoExpired),
+    (Key::BoCancelled, Key::OrdersStateCancelled),
+    (Key::BoConfirmSaid, Key::PhoneBoConfirmSaid),
+    (Key::BoDisputeSaid, Key::PhoneBoDisputeSaid),
+    (Key::OrdersSentCommit, Key::PhoneOrdersSentCommit),
+    (Key::BoSettleNone, Key::PhoneBoSettleNone),
+    (Key::BoSweepSaid, Key::PhoneBoSweepSaid),
+    (Key::WlFormerMoved, Key::PhoneWlFormerMoved),
+    (Key::FaultWhatPhraseInvalid, Key::PhoneFaultWhatPhraseInvalid),
+    (Key::WizFinished, Key::FirstDone),
+    (Key::NetRestBaseBad, Key::PhoneNetRestBaseBad),
+    (Key::NetRestKeyBad, Key::PhoneNetRestKeyBad),
+    (Key::NetRestListed, Key::PhoneNetRestListed),
+    (Key::WriteReader, Key::PhoneWriteReader),
+    (Key::FaultWhatKdfBelowFloor, Key::PhoneFaultWhatKdfBelowFloor),
+    (Key::FaultWhatKeyboxShape, Key::PhoneFaultWhatKeyboxShape),
+    (Key::PinEmptySay, Key::PhonePinEmptySay),
+    (Key::BioVoided, Key::PhoneBioVoided),
+    (Key::PlOverCap, Key::PhonePlOverCap),
+];
+
+fn phone_named(lang: Lang, key: &str) -> Option<(String, bool)> {
+    if !PHONE.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
+    let k = key_of(key)?;
+    (phone_word(k, true) != k).then(|| get(lang, k))
+}
+
+pub fn fault_human(f: &crate::fault::Fault) -> String {
+    match f.what_key() {
+        Some(k) if PHONE_WORDS.iter().any(|(d, _)| *d == k) => get(current(), k).0,
+        _ => f.human().to_string(),
+    }
+}
+
+pub fn fault_next(f: &crate::fault::Fault) -> String {
+    match f.which().and_then(|k| k.next()) {
+        Some(k) if f.then_key().is_none() && PHONE_WORDS.iter().any(|(d, _)| *d == k) => get(current(), k).0,
+        _ => f.next(),
+    }
+}
+
+pub fn phone_word(key: Key, phone: bool) -> Key {
+    if !phone {
+        return key;
+    }
+    PHONE_WORDS.iter().find(|(d, _)| *d == key).map_or(key, |(_, p)| *p)
+}
+
 pub fn get(lang: Lang, key: Key) -> (String, bool) {
-    let (zh, en) = crate::lang::both(key);
+    let (zh, en) = crate::lang::both(phone_word(key, PHONE.load(std::sync::atomic::Ordering::SeqCst)));
     (match lang {
         Lang::Zh => zh,
         Lang::En => en,
@@ -171,6 +321,9 @@ pub fn get(lang: Lang, key: Key) -> (String, bool) {
 }
 
 pub fn get_named(lang: Lang, key: &str) -> (String, bool) {
+    if let Some(w) = phone_named(lang, key) {
+        return w;
+    }
     match word_of(key) {
         Some(w) => (pick(w, lang).to_string(), true),
         None => (format!("⟦{key}⟧"), false),
@@ -378,6 +531,38 @@ mod tests {
     fn every_network_word_is_in_both_tables() {
         for n in eravon_literals::constants::PRESETS {
             assert!(get_named(Lang::Zh, n.word).1 && get_named(Lang::En, n.word).1, "{} 两语都要有", n.word);
+        }
+    }
+}
+
+#[cfg(test)]
+mod phone_word_tests {
+    use super::{phone_word, Key, PHONE_WORDS};
+
+    #[test]
+    fn a_word_that_names_the_computer_reads_its_phone_form_on_the_phone_only() {
+        for (desk, phone) in PHONE_WORDS {
+            assert_eq!(phone_word(desk, false), desk);
+            assert_eq!(phone_word(desk, true), phone, "victim: a phone buyer told about \"this computer\"");
+            assert!(!crate::lang::both(phone).0.contains("电脑"));
+        }
+        assert_eq!(phone_word(Key::PlOpen, true), Key::PlOpen);
+    }
+
+    #[test]
+    fn every_phone_word_is_said_in_both_languages_and_names_no_desktop() {
+        for (desk, phone) in PHONE_WORDS {
+            let (zh, en) = crate::lang::both(phone);
+            assert!(!zh.is_empty() && !en.is_empty() && zh != "?" && en != "?", "{phone:?}");
+            for x in ["电脑", "桌面", "窗口", "拖入"] {
+                assert!(!zh.contains(x), "victim: a phone user told about {x}: {phone:?}");
+            }
+            for x in ["computer", "desktop", "window", "Drop"] {
+                assert!(!en.contains(x), "{phone:?} {en}");
+            }
+            assert_ne!(crate::lang::both(desk), (zh, en));
+            let holes = |t: &str| (0..4).filter(|i| t.contains(&format!("{{{i}}}"))).count();
+            assert!(holes(zh) <= holes(crate::lang::both(desk).0), "{phone:?}: no hole the desktop word does not fill");
         }
     }
 }

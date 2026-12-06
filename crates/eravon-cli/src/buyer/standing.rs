@@ -149,8 +149,29 @@ impl Gate {
 pub fn must_pay(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> R<()> {
     let gate = pay_gate(w, o);
     match gate.refusal() {
-        Some(r) if !gate.pays() => Err(Fault::Down { layer: "V2", token: r.name.clone(), why: format!("{}:{}", r.gate, r.why) }),
-        _ => Ok(()),
+        Some(r) if !gate.pays() => return Err(Fault::Down { layer: "V2", token: r.name.clone(), why: format!("{}:{}", r.gate, r.why) }),
+        _ => {}
+    }
+    let d = o.derive(w.chain_id, w.logic)?;
+    match paid_already(&case_at(w, &d.instance)?) {
+        Some(f) => Err(f),
+        None => Ok(()),
+    }
+}
+
+pub use a1::precheck::{case_stage as case_of, CaseStage as Case};
+
+pub fn case_at(w: &eravon_watch::Wire<'_>, instance: &str) -> R<Case> {
+    let (phase, _) = eravon_watch::poll::phase(w, instance).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?;
+    Ok(case_of(phase))
+}
+
+
+pub fn paid_already(c: &Case) -> Option<Fault> {
+    match c {
+        Case::Unopened => None,
+        Case::Live(p) => Some(Fault::State(format!("这张单已开案(阶段 {p}),钱已在预算地址,不再付款"))),
+        Case::Ended(p) => Some(Fault::State(format!("这张单已了结(阶段 {p}),钱已离开预算地址,不再付款"))),
     }
 }
 
@@ -166,5 +187,25 @@ pub fn pay_gate(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> Gate {
         Err(r) if deposit_gate(&r) => Gate::DepositShort(r, unadded),
         Err(r) if r.gate == a1::precheck::GATE_PRICE => Gate::Stale(r),
         Err(r) => Gate::Refused(r),
+    }
+}
+
+#[cfg(test)]
+mod case_tests {
+    use super::*;
+
+    #[test]
+    fn money_goes_to_the_budget_address_only_while_no_case_stands_there() {
+        assert_eq!(case_of(0), Case::Unopened);
+        assert!(paid_already(&case_of(0)).is_none(), "no case yet: paying goes on");
+        for p in 1..a1::precheck::PHASE_FIRST_TERMINAL {
+            assert_eq!(case_of(p), Case::Live(p));
+            assert!(paid_already(&case_of(p)).is_some_and(|f| f.name() == "E_V_STATE"), "an opened case holds the money already: phase {p}");
+        }
+        for p in [a1::precheck::PHASE_FIRST_TERMINAL, 5, 6, 9] {
+            assert_eq!(case_of(p), Case::Ended(p));
+            let f = paid_already(&case_of(p)).expect("refused");
+            assert!(f.name() == "E_V_STATE" && f.detail().contains(&p.to_string()), "victim: a buyer whose settled order is paid a second time into a budget address the money has left: {}", f.detail());
+        }
     }
 }

@@ -173,12 +173,17 @@ impl Export {
     }
 
     pub fn plan(&self, data: &str, registries: &[String], now: u64) -> Result<Job, Said> {
+        self.plan_at(None, data, registries, now)
+    }
+
+    pub fn plan_at(&self, once: Option<&str>, data: &str, registries: &[String], now: u64) -> Result<Job, Said> {
+        let dir = once.map(str::trim).filter(|d| !d.is_empty()).unwrap_or(&self.dir);
         let sel = self.sel.as_deref().ok_or_else(|| Said::bad("E_S7_NO_ORDER", crate::house::i18n::t(crate::house::i18n::Key::ExPickFirst)))?;
         let p = self.pick_on(self.sel_chain, sel).ok_or_else(|| Said::bad("E_S7_NONE", crate::fill!(crate::house::i18n::Key::ExNotInTable; sel.to_string())))?;
         if !p.ready() {
             return Err(Said::bad("E_S7_MISSING", crate::fill!(crate::house::i18n::Key::ExLacks; missing_words(&p.missing))));
         }
-        if self.dir.is_empty() {
+        if dir.is_empty() {
             return Err(Said::bad("E_S7_NO_DIR", crate::house::i18n::t(crate::house::i18n::Key::ExDirFirst)));
         }
         Ok(Job {
@@ -189,7 +194,7 @@ impl Export {
             buyer: self.buyer,
             owners: self.owners.clone(),
             record: p.row.record.clone(),
-            dir: self.dir.clone(),
+            dir: dir.to_string(),
             registries: registries.to_vec(),
             now,
         })
@@ -338,3 +343,45 @@ crate::house::merge::lands!(Export {
     nested: [],
     said: [said],
 });
+
+#[cfg(test)]
+mod once_tests {
+    fn pick() -> eravon_export::pick::Pick {
+        let row = eravon_orders::table::Row {
+            chain_id: 1,
+            instance: format!("0x{:040x}", 9),
+            case_id: String::new(),
+            record: "r".into(),
+            number: "9".into(),
+            buyer: String::new(),
+            label: String::new(),
+            product: String::new(),
+            amount: "1".into(),
+            token: String::new(),
+            status: Err((String::new(), String::new())),
+            deadline: 0,
+            placed: 1,
+            block: None,
+            chain: None,
+            local: None,
+            handed: false,
+            note: String::new(),
+            terms_hash: String::new(),
+            decimals: None,
+            past: false,
+            logic: String::new(),
+            series: None,
+        };
+        eravon_export::pick::Pick { row, missing: Vec::new() }
+    }
+
+    #[test]
+    fn a_place_given_for_one_export_is_used_once_and_kept_nowhere() {
+        let p = pick();
+        let e = super::Export { picks: Some(Ok(vec![p.clone()])), sel: Some(p.row.instance.clone()), sel_chain: Some(1), ..super::Export::default() };
+        let job = e.plan_at(Some("/scratch/outbox/1-0"), "/data", &[], 1).expect("plans with the place given");
+        assert_eq!(job.dir, "/scratch/outbox/1-0");
+        assert_eq!(e.dir, "", "victim: a phone backup restored on the desktop carrying the phone's scratch folder as the export place");
+        assert_eq!(e.plan_at(None, "/data", &[], 1).map(|_| ()).expect_err("no place").name, "E_S7_NO_DIR");
+    }
+}

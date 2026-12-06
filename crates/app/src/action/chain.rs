@@ -93,8 +93,10 @@ pub(super) fn check_chain(shell: &mut Shell, cells: &[String], then: Then) -> Re
     let chain = asked.chain.chain_id;
     let token = asked.token.clone();
     let (data, me) = (shell.desk.data.clone(), shell.desk.addr.clone());
+    let at = shell.desk.chain_at.clone();
+    at.store(0, std::sync::atomic::Ordering::SeqCst);
     let started = shell.house_spawn(Kind::ChainCheck, crate::house::desk::Site::Page, crate::house::flow::Ask::Act, move |_| {
-        let presence = eravon_cli::deskops::chain::presence(chain, nodes.clone(), &token);
+        let presence = eravon_cli::deskops::chain::presence_each(chain, nodes.clone(), &token, &|n| at.store(n, std::sync::atomic::Ordering::SeqCst));
         let former_on = (then == Then::Add && !me.is_empty() && eravon_cli::deskops::chain::passed(&presence)).then(|| eravon_cli::vaultverbs::rotate::former_on_ask(&data, &me, chain, Some(&nodes)).ok()).flatten();
         crate::house::landed::Landed::ChainChecked(Box::new(Checked { cells, asked, presence, then, former_on }))
     });

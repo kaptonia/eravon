@@ -11,8 +11,8 @@ impl PayLink {
         self.key_for = Some((|| {
             let Some(Ok(o)) = self.verified() else { return Err(Said::bad("E_APP_SCRIPT", crate::house::seam::PL_KEY_UNOPENED)) };
             let n = n.or(self.pick).ok_or_else(|| Said::bad("E_APP_SCRIPT", crate::house::seam::PL_KEY_NO_PICK))?;
-            if self.payout.is_empty() || self.payout_said.is_some() {
-                return Err(Said::bad("E_APP_SCRIPT", crate::house::seam::PL_KEY_NO_PAYOUT));
+            if let Some(why) = self.payout_gap() {
+                return Err(Said::bad("E_APP_SCRIPT", why));
             }
             let p = k3::listing::listing(&o.listing).map_err(|e| Said::bad(e.token.name(), crate::house::i18n::t(crate::house::i18n::Key::PlLinkBroken)))?;
             let open_by = eravon_cli::shared::open_by_at(p.order.expiry, p.order.open_window, now).map_err(|e| Said::bad(e.name(), e.detail()))?;

@@ -75,8 +75,8 @@ impl Win {
         }
         let quiet = self.ux.wizard.is_some();
         if self.ux.wizard_asked && !quiet {
-            if let Some(was) = crate::home::moved_unsaid() {
-                self.toasts.say(fill1(Key::MachineMovedFrom, &was.display().to_string()), Tone::Note, now);
+            if let Some(n) = crate::house::notice::moved() {
+                self.toasts.say(n.head, notice_tone(n.tone), now);
             }
         }
         self.own_turn(ctx, now);
@@ -196,12 +196,6 @@ pub(super) fn feed_drops(raw: &mut egui::RawInput, hovering: bool, dropped: Vec<
 }
 
 impl Win {
-    fn task_word(&self, k: crate::task::Kind) -> Key {
-        task_key(k)
-    }
-}
-
-impl Win {
     fn paths_landed(&mut self, ctx: &egui::Context, landed: &[crate::task::Outcome]) {
         let pass = eravon_ui::motion::pass(ctx);
         for o in landed.iter().filter(|o| o.kind == crate::task::Kind::Path) {
@@ -261,87 +255,22 @@ impl Win {
         self.told(applied, want, now)
     }
 
-    fn id_name(&self, id: &str) -> String {
-        self.shell.identities.as_ref().and_then(|reg| reg.find(id)).map(identity::id_name).unwrap_or_else(|| t(Key::Unnamed).to_string())
-    }
-
     fn told(&mut self, applied: Applied, _want: Option<String>, now: f64) -> Applied {
-        let (said, tone) = match applied.clone() {
-            Applied::Shown(_) => (String::new(), Tone::Note),
-            Applied::House(_) => (String::new(), Tone::Note),
-            Applied::SeatKept(_) => (String::new(), Tone::Note),
-            Applied::ChainsListed(_) => (String::new(), Tone::Note),
-            Applied::ChainRemoved { .. } => (String::new(), Tone::Note),
-            Applied::CliPassAdded { .. } => (String::new(), Tone::Note),
-            Applied::Consented { .. } => (String::new(), Tone::Note),
-            Applied::CliPassDropped { .. } => (t(Key::SaidCliPassDropped).to_string(), Tone::Note),
-            Applied::Started(k) => {
-                self.ux.asked.push(k);
-                (String::new(), Tone::Note)
-            }
-            Applied::Refused(k) => (fill1(Key::SaidInFlight, t(self.task_word(k))), Tone::Bad),
-            Applied::Stopped(r) => (fill1(Key::SaidReaped, &r.joined.to_string()), Tone::Note),
-            Applied::Seated(r) => (fill1(Key::SaidSeated, t(id_seat_key(r))), Tone::Note),
-            Applied::Identities(_) | Applied::FreshWords | Applied::WordsShown | Applied::WordsHidden => (String::new(), Tone::Note),
-            Applied::Unlocked | Applied::LockedUp => (String::new(), Tone::Note),
-            Applied::PinChanged => (t(Key::SaidPinChanged).to_string(), Tone::Note),
-            Applied::AutoLockSet { on: true, secs } => (fill1(Key::SaidAutoLockOn, &(secs / 60).to_string()), Tone::Note),
-            Applied::AutoLockSet { on: false, .. } => (t(Key::SaidAutoLockOff).to_string(), Tone::Note),
-            Applied::PrimarySet { id } => (fill1(Key::SaidPrimarySet, &self.id_name(&id)), Tone::Note),
-            Applied::BackupRestored(sm) => (house::said::backup_restored(&sm), Tone::Note),
-            Applied::KeyboxReset => (t(Key::SaidKeyboxReset).to_string(), Tone::Note),
-            Applied::MachineAside { to, .. } => (fill1(Key::SaidMachineAside, &to), Tone::Note),
-            Applied::Recovered => (t(Key::SaidRecovered).to_string(), Tone::Note),
-            Applied::FreshDropped => {
+        match &applied {
+            Applied::Started(k) => self.ux.asked.push(*k),
+            Applied::FreshDropped | Applied::IdentityMade { .. } => {
                 self.ux.id_confirming = false;
                 self.ux.id_confirm = Default::default();
                 self.ux.id_words_open = false;
                 self.ux.id_words_seen = false;
-                (String::new(), Tone::Note)
             }
-            Applied::IdentityMade { restored, id, .. } => {
-                self.ux.id_confirming = false;
-                self.ux.id_confirm = Default::default();
-                self.ux.id_words_open = false;
-                self.ux.id_words_seen = false;
-                let name = if self.ux.id_new_label.trim().is_empty() { self.id_name(&id) } else { self.ux.id_new_label.trim().to_string() };
-                (if restored { t(Key::SaidKeyRestoredPlain).to_string() } else { fill1(Key::SaidIdentityMade, &name) }, Tone::Note)
-            }
-            Applied::IdentityNamed { label: name, .. } => {
-                if name.is_empty() {
-                    (t(Key::SaidNameCleared).to_string(), Tone::Note)
-                } else {
-                    (fill1(Key::SaidRenamed, &name), Tone::Note)
-                }
-            }
-            Applied::IdentitySwitched { id } => (fill1(Key::SaidIdentitySwitched, &self.id_name(&id)), Tone::Note),
-            Applied::IdentityKept { .. } => (String::new(), Tone::Note),
-            Applied::IdentityDeleted { .. } => (fill1(Key::SaidIdentityDeleted, &self.ux.id_deleting.take().unwrap_or_else(|| t(Key::Unnamed).to_string())), Tone::Note),
-            Applied::KeyBackedUp { path, .. } => (fill1(Key::SaidKeyBackedUp, &width::file_name(&path)), Tone::Note),
-            Applied::Homed { root, mode } => (house::said::homed(&mut self.hx, &root, mode.writable()).unwrap_or_else(|| fill2(Key::SaidHomed, &width::file_name(&root), t(Key::NoteReader))), Tone::Note),
-            Applied::Endpoints(n) => {
-                self.shell.endpoints_landed();
-                (fill1(Key::SaidEndpoints, &n.to_string()), Tone::Note)
-            }
-            Applied::LogAsks(_) => (String::new(), Tone::Note),
-            Applied::RestMode(on) => (t(if on { Key::SaidRestOn } else { Key::SaidRestOff }).to_string(), Tone::Note),
-            Applied::RestAdded { base } => (fill1(Key::SaidRestAdded, &eravon_net::sayable(&base)), Tone::Note),
-            Applied::RestKeyed { base } => (fill1(Key::SaidRestKeyed, &eravon_net::sayable(&base)), Tone::Note),
-            Applied::RestRemoved { .. } => (t(Key::SaidRestRemoved).to_string(), Tone::Note),
-            Applied::Spoken(l) => (fill1(Key::SaidLang, l.label()), Tone::Note),
-            Applied::Zoned(z) => (house::said::zoned(z), Tone::Note),
-            Applied::Appeared(a) => (fill1(Key::SaidAppearance, appearance_label(&a)), Tone::Note),
-            Applied::ProxySet(c) => (house::said::proxy(&c), Tone::Note),
-            Applied::CliPathRead(_) => (String::new(), Tone::Note),
-            Applied::RefreshEvery(n) => (house::said::refresh_every(n), Tone::Note),
-            Applied::CliAnchorSet(to) => (fill1(Key::SaidCliAnchor, t(cli_anchor_label(to))), Tone::Note),
-            Applied::CliDesktopSet(on) => (t(if on { Key::SaidCliDesktopOn } else { Key::SaidCliDesktopOff }).to_string(), Tone::Note),
-            Applied::CliAloneSet(Some(expires)) => (fill1(Key::SaidCliAloneOn, &settings::cli_expiry_said(expires)), Tone::Note),
-            Applied::CliAloneSet(None) => (t(Key::SaidCliAloneOff).to_string(), Tone::Note),
-            Applied::Trouble(_) => (String::new(), Tone::Bad),
-        };
-        if !said.is_empty() {
-            self.toasts.say(said, tone, now);
+            Applied::Endpoints(_) => self.shell.endpoints_landed(),
+            _ => {}
+        }
+        let deleting = if matches!(applied, Applied::IdentityDeleted { .. }) { self.ux.id_deleting.take() } else { None };
+        let typed = crate::house::notice::applied::Typed { new_label: &self.ux.id_new_label, deleting, home_seen: &mut self.hx.home_seen };
+        if let Some(n) = crate::house::notice::applied::of_applied(&self.shell, &applied, typed) {
+            self.toasts.say(n.head, notice_tone(n.tone), now);
         }
         if let Applied::Trouble(f) = &applied {
             if self.ux.id_modal.is_some() {
@@ -447,6 +376,13 @@ impl Win {
     }
 }
 
+pub(super) fn notice_tone(t: crate::house::seller::Tone) -> Tone {
+    match t {
+        crate::house::seller::Tone::Bad => Tone::Bad,
+        crate::house::seller::Tone::Ok | crate::house::seller::Tone::Note => Tone::Note,
+    }
+}
+
 fn id_sheet_stays(r: &Applied) -> bool {
     use crate::task::Kind;
     match r {
@@ -486,34 +422,17 @@ impl Win {
     }
 
     fn say_fault(&mut self, f: &crate::fault::Fault, now: f64) {
-        let (what, next) = (f.human(), f.next());
-        let (what, mut next) = (what.to_string(), next.to_string());
-        if f.which() == Some(crate::fault::Known::Locked) && self.shell.vault.absent() {
-            next = t(Key::FaultNextNoPinYet).to_string();
-        }
-        let mut act: Option<(String, String)> = None;
-        if f.which() == Some(crate::fault::Known::InsufficientFunds) {
-            act = self.shell.anchor.map(|a| (t(Key::IdDoCopy).to_string(), a.hex()));
-        }
-        self.toasts.say_with(what, &next, &f.shown(), Tone::Bad, now, act);
+        let n = crate::house::notice::of_fault(&self.shell, f);
+        self.toasts.say_with(n.head, &n.next, &n.detail, notice_tone(n.tone), now, n.copy);
     }
 
     fn tell_faults(&mut self, now: f64) {
-        let n = self.shell.faults.len();
-        if self.faults_told > n {
-            self.faults_told = n;
+        let mut told = self.faults_told;
+        let said = crate::house::notice::faults(&self.shell, &mut told, &|f| self.sheet_shows(f));
+        self.faults_told = told;
+        for n in said {
+            self.toasts.say_with(n.head, &n.next, &n.detail, notice_tone(n.tone), now, n.copy);
         }
-        let shut = self.shell.vault.gate_up();
-        for i in self.faults_told..n {
-            let f = self.shell.faults[i].clone();
-            let locked = f.which() == Some(crate::fault::Known::Locked);
-            let pin = matches!(f.which(), Some(crate::fault::Known::PinWrong));
-            if (shut && (locked || pin)) || self.sheet_shows(&f) {
-                continue;
-            }
-            self.say_fault(&f, now);
-        }
-        self.faults_told = n;
     }
 
     fn sheet_shows(&self, f: &crate::fault::Fault) -> bool {
@@ -781,7 +700,7 @@ impl Ux {
 }
 
 
-use own::{own_delete_effect, own_net_key, own_stage, task_key, task_long, OwnBk};
+use own::{own_delete_effect, own_net_key, own_stage, task_long, OwnBk};
 
 mod about;
 mod backup;
@@ -840,7 +759,7 @@ mod tests {
     fn every_task_kind_has_its_own_name() {
         let mut seen: Vec<super::Key> = Vec::new();
         for k in crate::task::Kind::ALL.into_iter().filter(|k| k.page_of() == *k) {
-            let key = super::task_key(k);
+            let key = crate::house::sync::task_key(k);
             assert!(!seen.contains(&key), "{} borrows another kind's name", k.as_str());
             seen.push(key);
         }

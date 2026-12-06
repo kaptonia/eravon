@@ -240,3 +240,21 @@ fn every_sheet_the_window_draws_is_counted_as_up() {
         assert!(up, "{name} is a sheet up");
     }
 }
+
+#[test]
+fn a_link_that_arrives_brings_the_window_forward_and_wakes_it() {
+    if super::alone_in(module_path!(), "a_link_that_arrives_brings_the_window_forward_and_wakes_it") {
+        return;
+    }
+    let ctx = eravon_ui::egui::Context::default();
+    let _ = eravon_ui::skin::dress(&ctx);
+    let mut w = app::window::UnseenProbe::new(seller_with_a_draft("arrive"));
+    w.pass(&ctx, 0.01);
+    let _ = ctx.run_ui(eravon_ui::egui::RawInput::default(), |_| {});
+    app::house::openurl::push("eravon://not-a-link-kind".to_string());
+    assert!(ctx.has_requested_repaint(), "the arrival asks for a frame");
+    let out = ctx.run_ui(eravon_ui::egui::RawInput::default(), |_| {});
+    let cmds = out.viewport_output.get(&eravon_ui::egui::ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default();
+    assert!(cmds.contains(&eravon_ui::egui::ViewportCommand::Focus), "{cmds:?}");
+    assert!(cmds.contains(&eravon_ui::egui::ViewportCommand::Minimized(false)), "{cmds:?}");
+}

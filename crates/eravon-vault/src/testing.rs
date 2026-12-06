@@ -4,11 +4,16 @@ fn dir() -> PathBuf {
     std::env::temp_dir().join(format!("eravon-vault-machine-{}", std::process::id()))
 }
 
+fn store_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("eravon-store-machine-{}", std::process::id()))
+}
+
 pub fn fresh() -> String {
     crate::glue::take_turn();
     crate::kdf::set_light(None);
     let ours = dir();
     crate::places::hold_for_run(crate::places::Places { key_account: crate::places::ACCOUNT.to_string(), machine_dir: Some(ours.clone()), user_home: None });
+    eravon_store::writer::machine_at(Some(store_dir()));
     let d = crate::home::machine_dir().expect("the test machine directory");
     let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
     let under_tmp = d.starts_with(std::env::temp_dir()) || std::fs::canonicalize(d.parent().unwrap_or(&d)).is_ok_and(|p| p.starts_with(&tmp));

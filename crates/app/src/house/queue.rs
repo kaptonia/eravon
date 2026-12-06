@@ -22,6 +22,10 @@ pub fn direct_of(session: &eravon_vault::session::Session, me: &str) -> Result<V
     eravon_cli::deskops::direct::open(me, &key).map_err(|n| (n.name.clone(), n.detail()))
 }
 
+pub fn waiting(session: &eravon_vault::session::Session, data: &str, me: &str) -> usize {
+    direct_of(session, me).map_or(0, |d| d.len()) + orders_of(data, me).map_or(0, |o| o.len())
+}
+
 pub fn orders_of(data: &str, me: &str) -> Result<Vec<OrderOut>, (String, String)> {
     Ok(out_of(&eravon_watch::order::all(data, me)?))
 }

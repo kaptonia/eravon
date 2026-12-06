@@ -20,6 +20,7 @@ pub const CONSTS: &[(&str, Key)] = &[
     (crate::house::seam::PL_KEY_FAILED, Key::PlKeyFailed),
     (crate::house::seam::PL_KEY_NO_PICK, Key::PlKeyNoPick),
     (crate::house::seam::PL_KEY_NO_PAYOUT, Key::PlKeyNoPayout),
+    (crate::house::seam::PL_KEY_PAYOUT_BAD, Key::PlKeyPayoutBad),
     (crate::house::seam::PL_KEY_PAID, Key::PlKeyPaid),
     (crate::house::seam::PL_LOCKED_BEFORE, Key::PlLockedBefore),
     (crate::house::seam::PL_LOCKED_BETWEEN, Key::PlLockedBetween),
@@ -130,12 +131,10 @@ fn enum_key(text: &str) -> Option<Key> {
 }
 
 pub fn library(lang: Lang, text: &str) -> String {
-    if lang == Lang::Zh {
-        return text.to_string();
-    }
     let whole = CONSTS.iter().find(|(v, _)| *v == text).map(|(_, key)| *key).or_else(|| enum_key(text));
     match whole {
         Some(key) => get(lang, key).0,
+        None if lang == Lang::Zh => text.to_string(),
         None => amount_words(lang, text),
     }
 }

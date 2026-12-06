@@ -64,7 +64,7 @@ impl Win {
                         table::Row { cells: vec![table::Cell::Text(format!("{} · {} · {}", b.row.label.clone(), short(&b.row.address), sub)), table::Cell::Pill(pill.0, pill.1), table::Cell::Chev], click: true, gone: false, on: false }
                 };
                 let none = t(crate::house::i18n::Key::HomeNone);
-                if let Some(i) = table::table_with(ui, "cands", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&none), mine.len(), make).clicked {
+                if let Some(i) = (!self.none_yet(ui, crate::task::Kind::Cands, mine.len())).then(|| table::table_with(ui, "cands", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&none), mine.len(), make)).and_then(|h| h.clicked) {
                     open = Some(mine[i].row.address.clone());
                 }
             }
@@ -117,6 +117,7 @@ impl Win {
             }
             return;
         }
+        let nets: Vec<String> = c.practice(&row.address).into_iter().map(|ch| crate::house::coin::chain_name(ch, self.shell.settings.chain(ch).and_then(|x| x.name.as_deref()))).collect();
         let judge = matches!(got, Ok(Detail::Judge(_))) || row.kind == "judge";
         let labels: Vec<String> = if judge {
             [crate::house::i18n::Key::CandsTabOverview, crate::house::i18n::Key::CandsLaw, crate::house::i18n::Key::CandsTabQuotes, crate::house::i18n::Key::CandsTabRecords].iter().map(|k| crate::house::i18n::get(lang, *k).0).collect()
@@ -195,6 +196,7 @@ impl Win {
                                     url = Some(("judge-home", None));
                                 }
                             }
+                            practice_row(ui, f, &t(crate::house::i18n::Key::CandsPractice), &nets);
                             let law = match j.law() {
                                 Ok(v) => crate::house::i18n::filln(crate::house::i18n::Key::CandsVersion, &[&v.to_string()]),
                                 Err(u) => format!("{} · {}", t(crate::house::i18n::Key::CandsLawUnread), unread_word(lang, &u)),
@@ -282,6 +284,7 @@ impl Win {
                                     url = Some(("guild-home", None));
                                 }
                             }
+                            practice_row(ui, f, &t(crate::house::i18n::Key::CandsPractice), &nets);
                             f.info(ui, &t(crate::house::i18n::Key::CandsWay), card::Show::Text(&if g.pool { t(crate::house::i18n::Key::CandsPoolWay) } else { t(crate::house::i18n::Key::CandsSetWay) }));
                             f.info(ui, &t(crate::house::i18n::Key::CandsPanel), card::Show::Text(&format!("{} {}", g.members.len(), t(crate::house::i18n::Key::CandsMembers))));
                             match &g.terms {
@@ -544,43 +547,7 @@ impl Win {
     }
 }
 
-pub(super) fn undecided_word(lang: crate::lang::Lang, u: &eravon_cands::judge::Undecided) -> String {
-    use eravon_cands::judge::Undecided;
-    let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-    match u {
-        Undecided::Unadded(cs) => format!("{} · {}", t(crate::house::i18n::Key::LedgerUnadded), cs.iter().map(|c| crate::house::coin::chain_name_in(lang, *c, None)).collect::<Vec<_>>().join("、")),
-        Undecided::Unread(cs) => format!("{} · {}", t(crate::house::i18n::Key::LedgerUnread), cs.iter().map(|c| crate::house::coin::chain_name_in(lang, *c, None)).collect::<Vec<_>>().join("、")),
-        Undecided::Unproved(n) => crate::house::i18n::filln_in(lang, crate::house::i18n::Key::LedgerUnproved, &[&n.to_string()]),
-        Undecided::Stopped(n) => crate::house::i18n::filln_in(lang, crate::house::i18n::Key::LedgerStopped, &[&n.to_string()]),
-        Undecided::Absent => t(crate::house::i18n::Key::LedgerAbsent),
-    }
-}
 
-pub(super) fn audit_state_word(lang: crate::lang::Lang, key: &crate::chainx::audit::Key, now: &crate::house::audits::Now) -> Option<String> {
-    use crate::chainx::audit::State;
-    let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-    let reached = |r: &crate::house::audits::Audit| r.reached.iter().map(|(_, b)| *b).max().map(|b| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::AuditReached, &[&b.to_string()]));
-    match now {
-        State::Unaudited | State::Before(_) => None,
-        State::Auditing => Some(t(crate::house::i18n::Key::AuditRunning)),
-        State::Partial(r) => Some(reached(r).map_or_else(|| t(crate::house::i18n::Key::AuditRunning), |b| format!("{} · {b}", t(crate::house::i18n::Key::AuditRunning)))),
-        State::Done(r) => {
-            let head = audit_say(&r.label, lang).unwrap_or_else(|| t(crate::house::i18n::Key::AuditComplete));
-            let mut x = crate::house::i18n::filln_in(lang, crate::house::i18n::Key::AuditDone, &[&head, &r.entries.to_string(), &r.discarded.to_string(), &r.unchecked.to_string()]);
-            if let Some(b) = reached(r) {
-                x = format!("{x} · {b}");
-            }
-            if let Some(u) = crate::house::audits::unkept(key) {
-                x = format!("{x} · {}", crate::house::i18n::filln_in(lang, crate::house::i18n::Key::AuditUnkeptSaid, &[&u]));
-            }
-            Some(x)
-        }
-        State::Failed(f) => {
-            let (name, detail) = f.split_once(':').unwrap_or((f.as_str(), ""));
-            Some(crate::house::i18n::filln_in(lang, crate::house::i18n::Key::AuditFailed, &[&crate::house::refusal::line(lang, name, detail)]))
-        }
-    }
-}
 
 pub(super) fn audit_keyable(now: &crate::house::audits::Now) -> bool {
     !matches!(now, crate::chainx::audit::State::Auditing | crate::chainx::audit::State::Partial(_))
@@ -600,28 +567,16 @@ pub(super) fn audit_row(ui: &mut egui::Ui, f: &mut card::Form, lang: crate::lang
     audit_line(ui, f, lang, &crate::house::i18n::get(lang, crate::house::i18n::Key::CandsLedger).0, &eravon_orders::table::short(who), who, key, &now)
 }
 
-pub(super) fn audit_say(label: &str, lang: crate::lang::Lang) -> Option<String> {
-    use crate::house::i18n::Key as K;
-    use eravon::tokens::{Label, Verdict};
-    let k = match label {
-        x if x == Label::Complete.as_str() => return None,
-        x if x == Label::Gaps.as_str() => K::CandsAuditGaps,
-        x if x == Verdict::Unproven.as_str() => K::CandsAuditUnproven,
-        x if x == Label::BrokenChain.as_str() => K::CandsAuditBroken,
-        _ => K::CandsAuditNone,
-    };
-    Some(crate::house::i18n::get(lang, k).0)
-}
 
 #[cfg(test)]
 mod audit_tests {
     #[test]
     fn an_audit_label_is_said_in_words_and_complete_says_nothing() {
         for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
-            assert!(super::audit_say("COMPLETE", lang).is_none());
+            assert!(crate::house::shown::case::audit_say("COMPLETE", lang).is_none());
             let mut seen = Vec::new();
             for l in ["GAPS", "UNPROVEN", "BROKEN_CHAIN", "NO_LABEL"] {
-                let w = super::audit_say(l, lang).expect("said");
+                let w = crate::house::shown::case::audit_say(l, lang).expect("said");
                 assert!(!w.is_empty() && !w.contains('_') && !w.contains(l), "{l} {lang:?}: {w}");
                 assert!(!seen.contains(&w), "each says its own: {w}");
                 seen.push(w);
@@ -658,7 +613,7 @@ mod home_pill_tests {
 
     fn brief(address: &str, state: Result<eravon_cands::view::Summary, eravon_cands::fault::Absent>) -> Brief {
         let row = eravon_store::record::Candidate { kind: "judge".into(), address: address.into(), label: "甲".into(), added_at: 0, seen: String::new() };
-        Brief { row, state, warn: None, flaw: None }
+        Brief { row, state, warn: None, flaw: None, on: Vec::new() }
     }
 
     #[test]
@@ -687,4 +642,19 @@ mod home_pill_tests {
         let listed = crate::house::seller::Cands { unread: true, ..page };
         assert_eq!(super::home_pill(Some(&listed), me, a, lang).0, t(crate::house::i18n::Key::SetNotRead), "盘上的名单还没读链");
     }
+}
+
+pub(super) use crate::house::shown::case::{audit_state_word, undecided_word};
+
+fn practice_row(ui: &mut egui::Ui, f: &mut card::Form, title: &str, nets: &[String]) {
+    if nets.is_empty() {
+        return;
+    }
+    f.with(ui, title, "", |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            for n in nets.iter().rev() {
+                eravon_ui::mark::pill(ui, n, eravon_ui::palette::Tone::Grey);
+            }
+        });
+    });
 }

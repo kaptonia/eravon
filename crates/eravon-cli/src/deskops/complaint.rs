@@ -92,12 +92,17 @@ fn listed_guilds(listing: &eravon_link::listing::Listing) -> Vec<String> {
     listing.guilds.iter().map(|g| g.address.to_ascii_lowercase()).collect()
 }
 
-pub fn buyer_about(r: &crate::deskops::buyerpage::BRow) -> Result<About, Said> {
+pub fn buyer_may(r: &crate::deskops::buyerpage::BRow) -> Result<String, Said> {
     use crate::deskops::buyerpage::{key_party, Access, E_READONLY};
     let judge = seated(&r.row).ok_or_else(not_seated)?;
     if let Err(note) = key_party(r) {
         return Err(if r.access == Access::Company { company_party() } else { Said::bad(E_READONLY, note) });
     }
+    Ok(judge)
+}
+
+pub fn buyer_about(r: &crate::deskops::buyerpage::BRow) -> Result<About, Said> {
+    let judge = buyer_may(r)?;
     let pack = match r.pack.as_deref() {
         None => Err(listing_unread(t(Key::BoTermsMissing))),
         Some(b) => eravon_link::pack::pack(b).map_err(|f| listing_unread(f.token.name())),

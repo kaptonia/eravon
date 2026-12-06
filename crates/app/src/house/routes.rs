@@ -73,20 +73,18 @@ pub const GRANTEE: [Group; 1] = [Group {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Own {
-    Opening,
     Company,
     Tokens,
     Zikaron,
 }
 
 impl Own {
-    pub const ALL: [Own; 4] = [Own::Opening, Own::Company, Own::Tokens, Own::Zikaron];
+    pub const ALL: [Own; 3] = [Own::Company, Own::Tokens, Own::Zikaron];
 
-    pub const SHOWN: [Own; 3] = [Own::Opening, Own::Tokens, Own::Zikaron];
+    pub const SHOWN: [Own; 2] = [Own::Tokens, Own::Zikaron];
 
     pub fn key(self) -> Key {
         match self {
-            Own::Opening => Key::SetSecOpening,
             Own::Company => Key::SetCompanyMode,
             Own::Tokens => Key::SetSecTokens,
             Own::Zikaron => Key::SetSecZikaron,
@@ -96,7 +94,6 @@ impl Own {
     pub fn glyph(self) -> eravon_ui::icons::Glyph {
         use eravon_ui::icons::Glyph;
         match self {
-            Own::Opening => Glyph::House(eravon_ui::page_marks::PageMark::Bolt),
             Own::Company => Glyph::House(eravon_ui::page_marks::PageMark::Building),
             Own::Tokens => Glyph::House(eravon_ui::page_marks::PageMark::Coin),
             Own::Zikaron => Glyph::House(eravon_ui::page_marks::PageMark::Stones),
@@ -105,7 +102,6 @@ impl Own {
 
     pub fn note(self) -> Key {
         match self {
-            Own::Opening => Key::SetNoteOpening,
             Own::Company => Key::SetNoteCompany,
             Own::Tokens => Key::SetNoteTokens,
             Own::Zikaron => Key::SetNoteZikaron,
@@ -114,7 +110,6 @@ impl Own {
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Own::Opening => "opening",
             Own::Company => "company",
             Own::Tokens => "tokens",
             Own::Zikaron => "zikaron",
@@ -122,9 +117,9 @@ impl Own {
     }
 }
 
-pub fn sections(family: &[Section], role: Role) -> Vec<Section> {
+pub fn sections(family: &[Section], _role: Role) -> Vec<Section> {
     let mut v: Vec<Section> = family.iter().copied().filter(|s| *s != Section::About).collect();
-    v.extend(Own::SHOWN.into_iter().filter(|o| *o != Own::Opening || role == Role::Author).map(Section::House));
+    v.extend(Own::SHOWN.into_iter().map(Section::House));
     v.extend(family.iter().copied().filter(|s| *s == Section::About));
     v
 }

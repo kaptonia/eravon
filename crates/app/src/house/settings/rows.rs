@@ -51,6 +51,7 @@ impl Settings {
             ("cliAnchorLive", Out::B(self.cli_anchor.1)),
             ("idleMinutes", Out::N(self.idle_minutes)),
             ("lastBackupAt", Out::N(self.last_backup.as_ref().map_or(0, |x| x.0))),
+            ("lastBackupShown", s(&self.last_backup.as_ref().map_or(String::new(), |x| crate::when::when(x.0)))),
             ("lastBackupTo", s(self.last_backup.as_ref().map_or("", |x| x.1.as_str()))),
             ("lastBackupFailedAt", Out::N(self.last_backup_failed.unwrap_or(0))),
             ("changedSinceBackup", Out::S(self.changed.map_or(String::new(), |n| n.to_string()))),

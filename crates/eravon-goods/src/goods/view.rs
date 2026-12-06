@@ -293,6 +293,40 @@ pub fn terms_hashes(data: &str, me: &str, id: &str) -> Result<Vec<String>, Fault
         .collect())
 }
 
+pub fn by_terms(data: &str, me: &str, hashes: &[&str]) -> Option<Draft> {
+    let want: Vec<String> = hashes.iter().map(|h| h.trim().trim_start_matches("0x").to_ascii_lowercase()).filter(|h| !h.is_empty()).collect();
+    if want.is_empty() {
+        return None;
+    }
+    let s = eravon_vault::store::open_read(data).ok()?;
+    for owner in eravon_vault::store::archive_of(data, me).ok()? {
+        let Ok(rows) = s.list(&owner, Box_::Products) else { continue };
+        let held = rows.iter().find(|r| r.kind == Kind::TermsDocument && r.field(field::TERMS_HASH).is_some_and(|h| want.iter().any(|w| h.trim_start_matches("0x").eq_ignore_ascii_case(w))));
+        let Some(id) = held.and_then(|r| piece_of_terms(&r.id)) else { continue };
+        let Some(r) = rows.iter().find(|r| r.kind == Kind::Product && r.id == id) else { continue };
+        let chain = item_chain(&s, &owner, r, data, me);
+        return s.part(&owner, Box_::Products, &id, PART_DRAFT).ok().and_then(|b| Draft::open(&b, chain));
+    }
+    None
+}
+
+fn piece_of_terms(tid: &str) -> Option<String> {
+    let rest = tid.strip_prefix("terms-")?;
+    let (id, v) = rest.rsplit_once("-v")?;
+    (!id.is_empty() && !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())).then(|| id.to_string())
+}
+
+#[cfg(test)]
+mod terms_tests {
+    #[test]
+    fn a_terms_record_names_its_piece() {
+        assert_eq!(super::piece_of_terms("terms-p1758412800-v3").as_deref(), Some("p1758412800"));
+        assert_eq!(super::piece_of_terms("terms-p1758412800-2-v10").as_deref(), Some("p1758412800-2"));
+        assert_eq!(super::piece_of_terms("terms-p1-vx"), None);
+        assert_eq!(super::piece_of_terms("sig-p1-v1"), None);
+    }
+}
+
 pub fn load(data: &str, me: &str, id: &str) -> Result<Draft, Fault> {
     let b = live_bytes(data, me, id)?;
     Draft::open(&b, chain_at(data, me, id)?).ok_or_else(|| Fault::Form(id.to_string()))

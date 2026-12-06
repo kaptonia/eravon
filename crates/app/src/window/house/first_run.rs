@@ -216,12 +216,9 @@ impl Win {
         if !self.ux.wiz_own_page {
             return self.wiz_landed();
         }
-        let chain = self.typed.wiz_cells.get(crate::chainpages::CHAIN).and_then(|c| c.trim().parse::<u64>().ok());
-        let passed = self.own_chain_judged(&self.typed.wiz_cells).is_some_and(|v| v.iter().all(Option::is_none));
-        if passed && chain.is_some() && chain == self.shell.settings.chains.first().map(|c| c.chain_id) {
+        let cells = self.typed.wiz_cells.clone();
+        if self.shell.wiz_chain_landed(&cells) {
             self.ux.wiz_own_page = false;
-            self.shell.desk.wiz_custom = false;
-            self.shell.desk.wiz_chain_done = true;
             return true;
         }
         false

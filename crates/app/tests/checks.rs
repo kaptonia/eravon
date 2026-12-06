@@ -688,7 +688,7 @@ fn whether_the_gate_covers_the_window_is_one_closed_table_over_the_four_vault_st
             assert!(!keys, "还没有库时钥也拿不到");
         }
     }
-    let text = read_src_file("window.rs").expect("读不出 window.rs");
+    let text = read_src_file("window.rs").expect("读不出 window.rs") + &read_src_file("house/notice/mod.rs").expect("读不出 house/notice/mod.rs");
     let code = code_only(&text);
     assert_eq!(
         code.matches("vault.gate_up()").count() + code.matches("state.gate_up()").count(),

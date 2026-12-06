@@ -1,7 +1,7 @@
 use super::Kind;
 use crate::lang::Key;
 
-pub const META: [(Key, &str, Kind); 1944] = [
+pub const META: [(Key, &str, Kind); 1952] = [
     (Key::SeatPick, "seat.pick", Kind::Name),
     (Key::ChipNoKey, "chip.noKey", Kind::Name),
     (Key::ChipSwitchHead, "chip.switchHead", Kind::Name),
@@ -341,6 +341,14 @@ pub const META: [(Key, &str, Kind); 1944] = [
     (Key::PlPaidOpened, "pl.paidOpened", Kind::Hint),
     (Key::PlPaidStage, "pl.paidStage", Kind::Hint),
     (Key::PlPaidStale, "pl.paidStale", Kind::Hint),
+    (Key::PlBackRow, "pl.backRow", Kind::Name),
+    (Key::PlBackRefused, "pl.backRefused", Kind::Hint),
+    (Key::PlBacking, "pl.backing", Kind::Hint),
+    (Key::PlBackKey, "pl.backKey", Kind::Button),
+    (Key::PlBackFailed, "pl.backFailed", Kind::Hint),
+    (Key::PlPaidAwaitSeller, "pl.paidAwaitSeller", Kind::Hint),
+    (Key::PlPaidOpenMissed, "pl.paidOpenMissed", Kind::Hint),
+    (Key::PlPaidUnsure, "pl.paidUnsure", Kind::Hint),
     (Key::PlOrderFile, "pl.orderFile", Kind::Name),
     (Key::PlDropTitle, "pl.dropTitle", Kind::Name),
     (Key::PlImported, "pl.imported", Kind::Status),
@@ -441,6 +449,7 @@ pub const META: [(Key, &str, Kind); 1944] = [
     (Key::PlKeyFailed, "pl.keyFailed", Kind::Hint),
     (Key::PlKeyNoPick, "pl.keyNoPick", Kind::Hint),
     (Key::PlKeyNoPayout, "pl.keyNoPayout", Kind::Hint),
+    (Key::PlKeyPayoutBad, "pl.keyPayoutBad", Kind::Hint),
     (Key::PlKeyPaid, "pl.keyPaid", Kind::Hint),
     (Key::PlLockedBefore, "pl.lockedBefore", Kind::Hint),
     (Key::PlLockedBetween, "pl.lockedBetween", Kind::Hint),
@@ -1781,7 +1790,6 @@ pub const META: [(Key, &str, Kind); 1944] = [
     (Key::BhNoteDepositShort, "bh.noteDepositShort", Kind::Hint),
     (Key::PlAllPass, "pl.allPass", Kind::Status),
     (Key::PlNotPass, "pl.notPass", Kind::Status),
-    (Key::GoodsPublishBare, "goods.publishBare", Kind::Button),
     (Key::GoodsPublishGo, "goods.publishGo", Kind::Button),
     (Key::GoodsDepositShort, "goods.depositShort", Kind::Name),
     (Key::GoodsDepositSay, "goods.depositSay", Kind::Hint),

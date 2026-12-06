@@ -47,8 +47,8 @@ pub(crate) fn said_as_family(sh: &mut Shell, got: crate::action::Applied) -> cra
 pub fn apply_said(sh: &mut Shell, a: Act) {
     let before = sh.desk.sh.toasts.clone();
     if let Err(e) = apply(sh, a) {
-        if sh.desk.sh.toasts == before && !before.iter().any(|t| t.head == e) {
-            sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: e, next: String::new(), detail: None });
+        if let Some(t) = crate::house::notice::step_fallback(&before, &sh.desk.sh.toasts, &e) {
+            sh.desk.sh.toast(t);
         }
     }
 }

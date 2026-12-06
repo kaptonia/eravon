@@ -64,7 +64,7 @@ fn toast_of(s: &Said) -> Toast {
 
 pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Flying, failed: Option<eravon_chain::fault::Fault>) {
     sh.desk.rows_gen += 1;
-    let Flying { site, act } = fl;
+    let Flying { site, act, .. } = fl;
     let wrote = act || matches!(&got, Landed::Orders(o) if o.got.scan.is_some()) || matches!(&got, Landed::FirstSeat(..) | Landed::FirstPayout(_) | Landed::Direct(..));
     if wrote && !stale {
         crate::house::remeasure(sh);
@@ -192,8 +192,14 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
             sh.desk.flush();
         }
         Landed::Goods(g) => {
+            if let Some(e) = sh.desk.sh.seller.goods.as_mut().and_then(|gd| gd.edit.as_mut()).filter(|e| g.from.as_ref().and_then(|f| f.edit.as_ref()).is_some_and(|f| f.session == e.session)) {
+                e.saving = false;
+            }
             if stale {
                 sh.desk.goods_after_leave = None;
+                if let Some(e) = sh.desk.sh.seller.goods.as_mut().and_then(|gd| gd.edit.as_mut()) {
+                    e.leave_after = None;
+                }
                 sh.land_stale(kind, act, g.got.said.clone());
                 return;
             }
@@ -212,7 +218,19 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
             if let Some(gd) = sh.desk.sh.seller.goods.as_mut() {
                 gd.mark_dirty();
             }
-            if site == Site::Sheet("goods-leave") {
+            let after = sh.desk.sh.seller.goods.as_mut().and_then(|gd| gd.edit.as_mut()).and_then(|e| e.leave_after.take());
+            if let Some(to) = after {
+                sh.desk.goods_after_leave = None;
+                let saved = kept && sh.desk.sh.seller.goods.as_ref().and_then(|gd| gd.edit.as_ref()).is_some_and(|e| !e.dirty);
+                if saved {
+                    if let Some(gd) = sh.desk.sh.seller.goods.as_mut() {
+                        gd.edit = None;
+                    }
+                    crate::house::exec::follow(sh, to);
+                } else if let Some(e) = sh.desk.sh.seller.goods.as_mut().and_then(|gd| gd.edit.as_mut()) {
+                    e.ask = Some(to);
+                }
+            } else if site == Site::Sheet("goods-leave") {
                 if let Some(to) = sh.desk.goods_after_leave.take() {
                     let saved = kept && sh.desk.sh.seller.goods.as_ref().and_then(|gd| gd.edit.as_ref()).is_some_and(|e| !e.dirty);
                     if saved {
@@ -250,6 +268,18 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                 }
             }
             merge_in(&mut sh.desk.sh.buyer_orders, b);
+            if let Some(i) = sh.desk.bo_opening.clone().filter(|_| kind != Kind::BoRead) {
+                let opened = sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).is_some_and(|o| o.instance.eq_ignore_ascii_case(&i));
+                if opened || !sh.desk.bo_open_owed {
+                    sh.desk.bo_opening = None;
+                } else if !sh.page_in_flight(Kind::Bo) && crate::house::exec::core::buyer_order(sh, &i).is_err() {
+                    sh.desk.bo_opening = None;
+                }
+            }
+            if let (Some(done), Some(b)) = (sh.desk.bo_tab_wish, sh.desk.sh.buyer_orders.as_mut().filter(|b| b.rows.is_some())) {
+                b.done_tab = done;
+                sh.desk.bo_tab_wish = None;
+            }
             sh.site_done(site, ok);
             if let Some(e) = failed {
                 sh.desk.slot_toast("bo", read, crate::house::sync::fault_toast(&e));
@@ -305,7 +335,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
             match (done, origin_keeps(&mut e.said)) {
                 (_, Some(s)) => sh.desk.slot_toast("export", read, Toast { tone: s.tone, head: s.detail.clone(), next: crate::house::sync::next_of(&s), detail: Some(s.name.clone()) }),
                 (Some(Ok(o)), None) => sh.desk.slot_toast("export", read, Toast { tone: Tone::Ok, head: t(if o.tab == crate::house::export::Tab::Dossier { crate::house::i18n::Key::ExDossierSaid } else { crate::house::i18n::Key::ExDoneStatement }), next: String::new(), detail: Some(o.files.join("\n")) }),
-                (Some(Err(x)), None) => sh.desk.slot_toast("export", read, Toast { tone: Tone::Bad, head: x.detail.clone(), next: t(crate::house::i18n::Key::ErrEVAULTBACKUPNOTLANDEDNext), detail: Some(x.name.clone()) }),
+                (Some(Err(x)), None) => sh.desk.slot_toast("export", read, Toast { tone: Tone::Bad, head: x.detail.clone(), next: t(crate::house::i18n::Key::SaidNext), detail: Some(x.name.clone()) }),
                 (None, None) => sh.desk.slot_ok("export", read),
             }
             merge_in(&mut sh.desk.sh.export, p);
@@ -391,7 +421,7 @@ fn land_sync_on(sh: &mut Shell, chain: u64, name: &str, got: Option<Box<crate::h
     }
     let fresh_book = got.as_ref().is_some_and(|t| t.pass.as_ref().is_some_and(|p| p.book.is_some()));
     let cause = sh.desk.refresh_cause.clone();
-    sh.desk.reshow_open = !matches!(cause, Some((crate::house::refresh::Cause::Landed, _)));
+    sh.desk.reshow_open = !matches!(cause, Some((crate::house::refresh::Cause::Landed, _))) || std::mem::take(&mut sh.desk.watch_read);
     if let (None, Some(e), Some((cause, only))) = (&got, &failed, cause) {
         crate::house::refresh::failed(&mut sh.desk.sh, chain, cause, only, e);
     }
@@ -408,10 +438,14 @@ fn land_sync_on(sh: &mut Shell, chain: u64, name: &str, got: Option<Box<crate::h
 fn land_remind(sh: &mut Shell, sent: Vec<(Remind, Option<String>)>, failed: Option<eravon_chain::fault::Fault>) {
     sh.desk.remind_landed(&sent);
     let mut bad: Vec<String> = Vec::new();
+    let mut unsent: Vec<(String, String)> = Vec::new();
     let mut owners: Vec<(String, Vec<String>)> = Vec::new();
     for (r, e) in sent {
         match e {
-            Some(e) => bad.push(e),
+            Some(e) => {
+                bad.push(e);
+                unsent.push((r.owner, r.key));
+            }
             None => match owners.iter_mut().find(|(o, _)| *o == r.owner) {
                 Some((_, keys)) => keys.push(r.key),
                 None => owners.push((r.owner, vec![r.key])),
@@ -422,10 +456,14 @@ fn land_remind(sh: &mut Shell, sent: Vec<(Remind, Option<String>)>, failed: Opti
     for (owner, keys) in owners {
         if let Err(e) = crate::house::home::delivered(&sh.desk.data, &owner, now, &keys) {
             bad.push(e.detail);
+            unsent.extend(keys.into_iter().map(|k| (owner.clone(), k)));
         }
     }
-    bad.extend(failed.map(|e| e.detail()));
-    if !bad.is_empty() {
+    if let Some(e) = failed {
+        bad.push(e.detail());
+        unsent.push((String::new(), e.name().to_string()));
+    }
+    if sh.desk.remind_tell(unsent) {
         sh.desk.sh.toast(Toast { tone: Tone::Bad, head: crate::house::i18n::t(crate::house::i18n::Key::NotifyNotSent), next: String::new(), detail: Some(bad.join(";")) });
     }
 }
@@ -445,6 +483,9 @@ fn land_paylink(sh: &mut Shell, kind: Kind, pass: Pass<crate::house::paylink::Pa
             .find(|s| s.tone != Tone::Ok || s.name == "ok");
         if said.as_ref().is_some_and(|s| s.tone == Tone::Ok) && sh.unlocked() {
             merge_in(&mut sh.desk.sh.paylink, pass);
+            crate::house::paylink::back_land(&mut sh.desk.sh);
+        } else {
+            crate::house::paylink::back_hold(&mut sh.desk.sh, &pass.got);
         }
         sh.land_stale(kind, act, said);
         return;
@@ -472,7 +513,16 @@ fn land_paylink(sh: &mut Shell, kind: Kind, pass: Pass<crate::house::paylink::Pa
     }
     let settle = matches!(&pl.opened, Some(Err(e)) if e.name == crate::house::paylink::NOT_LISTING) && sh.desk.seat() == Seat::Buyer;
     let link = pl.link.clone();
+    let landed_new = sh.desk.sh.paylink.as_ref().is_none_or(|x| x.paid_gen != pl.paid_gen);
+    let onward = crate::house::paylink::after_pay(pl).filter(|_| act && landed_new && sh.desk.seat() == Seat::Buyer);
     merge_in(&mut sh.desk.sh.paylink, pass);
+    crate::house::paylink::back_land(&mut sh.desk.sh);
+    if let Some((instance, said)) = onward {
+        sh.desk.sh.toast(Toast { tone: Tone::Ok, head: crate::house::i18n::t(said), next: String::new(), detail: None });
+        if let Err(e) = crate::house::exec::core::buyer_order(sh, &instance) {
+            sh.desk.sh.toast(Toast { tone: Tone::Bad, head: e, next: String::new(), detail: None });
+        }
+    }
     if settle {
         if let Some(p) = sh.desk.sh.paylink.as_mut() {
             p.opened = None;

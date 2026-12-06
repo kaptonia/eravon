@@ -138,6 +138,7 @@ pub struct Shell {
     pub mode: Mode,
     pub sheet_open: bool,
     pub url_asked: Option<(String, String)>,
+    pub back_out: Option<String>,
     pub toasts: Vec<Toast>,
     pub win: Option<eravon_literals::json::Out>,
     pub toast_bumps: u64,
@@ -237,6 +238,7 @@ impl Default for Shell {
             mode: Mode::List,
             sheet_open: false,
             url_asked: None,
+            back_out: None,
             toasts: Vec::new(),
             win: None,
             toast_bumps: 0,
@@ -413,6 +415,20 @@ impl Shell {
         self.toast_at = self.clock;
     }
 
+    pub fn back_went(&mut self, opened: Result<(), String>) {
+        let Some(shown) = self.paylink.as_mut().and_then(|p| p.back_went(opened.is_ok())) else { return };
+        let t = match opened {
+            Ok(()) => Toast { tone: crate::house::seller::Tone::Ok, head: crate::fill!(crate::house::i18n::Key::PlBacking; shown), next: String::new(), detail: None },
+            Err(e) => Toast { tone: crate::house::seller::Tone::Bad, head: crate::fill!(crate::house::i18n::Key::PlBackFailed; shown), next: String::new(), detail: Some(e) },
+        };
+        self.toast(t);
+    }
+
+    pub fn toast_done(&mut self) {
+        self.toasts.clear();
+        self.toast_bumps = 0;
+    }
+
     pub fn at(&mut self, now: u64) {
         self.clock = now;
         let secs = |t: &Toast| if t.tone == crate::house::seller::Tone::Bad { eravon_ui::metrics::TOAST_BAD_LIFE_SECONDS } else { eravon_ui::metrics::TOAST_LIFE_SECONDS };
@@ -551,7 +567,11 @@ impl Shell {
             m.push(("win", w.clone()));
         }
         if let Some((u, v)) = &self.url_asked {
-            m.push(("urlOpen", Out::O(vec![("url", Out::S(u.clone())), ("verdict", Out::S(v.clone()))])));
+            let opens = crate::house::platform::foreign_ok(u).map_or(Out::Null, Out::S);
+            m.push(("urlOpen", Out::O(vec![("opens", opens), ("url", Out::S(u.clone())), ("verdict", Out::S(v.clone()))])));
+        }
+        if let Some(u) = &self.back_out {
+            m.push(("backOut", Out::S(u.clone())));
         }
         m.sort_by(|a, b| a.0.cmp(b.0));
         m

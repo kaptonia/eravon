@@ -385,11 +385,15 @@ pub fn task_word(lang: crate::house::i18n::Lang, k: crate::task::Kind) -> String
 }
 
 pub fn say_words(lang: crate::house::i18n::Lang, s: &Say) -> (String, eravon_ui::rail::Voice) {
+    say_words_by(lang, s, &|k| task_word(lang, k))
+}
+
+pub fn say_words_by(lang: crate::house::i18n::Lang, s: &Say, named: &dyn Fn(crate::task::Kind) -> String) -> (String, eravon_ui::rail::Voice) {
     use eravon_ui::rail::Voice;
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     match s {
         Say::Doing { kind, others } => {
-            let name = task_word(lang, *kind);
+            let name = named(*kind);
             let words = if *others > 0 { crate::fill_in!(lang, crate::house::i18n::Key::SyncDoingMore; name, (others + 1).to_string()) } else { crate::fill_in!(lang, crate::house::i18n::Key::SyncDoing; name) };
             (words, Voice::Task)
         }
@@ -412,15 +416,45 @@ pub fn say_words(lang: crate::house::i18n::Lang, s: &Say) -> (String, eravon_ui:
 #[cfg(test)]
 mod tests {
     #[test]
-    fn every_run_on_the_rail_is_said_in_both_languages_and_never_by_its_inner_name() {
-        for k in crate::task::Kind::ALL {
-            for lang in [crate::house::i18n::Lang::Zh, crate::house::i18n::Lang::En] {
-                let (words, _) = super::say_words(lang, &super::Say::Doing { kind: k, others: 0 });
-                let name = super::task_word(lang, k);
-                assert!(!name.is_empty() && !name.starts_with('?') && !name.starts_with('\u{27e6}') && !words.contains('?'), "{} {lang:?}: {words}", k.as_str());
-                assert!(k.act_page().is_none() || (!words.contains(k.as_str()) && name == super::task_word(lang, k.act_page().unwrap_or(k))), "an action's run is said by its page: {} {lang:?}: {words}", k.as_str());
+    fn every_run_on_the_rail_is_said_by_what_it_does_in_both_languages_and_never_by_its_inner_name() {
+        use crate::house::i18n::{get, Lang};
+        use crate::task::Kind;
+        for k in Kind::ALL {
+            let name = super::task_word(Lang::Zh, k);
+            assert!(!name.is_empty() && !name.starts_with('\u{27e6}'), "{}: {name}", k.as_str());
+            for (writes, company) in [(false, false), (true, false), (true, true)] {
+                for lang in [Lang::Zh, Lang::En] {
+                    let word = get(lang, k.doing(writes, company)).0;
+                    let (words, _) = super::say_words_by(lang, &super::Say::Doing { kind: k, others: 0 }, &|_| word.clone());
+                    assert!(!word.is_empty() && !word.starts_with('\u{27e6}'), "{} {lang:?}: {words}", k.as_str());
+                    assert!(!Kind::ALL.iter().any(|x| x.as_str().contains('-') && words.contains(x.as_str())), "an action's inner name is never said: {} {lang:?}: {words}", k.as_str());
+                    if lang == Lang::Zh {
+                        assert!(words.starts_with("进行中:正在"), "victim: a person who sees the page's name and not what is being done: {} · {words}", k.as_str());
+                        assert!(!Kind::ALL.iter().any(|x| words.contains(x.as_str())), "no inner name in the Chinese line: {} · {words}", k.as_str());
+                    }
+                }
             }
         }
+        let zh = |k: Kind, writes: bool, company: bool| get(Lang::Zh, k.doing(writes, company)).0;
+        for (k, want) in [
+            (Kind::BoPay, "正在付款"),
+            (Kind::PayLinkPay, "正在付款"),
+            (Kind::BoOpenCase, "正在开案"),
+            (Kind::OrdersDeploy, "正在开案"),
+            (Kind::GoodsPublish, "正在发布商品"),
+            (Kind::GoodsRevoke, "正在下架"),
+            (Kind::SettingsRotateGo, "正在换钥"),
+            (Kind::GoodsSave, "正在保存草稿"),
+            (Kind::BoExpire, "正在退款"),
+            (Kind::PayLinkOpen, "正在读取付款链接"),
+            (Kind::OrdersRead, "正在读取订单"),
+            (Kind::BoRead, "正在读取订单"),
+        ] {
+            assert_eq!(zh(k, true, false), want, "{}", k.as_str());
+        }
+        assert_eq!(zh(Kind::OrdersDeliverSend, true, true), "正在导出提案", "a company seat's key exports a proposal and is named so");
+        assert_eq!(zh(Kind::Goods, false, false), "正在读取商品");
+        assert_eq!(zh(Kind::Goods, true, false), "正在保存商品", "a write on the page that has no action of its own says it saves");
     }
 
     use super::*;

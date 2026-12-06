@@ -57,6 +57,10 @@ pub fn nodes_for(home: &Settings, c: &eravon_seal::ground::Chain) -> Vec<String>
 }
 
 pub fn presence(chain: u64, nodes: Vec<String>, token: &str) -> Presence {
+    presence_each(chain, nodes, token, &|_| {})
+}
+
+pub fn presence_each(chain: u64, nodes: Vec<String>, token: &str, done: &dyn Fn(usize)) -> Presence {
     let down = || Presence {
         verdicts: Contract::ALL.iter().map(|c| Verdict { contract: *c, at: c.at().map(str::to_ascii_lowercase).unwrap_or_else(|| token.to_string()), checked: Checked::Down(Vec::new()), lack: Some(Lack::Down) }).collect(),
         guild_lane: None,
@@ -65,7 +69,7 @@ pub fn presence(chain: u64, nodes: Vec<String>, token: &str) -> Presence {
     };
     let Ok(table) = Table::new(chain, nodes) else { return down() };
     let Ok(t) = eravon_chain::transport::Auto::web_roots() else { return down() };
-    eravon_standard::present::check(&t, &table, &[token.to_string()])
+    eravon_standard::present::check_each(&t, &table, &[token.to_string()], done)
 }
 
 pub fn passed(p: &Presence) -> bool {

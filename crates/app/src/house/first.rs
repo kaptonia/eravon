@@ -180,3 +180,20 @@ mod tests {
         assert_eq!(super::chain_on(Some(1), Some(&on_sepolia)), 1, "what was chosen stands");
     }
 }
+
+impl crate::shell::Shell {
+    pub fn wiz_chain_landed(&mut self, cells: &[String]) -> bool {
+        if self.tasks.in_flight(crate::task::Kind::ChainCheck) {
+            return false;
+        }
+        let Some(j) = self.desk.chain_check.as_ref().filter(|j| j.stands(cells)) else { return false };
+        let passed = j.each.iter().all(|v| crate::action::chain::verdict_word(v).is_none());
+        let chain = cells.get(crate::chainpages::CHAIN).and_then(|c| c.trim().parse::<u64>().ok());
+        if !passed || chain.is_none() || chain != self.settings.chains.first().map(|c| c.chain_id) {
+            return false;
+        }
+        self.desk.wiz_custom = false;
+        self.desk.wiz_chain_done = true;
+        true
+    }
+}

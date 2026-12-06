@@ -44,42 +44,7 @@ impl Win {
     }
 
     pub(in crate::window) fn house_title(&self, route: &Route) -> String {
-        if let Route::House(crate::nav::Detail::Inner(u, _)) = route {
-            return self.house_title(&Route::House((**u).clone()));
-        }
-        let lang = crate::lang::lang();
-        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let d = &self.shell.desk.sh;
-        match route {
-            Route::Root(Place::Home) | Route::Root(Place::Page(_)) => t(crate::house::i18n::Key::NavHome),
-            Route::Root(Place::View(v, _)) => crate::lang::t(v.key()).to_string(),
-            Route::House(crate::nav::Detail::PayLink) => crate::lang::t(crate::nav::View::PayLink.key()).to_string(),
-            Route::House(crate::nav::Detail::Order(sel)) => match d.seller.orders.as_ref().and_then(|o| o.table.as_ref()?.as_ref().ok()?.iter().find(|r| r.instance.eq_ignore_ascii_case(sel)).cloned()) {
-                Some(r) => format!("{} {}", t(crate::house::i18n::Key::OrdersOrder), crate::house::orders::row_label(&r)),
-                None => t(crate::house::i18n::Key::NavOrders),
-            },
-            Route::House(crate::nav::Detail::BuyerOrder(i)) => match d.buyer_orders.as_ref().and_then(|b| b.rows.as_ref()?.as_ref().ok()?.iter().find(|x| x.row.instance == *i).cloned()) {
-                Some(r) => if r.product.is_empty() { t(crate::house::i18n::Key::BoUntitled) } else { r.product.clone() },
-                None => t(crate::house::i18n::Key::NavOrders),
-            },
-            Route::House(crate::nav::Detail::Goods(_)) => match d.seller.goods.as_ref() {
-                Some(g) => match (&g.edit, &g.shown) {
-                    (Some(e), _) if !e.draft.name.trim().is_empty() => e.draft.name.clone(),
-                    (Some(_), _) => t(crate::house::i18n::Key::GoodsNew),
-                    (None, Some(s)) => match s.view.as_ref().map(|v| v.row.name.clone()) {
-                        Ok(n) if !n.trim().is_empty() => n,
-                        _ => t(crate::house::i18n::Key::GoodsUnnamed),
-                    },
-                    (None, None) => t(crate::house::i18n::Key::NavGoods),
-                },
-                None => t(crate::house::i18n::Key::NavGoods),
-            },
-            Route::House(crate::nav::Detail::Cand(_)) => match d.seller.cands.as_ref().and_then(|c| c.detail.as_ref()) {
-                Some((row, _, _)) => format!("{} · {}", t(if row.kind == "guild" { crate::house::i18n::Key::CandsGuild } else { crate::house::i18n::Key::PlCands }), row.label),
-                None => t(crate::house::i18n::Key::NavCands),
-            },
-            _ => String::new(),
-        }
+        crate::house::shown::order::title(&self.shell.desk.sh, route, crate::lang::lang())
     }
 
     pub(in crate::window) fn house_toolbar(&mut self, ui: &mut egui::Ui, route: &Route, now: f64) {
@@ -95,16 +60,10 @@ impl Win {
         if seat == Seat::Buyer {
             if page == Some(HPage::Orders) {
                 if let Some(b) = self.shell.desk.sh.buyer_orders.clone().filter(|b| b.open.is_none() && matches!(b.rows, Some(Ok(_)))) {
-                    let (mut active, mut done) = (0usize, 0usize);
-                    if let Some(Ok(rows)) = &b.rows {
-                        for r in rows {
-                            if eravon_orders::table::done(&r.row) {
-                                done += 1;
-                            } else {
-                                active += 1;
-                            }
-                        }
-                    }
+                    let (active, done) = match &b.rows {
+                        Some(Ok(rows)) => crate::house::shown::order::counts(rows),
+                        _ => (0, 0),
+                    };
                     let (a_word, d_word) = (t(crate::house::i18n::Key::OrdersActive), t(crate::house::i18n::Key::Done));
                     let cells = [seg::Cell { text: &a_word, count: Some(active) }, seg::Cell { text: &d_word, count: Some(done) }];
                     if let Some(i) = seg::seg(ui, "bo-seg", &cells, usize::from(b.done_tab)) {
@@ -152,24 +111,12 @@ impl Win {
             let Some(gd) = self.shell.desk.sh.seller.goods.clone() else { return };
             ui.scope(|ui| {
                 if let Some(e) = &gd.edit {
-                    let saving = self.shell.key_busy(crate::task::Kind::Goods, Step::PePublish);
-                    let leaving = self.shell.key_busy(crate::task::Kind::Goods, Step::PeSave) || saving;
-                    let local = eravon_goods::goods::local(&e.draft, e.chain);
-                    let lit = !saving && local.formal();
-                    let lang = crate::lang::lang();
-                    let mut missing: Vec<String> = local.missing.iter().map(|m| crate::house::i18n::get_named(lang, &format!("goods.cell.{}", super::goods::cell_key(&m.cell))).0).collect();
-                    missing.dedup();
-                    let why = crate::house::i18n::filln(crate::house::i18n::Key::GoodsPublishMissing, &[&missing.join(&t(crate::house::i18n::Key::ListJoin))]);
+                    let saving = e.saving || self.shell.key_busy(crate::task::Kind::Goods, Step::PePublish);
+                    let leaving = e.saving || self.shell.key_busy(crate::task::Kind::Goods, Step::PeSave) || saving;
                     let publish_word = if e.chains.len() > 1 { crate::house::i18n::filln(crate::house::i18n::Key::GoodsPublishToN, &[&e.chains.len().to_string()]) } else { t(crate::house::i18n::Key::GoodsPublish) };
-                    let publish = key::key(ui, &publish_word, Role::Primary, lit);
-                    let publish = if lit || missing.is_empty() { publish } else { publish.on_disabled_hover_text(&why) };
+                    let publish = key::show(ui, key::Key::new(&publish_word, Role::Primary).enabled(!saving).phase(self.shell.key_phase(crate::task::Kind::Goods, Step::PePublish)));
                     if publish.clicked() {
-                        self.shell.desk.goods_publish = Some(true);
-                    }
-                    let bare = key::key(ui, &t(crate::house::i18n::Key::GoodsPublishBare), Role::Secondary, lit);
-                    let bare = if lit || missing.is_empty() { bare } else { bare.on_disabled_hover_text(&why) };
-                    if bare.clicked() {
-                        self.shell.desk.goods_publish = Some(false);
+                        self.shell.desk.goods_publish = true;
                     }
                     if key::key(ui, &t(crate::house::i18n::Key::ReadNetSave), Role::Secondary, !leaving && gd.dirty()).clicked() {
                         self.shell.desk.goods_bar = Some(true);
@@ -181,7 +128,14 @@ impl Win {
                 }
                 if let Some(sh) = &gd.shown {
                     let draft = sh.view.as_ref().is_ok_and(|v| v.row.draft);
-                    if key::key(ui, &t(crate::house::i18n::Key::GoodsEdit), if draft { Role::Primary } else { Role::Secondary }, sh.view.is_ok()).clicked() {
+                    let unposted = sh.pieces.iter().any(|p| p.view.as_ref().is_ok_and(|v| !v.row.draft && v.revoked.is_none() && v.company.is_none() && v.pending.iter().any(|x| x == eravon_goods::goods::POST)));
+                    if unposted {
+                        let posting = self.shell.key_busy(crate::task::Kind::Goods, Step::PdPost) || self.shell.key_busy(crate::task::Kind::Goods, Step::PePublishSend);
+                        if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::GoodsPublish), Role::Primary).enabled(!posting).phase(if posting { key::Phase::Busy { frac: None } } else { key::Phase::Idle })).clicked() {
+                            self.step(Step::PdPost, &[("ask", "true")]);
+                        }
+                    }
+                    if key::key(ui, &t(crate::house::i18n::Key::GoodsEdit), if draft && !unposted { Role::Primary } else { Role::Secondary }, sh.view.is_ok()).clicked() {
                         self.step(Step::PdEdit, &[]);
                     }
                     return;
