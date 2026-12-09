@@ -135,7 +135,7 @@ pub fn post(
     }
 }
 
-fn facts(w: &Wire, hash: &str) -> R<Option<(u64, u64, u64, U256, u64)>> {
+fn facts(w: &Wire, hash: &str) -> R<Option<(u64, u64, u64, U256, u64, Option<u64>)>> {
     use eravon_chain::seam;
     let r = eravon_chain::read::read_agreed(&w.t, &w.table, seam::M_GET_RECEIPT, vec![Out::S(hash.to_string())])?;
     if matches!(r.value, In::Null) {
@@ -149,7 +149,7 @@ fn facts(w: &Wire, hash: &str) -> R<Option<(u64, u64, u64, U256, u64)>> {
     let price = r.value.get("effectiveGasPrice").and_then(|x| x.as_str()).and_then(|x| seam::read_big_decimal(x).ok()).and_then(|d| U256::from_dec(&d)).ok_or_else(shape)?;
     let hash_at = r.value.get("blockHash").and_then(|x| x.as_str()).map(str::to_string);
     let at = eravon_scan::scan::block_stamp_at(&w.t, &w.table, block, hash_at.as_deref()).map_err(|e| Fault::new(&e.name(), e.detail()))?;
-    Ok(Some((block, status, gas_used, price, at)))
+    Ok(Some((block, status, gas_used, price, at, q(&r.value, "transactionIndex"))))
 }
 
 fn ahead_facts(w: &Wire, hashes: &[String]) {
@@ -194,9 +194,12 @@ fn write(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, kind: &str, o
         (s("to"), to.to_ascii_lowercase()),
         (s("token"), token.to_ascii_lowercase()),
     ];
-    if let Some((block, status, gas_used, price, at)) = &f {
+    if let Some((block, status, gas_used, price, at, index)) = &f {
         fields.push((s("at"), at.to_string()));
         fields.push((s("block"), block.to_string()));
+        if let Some(i) = index {
+            fields.push((s(eravon_cli::deskops::receipts::TX_INDEX), i.to_string()));
+        }
         fields.push((s("fee"), fee_of(*gas_used, price)));
         fields.push((s("gasPrice"), price.to_dec()));
         fields.push((s("gasUsed"), gas_used.to_string()));
@@ -333,6 +336,7 @@ mod tests {
             fee: fee.into(),
             at: 0,
             chain: 1,
+            tx_index: None,
         };
         let v = vec![t("0xaa", "100"), t("0xaa", "23"), t("0xaa", ""), t("0xbb", "7")];
         assert_eq!(fee_total(&v, "0xAA"), Some(("123".into(), 2)));

@@ -18,10 +18,15 @@ impl Shell {
         self.toast(said);
     }
 
-    pub fn open_wallet(&mut self, uri: &str, open: Opener) {
-        let said = match open(uri) {
-            Ok(()) => Toast { tone: Tone::Ok, head: t(Key::BoHandoffSay), next: String::new(), detail: None },
-            Err(e) => Toast { tone: Tone::Bad, head: t(Key::BoNoWallet), next: t(Key::BoNoWalletNext), detail: Some(format!("E_APP_BROWSER · {e}")) },
+    pub fn open_wallet(&mut self, uri: &str, ask: &dyn Fn(&str) -> Result<bool, String>, open: Opener) {
+        let local = self.buyer_orders.as_ref().and_then(|b| b.open.as_ref().and_then(|o| b.find(&o.instance))).is_some_and(|r| r.access == eravon_after::act::Access::Key);
+        let none = |e: String| Toast { tone: Tone::Bad, head: t(Key::BoNoWallet), next: t(if local { Key::BoNoWalletLocal } else { Key::BoNoWalletNext }), detail: Some(format!("E_APP_BROWSER · {e}")) };
+        let said = match ask(uri) {
+            Ok(false) => none(uri.to_string()),
+            _ => match open(uri) {
+                Ok(()) => Toast { tone: Tone::Ok, head: t(Key::BoHandoffSay), next: String::new(), detail: None },
+                Err(e) => none(e),
+            },
         };
         self.toast(said);
     }
@@ -94,12 +99,29 @@ mod tests {
     #[test]
     fn the_wallet_hand_off_says_whether_a_wallet_took_it() {
         let mut sh = Shell::default();
-        sh.open_wallet("ethereum:0xabc", &|_| Ok(()));
+        sh.open_wallet("ethereum:0xabc", &|_| Ok(true), &|_| Ok(()));
         assert_eq!(sh.toasts.first().map(|x| x.head.clone()), Some(t(Key::BoHandoffSay)));
-        sh.open_wallet("ethereum:0xabc", &|_| Err("nothing handles ethereum:".to_string()));
+        sh.open_wallet("ethereum:0xabc", &|_| Ok(true), &|_| Err("nothing handles ethereum:".to_string()));
         let said = sh.toasts.first().expect("said");
         assert_eq!((said.head.clone(), said.next.clone()), (t(Key::BoNoWallet), t(Key::BoNoWalletNext)));
         assert!(said.detail.as_deref().is_some_and(|d| d.starts_with("E_APP_BROWSER")));
+    }
+
+    #[test]
+    fn a_link_no_program_here_takes_is_never_handed_to_the_system() {
+        let seen = RefCell::new(0);
+        let open = |_: &str| {
+            *seen.borrow_mut() += 1;
+            Ok(())
+        };
+        let mut sh = Shell::default();
+        sh.open_wallet("ethereum:0xabc", &|_| Ok(false), &open);
+        assert_eq!(*seen.borrow(), 0, "victim: a Windows buyer sent to the app store for a wallet");
+        let said = sh.toasts.first().expect("said");
+        assert_eq!((said.tone, said.head.clone()), (Tone::Bad, t(Key::BoNoWallet)));
+        sh.toast_done();
+        sh.open_wallet("ethereum:0xabc", &|_| Err("unread".to_string()), &open);
+        assert_eq!(*seen.borrow(), 1, "a system that cannot say still gets the link");
     }
 
     #[test]

@@ -4,6 +4,19 @@ pub fn open_url(url: &str) -> Result<(), String> {
     super::unix::run("xdg-open", &[url])
 }
 
+pub fn opens(url: &str) -> Result<bool, String> {
+    let scheme = super::scheme_of(url).ok_or_else(|| format!("{url}:不是带协议名的链接"))?;
+    let child = eravon_os::spawn(std::process::Command::new("xdg-mime").args(["query", "default", &format!("x-scheme-handler/{scheme}")]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()))
+        .map_err(|e| crate::fill!(crate::house::i18n::Key::ErrCantStart; "xdg-mime", e.to_string()))?;
+    let out = child.wait_with_output().map_err(|e| crate::fill!(crate::house::i18n::Key::ErrCantStart; "xdg-mime", e.to_string()))?;
+    Ok(out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty())
+}
+
+pub fn reveal(path: &str) -> Result<(), String> {
+    let dir = std::path::Path::new(path).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
+    super::unix::run("xdg-open", &[&dir])
+}
+
 pub const COMMAND_WORD: &str = "key.commandOther";
 
 pub const LINK_DELIVERY: &str = "argv";

@@ -74,7 +74,13 @@ impl Win {
             match &e.done {
                 None => {}
                 Some(Err(x)) => states::err_box(ui, "ex-done", &crate::house::refusal::line(lang, &x.name, &x.detail), &t(crate::house::i18n::Key::ErrEVAULTBACKUPNOTLANDEDNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&x.name, &x.detail)),
-                Some(Ok(o)) => result_card(ui, o, &e, lang),
+                Some(Ok(o)) => {
+                    if let Some(at) = result_card(ui, o, &e, lang) {
+                        if let Err(why) = crate::house::platform::reveal(&at) {
+                            self.shell.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: why, next: String::new(), detail: None });
+                        }
+                    }
+                }
             }
         }
         if open_picker {
@@ -171,12 +177,12 @@ impl Win {
     }
 }
 
-fn result_card(ui: &mut egui::Ui, o: &crate::house::export::Outcome, e: &crate::house::export::Export, lang: crate::lang::Lang) {
+fn result_card(ui: &mut egui::Ui, o: &crate::house::export::Outcome, e: &crate::house::export::Export, lang: crate::lang::Lang) -> Option<String> {
     use eravon_recheck::report::State;
     use eravon_ui::mark::Mark;
     use eravon_ui::palette::Tone as PillTone;
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-    let wrote = o.files.join("\n");
+    let mut reveal: Option<String> = None;
     let copied = card::form(ui, |ui, f| {
         let mut copied = None;
         match o.tab {
@@ -198,7 +204,7 @@ fn result_card(ui: &mut egui::Ui, o: &crate::house::export::Outcome, e: &crate::
                     f.info(ui, &t(crate::house::i18n::Key::ExResTerms), card::Show::Mark(Mark::Ok, &t(crate::house::i18n::Key::ExHas)));
                     f.info(ui, &t(crate::house::i18n::Key::ExRows), card::Show::Mark(Mark::Ok, &crate::house::i18n::filln(crate::house::i18n::Key::BoTxs, &[&n.to_string()])));
                     match term {
-                        Some(x) => f.info(ui, &t(crate::house::i18n::Key::ExTerminal), card::Show::Mark(Mark::Ok, x)),
+                        Some(x) => f.info(ui, &t(crate::house::i18n::Key::ExTerminal), card::Show::Mark(Mark::Ok, &crate::house::transcript::terminal_word(lang, x))),
                         None => f.info(ui, &t(crate::house::i18n::Key::ExTerminal), card::Show::Empty(&t(crate::house::i18n::Key::ExNoTerminal))),
                     };
                     if !posted.0.is_empty() {
@@ -239,12 +245,25 @@ fn result_card(ui: &mut egui::Ui, o: &crate::house::export::Outcome, e: &crate::
                 }
             }
         }
-        if !wrote.is_empty() {
-            details_row(ui, f, "ex-wrote", &[(t(crate::house::i18n::Key::ExWrote).as_str(), Val::mono(wrote.clone()))]);
+        let show = t(crate::house::i18n::Key::TrReveal);
+        for p in crate::house::shown::export::pieces(o, lang) {
+            match &p.at {
+                Ok(at) => {
+                    let name = std::path::Path::new(at).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let (_, hit) = f.line(ui, None, &p.label, &name, true, false, c(C::Ink), |ui| key::key(ui, &show, Role::Secondary, true).clicked());
+                    if hit {
+                        reveal = Some(at.clone());
+                    }
+                }
+                Err(why) => {
+                    f.info(ui, &p.label, card::Show::Mark(eravon_ui::mark::Mark::Warn, why));
+                }
+            }
         }
         copied
     });
     tell_copied(ui.ctx(), copied);
+    reveal
 }
 
 #[cfg(test)]

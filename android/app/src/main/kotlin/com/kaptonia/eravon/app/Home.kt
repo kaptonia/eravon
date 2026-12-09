@@ -1,6 +1,7 @@
 package com.kaptonia.eravon.app
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,7 +78,7 @@ fun NoteRow(host: Host, n: JSONObject, full: Boolean) {
         verticalAlignment = Alignment.Top,
         modifier = Modifier.fillMaxWidth().let { m -> if (go != null) m.clickable { noteGo(host, go) } else m }.padding(start = 16.dp, end = 24.dp, top = 12.dp, bottom = 20.dp),
     ) {
-        Icon(NOTE_ICON[kind] ?: Sym.info, contentDescription = null, tint = if (kind == "unread") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp).width(24.dp))
+        Icon(NOTE_ICON[kind] ?: Sym.info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp).width(24.dp))
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(n.optString("line"), fontSize = 14.sp, lineHeight = 20.sp)
@@ -102,19 +107,52 @@ fun ActivitySection(host: Host, a: JSONObject?) {
         if (rows.isEmpty()) {
             Empty(w("HomeNone"))
         } else {
-            for (r in rows) {
-                val bad = r.optBoolean("bad")
-                Item(
-                    r.optString("line"),
-                    lead = if (bad) Sym.error else Sym.check,
-                    leadTint = if (bad) MaterialTheme.colorScheme.error else LocalTones.current.ok,
-                    onClick = if (!bad && r.optString("tx").isNotEmpty()) ({ ui.actSel = r }) else null,
-                    tv = r.optString("at"),
-                    wrap = bad,
-                )
-            }
+            for (r in rows) ActItem(ui, r)
+            if (a?.optBoolean("more") == true) Item(w("HomeActsMore"), lead = Sym.schedule, onClick = {
+                ui.actsPage = true
+                host.step("home-acts", "open" to "true")
+            }, trailing = { Chev() })
         }
     }
+    ActSheet(host)
+}
+
+@Composable
+fun ActItem(ui: Ui, r: JSONObject) {
+    val bad = r.optBoolean("bad")
+    Item(
+        r.optString("line"),
+        lead = if (bad) Sym.error else Sym.check,
+        onClick = if (!bad && r.optString("tx").isNotEmpty()) ({ ui.actSel = r }) else null,
+        tv = r.optString("at"),
+        wrap = bad,
+    )
+}
+
+@Composable
+fun ActsPage(host: Host) {
+    val ui = host.ui
+    val a = ui.home?.obj("shown")?.obj("acts") ?: JSONObject()
+    val (from, to) = a.optString("from") to a.optString("to")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        var q by remember(a.optString("q")) { mutableStateOf(a.optString("q")) }
+        SearchPill(q, {
+            q = it
+            host.step("home-acts", "q" to it, "from" to from, "to" to to)
+        }, w("HomeActsHint")) { RangeKey(from, to) { f, t -> host.step("home-acts", "q" to q, "from" to f, "to" to t) } }
+        Box(Modifier.padding(horizontal = 16.dp)) { RangeChip(from, to, a.optString("range")) { host.step("home-acts", "q" to q, "from" to "", "to" to "") } }
+        SaidNote(a.obj("said"))
+        Gap(8)
+        val rows = a.optJSONArray("rows")?.objects() ?: emptyList()
+        if (rows.isEmpty()) Empty(w("HomeActsNone")) else for (r in rows) ActItem(ui, r)
+        Gap(32)
+    }
+    ActSheet(host)
+}
+
+@Composable
+fun ActSheet(host: Host) {
+    val ui = host.ui
     ui.actSel?.let { sel ->
         AlertDialog(
             onDismissRequest = { ui.actSel = null },
@@ -122,6 +160,7 @@ fun ActivitySection(host: Host, a: JSONObject?) {
             title = { Text(w("HomeActivity")) },
             text = {
                 Column {
+                    if (sel.optString("order").isNotEmpty()) SheetKv(w("OrdersColNo"), sel.optString("order"))
                     SheetKv(w("BoEvent"), sel.optString("line"))
                     if (sel.optString("minute").isNotEmpty()) SheetKv(w("WlColTime"), sel.optString("minute"))
                     SheetKv(w("WlHash"), sel.optString("tx"), mono = true)
@@ -210,10 +249,7 @@ fun OrderLine(host: Host, o: JSONObject, home: Boolean) {
     )
 }
 
-fun listedNotes(shown: JSONObject?): List<JSONObject> {
-    val rows = shown?.obj("notes")?.arr("rows")?.objects() ?: return emptyList()
-    return Reminders.listed(rows.map { it.text("kind") }).map { rows[it] }
-}
+fun listedNotes(shown: JSONObject?): List<JSONObject> = shown?.obj("notes")?.arr("rows")?.objects() ?: emptyList()
 
 @Composable
 fun AlertsPage(host: Host) {

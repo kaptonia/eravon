@@ -64,6 +64,34 @@ impl Win {
         let mut link = pl.link.clone();
         let mut open = false;
         let reading = self.shell.tasks.in_flight(crate::task::Kind::PayLinkOpen) || self.shell.tasks.in_flight(crate::task::Kind::PayLink);
+        if let Some(held) = pl.again() {
+            let head = crate::house::i18n::filln(crate::house::i18n::Key::PlAgainHead, &[&eravon_orders::table::short(&held.signed.instance)]);
+            let can = pl.pay_key().is_ok() && self.shell.write_cause(self.shell.pay_write()).is_none() && !self.shell.key_busy(crate::task::Kind::PayLink, Step::PlPay);
+            let mut asked = None;
+            card::form(ui, |ui, f| {
+                f.summary(ui, Glyph::Info, card::Tint::Blue, &head, None, "", |ui| {
+                    if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::PlAgainPay), Role::Primary).enabled(can).phase(self.shell.key_phase(crate::task::Kind::PayLink, Step::PlPay))).clicked() {
+                        asked = Some(Step::PlPay);
+                    }
+                    if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::PlAgainFresh), Role::Secondary)).clicked() {
+                        asked = Some(Step::PlFresh);
+                    }
+                });
+            });
+            if let Some(s) = asked {
+                self.step(s, &[]);
+            }
+        } else if let Some(said) = pl.held_said.as_ref() {
+            let mut fresh = false;
+            card::form(ui, |ui, f| {
+                f.summary(ui, Glyph::Info, card::Tint::Warn, &t(crate::house::i18n::Key::PlHeldUnread), None, &crate::house::refusal::line(lang, &said.name, &said.detail), |ui| {
+                    fresh = key::show(ui, key::Key::new(&t(crate::house::i18n::Key::PlAgainFresh), Role::Secondary)).clicked();
+                });
+            });
+            if fresh {
+                self.step(Step::PlFresh, &[]);
+            }
+        }
         eravon_ui::fields::card(ui, |ui, st| {
             st.field(ui, &t(crate::house::i18n::Key::PlPasteLabel), None, None, |ui, _w| {
                 eravon_ui::scroll::nested(ui, egui::ScrollArea::vertical().id_salt("pl-link").max_height(eravon_ui::house::PASTE_MAX_H), |ui| {
@@ -84,7 +112,7 @@ impl Win {
             self.step(Step::PlOpen, &[]);
             return;
         }
-        if reading {
+        if reading && !matches!(pl.verified(), Some(Ok(_))) {
             card::card(ui, |ui| eravon_ui::states::skeleton_lines(ui, &[eravon_ui::house::SKEL_MID, eravon_ui::house::SKEL_MID, eravon_ui::house::SKEL_SHORT]));
             return;
         }
@@ -110,7 +138,11 @@ impl Win {
               let _ = f.fold(ui, "pl-steps", &t(crate::house::i18n::Key::PlSteps), &summary, |ui, f| {
                 for r in crate::house::shown::pay::step_rows(&o, lang) {
                     let (title, w, code, why) = (r.title, r.word, r.code, r.why);
-                    let tone = if r.pass { eravon_ui::palette::Tone::Ok } else { eravon_ui::palette::Tone::Bad };
+                    let tone = match (r.pass, r.due) {
+                        (true, _) => eravon_ui::palette::Tone::Ok,
+                        (false, true) => eravon_ui::palette::Tone::Grey,
+                        (false, false) => eravon_ui::palette::Tone::Bad,
+                    };
                     let _ = f.line(ui, None, &title, &why, false, false, c(C::Ink), |ui| {
                         let r = mark::pill(ui, &w, tone);
                         if !code.is_empty() {
@@ -267,8 +299,9 @@ impl Win {
         if save {
             self.step(Step::PlPayout, &[("a", &payout)]);
         }
+        let again = pl.again().is_some();
         let key = pl.pay_key();
-        let can = self.write_banner(ui, crate::house::shell::Write::Chain);
+        let can = self.write_banner(ui, self.shell.pay_write());
         let mut go = false;
         let why = crate::house::shown::pay::pay_why(pl, lang);
         let mut back_press = false;
@@ -311,7 +344,7 @@ impl Win {
         let mut seek_next = false;
         eravon_ui::formparts::page_bar(ui, |ui| {
             let lit = key.is_ok() && can && !self.shell.key_busy(crate::task::Kind::PayLink, Step::PlPay);
-            let r = key::show(ui, key::Key::new(&t(crate::house::i18n::Key::PlTabPay), Role::Primary).enabled(lit).phase(self.shell.key_phase(crate::task::Kind::PayLink, Step::PlPay)).why(&why));
+            let r = key::show(ui, key::Key::new(&t(crate::house::i18n::Key::PlTabPay), Role::Primary).enabled(lit && !again).phase(self.shell.key_phase(crate::task::Kind::PayLink, Step::PlPay)).why(&why));
             go = r.clicked();
             seek_next = !lit && pl.pick.is_none() && ui.input(|i| i.pointer.primary_released() && i.pointer.interact_pos().is_some_and(|p| r.rect.contains(p)));
         });

@@ -91,13 +91,21 @@ impl Orders {
         self.table.as_ref()?.as_ref().ok()?.iter().find(|r| r.instance.eq_ignore_ascii_case(sel))
     }
 
+    pub(crate) fn write(&self) -> crate::house::shell::Write {
+        crate::house::shell::Write::order(self.company, self.chain())
+    }
+
+    pub(crate) fn key_write(&self) -> crate::house::shell::Write {
+        crate::house::shell::Write::Chain(self.chain())
+    }
+
     pub fn open_past(&self) -> bool {
         self.row().is_some_and(|r| r.past)
     }
 
     pub(super) fn read_detail(&mut self, data: &str, addr: &str) {
         let Some(r) = self.row().cloned() else {
-            self.detail = None;
+            self.open.detail = None;
             return;
         };
         let w = match self.wire_sel(data, addr) {
@@ -115,7 +123,7 @@ impl Orders {
         }
         d.chosen = chosen_of(data, addr, &r, o.as_ref());
         d.advance = advance_of(&s, &r);
-        self.detail = Some(d);
+        self.open.detail = Some(d);
     }
 
     pub(crate) fn open_row_shape(&self) -> Option<String> {
@@ -132,10 +140,10 @@ impl Orders {
     }
 
     pub(crate) fn readvance(&mut self, data: &str, addr: &str) {
-        let (Some(r), true) = (self.row().cloned(), self.detail.is_some()) else { return };
+        let (Some(r), true) = (self.row().cloned(), self.open.detail.is_some()) else { return };
         let Ok(w) = self.wire_sel(data, addr) else { return };
         let due = advance_of(&sw(&w), &r);
-        if let Some(d) = self.detail.as_mut() {
+        if let Some(d) = self.open.detail.as_mut() {
             d.advance = due;
         }
     }
@@ -195,18 +203,19 @@ impl Orders {
             self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersNotInTable)));
             return;
         };
-        self.tab = Tab::Overview;
-        self.terms_open = false;
-        self.inner = None;
-        self.history = None;
-        self.papers = None;
-        self.bench = None;
-        self.saved = None;
-        self.complaint = None;
+        self.pick(&r.instance);
+        self.open.tab = Tab::Overview;
+        self.open.terms_open = false;
+        self.open.inner = None;
+        self.open.history = None;
+        self.open.papers = None;
+        self.open.bench = None;
+        self.open.saved = None;
+        self.open.complaint = None;
         if r.record.is_empty() {
             self.order = None;
-            self.face = None;
-            self.entries = None;
+            self.open.face = None;
+            self.open.entries = None;
             self.sel = Some(r.instance.clone());
             self.sel_chain = Some(r.chain_id);
             self.read_detail(data, addr);
@@ -219,19 +228,11 @@ impl Orders {
         self.sel = None;
         self.sel_chain = None;
         self.order = None;
-        self.detail = None;
-        self.card = None;
-        self.evidence = None;
-        self.settle = None;
-        self.deliver = None;
-        self.face = None;
-        self.entries = None;
-        self.terms_open = false;
-        self.inner = None;
-        self.papers = None;
-        self.bench = None;
-        self.saved = None;
-        self.complaint = None;
+        left_open(&mut self.open);
+    }
+
+    pub(super) fn pick(&mut self, instance: &str) {
+        open_for(&mut self.open, instance);
     }
 
     pub fn list_tab(&mut self, done: bool) {
@@ -239,7 +240,7 @@ impl Orders {
     }
 
     pub fn set_tab(&mut self, t: Tab) {
-        self.tab = t;
+        self.open.tab = t;
     }
 
     pub fn search_set(&mut self, q: &str, from: &str, to: &str) {
@@ -282,17 +283,17 @@ impl Orders {
         match deliver::save_originals(&d, dir) {
             Ok(paths) => {
                 self.said = Some(Said::ok(crate::fill!(crate::house::i18n::Key::OrdersSavedN; paths.len().to_string())));
-                self.saved = Some(paths);
+                self.open.saved = Some(paths);
             }
             Err(e) => self.said = Some(said(e)),
         }
     }
 
     pub fn open_own(&mut self, n: u64) -> Option<String> {
-        let d = self.detail.as_ref()?.dispute.as_ref()?;
+        let d = self.open.detail.as_ref()?.dispute.as_ref()?;
         match d.evidence.iter().filter(|e| e.ours).nth(n.saturating_sub(1) as usize) {
             Some(e) if !e.source.is_empty() => {
-                self.opened = Some(e.source.clone());
+                self.open.opened = Some(e.source.clone());
                 Some(e.source.clone())
             }
             _ => {
@@ -335,12 +336,17 @@ impl Orders {
                 }
             }
         }
+        let clean = bad.is_none();
         self.scan = Some(match bad {
             None => Ok(crate::fill!(crate::house::i18n::Key::OrdersScanDone; count.to_string())),
             Some(s) => Err(s),
         });
         if let Some(Err(s)) = &self.scan {
             self.said = Some(s.clone());
+        }
+        let revoked = super::limits_round(data, addr, now, key);
+        if !revoked.is_empty() && clean {
+            self.said = super::with_revoked(None, &revoked);
         }
         if self.table.is_some() {
             self.list_table(data, addr);
@@ -384,37 +390,19 @@ impl Orders {
     }
 
     pub(super) fn show(&mut self, data: &str, addr: &str, o: Order) {
+        self.pick(&o.instance);
         match order_company(data, addr, &o) {
             Ok(c) => {
-                self.co = c;
-                self.co_err = None;
+                self.open.co = c;
+                self.open.co_err = None;
             }
             Err(s) => {
-                self.co = None;
-                self.co_err = Some(s);
+                self.open.co = None;
+                self.open.co_err = Some(s);
             }
         }
-        if self.order.as_ref().is_some_and(|cur| cur.id != o.id) {
-            self.card = None;
-            self.evidence = None;
-            self.settle = None;
-            self.sig_settle.clear();
-            self.sig_confirm.clear();
-            self.face = None;
-            self.entries = None;
-            self.opened = None;
-            self.judge = None;
-            self.judge_open = false;
-            self.inner = None;
-            self.papers = None;
-            self.bench = None;
-            self.sealable = None;
-            self.seal_next = None;
-            self.sealed = None;
-            self.complaint = None;
-        }
-        self.todo = todo::stored(&o);
-        self.offer = settle::remembered(&o).map(|(b, e, _)| (b, e));
+        self.open.todo = todo::stored(&o);
+        self.open.offer = settle::remembered(&o).map(|(b, e, _)| (b, e));
         self.order = Some(o);
     }
 
@@ -436,11 +424,11 @@ impl Orders {
     pub(super) fn read_face(&mut self, data: &str, addr: &str) {
         let Some(o) = self.order.clone() else { return };
         if o.state != State::Deployed {
-            self.face = None;
+            self.open.face = None;
             return;
         }
         let r = self.wire_sel(data, addr).and_then(|w| seat::face(&sw(&w), &o).map_err(said));
-        self.face = Some(r.map(|f| face_view(&f, None, None)));
+        self.open.face = Some(r.map(|f| face_view(&f, None, None)));
     }
 
     pub fn pending_bump(&mut self, data: &str, addr: &str, now: u64, key: &Key) {
@@ -539,6 +527,7 @@ impl Orders {
                 if quiet && t.sent.is_none() && t.refused.is_none() {
                     self.said = None;
                 }
+                self.said = super::with_revoked(self.said.take(), &super::limits_round(data, addr, now, key));
                 let o = t.order;
                 if o.state == State::Deployed {
                     if let Err(e) = todo::check(data, seam::WRITER, now, addr, &sw(&w), &o, 0) {
@@ -555,7 +544,7 @@ impl Orders {
     }
 
     pub fn todo_item(&self, which: &str) -> Option<String> {
-        let t = self.todo.as_ref()?;
+        let t = self.open.todo.as_ref()?;
         match which {
             "grantee" => Some(t.grantee.clone()),
             "work" => Some(t.work.clone()),
@@ -566,12 +555,12 @@ impl Orders {
 
     pub fn rows(&self) -> Out {
         let mut m: Vec<(&'static str, Out)> = vec![("paste", Out::S(self.paste.clone()))];
-        match &self.exported {
+        match &self.open.exported {
             Some(Ok(p)) => m.push(("exported", Out::S(p.clone()))),
             Some(Err(e)) => m.push(("exported", e.out())),
             None => {}
         }
-        if let Some(x) = crate::house::ask::out(&self.ask) {
+        if let Some(x) = crate::house::ask::out(&self.open.ask) {
             m.push(("timeAsk", x));
         }
         if let Some(o) = &self.order {
@@ -608,7 +597,7 @@ impl Orders {
                 ));
             }
         }
-        if let Some(d) = &self.deliver {
+        if let Some(d) = &self.open.deliver {
             let mut x = vec![
                 ("keyNote", Out::S(d.key_note.clone())),
                 ("keyOn", Out::B(d.key_on)),
@@ -630,7 +619,7 @@ impl Orders {
             }
             m.push(("deliver", Out::O(x)));
         }
-        if let Some(t) = &self.todo {
+        if let Some(t) = &self.open.todo {
             m.push((
                 "todo",
                 Out::O(vec![
@@ -695,8 +684,97 @@ mod reread_tests {
             extra: Vec::new(),
         };
         let stale = super::FaceView { word: "open", say: String::new(), phase: 2, refundable: true, disputed: false, redraw: None, sweep: None };
-        let mut o = super::Orders { me: "0x00000000000000000000000000000000000000a1".into(), order: Some(order), face: Some(Ok(stale)), ..Default::default() };
+        let mut o = super::Orders { me: "0x00000000000000000000000000000000000000a1".into(), order: Some(order), open: super::Open { face: Some(Ok(stale)), ..Default::default() }, ..Default::default() };
         o.reread_detail(&data, "0x00000000000000000000000000000000000000a1");
-        assert!(!matches!(&o.face, Some(Ok(f)) if f.phase == 2 && !f.disputed), "victim: a seller whose order turned disputed under a self-read and whose overview card lost its Submit evidence key to the face read before");
+        assert!(!matches!(&o.open.face, Some(Ok(f)) if f.phase == 2 && !f.disputed), "victim: a seller whose order turned disputed under a self-read and whose overview card lost its Submit evidence key to the face read before");
+    }
+}
+
+#[cfg(test)]
+mod deliver_plan_tests {
+    use super::super::{DeliverModal, Key, Orders, Plan};
+
+    fn order() -> eravon_watch::order::Order {
+        eravon_watch::order::Order {
+            id: "o1".into(),
+            case_id: String::new(),
+            instance: "0x00000000000000000000000000000000000000b1".into(),
+            buyer_key: String::new(),
+            buyer_payout: String::new(),
+            verdict: String::new(),
+            token: String::new(),
+            need: "1".into(),
+            open_by: 0,
+            candidate: 0,
+            expiry: 0,
+            state: eravon_watch::order::State::Deployed,
+            balance: String::new(),
+            gap: String::new(),
+            note: String::new(),
+            notice: String::new(),
+            notice_at: 0,
+            deploy_tx: String::new(),
+            expire_tx: String::new(),
+            source: "paste".into(),
+            opened: 0,
+            extra: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn pressing_submit_with_nothing_to_deliver_is_refused_on_the_spot() {
+        let data = std::env::temp_dir().join(format!("eravon-deliver-plan-{}", std::process::id())).display().to_string();
+        let me = "0x00000000000000000000000000000000000000a1";
+        let with = |note: &str| Orders { me: me.into(), order: Some(order()), open: super::super::Open { deliver: Some(DeliverModal { key_on: true, note: note.into(), ..Default::default() }), ..Default::default() }, ..Default::default() };
+        let empty = with("").plan(&data, me, &Key::locked(), &Plan::Deliver);
+        assert_eq!(empty.map_err(|s| s.name), Err(eravon_deliver::deliver::E_DELIVER_EMPTY.to_string()), "victim: a seller pressing Submit with nothing in it and starting a task that can only fail");
+        let noted = with("一句").plan(&data, me, &Key::locked(), &Plan::Deliver);
+        assert!(!matches!(&noted, Err(s) if s.name == eravon_deliver::deliver::E_DELIVER_EMPTY), "a note alone is a delivery: {noted:?}");
+        let mut reading = with("");
+        if let Some(m) = reading.open.deliver.as_mut() {
+            m.reading = true;
+        }
+        let r = reading.plan(&data, me, &Key::locked(), &Plan::Deliver).map_err(|s| (s.name, s.detail));
+        assert_eq!(r, Err(("E_DELIVER_READING".to_string(), crate::house::i18n::t(crate::house::i18n::Key::OrdersItemsReading))), "victim: a caller told there is nothing to deliver while its files are still being read");
+    }
+}
+
+fn open_for(open: &mut super::Open, instance: &str) {
+    if !open.instance.eq_ignore_ascii_case(instance) || open.instance.is_empty() {
+        *open = super::Open { instance: instance.to_ascii_lowercase(), ..super::Open::default() };
+    }
+}
+
+
+fn left_open(open: &mut super::Open) {
+    *open = super::Open::default();
+}
+
+
+#[cfg(test)]
+mod picked_tests {
+    use crate::house::seller::Said;
+
+    #[test]
+    fn the_judge_card_and_sealed_parts_belong_to_the_order_open_and_go_with_it() {
+        let mut o = super::super::Orders::default();
+        o.sel = Some("0xaa".into());
+        o.pick("0xAA");
+        o.open.judge = Some(Err(Said::bad("E_JUDGE_KEY", "甲的判官")));
+        o.open.seal_next = Some(crate::house::judge_card::Sealable { origins: Default::default(), manifest: b"m".to_vec() });
+        o.pick("0xaa");
+        assert!(o.open.judge.is_some(), "the same order keeps what was read on it");
+        o.back();
+        assert!(o.open.judge.is_none() && o.open.seal_next.is_none() && o.open.instance.is_empty(), "back to the list leaves nothing of the order behind");
+        o.pick("0xaa");
+        o.open.judge = Some(Err(Said::bad("E_JUDGE_KEY", "甲的判官")));
+        o.sel = Some("0xbb".into());
+        o.pick("0xbb");
+        assert!(o.open.judge.is_none() && o.open.seal_next.is_none(), "victim: a seller handling two disputed orders whose evidence is sealed to the other order's judge");
+        o.sel = Some("0xcc".into());
+        o.open.sealable = Some(crate::house::judge_card::Sealable { origins: Default::default(), manifest: b"m".to_vec() });
+        o.seal_export("/nonexistent");
+        assert_eq!(o.said.as_ref().map(|s| s.name.as_str()), Some("E_ORDERS_NONE"), "parts read on another order are not sealed");
+        assert!(o.open.sealed.is_none());
     }
 }

@@ -1,10 +1,3 @@
-//! `literals check <FAMILY-LITERALS.md> <base-docs-dir> <zikaron-laws-dir> <GaleedRegistry.sol> <GaleedSuccessionBook.sol>`:K5 检查器。
-//! `literals sign-as <privkey-hex> <path> <seat> <domain>`:按席位的放行门(契约 2、铁律 8),
-//! 席位与域**成对**登记过才签;越出即误用形(退出码 2、stdout 空)。
-//! `literals sign-registered <privkey-hex> <path> <domain>`:产品签名面的驱动口(K5 放行门),登记域答
-//! HARNESS.md `gl1 sign` 的四成员形 `{digest, presig, sig, signer}`(同一签名路、同一出面件 `face::signed_value`)退出码 0;未登记域是「参数超出命令自己的表」(契约 10、HARNESS.md 的误用形):
-//! 退出码 2、stdout 空、诊断走 stderr。
-//! stdout 恰一个正典 JSON 值(`{ok, rules}`;任一不过 ok 为 false、带拒名 `refused`,退出码仍 0);每行过门面那一道(签名门的四成员形另带 `ok`);读不到路径与坏参数退出码 2。
 #![forbid(unsafe_code)]
 
 use galeed::json;
@@ -25,7 +18,6 @@ fn read(p: &std::path::Path) -> Result<String, i32> {
     std::fs::read_to_string(p).map_err(|e| misuse(&format!("读不到 {}:{}", p.display(), e)))
 }
 
-/// 答一行:过门面那一道(`galeed::answer::stamp`)再上 stdout;补不齐的一行照误用退出。
 fn emit(v: &galeed::json::Value) -> i32 {
     let v = match galeed::answer::stamp(v.clone()) {
         Ok(v) => v,
@@ -42,7 +34,6 @@ fn emit(v: &galeed::json::Value) -> i32 {
     0
 }
 
-/// 两扇签名门共用的前三件:钥、待签档、拿去签的字节。
 fn signing_inputs(args: &[OsString]) -> Result<(galeed::cryptox::Privkey, Vec<u8>), i32> {
     let key = args[1].to_str().and_then(|t| {
         let d = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
@@ -73,8 +64,6 @@ fn sign_as(args: &[OsString]) -> i32 {
 }
 
 fn sign_registered(args: &[OsString]) -> i32 {
-    // 退役:产品面只剩按席位那一扇。这一支留着只为把「域未登记」那一色答给行程,
-    // 席位由登记簿按域现答。
     let key = args[1].to_str().and_then(|t| {
         let d = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
         let raw = galeed::hexform::decode_digits(d.as_bytes())?;
@@ -145,4 +134,3 @@ fn run() -> i32 {
     let rules = literals::check(&reg, &galeed_law, &papers_law, &roster_law, &zlaws, &contract, &book, &galeed::sign::registered_domains(), &galeed::sign::registered_domains_by_seat());
     emit(&literals::report_value(&rules))
 }
-

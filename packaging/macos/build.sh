@@ -52,10 +52,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$DIST"
 # Copies carry no extended attributes (`-X`, and `xattr -cr` below): no provenance or quarantine marks of this machine.
 "$TARGET_DIR/release/eravon-app" bundle --at "$WORK" > /dev/null
 cp -X packaging/icon/eravon.icns "$APP/Contents/Resources/eravon.icns"
-# The notices for everything the bundle holds, with the licences of the two fonts the macOS build embeds.
+# The notices for everything the bundle holds, with the licences of the three fonts the macOS build embeds.
 "$PACK" notices --target "$(rustc -vV | sed -n 's/^host: //p')" --root app --root eravon-cli \
   --with crates/eravon-ui/fonts/OFL-Inter.txt --with crates/eravon-ui/fonts/OFL-JetBrainsMono.txt \
-  --out "$APP/Contents/Resources/THIRD-PARTY-LICENSES.txt"
+  --with crates/eravon-ui/fonts/OFL-NotoSansSC.txt --out "$APP/Contents/Resources/THIRD-PARTY-LICENSES.txt"
 xattr -cr "$APP"
 
 codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/MacOS/eravon"

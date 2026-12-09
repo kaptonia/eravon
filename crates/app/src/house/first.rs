@@ -40,7 +40,7 @@ impl First {
         First {
             payout: String::new(),
             again: String::new(),
-            own: false,
+            own: true,
             said: None,
             shake: false,
         }
@@ -107,22 +107,6 @@ pub fn born_added(data: &str, me: &str, chain: u64, now: u64) -> Result<usize, S
         n += 1;
     }
     Ok(n)
-}
-
-pub fn found_new(data: &str, me: &str, test: bool, custom: Option<(eravon_seal::ground::Chain, eravon_vault::chains::Measured)>) -> Result<(), Said> {
-    if !test && custom.is_none() {
-        return Ok(());
-    }
-    h2::store::change_home(data, me, |s| match custom {
-        Some((c, m)) if !test => {
-            let id = c.chain_id;
-            h2::chains::only(s, c);
-            h2::chains::settle_one(s, id, m);
-            s.testing = false;
-        }
-        _ => h2::store::found(s, eravon_literals::constants::NETWORK_SEPOLIA.chain_id, true),
-    })
-    .map_err(|e| Said::bad(e.name(), e.detail()))
 }
 
 pub fn land_seat(data: &str, seat: Seat, me: &str, chain: u64, now: u64) -> Result<h2::onboard::Born, Said> {

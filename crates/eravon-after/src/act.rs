@@ -49,12 +49,16 @@ pub struct By<'a> {
 }
 
 fn post(w: &Wire, b: &By<'_>, from: &str, call: &a1::call::Call, tag: &Tag) -> R<String> {
+    post_with(w, b, from, call, tag, &eravon_cli::send::Opts::default())
+}
+
+fn post_with(w: &Wire, b: &By<'_>, from: &str, call: &a1::call::Call, tag: &Tag, o: &eravon_cli::send::Opts) -> R<String> {
     if !(b.still)() {
         return Err(Fault::new("E_P6_STALE", "情况已变,这一手没有执行"));
     }
     let key = || b.s.own_key(b.me, from).map_err(|e| eravon_cli::fault::Fault::Arg(format!("{}:{}", e.name(), e.detail())));
     let k = Keep { data: b.s.data(), writer: b.writer, owner: b.me };
-    eravon_wallet::tx::post(&k, w, from, &key, &eravon_cli::send::Opts::default(), call, "0", tag).map_err(|f| Fault::new(f.token, f.detail))
+    eravon_wallet::tx::post(&k, w, from, &key, o, call, "0", tag).map_err(|f| Fault::new(f.token, f.detail))
 }
 
 fn then(done: &mut Vec<String>, step: R<String>) -> R<String> {
@@ -401,8 +405,8 @@ pub fn redraw(w: &Wire, b: &By<'_>, c: &Case) -> R<Option<String>> {
         return Err(Fault::new("E_P6_STALE", "情况已变,这一手没有执行"));
     }
     let key = || b.s.own_key(b.me, b.me).map_err(|e| eravon_cli::fault::Fault::Arg(format!("{}:{}", e.name(), e.detail())));
-    let d = eravon_cli::send::deliver_key(&key, &eravon_cli::send::Opts::default(), w, b.me, &call, "0").map_err(|f| Fault::new(f.name(), f.detail()))?;
-    d.outcome().map(Some).map_err(|(n, dd)| Fault::new(n, dd))
+    let sent = eravon_cli::send::deliver_key(&key, &eravon_cli::send::Opts::default(), w, b.me, &call, "0").map_err(|f| Fault::new(f.name(), f.detail())).and_then(|d| d.outcome().map_err(|(n, dd)| Fault::new(n, dd)));
+    eravon_watch::pool::drawn_elsewhere(sent, || eravon_watch::pool::still_due(&ww, &c.instance))
 }
 
 pub fn advance(w: &Wire, b: &By<'_>, c: &Case) -> R<String> {
@@ -519,24 +523,26 @@ pub struct Cancelled {
 pub fn cancel(w: &Wire, b: &By<'_>, c: &Case) -> R<Cancelled> {
     crate::mark::mark(crate::mark::FEATURE);
     past_gate(c)?;
-    let pk = k3::pack::pack(c.pack.as_ref().ok_or_else(|| Fault::new("E_P6_NO_PACK", "请先导入订单文件"))?)?;
-    let o = eravon_cli::shared::order_of(pk.listing.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev)?;
-    let logic = pk.listing.logic.clone();
-    let k = eravon_cli::buyer::cancel_calls(w, &o, &logic)?;
+    let (k, logic) = cancel_plan(w, c)?;
     let tag = Tag::of(Kind::Cancel, &c.instance);
     if c.access != Access::Key {
         return Err(Fault::new("E_P6_READONLY", c.access.note()));
     }
     acting(w, b, c)?;
+    let plan = eravon_cli::buyer::cancel_plan(w, b.me, &k, &eravon_cli::send::Opts::default())?;
+    if let Some(p) = &plan {
+        eravon_cli::buyer::cancel_afford(w, p)?;
+    }
+    let leg = |i: usize| plan.as_ref().map(|p| p.leg(i)).unwrap_or_default();
     let mut done = Vec::new();
     let deploy = match &k.deploy {
-        Some(dep) => then(&mut done, post(w, b, b.me, dep, &tag))?,
+        Some(dep) => then(&mut done, post_with(w, b, b.me, dep, &tag, &leg(0)))?,
         None => {
             a1::chain::code_matches(&w.t, &w.table, &c.instance, &logic)?;
             String::new()
         }
     };
-    let cancel = match then(&mut done, post(w, b, b.me, &k.cancel, &tag)) {
+    let cancel = match then(&mut done, post_with(w, b, b.me, &k.cancel, &tag, &leg(1))) {
         Err(e) if e.token == "E_V_REVERTED" || e.token == "E_TX_STATUS" => {
             let lost = eravon_cli::buyer::cancel_lost(w, &k.instance, eravon_cli::fault::Fault::Arg(e.detail.clone()));
             return Err(if lost.name() == "E_CANCEL_OPENED" { lost.into() } else { e });
@@ -544,6 +550,19 @@ pub fn cancel(w: &Wire, b: &By<'_>, c: &Case) -> R<Cancelled> {
         r => r?,
     };
     Ok(Cancelled { deploy, cancel })
+}
+
+fn cancel_plan(w: &Wire, c: &Case) -> R<(eravon_cli::buyer::Cancel, String)> {
+    let pk = k3::pack::pack(c.pack.as_ref().ok_or_else(|| Fault::new("E_P6_NO_PACK", "请先导入订单文件"))?)?;
+    let o = eravon_cli::shared::order_of(pk.listing.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev)?;
+    let logic = pk.listing.logic.clone();
+    Ok((eravon_cli::buyer::cancel_calls(w, &o, &logic)?, logic))
+}
+
+pub fn cancel_cost(w: &Wire, me: &str, c: &Case) -> R<eravon_cli::send::Cost> {
+    past_gate(c)?;
+    let (k, _) = cancel_plan(w, c)?;
+    Ok(eravon_cli::send::plan(w, me, &eravon_cli::buyer::cancel_legs(&k), &eravon_cli::send::Opts::default())?.cost)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

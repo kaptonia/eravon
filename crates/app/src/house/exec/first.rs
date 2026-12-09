@@ -50,6 +50,13 @@ fn network(sh: &mut Shell, a: &Act) -> Said {
             sh.commit_settings(|s| eravon_vault::store::found(s, chain, test)).map_err(|f| crate::house::said_fault(&f))
         }
     };
+    let (data, me) = (sh.desk.data.clone(), sh.desk.addr.clone());
+    let made = made.and_then(|()| {
+        if sh.home.is_none() || me.is_empty() {
+            return Ok(());
+        }
+        eravon_vault::onboard::found_row(&data, &me, chain, test, None).map_err(|e| crate::house::seller::Said::bad(e.name(), e.detail()))
+    });
     if let Err(said) = made {
         let line = format!("{} · {}", said.name, said.detail);
         if let Some(f) = sh.desk.first.as_mut() {
@@ -132,6 +139,7 @@ fn payout(sh: &mut Shell, a: &Act) -> Said {
         Some("true") => f.set_own(true),
         Some("false") => f.set_own(false),
         Some(v) => return Err(format!("own 只收 true 或 false,给的是 {v:?}")),
+        None if a.opt("a").is_some() || a.opt("again").is_some() => f.set_own(false),
         None => {}
     }
     if f.own {

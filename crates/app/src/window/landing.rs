@@ -6,7 +6,7 @@ impl Win {
         let landed = self.shell.drain_at(now);
         self.paths_landed(ctx, &landed);
         self.sync_landed(&landed, now);
-        let claimed: Vec<_> = landed.into_iter().filter(|o| !landing::goes_back(o.kind, Back::Said)).filter(|o| self.ux.claim(o.kind)).collect();
+        let claimed: Vec<_> = landed.into_iter().filter(|o| !landing::goes_back(o.kind, Back::Said)).filter(|o| self.ux.claim(o.kind).is_some()).collect();
         for o in claimed {
             let kind = o.kind;
             if o.renoded {
@@ -34,7 +34,9 @@ impl Win {
         }
         if let Some(a) = self.shell.vault_said.take() {
             let site = self.ux.vault_site.take();
+            self.ux.acting = own::gate_word(&self.ux.gated);
             let a = self.told(a, None, now);
+            self.ux.acting = None;
             if let Some(site) = site {
                 self.vault_back(site, a, now);
             }

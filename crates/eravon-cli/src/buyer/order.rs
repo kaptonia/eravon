@@ -299,7 +299,7 @@ fn page_of(c: &Ctx, w: &shared::Wire, l: &Linked, who: &str) -> (Out, Vec<usize>
     };
     let cw = eravon_cands::wire::Wire { t: w.t.clone(), table: w.table.clone(), registries, now: c.now };
     let chain = pp::PayChain { w, cw: &cw, registry, buyer: &who.to_ascii_lowercase(), now: c.now, data: &c.data };
-    match pp::verify_listing(&l.link, &l.listing, who, Ok(&chain), &pp::PayHooks::plain(pp::PayWords::default())) {
+    match pp::verify_listing(&l.link, &l.listing, who, Ok(&chain), &pp::PayHooks::plain(pp::PayWords::default()), &|_| {}) {
         Ok(o) => (pp::opened_rows(&o), o.cands.iter().filter(|x| x.choosable).map(|x| x.n).collect()),
         Err(s) => (s.out(), Vec::new()),
     }

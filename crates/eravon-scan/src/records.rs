@@ -43,7 +43,7 @@ fn posted_rec(p: &crate::board::Post, l: &Log) -> Rec {
 }
 
 fn post_log(p: &crate::board::Post) -> Log {
-    Log { address: String::new(), topics: Vec::new(), data: Vec::new(), block: p.block, log_index: p.log_index, tx: p.tx.clone() }
+    Log { address: String::new(), topics: Vec::new(), data: Vec::new(), block: p.block, log_index: p.log_index, tx_index: None, tx: p.tx.clone() }
 }
 
 pub fn for_listing<T: Transport>(t: &T, table: &Table, chain_id: u64, terms_hash: &[u8; 32]) -> R<Records> {

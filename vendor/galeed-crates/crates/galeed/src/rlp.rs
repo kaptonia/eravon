@@ -1,6 +1,3 @@
-//! RLP reading and writing: block headers, transactions, receipts, accounts and MPT nodes in an
-//! evidence kit (§9.6) all use it. Form only: length prefixes and nesting, no field semantics.
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rlp<'a> {
     Bytes(&'a [u8]),
@@ -20,7 +17,6 @@ impl<'a> Rlp<'a> {
             Rlp::Bytes(_) => None,
         }
     }
-    /// A big-endian minimal integer as u64; more than 8 bytes or a leading zero gives None.
     pub fn uint(&self) -> Option<u64> {
         let b = self.bytes()?;
         if b.len() > 8 || (b.len() > 1 && b[0] == 0) {
@@ -30,11 +26,8 @@ impl<'a> Rlp<'a> {
     }
 }
 
-/// Nesting limit. Headers, transactions, receipts, accounts and MPT nodes are a few levels deep;
-/// deeper input is malformed. Unbounded recursion on foreign bytes would overflow the stack.
 pub const DEPTH_MAX: usize = 64;
 
-/// One complete RLP item; trailing bytes give None.
 pub fn decode(b: &[u8]) -> Option<Rlp<'_>> {
     let (item, rest) = decode_one(b)?;
     if rest.is_empty() { Some(item) } else { None }
@@ -95,8 +88,6 @@ fn decode_at(b: &[u8], depth: usize) -> Option<(Rlp<'_>, &[u8])> {
     Some((Rlp::List(items), rest))
 }
 
-/// Long-form length field: `ll` bytes of big-endian integer without a leading zero. Answers
-/// (length, payload start).
 fn len_of(b: &[u8], ll: usize) -> Option<(usize, usize)> {
     let lb = b.get(1..1 + ll)?;
     if lb[0] == 0 || ll > 8 {
@@ -141,8 +132,6 @@ fn write(item: &Rlp<'_>, out: &mut Vec<u8>) {
     }
 }
 
-/// A 32-byte big-endian integer without leading zeros (how r and s of a signature are written in a
-/// transaction); zero is the empty string.
 pub fn uint_bytes_of(b: &[u8; 32]) -> Vec<u8> {
     match b.iter().position(|x| *x != 0) {
         Some(i) => b[i..].to_vec(),
@@ -150,7 +139,6 @@ pub fn uint_bytes_of(b: &[u8; 32]) -> Vec<u8> {
     }
 }
 
-/// RLP byte-string form of an integer: 0 is empty, anything else big-endian minimal.
 pub fn uint_bytes(n: u64) -> Vec<u8> {
     let be = n.to_be_bytes();
     match be.iter().position(|x| *x != 0) {

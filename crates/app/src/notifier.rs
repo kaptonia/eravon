@@ -14,11 +14,11 @@ pub enum Notifier {
     File(PathBuf),
 }
 
-type HostSay = std::sync::Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
+type HostSay = std::sync::Arc<dyn Fn(&str, &str, &str) -> Result<(), String> + Send + Sync>;
 
 static HOST: std::sync::RwLock<Option<HostSay>> = std::sync::RwLock::new(None);
 
-pub fn set_host_notifier(f: impl Fn(&str, &str) -> Result<(), String> + Send + Sync + 'static) {
+pub fn set_host_notifier(f: impl Fn(&str, &str, &str) -> Result<(), String> + Send + Sync + 'static) {
     *HOST.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(f));
 }
 
@@ -26,10 +26,10 @@ fn host_set(slot: &std::sync::RwLock<Option<HostSay>>) -> bool {
     slot.read().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
-fn host_say(slot: &std::sync::RwLock<Option<HostSay>>, title: &str, body: &str) -> Result<(), String> {
+fn host_say(slot: &std::sync::RwLock<Option<HostSay>>, id: &str, title: &str, body: &str) -> Result<(), String> {
     let say = slot.read().unwrap_or_else(|e| e.into_inner()).clone();
     match say {
-        Some(f) => f(title, body),
+        Some(f) => f(id, title, body),
         None => Err("no notifier: the host has not handed one in".to_string()),
     }
 }
@@ -56,11 +56,11 @@ fn chosen(data: &Path, named: Option<std::ffi::OsString>, stand_in: bool, hosted
     }
 }
 
-pub fn notify(to: &Notifier, title: &str, body: &str) -> Result<(), String> {
+pub fn notify(to: &Notifier, id: &str, title: &str, body: &str) -> Result<(), String> {
     match to {
         #[cfg(feature = "real-notify")]
         Notifier::Program(name) => program::say(name, title, body),
-        Notifier::Host => host_say(&HOST, title, body),
+        Notifier::Host => host_say(&HOST, id, title, body),
         Notifier::File(path) => {
             use std::io::{Seek, Write};
             let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -151,8 +151,8 @@ mod tests {
         assert_eq!(chosen(&data, None, false, true), Notifier::Host, "宿主交了通知口即走它,在真通知程序之前");
         assert_eq!(chosen(&data, Some("".into()), false, true), Notifier::Host);
         let to = chosen(&data, None, true, false);
-        notify(&to, "题\n目", "一句\t话").unwrap();
-        notify(&to, "t", "b").unwrap();
+        notify(&to, "a", "题\n目", "一句\t话").unwrap();
+        notify(&to, "b", "t", "b").unwrap();
         let path = match to {
             Notifier::File(path) => path,
             #[cfg(feature = "real-notify")]
@@ -187,17 +187,17 @@ mod tests {
     fn the_hosts_notifier_answers_each_notice_and_none_handed_in_is_a_failure_said() {
         let slot = std::sync::RwLock::new(None);
         assert!(!host_set(&slot));
-        assert!(host_say(&slot, "t", "b").is_err(), "没有交通知口:记为失败");
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        assert!(host_say(&slot, "i", "t", "b").is_err(), "没有交通知口:记为失败");
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String, String)>::new()));
         let kept = seen.clone();
-        *slot.write().unwrap() = Some(std::sync::Arc::new(move |t: &str, b: &str| {
-            kept.lock().unwrap().push((t.to_string(), b.to_string()));
+        *slot.write().unwrap() = Some(std::sync::Arc::new(move |i: &str, t: &str, b: &str| {
+            kept.lock().unwrap().push((i.to_string(), t.to_string(), b.to_string()));
             if b == "refused" { Err("permission".to_string()) } else { Ok(()) }
         }) as HostSay);
         assert!(host_set(&slot));
-        assert_eq!(host_say(&slot, "题", "一句话"), Ok(()));
-        assert_eq!(host_say(&slot, "题", "refused"), Err("permission".to_string()), "宿主答的成败照原样交回");
-        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert_eq!(host_say(&slot, "0xa7:delivered", "题", "一句话"), Ok(()));
+        assert_eq!(host_say(&slot, "0xa7:offer", "题", "refused"), Err("permission".to_string()), "宿主答的成败照原样交回");
+        assert_eq!(seen.lock().unwrap().iter().map(|(i, _, _)| i.as_str()).collect::<Vec<_>>(), ["0xa7:delivered", "0xa7:offer"], "victim: two notices of one product with the same words, the second replacing the first");
     }
 
     #[test]

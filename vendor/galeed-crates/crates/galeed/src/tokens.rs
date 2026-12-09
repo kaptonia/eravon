@@ -1,20 +1,11 @@
-//! The galeed/1 closed tables in the shape the family's shared desk code reads them (the desk's ledger, audit
-//! and signing layers were written against these names): refusal tokens (§10), finding names (§8.3), labels and
-//! report keys (§8.7), signing domains (§5.6) and entry types (§6). Every byte here comes from the law modules
-//! that own it ([`crate::token`], [`crate::audit`], [`crate::body`], [`crate::LAW`]); this module only names
-//! them, it decides nothing.
-
 pub use crate::token::Token;
 
 impl Token {
-    /// The token's spelling, by the name the family's shared code calls it.
     pub fn as_str(self) -> &'static str {
         self.name()
     }
 }
 
-/// The finding names of §8.3 (plus the two this law adds: carried bytes that are not an entry, and a foreign
-/// record).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindingName {
     SeqGap,
@@ -50,7 +41,6 @@ impl FindingName {
     ];
 }
 
-/// The four labels of §8.7 item 12 and the no-label answer of §9.4.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Label {
     BrokenChain,
@@ -74,8 +64,6 @@ impl Label {
     pub const ALL: [Label; 5] = [Label::BrokenChain, Label::Unproven, Label::Gaps, Label::Complete, Label::NoLabel];
 }
 
-/// The report's member names (the thirteen of §8.7, the no-label members of §9.4, and the row keys the report
-/// writes).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
     Root,
@@ -161,7 +149,6 @@ impl Key {
     }
 }
 
-/// The ledger entry's signing domain (§5.6): the law's own literal.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Domain {
     Entry,
@@ -175,10 +162,8 @@ impl Domain {
     }
 }
 
-/// The spec literal of §4.1.
 pub const SPEC: &str = crate::LAW;
 
-/// The eight types of §6, plus `Other` for a type outside the table (§6.8: still an entry).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EntryType {
     Genesis,
@@ -207,7 +192,6 @@ impl EntryType {
         }
     }
 
-    /// Known types map to themselves, anything else to `Other`.
     pub fn of(x: &str) -> EntryType {
         [
             EntryType::Genesis,

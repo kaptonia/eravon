@@ -99,6 +99,7 @@ fn add_words(s: &Session, seat: Seat, label: &str, named: bool, f: &crate::ident
     }
     file(label, named, |reg, checked| crate::identity::add_words(reg, f, true, checked))?;
     adopt(s.data(), seat, &address)?;
+    crate::firstseat::mark(s.data(), &address)?;
     Ok(address)
 }
 
@@ -158,6 +159,7 @@ pub fn remove(s: &Session, address: &str) -> R<Option<String>> {
     let one = find(&v, address)?;
     let (id, seat) = (one.id.clone(), one.seat);
     crate::register::change(|reg| crate::identity::delete(reg, &id, false))?;
+    crate::firstseat::forget(s.data(), &id)?;
     active(s.data(), seat)
 }
 
@@ -366,7 +368,7 @@ pub fn hand_over_but(data: &str, key: &str, wait: &[Seat]) -> R<()> {
             ),
         });
     }
-    words_settled(&id).map(|_| ())
+    seal_settled(&id).map(|_| ())
 }
 
 pub fn backup_again(data: &str, key: &str) -> bool {
@@ -394,14 +396,76 @@ pub fn waiting_other(data: &str, key: &str) -> Option<String> {
 pub fn settle_words(data: &str, key: &str) -> R<bool> {
     records::bind(data)?;
     let (row, _) = records::seat_of(key)?;
-    words_settled(&row.id)
+    seal_settled(&row.id)
 }
 
 pub fn same_row(data: &str, a: &str, b: &str) -> bool {
     records::bind(data).is_ok() && matches!((records::seat_of(a), records::seat_of(b)), (Ok((x, _)), Ok((y, _))) if x.id.eq_ignore_ascii_case(&y.id))
 }
 
-pub fn words_settled(id: &str) -> R<bool> {
+pub fn seal_settled(id: &str) -> R<bool> {
+    let reg = crate::register::read()?.unwrap_or_default();
+    match reg.find(id) {
+        Some(row) if row.kind() == crate::identity::Kind::Existing => key_file_settled(row).map(|()| false),
+        _ => words_settled(id),
+    }
+}
+
+fn key_file_settled(row: &crate::identity::Row) -> R<()> {
+    let id = row.id.as_str();
+    if reseal_owed(id)? != Some(crate::keybox::PrimaryKind::KeyFile) {
+        return Ok(());
+    }
+    let slot = row.accounts().into_iter().next().ok_or_else(|| Fault::Vault(format!("身份 {id} 没有在任钥")))?;
+    let mut now = crate::keybox::get(&slot)?.ok_or_else(|| Fault::Vault(format!("{slot} 里没有在任钥")))?;
+    let sealed = key_file_reseal(row, &now);
+    eravon_os::wipe(&mut now);
+    sealed
+}
+
+fn key_file_reseal(row: &crate::identity::Row, now: &[u8]) -> R<()> {
+    use crate::keybox::PrimaryKind::KeyFile;
+    let id = row.id.as_str();
+    if crate::keybox::add_recovery(id, KeyFile, now)? {
+        crate::keybox::drop_item(&reseal_slot(id))?;
+        return Ok(());
+    }
+    let mut before: Option<Vec<u8>> = None;
+    for r in row.seats() {
+        let Some(o) = row.office(r) else { continue };
+        let Some(root) = row.address(r) else { continue };
+        for a in o.former.iter().rev().copied().chain(std::iter::once(root.0)) {
+            let Some(mut k) = crate::keybox::get(&crate::places::key_slot(&crate::key::Address(a)))? else { continue };
+            if before.is_none() && crate::keybox::add_recovery(id, KeyFile, &k)? {
+                before = Some(k);
+            } else {
+                eravon_os::wipe(&mut k);
+            }
+        }
+    }
+    crate::keybox::put(&reseal_slot(id), KeyFile.as_str().as_bytes())?;
+    let Some(mut before) = before else {
+        return Err(Fault::Vault("在任钥的恢复封没封成:本机这一身份的钥都打不开现有的恢复封,现有的恢复封原样未动,换钥的恢复封这一步没做".to_string()));
+    };
+    let sealed = crate::keybox::drop_recovery(id).and_then(|()| reseal_hook()).and_then(|()| crate::keybox::add_recovery(id, KeyFile, now));
+    if !matches!(sealed, Ok(true)) {
+        let why = match &sealed {
+            Ok(_) => "恢复封没有落下".to_string(),
+            Err(f) => format!("{}:{}", f.said(), f.tail()),
+        };
+        let back = crate::keybox::add_recovery(id, KeyFile, &before).map(|_| ());
+        eravon_os::wipe(&mut before);
+        return Err(Fault::Vault(match back {
+            Ok(()) => format!("在任钥的恢复封没封成,恢复封已放回原样,换钥没做完、再跑一次即接着做:{why}"),
+            Err(b) => format!("在任钥的恢复封没封成({why}),放回原样也没成:{}:{}", b.said(), b.tail()),
+        }));
+    }
+    eravon_os::wipe(&mut before);
+    crate::keybox::drop_item(&reseal_slot(id))?;
+    Ok(())
+}
+
+fn words_settled(id: &str) -> R<bool> {
     let pending = crate::places::seed_next_slot(id);
     let Some(mut raw) = crate::keybox::get(&pending)? else { return Ok(false) };
     let got = <[u8; crate::family::ENTROPY_BYTES]>::try_from(raw.as_slice());
@@ -666,7 +730,7 @@ mod tests {
 
     const FILE_PIN: &str = "file-pass-0451";
 
-    fn key_file_primary_changed() -> (String, String, String, String, Vec<u8>, Session) {
+    fn key_file_primary_ready() -> (String, String, String, String, Vec<u8>, Session) {
         let (data, s, _) = family();
         let single = crate::add::made(&s, Seat::Seller, "单钥", true).expect("a key made here");
         let path = crate::restore::export_to(&s, PIN, &single, FILE_PIN, FILE_PIN, &format!("{data}/kf")).expect("its key file");
@@ -680,8 +744,18 @@ mod tests {
         assert!(words.is_none(), "an adopted key's change brings no words");
         assert_eq!(next_words(&s, &single).expect("the same run again").0, new, "a run again makes no second key");
         assert!(rotation_left(&data, &single).expect("read"), "a key made ready next, not in office");
-        hand_over(&data, &single).expect("handed over");
         (data, row.id, single, new, file, s)
+    }
+
+    fn key_file_primary_changed() -> (String, String, String, String, Vec<u8>, Session) {
+        let (data, id, single, new, file, s) = key_file_primary_ready();
+        hand_over(&data, &single).expect("handed over");
+        (data, id, single, new, file, s)
+    }
+
+    fn new_key_file(data: &str, s: &Session, new: &str, pin: &str) -> Vec<u8> {
+        let path = crate::restore::export_to(s, pin, new, FILE_PIN, FILE_PIN, &format!("{data}/kf-new")).expect("the new key's file");
+        std::fs::read(&path).expect("the file")
     }
 
     fn file_recovers(data: &str, file: &[u8]) -> bool {
@@ -705,9 +779,59 @@ mod tests {
     }
 
     #[test]
-    fn a_key_file_primary_changed_keeps_its_seal() {
+    fn a_key_file_primary_changed_is_sealed_under_the_key_in_office() {
         let (data, id, _old, _new, file, _s) = key_file_primary_changed();
-        assert_eq!(crate::keybox::primary().expect("read").map(|(p, k)| (p.to_ascii_lowercase(), k)), Some((id.to_ascii_lowercase(), crate::keybox::PrimaryKind::KeyFile)));
-        assert!(file_recovers(&data, &file), "the key before's file recovers");
+        assert_eq!(crate::keybox::primary().expect("read").map(|(p, k)| (p.to_ascii_lowercase(), k)), Some((id.to_ascii_lowercase(), crate::keybox::PrimaryKind::KeyFile)), "the same identity stays primary");
+        assert!(!crate::keybox::present(&reseal_slot(&id)).expect("read"), "no seal is left owed");
+        assert!(!file_recovers(&data, &file), "victim: a key that left office still opens the vault");
+    }
+
+    #[test]
+    fn the_new_key_file_recovers_and_the_old_one_does_not() {
+        let (data, _id, _old, new, old_file, s) = key_file_primary_changed();
+        let new_file = new_key_file(&data, &s, &new, PIN);
+        assert!(!file_recovers(&data, &old_file), "victim: the key file of a key out of office still recovers");
+        assert!(file_recovers(&data, &new_file), "victim: a single-key primary who exported the new key file as told cannot recover with it");
+    }
+
+    #[test]
+    fn a_new_key_file_seal_that_fails_puts_the_old_seal_back_and_the_run_again_finishes() {
+        let (data, id, single, new, old_file, _s) = key_file_primary_ready();
+        RESEAL_FAILS.with(|f| f.set(true));
+        let e = hand_over(&data, &single).expect_err("the new seal does not land");
+        assert!(e.detail().contains("再跑一次即接着做"), "said: {}", e.detail());
+        assert_eq!(active(&data, Seat::Seller).expect("read").as_deref(), Some(new.to_ascii_lowercase().as_str()), "the new key took office");
+        assert!(crate::keybox::present(&reseal_slot(&id)).expect("read"), "the owed seal is marked");
+        assert!(crate::keybox::has_recovery(&id).expect("read"), "the seal back");
+        assert!(file_recovers(&data, &old_file), "the old seal is put back as it was");
+        let mut s = Session::locked(&data);
+        s.unlock(NEW_PIN).expect("opens under the passcode the recovery set");
+        assert!(!settle_words(&data, &new).expect("the run again"), "an adopted key settles no words");
+        assert!(!crate::keybox::present(&reseal_slot(&id)).expect("read"), "the mark goes once sealed");
+        let new_file = new_key_file(&data, &s, &new, NEW_PIN);
+        assert!(file_recovers(&data, &new_file), "the run again seals under the key in office");
+        assert!(!file_recovers(&data, &old_file), "and the old key file recovers no more");
+    }
+
+    #[test]
+    fn a_seal_no_key_here_opens_is_left_as_it_was_and_said_so() {
+        let (data, id, single, new, old_file, _s) = key_file_primary_ready();
+        RESEAL_FAILS.with(|f| f.set(true));
+        hand_over(&data, &single).expect_err("the new seal does not land");
+        let reg = crate::register::read().expect("read").expect("register");
+        let row = reg.find(&id).expect("row").clone();
+        for r in row.seats() {
+            let (Some(o), Some(root)) = (row.office(r), row.address(r)) else { continue };
+            for a in o.former.iter().copied().chain(std::iter::once(root.0)) {
+                let at = crate::key::Address(a);
+                if !at.hex().eq_ignore_ascii_case(&new) {
+                    crate::keybox::drop_item(&crate::places::key_slot(&at)).expect("the old key let go");
+                }
+            }
+        }
+        let e = seal_settled(&id).expect_err("no key here opens the seal");
+        assert!(!e.detail().contains("放回原样,") && e.detail().contains("原样未动"), "victim: a single-key user told the seal was put back when none was taken: {}", e.detail());
+        assert!(crate::keybox::has_recovery(&id).expect("read"), "the seal stays");
+        assert!(file_recovers(&data, &old_file), "victim: a single-key user whose old key file stops recovering after a reseal that could not finish");
     }
 }

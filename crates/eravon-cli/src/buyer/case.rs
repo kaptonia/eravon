@@ -148,6 +148,26 @@ fn phase_of(w: &shared::Wire, instance: &str) -> R<u64> {
     Ok(eravon_watch::poll::phase(&sw, instance).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?.0)
 }
 
+pub fn cancel_legs(k: &Cancel) -> Vec<crate::send::Leg<'_>> {
+    use crate::send::Leg;
+    match &k.deploy {
+        Some(d) => vec![Leg::Call(d), Leg::Capped(&k.cancel, eravon_literals::constants::CANCEL_GAS)],
+        None => vec![Leg::Call(&k.cancel)],
+    }
+}
+
+pub fn cancel_plan(w: &shared::Wire, who: &str, k: &Cancel, base: &crate::send::Opts) -> R<Option<crate::send::Plan>> {
+    if k.deploy.is_none() {
+        return Ok(None);
+    }
+    crate::send::plan(w, who, &cancel_legs(k), base).map(Some)
+}
+
+pub fn cancel_afford(w: &shared::Wire, p: &crate::send::Plan) -> R<()> {
+    p.afford(w.chain_id)
+}
+
+
 pub fn cancel_calls(w: &shared::Wire, o: &a1::order::Order, logic: &str) -> R<Cancel> {
     let d = o.derive(w.chain_id, logic)?;
     let phase = phase_of(w, &d.instance)?;
@@ -194,8 +214,12 @@ pub(super) fn cancel(c: &Ctx, f: &Flags) -> R<Out> {
     let h = seller::held(c, f, &w, &who)?;
     h.writable()?;
     let k = cancel_calls(&w, &h.o, &h.logic)?;
+    let plan = if crate::send::asked(f) { cancel_plan(&w, &who, &k, &crate::send::Opts::of(f)?)? } else { None };
+    if let Some(p) = &plan {
+        cancel_afford(&w, p)?;
+    }
     let mut rows = vec![("caseId", Out::S(k.case_id.clone())), ("instance", Out::S(k.instance.clone()))];
-    match seller::two_calls(c, f, &w, &who, k.deploy.as_ref(), &k.cancel) {
+    match seller::two_calls(c, f, &w, &who, k.deploy.as_ref(), &k.cancel, plan.as_ref()) {
         Ok(r) => rows.extend(r),
         Err(e @ Fault::Reverted { .. }) => return Err(cancel_lost(&w, &k.instance, e)),
         Err(e) => return Err(e),

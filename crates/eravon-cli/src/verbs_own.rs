@@ -9,7 +9,7 @@ pub const WRITE: [&str; 2] = ["data", "passcode"];
 
 pub const KEYED_TOO: [&str; 0] = [];
 
-pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 197] = [
+pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 198] = [
     ("contract", &[], &[], &[]),
     ("mcp", &[], &["passcode-file", "rest-keys"], &[]),
     ("seller-vault-init", crate::verbwire::SHARED, &["address", "label", "phrase", "desktop"], &[]),
@@ -58,12 +58,13 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 197] = [
     ("seller-redraw", crate::verbwire::SENDING, &["address", "amanah", "instance", "member", "desktop"], &[]),
     ("seller-zikaron-status", crate::verbwire::SHARED, &["home", "machine", "desktop"], &[]),
     ("seller-zikaron-kits", crate::verbwire::SHARED, &["home", "machine", "desktop"], &[]),
-    ("seller-product-new", crate::verbwire::SHARED, &["address", "chain-token", "draft-file", "every-chain", "id", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
-    ("seller-product-edit", crate::verbwire::SHARED, &["address", "chain-token", "draft-file", "every-chain", "id", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
-    ("seller-product-save", crate::verbwire::SHARED, &["address", "chain-token", "draft-file", "every-chain", "id", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
-    ("seller-product-publish", crate::verbwire::SENDING, &["address", "chain-token", "draft-file", "every-chain", "id", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
+    ("seller-product-new", crate::verbwire::SHARED, &["address", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
+    ("seller-product-edit", crate::verbwire::SHARED, &["address", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
+    ("seller-product-save", crate::verbwire::SHARED, &["address", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
+    ("seller-product-publish", crate::verbwire::SENDING, &["address", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
     ("seller-product-list", crate::verbwire::SHARED, &["address", "draft", "desktop"], &[]),
     ("seller-product-show", crate::verbwire::SHARED, &["address", "id", "desktop"], &[]),
+    ("seller-product-left", crate::verbwire::SHARED, &["address", "id", "orders-left", "desktop"], &[]),
     ("seller-product-live", crate::verbwire::SHARED, &["address", "id", "desktop"], &[]),
     ("seller-product-link", crate::verbwire::SHARED, &["address", "guild-panel", "guild-seq", "guild-sig", "id", "judge-sig", "out", "terms", "desktop"], &[]),
     ("seller-product-qr", crate::verbwire::SHARED, &["address", "id", "out", "desktop"], &[]),
@@ -229,14 +230,14 @@ pub fn at_desk(verb: &str) -> bool {
 
 pub const RETIRED: [(&str, &str); 2] = [("seller-settings-network", "seller-chain-add"), ("buyer-settings-network", "buyer-chain-add")];
 
-pub(crate) const ALL_FLAGS: [&str; 133] = [
+pub(crate) const ALL_FLAGS: [&str; 136] = [
     "address", "advance", "again", "amanah", "amount", "amount-text", "asks", "attach", "auto-open", "base", "block", "buyer", "buyer-bps",
     "buyer-key", "buyer-may-open", "buyer-payout", "by-call", "candidate", "case", "chain", "chain-token", "company", "continue", "data",
     "decimals", "draft", "draft-file", "endpoint", "every-chain", "expiry", "expiry-word", "export-proposal", "file", "file-passcode",
     "former", "from", "from-block", "fund", "fund-own", "gas-limit", "guild", "guild-panel", "guild-seq", "guild-sig", "home", "id", "identity",
-    "instance", "judge-sig", "key", "kind", "kit", "label", "leave-coins", "let-expire", "link", "listing", "logic", "machine", "manifest",
-    "manifest-dir", "manifest-file", "max-fee", "media-type", "member", "new-home", "new-passcode", "nodes", "note", "now", "on",
-    "open-by", "open-window", "out", "out-pack", "out-receipt", "own", "pack", "passcode", "payout", "phrase", "price",
+    "instance", "judge-sig", "key", "kind", "kit", "label", "leave-coins", "let-expire", "limit-orders", "link", "listing", "logic", "machine", "manifest",
+    "manifest-dir", "manifest-file", "max-fee", "max-orders", "media-type", "member", "new-home", "new-passcode", "nodes", "note", "now", "on",
+    "open-by", "open-window", "orders-left", "out", "out-pack", "out-receipt", "own", "pack", "passcode", "payout", "phrase", "price",
     "preset", "price-feed", "priority-fee", "proxy", "publish-chain", "pull", "rest-keys", "q", "receipt", "registry", "reminder", "rest-key-file", "revoke", "role", "roots", "scan",
     "seat", "segment", "send", "series-id", "settle", "sig", "sig-buyer", "sig-seller", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m",
     "tab", "table", "terms", "text", "time-check", "title", "to", "to-again", "to-block", "token", "tx", "units-text", "usd", "wait",
@@ -301,6 +302,7 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
         "seller-product-publish" => crate::verbwire::run(a),
         "seller-product-list" => crate::verbwire::run(a),
         "seller-product-show" => crate::verbwire::run(a),
+        "seller-product-left" => crate::verbwire::run(a),
         "seller-product-live" => crate::verbwire::run(a),
         "seller-product-link" => crate::verbwire::run(a),
         "seller-product-qr" => crate::verbwire::run(a),

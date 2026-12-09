@@ -1,8 +1,3 @@
-//! `gl1` 夹具二进制(K1;契约见基底 galeed-conformance/HARNESS.md)。
-//!
-//! stdout 恰一个正典 JSON 值,无尾换行;答出即退出码 0(拒绝也是答);哈尼斯误用(读不到的路径、
-//! 坏参数、多出的参数、没产出 JSON 的一切结局)退出码 2 且 stdout 空,诊断走 stderr。
-//! `audit` 的输入读者与 NO_LABEL 各形照 HARNESS.md 的 audit 一节。
 #![forbid(unsafe_code)]
 #![cfg_attr(feature = "ablate-k1-gl1-audit", allow(unused_imports))]
 
@@ -40,8 +35,6 @@ fn run() -> i32 {
     }
 }
 
-/// Fault-injection variant for the conformance gauges: arguments past a verb's last are dropped and the verb answers,
-/// where the harness says an extra argument is misuse (exit 2, stdout empty).
 #[cfg(feature = "ablate-k1-misuse")]
 fn lenient(mut args: Vec<OsString>) -> Vec<OsString> {
     let most = match args.first().and_then(|a| a.to_str()) {
@@ -58,7 +51,6 @@ fn misuse(why: &str) -> i32 {
     MISUSE
 }
 
-/// 答一个值:正典字节上 stdout,不带换行。
 fn answer(v: &Value) -> i32 {
     let out = match json::canonical(v) {
         Ok(b) => b,
@@ -71,9 +63,6 @@ fn answer(v: &Value) -> i32 {
     0
 }
 
-/// 产品自有门(夹具契约之外的 kit、vault、mnemonic、derive、keystore 两扇)答一行:先过门面那一道
-/// (`galeed::answer::stamp`:每行 `ok`,拒行带 `refused`),补不齐即误用。契约四门(check、canon、sign、
-/// audit)的字形归 HARNESS.md,直走 [`answer`]。
 fn product(v: &Value) -> i32 {
     match galeed::answer::stamp(v.clone()) {
         Ok(v) => answer(&v),
@@ -81,9 +70,6 @@ fn product(v: &Value) -> i32 {
     }
 }
 
-/// 门面那一道的直通门(`gl1 answer <档>`):档里那一个 JSON 值原样过 [`product`](`galeed::answer::stamp`),
-/// 补得齐即印那一行、退出零;补不齐(拒行拼不出名、`ok` 不是布尔、不是对象)即误用退出,stdout 一字不印。
-/// 档读不成或不是 JSON 也是误用。
 fn answer_cmd(p: &OsString) -> i32 {
     let raw = match read_file(p) {
         Ok(b) => b,
@@ -107,7 +93,6 @@ fn rejected(t: galeed::token::Token) -> Value {
     obj(vec![("ok", Value::Bool(false)), ("token", s(t.name()))])
 }
 
-/// 路径按操作系统交来的字节原样递给文件系统;读不到即误用。
 fn read_file(p: &OsString) -> Result<Vec<u8>, i32> {
     std::fs::read(p).map_err(|e| misuse(&format!("读不到 {}:{}", p.to_string_lossy(), e)))
 }
@@ -134,7 +119,6 @@ fn canon(path: &OsString) -> i32 {
     }
 }
 
-/// `<privkey-hex>`:64 个十六进制数字,任一大小写,可带 `0x` / `0X`;标量在 [1, n − 1]。
 fn privkey(arg: &OsString) -> Option<Privkey> {
     let t = arg.to_str()?;
     let digits = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
@@ -147,7 +131,6 @@ fn privkey(arg: &OsString) -> Option<Privkey> {
     Privkey::from_bytes(&k)
 }
 
-/// `[domain]`:缺席即 galeed/1;在场则每字节低于 0x80 且无换行,空串也收。
 fn domain(arg: Option<&OsString>) -> Option<Vec<u8>> {
     match arg {
         None => Some(galeed::LAW.as_bytes().to_vec()),
@@ -163,8 +146,6 @@ fn domain(arg: Option<&OsString>) -> Option<Vec<u8>> {
     }
 }
 
-/// HARNESS.md `gl1 audit`:输入读者读不成、根非对象、必填缺或形不合、§9.4 良构不过,全答 NO_LABEL(退出码 0);
-/// 只有读不到路径与坏参数是误用。
 #[cfg(not(feature = "ablate-k1-gl1-audit"))]
 fn audit_cmd(path: &OsString) -> i32 {
     let b = match read_file(path) {
@@ -175,15 +156,12 @@ fn audit_cmd(path: &OsString) -> i32 {
     answer(&report)
 }
 
-/// 消融形:audit 不出面,退回批二的空壳(任何调用退出码 2)。
 #[cfg(feature = "ablate-k1-gl1-audit")]
 fn audit_cmd(path: &OsString) -> i32 {
     let _ = path;
     misuse("audit 出面被消融")
 }
 
-/// `gl1 kit <path>`:§9.6 取证包判定(HARNESS.md 契约之外的第五个动词;compare.py 不碰它)。
-/// 读不成的包答 `{ok:false, reason:"kit"}`;读不到路径才是误用。
 fn kit_cmd(path: &OsString) -> i32 {
     let b = match read_file(path) {
         Ok(b) => b,
@@ -222,8 +200,6 @@ fn sign_cmd(key_arg: &OsString, path: &OsString, domain_arg: Option<&OsString>) 
     answer(&galeed::face::signed_value(&signed))
 }
 
-// ---------- 钥的派生与备份(HARNESS.md 之外;compare.py 不碰;K1 行程对公开向量读数) ----------
-
 fn script(path: &OsString) -> Result<Value, i32> {
     let b = read_file(path)?;
     json::read_open(&b).filter(|v| v.as_obj().is_some()).ok_or_else(|| misuse("剧本要是 JSON 对象"))
@@ -234,9 +210,6 @@ fn hex_member(v: &Value, k: &str) -> Option<Vec<u8>> {
     hexform::decode_digits(s.strip_prefix("0x").unwrap_or(s).as_bytes())
 }
 
-/// `gl1 vault <script>`:K6 金库密码学的驱动口。剧本 `{passcode?, seal?, derive?, scrub?}`,
-/// 各段现做一遍,答结构。**秘密不上 stdout**:派出的钥只端 sha256,身份只端收件者那一半
-/// (公钥);别处一律答形与布尔。
 fn vault_cmd(path: &OsString) -> i32 {
     use galeed::cryptox::vault;
     let v = match script(path) {
@@ -272,7 +245,6 @@ fn vault_cmd(path: &OsString) -> i32 {
             let (Some(key), Some(plain)) = (bytes_of(p, "key"), bytes_of(p, "plaintext")) else { return misuse("seal 段要 {key, plaintext},都是十六进制") };
             let Ok(key): Result<[u8; vault::KEY_LEN], _> = key.try_into() else { return misuse("seal.key 要是三十二字节") };
             let Some(sg) = vault::seal(&key, &plain) else { return misuse("随机源取不到") };
-            // 一封一解、翻一位、换 nonce、换钥:四问各答一格。
             let opened = vault::open(&key, &sg.nonce, &sg.ciphertext);
             let mut flipped = sg.ciphertext.clone();
             if let Some(b) = flipped.first_mut() {
@@ -297,15 +269,16 @@ fn vault_cmd(path: &OsString) -> i32 {
         None => Value::Null,
         Some(p) => {
             let (Some(ikm), Some(salt)) = (bytes_of(p, "ikm"), bytes_of(p, "salt")) else { return misuse("derive 段要 {ikm, salt},都是十六进制") };
-            let (Some(r), Some(a)) = (vault::recovery_key(&ikm, &salt), vault::age_secret_bytes(&ikm)) else {
+            let Ok(entropy) = <[u8; galeed::cryptox::ENTROPY_LEN]>::try_from(ikm.as_slice()) else { return misuse("derive 段的 ikm 要十六字节的词熵") };
+            let (Some(r), Some(a)) = (vault::recovery_key(&ikm, &salt), vault::receive_secret(&entropy)) else {
                 return misuse("登记簿里读不出用途串");
             };
-            let Some(id) = vault::age_identity(&ikm) else { return misuse("age 身份算不出") };
-            let again = vault::age_identity(&ikm).map(|x| x.recipient());
+            let Some(id) = vault::receive_identity(&entropy) else { return misuse("收件身份算不出") };
+            let again = vault::receive_identity(&entropy).map(|x| x.recipient());
             obj(vec![
-                ("ageRecipient", s(&id.recipient())),
-                ("ageSecretDigest", digest(&a[..])),
                 ("distinct", Value::Bool(r[..] != a[..])),
+                ("receiveRecipient", s(&id.recipient())),
+                ("receiveSecretDigest", digest(&a[..])),
                 ("recomputedEqual", Value::Bool(again.as_deref() == Some(id.recipient().as_str()))),
                 ("recoveryDigest", digest(&r[..])),
             ])
@@ -322,9 +295,6 @@ fn vault_cmd(path: &OsString) -> i32 {
         }
     };
 
-    // 量具驱动口(只增):场给钥与明文,答 nonce 与密文字节;场给钥、nonce、密文,答解出的明文字节。
-    // 尺要以契约点名的算法与产品互解,故这两形端的是**字节**,不是摘要。
-    // **只在场问了才答**:既有那六格的答话因此一字不动。
     let seal_bytes = match v.get("sealBytes") {
         None => None,
         Some(p) => {
@@ -347,7 +317,6 @@ fn vault_cmd(path: &OsString) -> i32 {
         }
     };
 
-    // 标定与时间有关,故只答「答得出且落在两界之内」,不答那个数(行程要逐字节可重放)。
     let calibrated = match v.get("calibrate") {
         Some(Value::Bool(true)) => {
             let got = vault::calibrate_log_n();
@@ -369,8 +338,6 @@ fn vault_cmd(path: &OsString) -> i32 {
     product(&obj(members))
 }
 
-/// `gl1 mnemonic <script>`:剧本 `{entropy?, mnemonic?, passphrase?}`。答熵出的助记词、助记词反读的熵(或拒名)、
-/// 种子与主钥 `xprv`(助记词成立时)。
 fn mnemonic_cmd(path: &OsString) -> i32 {
     use galeed::cryptox;
     let v = match script(path) {
@@ -408,7 +375,6 @@ fn mnemonic_cmd(path: &OsString) -> i32 {
     product(&obj(vec![("check", check), ("fromEntropy", from_entropy), ("seed", seed), ("xprv", xprv)]))
 }
 
-/// `gl1 derive <script>`:剧本 `{seed, path}`。答该路径的 `xprv`、私钥与地址,或拒名(`path` 形不合、`child` 无此子)。
 fn derive_cmd(path: &OsString) -> i32 {
     use galeed::cryptox;
     let v = match script(path) {
@@ -430,7 +396,6 @@ fn derive_cmd(path: &OsString) -> i32 {
     }
 }
 
-/// `gl1 keystore <file> <password-file>`:keystore v3 解密,答地址或拒名。
 fn keystore_cmd(file: &OsString, password: &OsString) -> i32 {
     use galeed::cryptox;
     let (b, pw) = match (read_file(file), read_file(password)) {
@@ -443,7 +408,6 @@ fn keystore_cmd(file: &OsString, password: &OsString) -> i32 {
     }
 }
 
-/// `gl1 keystore-roundtrip <privkey-file> <password-file>`:加密(随机盐与 IV)再解开,答两头的地址与是否同一把。
 fn keystore_roundtrip_cmd(key: &OsString, password: &OsString) -> i32 {
     use galeed::cryptox;
     let (kb, pw) = match (read_file(key), read_file(password)) {
@@ -461,4 +425,3 @@ fn keystore_roundtrip_cmd(key: &OsString, password: &OsString) -> i32 {
     let addr = hexform::encode(&pk.address());
     product(&obj(vec![("address", s(&addr)), ("decrypted", back.clone().map_or(Value::Null, |a| s(&a))), ("same", Value::Bool(back.as_deref() == Some(addr.as_str())))]))
 }
-

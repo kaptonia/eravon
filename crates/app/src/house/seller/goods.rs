@@ -42,6 +42,8 @@ pub struct GoodsEdit {
     pub leave_after: Option<Leave>,
     pub home: eravon_goods::opening::Opening,
     pub open_cells: Option<[String; 3]>,
+    pub orders_left: Option<eravon_watch::limit::Left>,
+    pub left_cell: Option<String>,
 }
 
 static SESSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -55,10 +57,24 @@ impl crate::house::merge::Lands for GoodsEdit {
         if read || live.session != from.session {
             return;
         }
-        live.saving = false;
         if live.id == from.id {
-            live.id = got.id;
+            live.id = got.id.clone();
         }
+        Self::land_rest(live, from, got);
+    }
+
+
+    fn fresh(live: &mut Self, got: Self, read: bool) {
+        if !read && live.session == got.session {
+            Self::land(live, &live.clone(), got, read);
+        }
+    }
+}
+
+impl GoodsEdit {
+    fn land_rest(live: &mut Self, from: &Self, got: Self) {
+        live.saving = false;
+        live.orders_left = got.orders_left;
         live.stored = got.stored;
         live.stored_chains = got.stored_chains;
         live.stored_cands = got.stored_cands;
@@ -70,14 +86,6 @@ impl crate::house::merge::Lands for GoodsEdit {
         }
     }
 
-    fn fresh(live: &mut Self, got: Self, read: bool) {
-        if !read && live.session == got.session {
-            Self::land(live, &live.clone(), got, read);
-        }
-    }
-}
-
-impl GoodsEdit {
     pub fn cands_on(&self, chain: u64) -> &[String] {
         if chain == self.chain {
             return &self.draft.cands;
@@ -227,6 +235,24 @@ pub struct Qr {
     pub image: Option<Result<(usize, Vec<u8>), Said>>,
 }
 
+fn unposted(s: &Shown, chain: Option<u64>) -> Vec<(u64, String)> {
+    s.pieces.iter().filter(|p| chain.is_none_or(|c| c == p.chain)).filter(|p| p.view.as_ref().is_ok_and(|v| !v.row.draft && v.revoked.is_none() && v.company.is_none() && v.pending.iter().any(|x| x == g1::POST))).map(|p| (p.chain, p.id.clone())).collect()
+}
+
+fn revocable(s: &Shown) -> Vec<(u64, String)> {
+    s.pieces.iter().filter(|p| p.view.as_ref().is_ok_and(|v| !v.row.draft && v.revoked.is_none())).map(|p| (p.chain, p.id.clone())).collect()
+}
+
+pub fn lands_on(s: &Shown, post: bool, ask: bool, chain: Option<u64>) -> Vec<u64> {
+    let mut on: Vec<u64> = match (post, ask) {
+        (true, false) => s.piece(chain).map(|p| vec![p.chain]).unwrap_or_default(),
+        (true, true) => unposted(s, chain).into_iter().map(|(c, _)| c).collect(),
+        (false, _) => revocable(s).into_iter().map(|(c, _)| c).collect(),
+    };
+    on.dedup();
+    on
+}
+
 #[derive(Clone, Debug)]
 pub struct ShownPiece {
     pub chain: u64,
@@ -254,6 +280,8 @@ pub struct Shown {
     pub exported: Option<Result<String, Said>>,
     pub inner: Option<GoodsInner>,
     pub checked: Option<Result<String, Said>>,
+    pub left: Option<eravon_watch::limit::Left>,
+    pub left_open: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -427,24 +455,13 @@ fn publishable(pieces: &[(u64, Result<Saved, Said>)]) -> bool {
     !pieces.is_empty() && pieces.iter().all(|(_, r)| r.as_ref().is_ok_and(|sv| sv.verdict.formal()))
 }
 
-fn least_deposit(fees: &[eravon_goods::resolve::Fee]) -> Option<(eravon_terms::u256::U256, String, Option<u64>)> {
-    fees.iter().filter_map(|f| f.priced.as_ref().ok().map(|q| (q.deposit, f.token.clone(), f.decimals))).min_by(|a, b| a.0.cmp_u(&b.0))
-}
-
-fn deposit_short(data: &str, addr: &str, pieces: &[(u64, Result<Saved, Said>)]) -> Vec<Short> {
-    let fund = eravon_payways::ways::read(data, addr).map(|w| w.fund).unwrap_or_default();
+fn deposit_short(data: &str, addr: &str, now: u64, pieces: &[(u64, Result<Saved, Said>)]) -> Vec<Short> {
+    let k = eravon_goods::sign::Signer::locked();
     pieces
         .iter()
-        .filter_map(|(chain, r)| {
-            let sv = r.as_ref().ok().filter(|sv| sv.company_refused.is_none())?;
-            let (need, token, decimals) = least_deposit(&sv.resolved.fees)?;
-            let available = if fund.trim().is_empty() {
-                eravon_terms::u256::U256::ZERO
-            } else {
-                let w = crate::house::orders::wire_on(data, addr, *chain).ok()?;
-                eravon_goods::fund::state(&w.t, &w.table, &w.logic, addr, &fund, &token).ok()?.available
-            };
-            (available.cmp_u(&need) == std::cmp::Ordering::Less).then(|| Short { chain: *chain, deposit: need.to_dec(), token, decimals })
+        .filter_map(|(chain, r)| match eravon_goods::fund::cover(&local_ctx(data, addr, now, &k, *chain), r.as_ref().ok()?)? {
+            eravon_goods::fund::Cover::Short { deposit, token, decimals, .. } => Some(Short { chain: *chain, deposit: deposit.to_dec(), token, decimals }),
+            eravon_goods::fund::Cover::Unread(_) => None,
         })
         .collect()
 }
@@ -472,7 +489,10 @@ fn shown_of(data: &str, addr: &str, id: &str, now: u64) -> Shown {
         _ => (id.to_string(), id.to_string(), false, Vec::new(), Vec::new(), (g1::PieceState::Draft, 0, 0)),
     };
     let hashes = pieces.iter().flat_map(|p| g1::terms_hashes(data, addr, &p.id).unwrap_or_default()).collect();
+    let left = eravon_watch::limit::left_of(data, addr, &lead).filter(|l| *l != eravon_watch::limit::Left::Cap(l.n()));
     Shown {
+        left,
+        left_open: None,
         view: pieces.iter().find(|p| p.id == lead).map(|p| p.view.clone()).unwrap_or_else(|| g1::view(data, addr, &lead, now).map_err(|e| Said::bad(e.name(), e.detail()))),
         id: lead,
         group,
@@ -595,12 +615,27 @@ impl Goods {
         s.copied = old.copied;
         s.opened = old.opened;
         s.checked = old.checked;
+        s.left_open = old.left_open;
         self.shown = Some(s);
     }
 
     pub fn search(&mut self, data: &str, addr: &str, q: &str) {
         self.query = q.to_string();
         self.reload(data, addr);
+    }
+
+    pub fn set_left(&mut self, data: &str, addr: &str, now: u64, v: &str) {
+        let Some(id) = self.shown.as_ref().map(|s| s.id.clone()) else { return };
+        match eravon_watch::limit::set_on_page(data, seam::WRITER, addr, now, &id, v) {
+            Ok(_) => {
+                if let Some(s) = self.shown.as_mut() {
+                    s.left_open = None;
+                }
+                self.said = None;
+            }
+            Err((n, d)) => self.said = Some(Said::bad(&n, d)),
+        }
+        self.refresh(data, addr, now);
     }
 
     pub fn show(&mut self, data: &str, addr: &str, id: &str, now: u64) {
@@ -850,6 +885,8 @@ impl Goods {
             leave_after: None,
             home: eravon_goods::opening::of(None, &eravon_goods::opening::factory()),
             open_cells: None,
+            orders_left: None,
+            left_cell: None,
         });
     }
 
@@ -866,6 +903,7 @@ impl Goods {
         match g1::load_edit(data, addr, &lead) {
             Ok(d) => {
                 let cands = g1::own_cands(data, addr, &pieces, &lead, &d.cands);
+                let orders_left = eravon_watch::limit::editing(data, addr, Some(&lead), &d);
                 self.edit = Some(GoodsEdit {
                     chain,
                     chains: chains.clone(),
@@ -888,6 +926,8 @@ impl Goods {
                     leave_after: None,
                     home: home_opening(data, addr),
                     open_cells: None,
+                    orders_left,
+                    left_cell: None,
                 })
             }
             Err(e) => self.said = Some(Said::bad(e.name(), e.detail())),
@@ -922,6 +962,9 @@ impl Goods {
         draft_word: &str,
     ) {
         self.pass = None;
+        if self.left_refused(data, addr) {
+            return;
+        }
         self.store(data, addr, f, now, signer, ok_word, draft_word, false);
         let Some(e) = self.edit.as_mut() else { return };
         if !publishable(&e.pieces) {
@@ -930,7 +973,7 @@ impl Goods {
             }
             return;
         }
-        let short = deposit_short(data, addr, &e.pieces);
+        let short = deposit_short(data, addr, now, &e.pieces);
         self.store(data, addr, f, now, signer, ok_word, draft_word, true);
         if !board || !key.is_open() {
             return;
@@ -960,6 +1003,9 @@ impl Goods {
         draft_word: &str,
     ) {
         self.pass = None;
+        if self.left_refused(data, addr) {
+            return;
+        }
         self.store(data, addr, f, now, signer, ok_word, draft_word, false);
         let Some(e) = self.edit.as_ref() else { return };
         if !publishable(&e.pieces) {
@@ -975,11 +1021,7 @@ impl Goods {
 
     pub fn post_ask(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, chain: Option<u64>) {
         self.pass = None;
-        let unposted: Vec<(u64, String)> = self
-            .shown
-            .as_ref()
-            .map(|s| s.pieces.iter().filter(|p| chain.is_none_or(|c| c == p.chain)).filter(|p| p.view.as_ref().is_ok_and(|v| !v.row.draft && v.revoked.is_none() && v.company.is_none() && v.pending.iter().any(|x| x == g1::POST))).map(|p| (p.chain, p.id.clone())).collect())
-            .unwrap_or_default();
+        let unposted: Vec<(u64, String)> = self.shown.as_ref().map(|s| unposted(s, chain)).unwrap_or_default();
         if unposted.is_empty() {
             self.said = Some(Said::bad("E_GOODS_NOTHING", String::new()));
             return;
@@ -1038,6 +1080,7 @@ impl Goods {
         }
         self.post_all(data, addr, f, now, signer, key, ready, ok_word);
     }
+
 
     #[allow(clippy::too_many_arguments)]
     fn post_all(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, key: &crate::house::orders::Key, ready: Vec<(u64, String)>, ok_word: &str) {
@@ -1105,12 +1148,17 @@ impl Goods {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn revoke(&mut self, data: &str, addr: &str, now: u64, key: &crate::house::orders::Key, live: &dyn Fn() -> bool, word: &str, dir: Result<String, Said>, at_word: &str) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn revoke(&mut self, data: &str, addr: &str, now: u64, key: &crate::house::orders::Key, live: &dyn Fn() -> bool, word: &str, dir: Result<String, Said>, at_word: &str, blocked: &[(u64, String)]) {
         let k = eravon_goods::sign::Signer::locked();
-        let each: Vec<(u64, String)> = self.shown.as_ref().map(|s| s.pieces.iter().filter(|p| p.view.as_ref().is_ok_and(|v| !v.row.draft && v.revoked.is_none())).map(|p| (p.chain, p.id.clone())).collect()).unwrap_or_default();
+        let each: Vec<(u64, String)> = self.shown.as_ref().map(revocable).unwrap_or_default();
         let mut all: Vec<(u64, Result<(), Said>)> = Vec::new();
         let mut done: Vec<String> = Vec::new();
         for (chain, id) in each {
+            if let Some((_, why)) = blocked.iter().find(|(c, _)| *c == chain) {
+                all.push((chain, Err(Said::bad("E_APP_WRITE", why.clone()))));
+                continue;
+            }
             let c = local_ctx(data, addr, now, &k, chain);
             if g1::company_version(data, addr, &id) {
                 let got = dir.clone().and_then(|d| g1::revoke_proposal(&c, &id, &d).map_err(|e| Said::bad(e.name(), e.detail())));
@@ -1123,10 +1171,7 @@ impl Goods {
                 all.push((chain, got.map(|_| ())));
                 continue;
             }
-            let got = crate::house::orders::wire_on(data, addr, chain).and_then(|w| {
-                let mut send = crate::house::orders::GoodsSend { key, addr, w: &w, live, last: None };
-                g1::revoke(&c, &id, &mut send).map_err(|e| { let (n, d) = e.said(); Said::bad(&n, d) })
-            });
+            let got = revoke_piece(&c, key, live, &id);
             if let Ok(tx) = &got {
                 done.push(format!("{word} · {tx}"));
             }
@@ -1135,6 +1180,17 @@ impl Goods {
         self.said = Some(first_bad(&all).unwrap_or_else(|| Said::ok(&done.join("\n"))));
         self.reload(data, addr);
         self.refresh(data, addr, now);
+    }
+
+    fn left_refused(&mut self, data: &str, addr: &str) -> bool {
+        let Some(e) = self.edit.as_ref() else { return false };
+        match eravon_watch::limit::publishable(data, addr, e.id.as_deref(), &e.draft) {
+            Ok(()) => false,
+            Err((n, d)) => {
+                self.said = Some(Said::bad(&n, d));
+                true
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1168,6 +1224,7 @@ impl Goods {
                     e.last = Some(sv);
                 }
                 e.stored = g1::stored(data, addr, e.id.as_deref());
+                e.orders_left = eravon_watch::limit::editing(data, addr, e.id.as_deref(), &e.draft);
                 e.stored_chains = (e.chains.clone(), e.every);
                 if bad.is_none() {
                     e.stored_cands = cands_on;
@@ -1290,6 +1347,9 @@ impl Goods {
             if let Some(a) = &e.ask {
                 x.push(("ask", Out::S(a.name())));
             }
+            if let Some(l) = e.orders_left {
+                x.push(("ordersLeft", orders_left_out(l)));
+            }
             if let Some(sv) = &e.last {
                 let mut l = vec![
                     ("cells", sv.verdict.rows()),
@@ -1391,7 +1451,17 @@ pub(super) fn ctx<'a>(data: &'a str, addr: &'a str, f: &'a Field, now: u64, sign
     g1::Ctx { data, writer: seam::WRITER, now, me: addr, registries: &f.registries, signer, route: eravon_watch::wire_parts(data, addr, chain), chain, mark: None }
 }
 
-pub(super) fn local_ctx<'a>(data: &'a str, addr: &'a str, now: u64, signer: &'a eravon_goods::sign::Signer, chain: u64) -> g1::Ctx<'a> {
+pub(crate) fn revoke_piece(c: &g1::Ctx<'_>, key: &crate::house::orders::Key, live: &dyn Fn() -> bool, id: &str) -> Result<String, Said> {
+    crate::house::orders::wire_on(c.data, c.me, c.chain).and_then(|w| {
+        let mut send = crate::house::orders::GoodsSend { key, addr: c.me, w: &w, live, last: None };
+        g1::revoke(c, id, &mut send).map_err(|e| {
+            let (n, d) = e.said();
+            Said::bad(&n, d)
+        })
+    })
+}
+
+pub(crate) fn local_ctx<'a>(data: &'a str, addr: &'a str, now: u64, signer: &'a eravon_goods::sign::Signer, chain: u64) -> g1::Ctx<'a> {
     g1::Ctx { data, writer: seam::WRITER, now, me: addr, registries: &[], signer, route: eravon_watch::wire_parts(data, addr, chain), chain, mark: None }
 }
 
@@ -1434,8 +1504,15 @@ fn piece_saved_out(chain: u64, r: &Result<Saved, Said>) -> Out {
     }
 }
 
+pub(crate) fn orders_left_out(l: eravon_watch::limit::Left) -> Out {
+    eravon_cli::shared::orders_left(l)
+}
+
 pub(super) fn shown_out(s: &Shown) -> Out {
     let mut m = vec![("id", Out::S(s.id.clone()))];
+    if let Some(l) = s.left {
+        m.push(("ordersLeft", orders_left_out(l)));
+    }
     let pieces: Vec<Out> = s
         .pieces
         .iter()
@@ -1582,7 +1659,13 @@ pub(super) fn shown_out(s: &Shown) -> Out {
 
 pub(crate) fn draft_out(d: &Draft) -> Out {
     let st = |x: &str| Out::S(x.to_string());
-    let own = [(eravon_goods::draft::AUTO_OPEN, d.auto_open.map(Out::B)), (eravon_goods::draft::BUYER_MAY_OPEN, d.buyer_may_open.map(Out::B)), (eravon_goods::draft::OPEN_WINDOW, d.open_window.map(Out::N))];
+    let own = [
+        (eravon_goods::draft::AUTO_OPEN, d.auto_open.map(Out::B)),
+        (eravon_goods::draft::BUYER_MAY_OPEN, d.buyer_may_open.map(Out::B)),
+        (eravon_goods::draft::OPEN_WINDOW, d.open_window.map(Out::N)),
+        (eravon_goods::draft::LIMIT_ORDERS, d.limit_orders.then_some(Out::B(true))),
+        (eravon_goods::draft::MAX_ORDERS, d.max_orders.map(Out::N)),
+    ];
     let mut m = vec![
         ("cands", Out::A(d.cands.iter().map(|c| st(c)).collect())),
         ("deliveryNote", st(&d.delivery_note)),
@@ -1740,6 +1823,8 @@ mod qr_way_out {
             exported: None,
             inner: None,
             checked: None,
+            left: None,
+            left_open: None,
         };
         Goods { shown: Some(shown), ..Goods::blank("") }
     }
@@ -1882,9 +1967,38 @@ mod pass_tests {
 
     #[test]
     fn the_deposit_a_product_needs_at_least_is_the_smallest_among_its_priced_candidates() {
-        let got = super::least_deposit(&[fee(Some(750), "0xaa"), fee(None, "0xaa"), fee(Some(300), "0xaa"), fee(Some(900), "0xaa")]);
+        let got = eravon_goods::fund::least(&[fee(Some(750), "0xaa"), fee(None, "0xaa"), fee(Some(300), "0xaa"), fee(Some(900), "0xaa")]);
         assert_eq!(got, Some((U256::from_u64(300), "0xaa".to_string(), Some(6))), "victim: a seller told the least deposit an order can open with; an unpriced candidate is left out");
-        assert_eq!(super::least_deposit(&[fee(None, "0xaa")]), None, "no priced candidate: nothing to check");
-        assert_eq!(super::least_deposit(&[]), None);
+        assert_eq!(eravon_goods::fund::least(&[fee(None, "0xaa")]), None, "no priced candidate: nothing to check");
+        assert_eq!(eravon_goods::fund::least(&[]), None);
+    }
+}
+
+#[cfg(test)]
+mod one_session {
+    use crate::house::merge::Lands;
+
+    fn open() -> super::GoodsEdit {
+        let mut g = super::Goods::blank("0x00000000000000000000000000000000000000aa");
+        g.new_one(1);
+        g.edit.expect("open")
+    }
+
+    #[test]
+    fn a_saves_landing_takes_its_record_into_the_edit_it_was_pressed_in_and_no_other() {
+        let mut live = open();
+        live.saving = true;
+        let from = live.clone();
+        let mut got = from.clone();
+        got.id = Some("p1".into());
+        <super::GoodsEdit as Lands>::land(&mut live, &from, got.clone(), false);
+        assert_eq!((live.id.as_deref(), live.saving), (Some("p1"), false), "victim: a seller who saves a new product, changes a cell and saves again, and finds two products");
+        let mut later = open();
+        <super::GoodsEdit as Lands>::land(&mut later, &from, got.clone(), false);
+        assert_eq!(later.id, None, "a landing from an edit since left does not land on the one opened after it");
+        let mut read = open();
+        let from = read.clone();
+        <super::GoodsEdit as Lands>::land(&mut read, &from, got, true);
+        assert_eq!(read.id, None, "a read lands nothing into the edit");
     }
 }

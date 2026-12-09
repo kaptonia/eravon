@@ -1,6 +1,6 @@
 mod common;
 
-use common::{node, recorded, seal, Home, Scene};
+use common::{node, recorded, seal, tree, Home, Scene};
 
 fn included(status: u64) -> Option<String> {
     Some(format!("{{\"blockNumber\":\"0x40\",\"gasUsed\":\"0x5208\",\"status\":\"0x{status:x}\",\"transactionHash\":\"0x00\"}}"))
@@ -235,4 +235,94 @@ fn no_home_sends_nothing() {
         assert_ne!(r.code, 0, "{form}: {}", r.text);
     }
     assert_eq!(n.broadcasts(), 0, "nothing broadcast");
+}
+
+#[test]
+fn a_data_folder_named_holds_what_is_sent_and_the_home_is_left_alone() {
+    let h = Home::new("data-home");
+    let d = h.root.join("data-named").join("not-there-yet");
+    let before = tree(&h.home);
+    let n = node();
+    n.set(Scene { refuse: true, ..Scene::default() });
+    let r = h.send_where(&n, |c| {
+        c.env(eravon_os::DATA_VAR, &d);
+    });
+    assert_eq!((r.code, r.get("reason")), (4, "E_UNREACHABLE".to_string()), "{}", r.text);
+    assert_eq!(n.broadcasts(), 1, "sent");
+    assert_eq!(recorded(&h.record_in(&eravon_os::machine::default_for(&d, true))).len(), 1, "landed in the named folder, made where it was not");
+    assert_eq!(tree(&h.home), before, "the system's place for this home: not a byte");
+}
+
+#[test]
+fn a_data_folder_not_named_in_full_is_refused_by_name_and_nothing_is_written() {
+    let h = Home::new("data-rel");
+    let cwd = h.root.join("cwd");
+    std::fs::create_dir_all(&cwd).expect("a working folder");
+    let before = tree(&h.home);
+    let n = node();
+    for rel in ["data", "./data", "../data"] {
+        let r = h.send_where(&n, |c| {
+            c.current_dir(&cwd).env(eravon_os::DATA_VAR, rel);
+        });
+        assert_eq!(r.code, 2, "{rel}: misuse: {}", r.err);
+        assert_eq!(r.err.lines().next().unwrap_or_default(), format!("E_ARGS {}", eravon_os::DATA_VAR), "{rel}: the variable named");
+        assert_eq!(tree(&cwd), Vec::new(), "{rel}: not joined to the current folder");
+        assert_eq!(tree(&h.home), before, "{rel}: not the system's place either");
+    }
+    assert_eq!(n.broadcasts(), 0, "nothing signed or sent");
+}
+
+#[test]
+fn a_data_folder_named_as_a_file_is_refused_where_it_is_read() {
+    let h = Home::new("data-file");
+    let f = h.root.join("a-file");
+    std::fs::write(&f, b"not a folder").expect("a file");
+    let before = tree(&h.home);
+    let n = node();
+    let r = h.send_where(&n, |c| {
+        c.env(eravon_os::DATA_VAR, &f);
+    });
+    assert_ne!(r.code, 0, "{} {}", r.text, r.err);
+    assert_eq!(n.broadcasts(), 0, "nothing signed or sent");
+    assert_eq!(std::fs::read(&f).expect("the file"), b"not a folder", "the file left as it was");
+    assert_eq!(tree(&h.home), before, "not the system's place instead");
+}
+
+#[cfg(unix)]
+#[allow(clippy::permissions_set_readonly_false)]
+#[test]
+fn a_data_folder_without_write_permission_is_refused_where_it_is_written() {
+    let h = Home::new("data-ro");
+    let d = h.root.join("data-ro");
+    std::fs::create_dir_all(&d).expect("a folder");
+    let before = tree(&h.home);
+    let n = node();
+    let mut p = std::fs::metadata(&d).expect("meta").permissions();
+    p.set_readonly(true);
+    std::fs::set_permissions(&d, p.clone()).expect("read-only");
+    let r = h.send_where(&n, |c| {
+        c.env(eravon_os::DATA_VAR, &d);
+    });
+    p.set_readonly(false);
+    std::fs::set_permissions(&d, p).expect("back");
+    assert_ne!(r.code, 0, "{} {}", r.text, r.err);
+    assert_eq!(n.broadcasts(), 0, "nothing signed or sent");
+    assert_eq!(tree(&d), Vec::new(), "nothing written there");
+    assert_eq!(tree(&h.home), before, "not the system's place instead");
+}
+
+#[cfg(unix)]
+#[test]
+fn no_home_with_a_data_folder_named_sends_and_keeps_its_record_there() {
+    let h = Home::new("data-no-home");
+    let d = h.root.join("data-no-home");
+    std::fs::create_dir_all(&d).expect("a folder");
+    let n = node();
+    n.set(Scene { refuse: true, ..Scene::default() });
+    let r = h.send_where(&n, |c| {
+        c.env_remove(eravon_os::HOME_VAR).env(eravon_os::DATA_VAR, &d);
+    });
+    assert_eq!((r.code, r.get("reason")), (4, "E_UNREACHABLE".to_string()), "{} {}", r.text, r.err);
+    assert_eq!(n.broadcasts(), 1, "sent: the home is not asked");
+    assert_eq!(recorded(&h.record_in(&eravon_os::machine::default_for(&d, true))).len(), 1, "kept in the named folder");
 }

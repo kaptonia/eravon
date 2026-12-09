@@ -82,7 +82,7 @@ pub fn machine_at(dir: Option<PathBuf>) {
 pub fn machine_dir() -> R<PathBuf> {
     let d = match MACHINE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         Some(d) => d,
-        None => dir_of_home(eravon_os::user_home())?,
+        None => dir_of_data(eravon_os::data_dir().ok())?,
     };
     clear_empty_claim(&d);
     Ok(d)
@@ -95,11 +95,12 @@ fn clear_empty_claim(dir: &std::path::Path) {
     }
 }
 
-fn dir_of_home(home: Option<PathBuf>) -> R<PathBuf> {
-    let home = home.ok_or_else(|| Fault::Machine("本机标没处放:系统没给出家目录".into()))?;
-    match eravon_os::machine::of(&home) {
+fn dir_of_data(folder: Option<PathBuf>) -> R<PathBuf> {
+    let folder = folder.ok_or_else(|| Fault::Machine("本机标没处放:系统没给出家目录".into()))?;
+    match eravon_os::machine::of(&folder) {
         Ok((dir, _)) => Ok(dir),
         Err(eravon_os::machine::Unread::NoHome) => Err(Fault::Machine("本机标没处放:系统没给出家目录".into())),
+        Err(eravon_os::machine::Unread::NotAbsolute(p)) => Err(Fault::Machine(format!("本机数据夹要写成完整的路径:{}={}", eravon_os::DATA_VAR, p.display()))),
         Err(eravon_os::machine::Unread::PointerShape(at)) => Err(Fault::Machine(format!("本机目录的指针不是一行路径:{}", at.display()))),
         Err(eravon_os::machine::Unread::Pointer(at, e)) => Err(Fault::Machine(format!("本机目录的指针读不出:{}:{e}", at.display()))),
     }
@@ -612,7 +613,7 @@ mod tests {
 
     #[test]
     fn no_home_is_nowhere_to_keep_the_mark() {
-        assert_eq!(dir_of_home(None).err().expect("refused").name(), "E_STORE_MACHINE");
+        assert_eq!(dir_of_data(None).err().expect("refused").name(), "E_STORE_MACHINE");
     }
 
     #[test]

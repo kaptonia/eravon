@@ -871,7 +871,7 @@ mod tests {
         let (signer, emitter, other) = (format!("0x{}", "bb".repeat(20)), format!("0x{}", "dd".repeat(20)), format!("0x{}", "ee".repeat(20)));
         let record = k1::audit::Record { chain_id: 1, block_number: 7, block_timestamp: 1, tx: "0x01".into(), sender: signer.clone(), hash: format!("0x{}", "11".repeat(32)), verdict: k1::audit::Verdict::Counted, entry: None };
         let kept = crate::judged::Judged::Shows(record);
-        let log = Log { address: emitter.clone(), topics: Vec::new(), data: Vec::new(), block: 7, log_index: 0, tx: "0x01".into() };
+        let log = Log { address: emitter.clone(), topics: Vec::new(), data: Vec::new(), block: 7, log_index: 0, tx_index: None, tx: "0x01".into() };
         let ev = Codes(std::cell::Cell::new(0));
         let mut codes = std::collections::BTreeMap::new();
         let mut new = std::collections::BTreeMap::new();

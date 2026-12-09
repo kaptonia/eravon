@@ -248,17 +248,19 @@ impl Shell {
         let key = crate::house::orders::Key::of(&self.desk.session, &self.desk.addr);
         let shown = self.desk.shown();
         let round = self.desk.sh.seller.page() == Some(crate::house::seller::Page::Orders) && self.desk.sh.seller.orders.as_ref().is_some_and(|o| o.fresh_for(&addr) && o.order.is_some());
-        self.spawn_orders(Site::Page, true, move |cur, t| {
-            let key = key.bound(t);
-            if !cur.fresh_for(&addr) {
-                return crate::house::orders::Orders::backstop(&data, &addr, now, &key, &shown);
-            }
-            let mut o = cur;
-            o.scan(&data, &addr, now, &key);
-            if round {
-                o.poll_quiet(&data, &addr, now, &key);
-            }
-            o
+        self.quietly(|sh| {
+            sh.spawn_orders(Site::Page, true, move |cur, t| {
+                let key = key.bound(t);
+                if !cur.fresh_for(&addr) {
+                    return crate::house::orders::Orders::backstop(&data, &addr, now, &key, &shown);
+                }
+                let mut o = cur;
+                o.scan(&data, &addr, now, &key);
+                if round {
+                    o.poll_quiet(&data, &addr, now, &key);
+                }
+                o
+            })
         });
         self.desk.tr.push(crate::house::action::Action::OrderScan, eravon_orders::mark::FEATURE, if round { "同步 · 补扫与本单一轮" } else { "同步 · 补扫" }.into());
     }
@@ -299,21 +301,63 @@ impl Shell {
             }
             return;
         }
-        if let Some(x) = self.desk.sh.paylink.as_mut() {
+        if self.house_in_flight(Kind::PayLink) {
+            self.desk.busy_said();
+            return;
+        }
+        for x in [Some(&mut pl), self.desk.sh.paylink.as_mut()].into_iter().flatten() {
             x.wants_open = false;
+            x.opened = None;
+            x.opened_for.clear();
         }
         self.desk.pl_payout = None;
         let (data, registries, now) = (self.desk.data.clone(), self.desk.sh.seller.field.registries.clone(), self.desk.now());
         let buyer = crate::house::shell::current_key(&data, Seat::Buyer).unwrap_or_default();
         let from = Some(pl.clone());
+        let (seen, page, opening) = (self.desk.pay_seen.clone(), pl.page, pl.link.trim().to_string());
+        if let Ok(mut s) = seen.lock() {
+            *s = None;
+        }
         if !self.house_spawn(Kind::PayLink, Site::Page, Ask::Asked, move |_| {
             let text = pl.link.clone();
-            pl.open_link(&text, &buyer, &data, &registries, now);
+            pl.open_landing(&text, &buyer, &data, &registries, now, &|o| {
+                if let Ok(mut s) = seen.lock() {
+                    *s = Some((page, opening.clone(), o.clone()));
+                }
+            });
             pl.company_on = crate::house::orders::company_mode(&data, &buyer).is_some();
             Landed::PayLink(Box::new(Pass::new(from, pl, false)))
         }) {
             self.desk.busy_said();
         }
+    }
+
+    pub(crate) fn paylink_seen(&mut self) {
+        if !self.house_in_flight(Kind::PayLink) {
+            return;
+        }
+        let Some((page, opening, o)) = self.desk.pay_seen.lock().ok().and_then(|mut s| s.take()) else { return };
+        if crate::house::paylink::gone(Some(page), self.desk.sh.paylink.as_ref()) {
+            return;
+        }
+        if let Some(x) = self.desk.sh.paylink.as_mut() {
+            x.opened = Some(Ok(o));
+            x.opened_for = opening;
+        }
+    }
+
+    pub(crate) fn spawn_paylink_reread(&mut self) {
+        if self.house_in_flight(Kind::PayLink) {
+            return;
+        }
+        let Some(mut pl) = self.desk.sh.paylink.clone().filter(|p| matches!(p.verified(), Some(Ok(o)) if !o.steps.iter().any(|(_, s)| matches!(s, eravon_cli::deskops::paypage::State::Due)))) else { return };
+        let (data, registries, now) = (self.desk.data.clone(), self.desk.sh.seller.field.registries.clone(), self.desk.now());
+        let buyer = crate::house::shell::current_key(&data, Seat::Buyer).unwrap_or_default();
+        let from = Some(pl.clone());
+        let _ = self.house_spawn(Kind::PayLink, Site::Page, Ask::Asked, move |_| {
+            pl.reread(&buyer, &data, &registries, now);
+            Landed::PayLink(Box::new(Pass::new(from, pl, true)))
+        });
     }
 
     pub(crate) fn spawn_pl_act(&mut self, site: Site, f: impl FnOnce(&mut crate::house::paylink::PayLink, &eravon_vault::session::Session, &str, &Ticket) + Send + 'static) -> bool {
@@ -619,5 +663,52 @@ impl Shell {
         self.desk.tr.push(act, eravon_literals::trace::Feature::H1, format!("{} · {name}", act.name()));
         self.desk.flush();
         true
+    }
+}
+
+#[cfg(test)]
+mod paylink_landing_tests {
+    use crate::house::paylink::PayLink;
+    use crate::task::Kind;
+    use eravon_cli::deskops::paypage::{Opened, State, PL_STEP_BOOK, PL_STEP_PAYLOAD};
+
+    fn opened(st: State) -> Opened {
+        Opened { steps: vec![(PL_STEP_PAYLOAD, State::Pass), (PL_STEP_BOOK, st)], title: "t".into(), amount: "1".into(), token: String::new(), seller_key: String::new(), t1: 0, t2: 0, rungs: Vec::new(), terms_text: None, expiry: 0, cands: Vec::new(), quotes: Vec::new(), chain_id: 1, logic: String::new(), open_window: 0, link: Vec::new(), listing: Vec::new(), source: String::new(), balance: None, decimals: None, gap: None, segments: Vec::new(), deposit_short: Vec::new(), stage_waits: false, series_held: None }
+    }
+
+    #[test]
+    fn pulling_down_while_checks_are_due_starts_nothing_and_a_landing_with_no_open_in_flight_is_dropped() {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.sh.paylink = Some(PayLink { link: "eravon://a".into(), opened_for: "eravon://a".into(), opened: Some(Ok(opened(State::Due))), page: 3, ..PayLink::default() });
+        sh.spawn_paylink_reread();
+        assert!(!sh.house_in_flight(Kind::PayLink), "victim: a buyer whose pull starts a second reading over checks still landing");
+        if let Ok(mut s) = sh.desk.pay_seen.lock() {
+            *s = Some((3, "eravon://a".into(), opened(State::Pass)));
+        }
+        sh.paylink_seen();
+        let Some(Some(Ok(o))) = sh.desk.sh.paylink.as_ref().map(|p| p.opened.clone()) else { panic!("the page stays opened") };
+        assert!(matches!(o.steps[1].1, State::Due), "victim: a buyer shown a reading from an opening that already ended");
+
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        assert!(sh.house_spawn(Kind::PayLink, crate::house::desk::Site::Page, crate::house::flow::Ask::Asked, move |_| {
+            let _ = wait.recv();
+            crate::house::landed::Landed::Sync(None, None)
+        }));
+        if let Some(p) = sh.desk.sh.paylink.as_mut() {
+            p.link = "eravon://b".into();
+        }
+        if let Ok(mut s) = sh.desk.pay_seen.lock() {
+            *s = Some((3, "eravon://a".into(), opened(State::Pass)));
+        }
+        sh.paylink_seen();
+        let p = sh.desk.sh.paylink.clone().unwrap_or_default();
+        assert!(matches!(&p.opened, Some(Ok(o)) if matches!(o.steps[1].1, State::Pass)), "victim: a buyer left looking at a blank page while each check lands");
+        assert!(p.verified().is_none(), "victim: a buyer shown the checks of the link he opened as those of the link he has since typed");
+        if let Ok(mut s) = sh.desk.pay_seen.lock() {
+            *s = Some((2, "eravon://a".into(), opened(State::Fail("E_X".into(), "x".into()))));
+        }
+        sh.paylink_seen();
+        assert!(matches!(&sh.desk.sh.paylink.as_ref().and_then(|p| p.opened.clone()), Some(Ok(o)) if matches!(o.steps[1].1, State::Pass)), "a landing for another page is dropped");
+        let _ = go.send(());
     }
 }

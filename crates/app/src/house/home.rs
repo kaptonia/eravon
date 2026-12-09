@@ -33,10 +33,44 @@ pub struct Home {
 pub const ORDER_ROWS: usize = 6;
 pub const ACTIVITY_ROWS: usize = 10;
 
-pub fn ranked(a: &mut Vec<eravon_home::activity::Act>) {
+pub fn listed(v: Vec<Note>) -> Vec<Note> {
+    notes::listed(v, crate::house::i18n::is_phone())
+}
+
+pub fn ranked(a: &mut [eravon_home::activity::Act]) {
     a.sort_by(eravon_home::activity::Act::order_of);
+}
+
+pub fn top(a: &[eravon_home::activity::Act]) -> &[eravon_home::activity::Act] {
     let unread = a.iter().filter(|x| x.unread.is_some()).count();
-    a.truncate(ACTIVITY_ROWS + unread);
+    &a[..a.len().min(ACTIVITY_ROWS + unread)]
+}
+
+pub fn more(a: &[eravon_home::activity::Act]) -> bool {
+    a.len() > top(a).len()
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Find {
+    pub q: String,
+    pub from: String,
+    pub to: String,
+}
+
+impl Find {
+    pub fn week(now: u64) -> Find {
+        const DAY: u64 = 86_400;
+        Find { q: String::new(), from: eravon_orders::when::day(now.saturating_sub(6 * DAY)), to: eravon_orders::when::day(now) }
+    }
+}
+
+pub fn found<'a>(lang: crate::house::i18n::Lang, a: &'a [eravon_home::activity::Act], f: &Find) -> Result<Vec<&'a eravon_home::activity::Act>, Said> {
+    let (from, to) = (eravon_orders::day::bound(&f.from).map_err(said)?, eravon_orders::day::bound(&f.to).map_err(said)?);
+    let q = f.q.trim().to_lowercase();
+    let hit = |x: &eravon_home::activity::Act| {
+        q.is_empty() || [x.order.clone(), crate::house::orders::order_label(&x.order), x.product.clone(), x.say.clone(), crate::house::i18n::library(lang, &x.say)].iter().any(|w| w.to_lowercase().contains(&q))
+    };
+    Ok(a.iter().filter(|x| x.unread.is_none() && hit(x) && eravon_orders::when::within(x.at, from.as_deref(), to.as_deref())).collect())
 }
 
 pub fn short_of(parts: &[(u64, bool)]) -> Vec<u64> {
@@ -126,8 +160,8 @@ impl Home {
         let chain_t = now.as_ref().map(|x| x.0).unwrap_or(0);
         let goods_notes = goods_notes(chain_t);
         let cards = eravon_home::cards::cards(&w, data, addr, &tbl, chain_t);
-        let activity = eravon_home::activity::recent(&w, data, addr, &tbl, ACTIVITY_ROWS).map_err(said);
-        let ns = notes::notes(&w, data, addr, &tbl, &goods_notes).map_err(said);
+        let activity = eravon_home::activity::recent(&w, data, addr, &tbl, usize::MAX).map_err(said);
+        let ns = notes::notes(&w, data, addr, &tbl, &goods_notes).map(listed).map_err(said);
         let mut local_err = None;
         let marks = notes::marks(data, addr).map_err(|e| local_err = Some(e)).ok();
         let (badge, system) = match (&ns, &marks) {
@@ -227,7 +261,7 @@ impl Home {
         match &self.activity {
             Ok(v) => m.push((
                 "activity",
-                Out::A(v.iter().map(act_out).collect()),
+                Out::A(top(v).iter().map(act_out).collect()),
             )),
             Err(e) => m.push(("activity", e.out())),
         }
@@ -351,11 +385,15 @@ mod merge_tests {
     use eravon_home::activity::Act;
 
     fn act(at: u64, tx: &str) -> Act {
-        Act { at, block: 0, pos: 0, order: String::new(), say: String::new(), tx: tx.to_string(), unread: None }
+        Act { at, block: 0, tx_index: None, pos: 0, order: String::new(), product: String::new(), say: String::new(), tx: tx.to_string(), unread: None }
     }
 
     fn on(at: u64, block: u64, pos: u64, say: &str, tx: &str) -> Act {
-        Act { at, block, pos, order: String::new(), say: say.to_string(), tx: tx.to_string(), unread: None }
+        Act { at, block, tx_index: None, pos, order: String::new(), product: String::new(), say: say.to_string(), tx: tx.to_string(), unread: None }
+    }
+
+    fn at_tx(index: u64, pos: u64, say: &str, tx: &str) -> Act {
+        Act { tx_index: Some(index), ..on(96, 106, pos, say, tx) }
     }
 
     fn says(a: &[Act]) -> Vec<&str> {
@@ -381,6 +419,22 @@ mod merge_tests {
     }
 
     #[test]
+    fn two_records_of_one_block_come_in_the_chains_transaction_order_whatever_the_hash() {
+        for (h1, h2) in [("0x00", "0xff"), ("0xff", "0x00")] {
+            let mut a = vec![at_tx(1, 0, "pay", h1), at_tx(2, 0, "open", h2)];
+            super::ranked(&mut a);
+            assert_eq!(says(&a), ["open", "pay"], "victim: a buyer who sent two transactions in one block and sees them upside down on the home page");
+        }
+    }
+
+    #[test]
+    fn a_record_and_an_event_of_one_block_meet_on_the_transaction_order_then_the_log_order() {
+        let mut a = vec![at_tx(5, 0, "deploy", "0xff"), at_tx(3, 7, "seated", "0x00"), at_tx(3, 8, "opened", "0x00")];
+        super::ranked(&mut a);
+        assert_eq!(says(&a), ["deploy", "opened", "seated"], "victim: a buyer whose later transaction is shown under events of an earlier one in the same block");
+    }
+
+    #[test]
     fn a_later_second_comes_first() {
         let mut a = vec![on(95, 104, 9, "pay", "0xff"), on(96, 105, 0, "open", "0x00")];
         super::ranked(&mut a);
@@ -393,6 +447,8 @@ mod merge_tests {
         for flip in [false, true] {
             let mut a: Vec<Act> = (0..=n).map(|i| on(96, 100 + i, 0, &format!("row-{i}"), &format!("0x{:02x}", if flip { i } else { 255 - i }))).collect();
             super::ranked(&mut a);
+            assert!(super::more(&a), "victim: a buyer with one event past the home rows and no way to it");
+            let a = super::top(&a).to_vec();
             assert_eq!(a.len(), super::ACTIVITY_ROWS);
             assert!(!a.iter().any(|x| x.say == "row-0") && a[0].say == format!("row-{n}"), "victim: a buyer whose newest event was cut behind an older one of the same second: {:?}", says(&a));
         }
@@ -402,8 +458,35 @@ mod merge_tests {
     fn activity_of_many_chains_is_ranked_before_it_is_cut() {
         let mut a: Vec<Act> = (0..10).map(|i| act(100 + i, &format!("a{i}"))).chain((0..3).map(|i| act(500 + i, &format!("b{i}")))).collect();
         super::ranked(&mut a);
+        let a = super::top(&a).to_vec();
         assert_eq!(a.len(), super::ACTIVITY_ROWS);
         assert!(a.iter().take(3).all(|x| x.tx.starts_with('b')), "victim: a seller whose second chain's newer activity was cut behind a full first chain: {:?}", a.iter().map(|x| &x.tx).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn more_activity_finds_by_order_item_or_event_within_the_days_and_starts_at_the_last_week() {
+        const DAY: u64 = 86_400;
+        let now = 1_780_000_000;
+        let mut a = vec![
+            Act { order: "N-0007".into(), product: "Tea set".into(), say: "部署".into(), ..act(now - 3 * DAY, "0x01") },
+            Act { order: "N-0008".into(), product: "Lamp".into(), say: "部署".into(), ..act(now - 9 * DAY, "0x02") },
+            Act { order: "N-0009".into(), unread: Some(("E_X".into(), "d".into())), ..act(0, "") },
+        ];
+        let lang = crate::house::i18n::Lang::Zh;
+        let week = super::Find::week(now);
+        assert_eq!((week.from.as_str(), week.to.as_str()), (eravon_orders::when::day(now - 6 * DAY).as_str(), eravon_orders::when::day(now).as_str()), "the page opens on the last seven days, today included");
+        let tx = |v: Vec<&Act>| v.iter().map(|x| x.tx.clone()).collect::<Vec<_>>();
+        assert_eq!(tx(super::found(lang, &a, &week).unwrap()), ["0x01"], "victim: a buyer shown last month's events under a this-week range");
+        let all = super::Find::default();
+        assert_eq!(tx(super::found(lang, &a, &all).unwrap()), ["0x01", "0x02"], "a cleared range keeps every event; the unreadable order stays on home only");
+        for q in ["n-0008", "lamp"] {
+            assert_eq!(tx(super::found(lang, &a, &super::Find { q: q.into(), ..all.clone() }).unwrap()), ["0x02"], "victim: a buyer whose search by {q} misses the order");
+        }
+        a[1].say = "seller-redrew".into();
+        let shown = crate::house::i18n::library(lang, "seller-redrew");
+        assert_eq!(tx(super::found(lang, &a, &super::Find { q: shown, ..all.clone() }).unwrap()), ["0x02"], "the event is found by the words on screen");
+        let bad = super::found(lang, &a, &super::Find { from: "2026-1-1".into(), ..all });
+        assert_eq!(bad.map(|_| ()).unwrap_err().name, "E_ORDERS_DATE", "a malformed day is named, not read as no range");
     }
 
     #[test]

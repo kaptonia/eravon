@@ -349,7 +349,7 @@ impl Win {
     }
 
     pub(super) fn none_yet(&self, ui: &mut egui::Ui, kind: crate::task::Kind, n: usize) -> bool {
-        let reading = n == 0 && self.shell.page_in_flight(kind);
+        let reading = self.shell.skeleton_due(kind, n);
         if reading {
             eravon_ui::states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO);
         }
@@ -383,9 +383,13 @@ impl Win {
     }
 
     pub(super) fn sheet_pick<B>(ctx: &egui::Context, id: &str, width: f32, body: impl FnOnce(&mut egui::Ui, &mut Keys) -> B) -> (B, Option<usize>, bool) {
+        Self::sheet_pick_as(ctx, sheet::Spec::new(id, width), body)
+    }
+
+    pub(super) fn sheet_pick_as<B>(ctx: &egui::Context, spec: sheet::Spec<'_>, body: impl FnOnce(&mut egui::Ui, &mut Keys) -> B) -> (B, Option<usize>, bool) {
         let mut keys = Keys::default();
         let acting = sheet_acting(ctx);
-        let out = sheet::show(ctx, sheet::Spec::new(id, width), &mut keys, body, |ui, k| {
+        let out = sheet::show(ctx, spec, &mut keys, body, |ui, k| {
             let mut hit = None;
             for (i, (label, tone, on)) in k.go.iter().enumerate() {
                 if go_key(ui, label, *tone, *on, i == 0, acting).clicked() {
@@ -542,20 +546,18 @@ impl Win {
     }
 
     pub(super) fn write_banner(&mut self, ui: &mut egui::Ui, w: crate::house::shell::Write) -> bool {
-        let cause = self.shell.write_cause(w);
-        self.write_banner_said(ui, cause)
-    }
-
-    pub(super) fn write_banner_on(&mut self, ui: &mut egui::Ui, w: crate::house::shell::Write, chain: u64) -> bool {
-        let cause = self.shell.write_cause_on(w, chain);
-        self.write_banner_said(ui, cause)
-    }
-
-    fn write_banner_said(&mut self, ui: &mut egui::Ui, cause: Option<&'static str>) -> bool {
-        let Some(cause) = cause else { return true };
+        let Some(cause) = self.shell.write_cause(w) else { return true };
         let why = crate::house::shown::said::write_why(crate::lang::lang(), cause);
         let _ = states::banner(ui, states::Banner::Warn, &why, |_| false);
         false
+    }
+
+    pub(super) fn write_banner_each(&mut self, ui: &mut egui::Ui, chains: &[u64]) -> Vec<u64> {
+        let chains = self.shell.chains_to_write(chains);
+        if let Some(why) = self.shell.write_said_each(&chains) {
+            let _ = states::banner(ui, states::Banner::Warn, &why, |_| false);
+        }
+        self.shell.chains_open(&chains)
     }
 
     pub(super) fn said_box(&self, ui: &mut egui::Ui, id: &str, s: &crate::house::seller::Said, next: &str) {
@@ -607,7 +609,7 @@ impl Win {
     fn time_ask_modal(&mut self, ctx: &egui::Context) {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::t(k);
         let d = &self.shell.desk.sh;
-        let say = [d.seller.goods.as_ref().and_then(|x| x.ask.clone()), d.seller.orders.as_ref().and_then(|x| x.ask.clone()), d.buyer_orders.as_ref().and_then(|x| x.ask.clone()), d.paylink.as_ref().and_then(|x| x.ask.clone())]
+        let say = [d.seller.goods.as_ref().and_then(|x| x.ask.clone()), d.seller.orders.as_ref().and_then(|x| x.open.ask.clone()), d.buyer_orders.as_ref().and_then(|x| x.ask.clone()), d.paylink.as_ref().and_then(|x| x.ask.clone())]
             .into_iter()
             .flatten()
             .next()

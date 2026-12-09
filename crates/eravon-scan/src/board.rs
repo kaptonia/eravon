@@ -176,6 +176,7 @@ mod tests {
             data: a1::abi::encode(&[a1::abi::Val::Bytes(document.to_vec())]),
             block: 7,
             log_index: 2,
+            tx_index: None,
             tx: "0xAB".into(),
         }
     }

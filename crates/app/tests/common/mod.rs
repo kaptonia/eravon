@@ -285,7 +285,7 @@ impl Home {
     pub fn lay_released(&self, fixture: &str) {
         let at = Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
         let machine = at.join("home").join("Library").join("Application Support").join("ERAVON");
-        copy_tree(&machine, &eravon_os::machine::default_dir(&self.home));
+        copy_tree(&machine, &eravon_os::machine::default_dir(&eravon_os::machine::pointer_dir(&self.home)));
         copy_tree(&at.join("data"), &self.data);
     }
 
@@ -318,13 +318,17 @@ impl Home {
     }
 
     pub fn machine(&self) -> PathBuf {
-        eravon_os::machine::of(&self.home).expect("the machine folder").0
+        eravon_os::machine::of(&eravon_os::machine::pointer_dir(&self.home)).expect("the machine folder").0
     }
 
     pub fn record(&self) -> PathBuf {
+        self.record_in(&self.machine())
+    }
+
+    pub fn record_in(&self, machine: &Path) -> PathBuf {
         let a = |x: &str| -> [u8; 20] { eravon::hexfmt::decode(x).and_then(|b| b.try_into().ok()).expect("an account") };
         let call = transfer_data();
-        eravon_send::sent::place(&self.machine(), CHAIN, &a(&self.address), &a(TOKEN), &call, &[0u8; 32])
+        eravon_send::sent::place(machine, CHAIN, &a(&self.address), &a(TOKEN), &call, &[0u8; 32])
     }
 }
 

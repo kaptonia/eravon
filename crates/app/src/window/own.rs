@@ -1,8 +1,32 @@
 use super::*;
 
+pub(super) fn task_key(k: crate::task::Kind) -> Key {
+    k.doing(false, false)
+}
+
+pub(super) fn action_word(a: &Action) -> Option<Key> {
+    let _ = a;
+    None
+}
+
+pub(super) fn gate_word(gated: &[(crate::task::Kind, Key)]) -> Option<Key> {
+    let _ = gated;
+    None
+}
+
 pub(super) fn task_long(k: crate::task::Kind) -> bool {
     use crate::task::Kind;
     !matches!(k, Kind::Vault | Kind::Sync | Kind::Home | Kind::BHome | Kind::Remind | Kind::Archive | Kind::Path | Kind::Keep)
+}
+
+pub(super) fn held_amount(wei: u128, say: impl Fn(&str) -> String) -> eravon_ui::layer::Amount {
+    let tip = crate::house::coin::figure_tip(crate::lang::lang(), &wei.to_string(), Some(u64::from(eravon_literals::constants::NATIVE_DECIMALS)));
+    eravon_ui::layer::Amount::new(say(&tip.shown), say(&tip.whole))
+}
+
+pub(super) fn no_amount(words: impl Into<String>) -> eravon_ui::layer::Amount {
+    let w = words.into();
+    eravon_ui::layer::Amount::new(w.clone(), w)
 }
 
 impl Win {
@@ -68,8 +92,10 @@ impl Win {
     }
 
     pub(super) fn own_net_go(&mut self, now: f64) {
-        let _ = now;
         let _ = self.house(crate::house::act::Act::with(crate::house::action::Action::Refresh, &[]));
+        if self.own_gas_payer().is_some() {
+            self.act(Action::ReadChainGas, now);
+        }
     }
 }
 
@@ -376,8 +402,20 @@ impl Win {
         }
     }
 
-    pub(super) fn own_gas_fact(&self) -> Option<(Mark, eravon_ui::layer::Amount)> {
-        self.house_gas_fact()
+    pub(super) fn own_gas_payer(&self) -> Option<crate::key::Address> {
+        self.shell.anchor
+    }
+
+    pub(super) fn own_gas_unit(&self, chain: Option<u64>) -> Option<&'static str> {
+        match chain {
+            Some(c) => eravon_literals::constants::native_of(c),
+            None => Some(eravon_literals::constants::NATIVE_SYMBOL),
+        }
+    }
+
+    pub(super) fn own_id_middle(&self) -> Option<(&'static str, Mark, String)> {
+        let (m, said) = self.house_gas_fact().map(|(m, a)| (m, a.shown)).unwrap_or_else(|| (Mark::Todo, t(Key::SetNotRead).to_string()));
+        Some((t(Key::IdGas), m, said))
     }
 
     pub(super) fn own_primary_how(&self, primary: Option<&crate::identity::Row>) -> Option<(String, String)> {
@@ -436,4 +474,42 @@ impl Win {
 
 pub(super) fn own_net_key(ui: &mut egui::Ui, bare: bool, phase: Phase) -> bool {
     key::show(ui, key::Key::new(t(Key::LeftRefresh), Role::Secondary).enabled(!bare).phase(phase)).clicked()
+}
+
+#[cfg(test)]
+mod gate_word_tests {
+    use super::*;
+    use crate::task::Kind;
+
+    fn win() -> Win {
+        let shell = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        fresh_win(shell, Typed::default(), Ux::default())
+    }
+
+    fn asked(w: &mut Win, a: &Action, started: Kind) {
+        w.ux.acting = action_word(a);
+        let _ = w.told(Applied::Started(started), None, 0.0);
+        w.ux.acting = None;
+    }
+
+    #[test]
+    fn work_carried_past_the_passcode_gate_is_named_by_its_own_kind() {
+        let ctx = egui::Context::default();
+        let mut w = win();
+        let export = Action::ExportBackup { pin: Default::default(), password: Default::default(), again: Default::default(), dir: String::new() };
+        asked(&mut w, &export, Kind::Vault);
+        w.shell.vault_said = Some(Applied::Started(Kind::Backup));
+        w.land(&ctx, 0.0);
+        assert_eq!(w.word_of(Kind::Backup), task_key(Kind::Backup), "victim: a user exporting a backup whose status line reads the passcode gate's work");
+        assert_ne!(t(w.word_of(Kind::Backup)), t(task_key(Kind::Vault)));
+    }
+
+    #[test]
+    fn work_started_without_the_gate_keeps_its_own_kind_word() {
+        let mut w = win();
+        asked(&mut w, &Action::Measure, Kind::Archive);
+        assert_eq!(w.word_of(Kind::Archive), task_key(Kind::Archive));
+        asked(&mut w, &Action::Unlock { pin: Default::default() }, Kind::Vault);
+        assert_eq!(w.word_of(Kind::Vault), task_key(Kind::Vault), "the gate itself is still named as the passcode work");
+    }
 }

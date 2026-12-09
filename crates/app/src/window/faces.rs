@@ -42,6 +42,18 @@ pub fn refuse_arguments() -> i32 {
     2
 }
 
+pub fn data_line(given: &str) -> String {
+    format!("E_ARGS {} is not a full path: {given}", eravon_os::DATA_VAR)
+}
+
+pub fn refuse_data() -> Option<i32> {
+    let Err(eravon_os::NoData::NotAbsolute(p)) = crate::platform::data_dir() else { return None };
+    speak_this_machines_language();
+    let given = p.display().to_string();
+    without_window(&data_line(&given), fill2(Key::SaidNoWindowData, eravon_os::DATA_VAR, &given));
+    Some(2)
+}
+
 pub(super) fn without_window(line: &str, sentence: String) {
     crate::platform::say_without_window(line, &sentence);
 }
@@ -70,6 +82,8 @@ pub(super) fn fresh_win(shell: Shell, typed: Typed, ux: Ux) -> Win {
         motion_asked: None,
         painted_lang: crate::lang::lang(),
         drops: None,
+        drop_window: crate::platform::drops::Window::Other,
+        drop_at: None,
     }
 }
 

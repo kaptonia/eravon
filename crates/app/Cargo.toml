@@ -47,9 +47,13 @@ eravon-galeed = { path = "../eravon-galeed" }
 eravon-recheck = { path = "../eravon-recheck" }
 eravon-export = { path = "../eravon-export" }
 eravon-statement = { path = "../eravon-statement" }
+eravon-dossier = { path = "../eravon-dossier" }
 eravon-glue = { path = "../eravon-glue" }
 eravon-seal = { path = "../eravon-seal" }
 eravon-send = { path = "../eravon-send" }
+pdf-writer = "0.15"
+subsetter = { version = "0.2.6", default-features = false }
+skrifa = { version = "0.40", default-features = false, features = ["std"] }
 eframe = { version = "0.34", default-features = false, features = ["glow"], optional = true }
 arboard = { version = "3.6.1", default-features = false, features = ["image-data"], optional = true }
 raw-window-handle = { version = "0.6", optional = true }
@@ -61,6 +65,7 @@ log = { version = "0.4", optional = true }
 winit = { version = "0.30", default-features = false, features = ["x11"], optional = true }
 smithay-client-toolkit = { version = "0.19.2", default-features = false, optional = true }
 wayland-client = { version = "0.31", features = ["system"], optional = true }
+x11-dl = { version = "2.21", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rfd = { version = "0.17", default-features = false, optional = true }
@@ -74,7 +79,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 [features]
 default = ["desktop"]
-desktop = ["dep:eframe", "dep:arboard", "dep:raw-window-handle", "dep:rfd", "dep:log", "dep:winit", "dep:smithay-client-toolkit", "dep:wayland-client", "dep:wgpu"]
+desktop = ["dep:eframe", "dep:arboard", "dep:raw-window-handle", "dep:rfd", "dep:log", "dep:winit", "dep:smithay-client-toolkit", "dep:wayland-client", "dep:x11-dl", "dep:wgpu"]
 real-notify = []
 
 [dev-dependencies]

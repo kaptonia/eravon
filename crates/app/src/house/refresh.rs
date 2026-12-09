@@ -691,6 +691,42 @@ pub struct Leg {
 }
 
 pub const TRIP_WITHIN_SECS: u64 = 120;
+pub const TRIP_EARLY_SECS: u64 = 10;
+pub const SYNC_SAID_SECS: u64 = 3;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Trip {
+    pub started: u64,
+    pub fresh: bool,
+    pub early: bool,
+}
+
+impl Trip {
+    pub fn begun(at: u64) -> Trip {
+        Trip { started: at, fresh: false, early: false }
+    }
+
+    pub fn landed(&mut self, fresh: bool) {
+        self.fresh |= fresh;
+    }
+
+    pub fn early_due(&self, now: u64) -> bool {
+        self.fresh && !self.early && now.saturating_sub(self.started) >= TRIP_EARLY_SECS
+    }
+
+    pub fn shown_early(&mut self) {
+        self.early = true;
+        self.fresh = false;
+    }
+
+    pub fn ends_shown(&self) -> bool {
+        self.fresh
+    }
+
+    pub fn early_in(&self, now: u64) -> Option<u64> {
+        (self.fresh && !self.early).then(|| self.started.saturating_add(TRIP_EARLY_SECS).saturating_sub(now))
+    }
+}
 
 pub fn trip_within() -> std::time::Duration {
     std::time::Duration::from_secs(TRIP_WITHIN_SECS)
@@ -876,5 +912,38 @@ mod tests {
             assert_eq!(stale == [Reading::Order], c == Cause::Landed, "{c:?}: {stale:?}");
         }
         assert!(Cause::Period.stales().contains(&Reading::Seat) && Cause::Page.stales().contains(&Reading::Seat));
+    }
+}
+
+#[cfg(test)]
+mod trip_tests {
+    use super::{Trip, TRIP_EARLY_SECS};
+
+    fn shows(lands: &[(u64, bool)], ticks: &[u64], end: u64) -> usize {
+        let mut t = Trip::begun(0);
+        let mut n = 0;
+        let mut events: Vec<(u64, Option<bool>)> = lands.iter().map(|(at, f)| (*at, Some(*f))).chain(ticks.iter().map(|at| (*at, None))).collect();
+        events.sort_by_key(|(at, _)| *at);
+        for (at, e) in events.into_iter().filter(|(at, _)| *at < end) {
+            match e {
+                Some(f) => t.landed(f),
+                None if t.early_due(at) => {
+                    n += 1;
+                    t.shown_early();
+                }
+                None => {}
+            }
+        }
+        n + usize::from(t.ends_shown())
+    }
+
+    #[test]
+    fn a_sync_shows_the_home_once_and_twice_only_when_a_chain_is_late() {
+        let every_second: Vec<u64> = (0..40).collect();
+        assert_eq!(shows(&[(1, true), (2, true)], &every_second, 3), 1, "victim: a person watching the home flicker once per chain on every sync");
+        assert_eq!(shows(&[(1, true), (30, true)], &every_second, 31), 2, "a chain past ten seconds: the ones read are shown, the late one once more");
+        assert_eq!(shows(&[(1, true), (30, false)], &every_second, 31), 1, "the late chain brought nothing new: no second change");
+        assert_eq!(shows(&[(1, false), (2, false)], &every_second, 3), 0, "nothing new: the page stays as it is");
+        assert_eq!(shows(&[(TRIP_EARLY_SECS + 5, true)], &every_second, TRIP_EARLY_SECS + 6), 1, "the only chain is the late one: one change, when it lands");
     }
 }

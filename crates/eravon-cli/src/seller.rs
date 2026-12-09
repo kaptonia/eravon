@@ -105,6 +105,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "product-revoke" => Ok(one(f, product_revoke)?),
         "product-list" => Ok(one(f, |c, f| product_list(c, f))?),
         "product-show" => Ok(one(f, product_show)?),
+        "product-left" => Ok(one(f, product_left)?),
         "product-live" => Ok(one(f, product_live)?),
         "product-link" => Ok(one(f, product_link)?),
         "product-qr" => Ok(one(f, product_qr)?),

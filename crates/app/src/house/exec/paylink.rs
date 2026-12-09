@@ -19,6 +19,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::PlAttach
             | Step::PlPay
             | Step::PlBack
+            | Step::PlFresh
             | Step::PlForm
             | Step::PlCompanyOpen
     ) {
@@ -94,6 +95,10 @@ fn local(sh: &mut Shell, a: &Act) -> Said {
             sh.desk.tr.push(Step::PlAttach, eravon_pay::mark::FEATURE, say.clone());
             return Ok(say);
         }
+        Step::PlFresh => {
+            pl.fresh();
+            (crate::house::seam::STEP_PL_FRESH.to_string(), eravon_pay::mark::FEATURE)
+        }
         Step::PlForm => {
             let v = a.arg("v")?;
             pl.form = Some(eravon_pay::company::Form::of(&v).ok_or_else(|| format!("提案式只有 registered 与 direct,给的是 {v}"))?);
@@ -119,7 +124,7 @@ fn pay(sh: &mut Shell, a: &Act) -> Said {
     sh.desk.pl_confirm = false;
     let company = sh.desk.sh.paylink.as_ref().is_some_and(|p| p.company_on);
     let site = Site::Sheet(if company { "pl-company" } else { "pl-pay" });
-    let why = sh.write_why(if company { crate::house::shell::Write::Local } else { crate::house::shell::Write::Chain }).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
+    let why = sh.write_why(if company { crate::house::shell::Write::Local } else { sh.pay_write() }).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
     let asked = sh.desk.sh.paylink.as_ref().map_or(Ok(()), |p| crate::house::asked(p.pay_plan())).and_then(|()| why.map_or(Ok(()), Err));
     if let Err(e) = asked {
         let line = format!("{} · {}", e.name, e.detail);

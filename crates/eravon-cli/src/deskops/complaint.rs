@@ -121,12 +121,17 @@ pub fn signer(path: Result<Option<String>, Said>) -> Result<(), Said> {
     }
 }
 
+pub fn seller_may(r: &eravon_orders::table::Row, path: Option<Result<Option<String>, Said>>) -> Result<String, Said> {
+    let judge = seated(r).ok_or_else(not_seated)?;
+    if let Some(p) = path {
+        signer(p)?;
+    }
+    Ok(judge)
+}
+
 pub fn seller_about(data: &str, addr: &str, r: &eravon_orders::table::Row, order: Option<&eravon_watch::order::Order>, path: impl FnOnce(&eravon_watch::order::Order) -> Result<Option<String>, Said>) -> Result<About, Said> {
     use eravon_watch::order as od;
-    let judge = seated(r).ok_or_else(not_seated)?;
-    if let Some(o) = order {
-        signer(path(o))?;
-    }
+    let judge = seller_may(r, order.map(path))?;
     let listing = match order {
         None => Err(listing_unread(t(Key::OrdersNoRecord))),
         Some(o) => od::part(data, addr, &o.id, &od::part_listing())
@@ -320,6 +325,11 @@ mod tests {
         assert_eq!(buyer_about(&row(Access::ByCall, 1)).map(|_| ()).map_err(|s| s.name), Err(E_READONLY.to_string()));
         assert_eq!(buyer_about(&row(Access::Company, 1)).map(|_| ()).map_err(|s| s.name), Err(cp::E_SIGNER.to_string()));
         assert_eq!(buyer_about(&row(Access::ByCall, 0)).map(|_| ()).map_err(|s| s.name), Err("E_COMPLAINT_SEAT".to_string()));
+        let seller_row = |seats: u64| row(Access::Key, seats).row;
+        assert_eq!(seller_may(&seller_row(1), Some(Ok(None))).map_err(|s| s.name), Ok("0x2222222222222222222222222222222222222222".to_string()));
+        assert_eq!(seller_may(&seller_row(1), Some(Ok(Some("0xc0".into())))).map_err(|s| s.name), Err(cp::E_SIGNER.to_string()), "victim: a company-mode seller offered a complaint the seat cannot sign");
+        assert_eq!(seller_may(&seller_row(0), None).map_err(|s| s.name), Err("E_COMPLAINT_SEAT".to_string()));
+        assert!(seller_may(&seller_row(1), None).is_ok(), "no order record read: the seat alone decides, as the complaint itself does");
     }
 
     #[test]

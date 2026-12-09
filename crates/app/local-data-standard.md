@@ -126,3 +126,17 @@ byte for byte.
 657261766f6e2d6c6f63616c2f320a020a686f6d652d6c6162656c000140c53fbde8dd809195abab2ad272aaef404142434445464748494a4b4c4d4e4f5051525354555657d4336d1fbd85547aee96e2d2af8416f7e6cec4aa742a7cf2055c9868656541f57ad7681d3afcff3297dd992928e0f8c1ab5b4cd85db587ac82cc3dc425827b64621bc142758327f8e633d4cfb949facddae5695c465816556a8169fbab0011585af91ef4f0c6dba92717ee09397e9c09
 ```
 
+
+## 7 · The phone's watch list
+
+- One file, written only while Settings › Notifications › Background watch is on; its being there is the switch.
+  Switched off, it is deleted together with its key and the system's scheduled reads.
+- Sealed in this envelope (owner `machine`, kind `eravon/local/reading`, logical name `watch.json`) under its own 32-byte key,
+  not under the local data key: the key is drawn when the watch is switched on and kept wrapped by one Android
+  Keystore key that asks for no user presence, so the scheduled read opens it with the phone locked; a copy of the
+  app's files read elsewhere opens nothing.
+- It holds the current identity's orders in progress: each order's chain, instance, case, seller, the block read up
+  to, the phase, the seat count and its acceptance, the settlement offers seen, the product name (cut to 12 wide or
+  24 narrow characters), and which happenings call for the buyer; the nodes, start block and logic of each chain;
+  the buyer's own transaction hashes; the language and the notification kind. Written by the app when unlocked
+  (each sync and each buyer action that lands) and by the scheduled read (what it has read past), whole each time.

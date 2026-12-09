@@ -71,6 +71,9 @@ fn known(name: &str) -> bool {
 
 pub fn run(a: &Args) -> Answer {
     crate::seam();
+    if let Err(eravon_os::NoData::NotAbsolute(_)) = eravon_os::data_named() {
+        out::misuse(Reason::Args, out::Subject::Variable(eravon_os::DATA_VAR), out::Said::DataNotAbsolute);
+    }
     let answer = {
         let _action = eravon_chain::action::open(None);
         run_in(a)

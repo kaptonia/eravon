@@ -172,14 +172,24 @@ fn catch_up(
     opens: send::Opens,
     mut post: Option<&mut dyn Post>,
     out: &mut Swept,
+    only: Option<&dyn Fn(&crate::poll::Deal) -> bool>,
 ) -> Result<(), Why> {
     let mut all = order::all(data, me)?;
     all.retain(|o| crate::poll::order_chain(data, me, o) == w.chain_id);
+    crate::limit::in_turn(&mut all);
     let polled = |o: &order::Order| o.state.open() || (matches!(o.state, State::Expired | State::Revoked) && o.expire_tx.is_empty());
-    let deals: Vec<(&order::Order, crate::poll::Deal)> = all.iter().filter(|o| polled(o)).filter_map(|o| crate::poll::deal(data, me, o, w).ok().map(|d| (o, d))).collect();
+    let mut deals: Vec<(&order::Order, crate::poll::Deal)> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    for o in all.iter().filter(|o| polled(o)) {
+        match crate::poll::deal(data, me, o, w) {
+            Ok(d) if only.is_none_or(|f| f(&d)) => deals.push((o, d)),
+            Err(_) if only.is_none() => {}
+            _ => skipped.push(o.id.clone()),
+        }
+    }
     crate::poll::ahead_rounds(w, &deals.iter().map(|(o, d)| (*o, d)).collect::<Vec<_>>());
     for o in all {
-        if !polled(&o) {
+        if !polled(&o) || skipped.contains(&o.id) {
             continue;
         }
         let t = match send::tick(
@@ -282,6 +292,14 @@ pub fn startup(
             }
         }
     }
-    catch_up(data, writer, now, me, w, opens, post, &mut out)?;
+    catch_up(data, writer, now, me, w, opens, post, &mut out, None)?;
+    Ok(out)
+}
+
+pub fn period(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, post: &mut dyn Post) -> Result<Swept, Why> {
+    crate::mark::mark(crate::mark::FEATURE);
+    let mut out = Swept::default();
+    let auto = |d: &crate::poll::Deal| send::opens_for(data, me, d) == send::Opens::Yes;
+    catch_up(data, writer, now, me, w, send::Opens::Own, Some(post), &mut out, Some(&auto))?;
     Ok(out)
 }

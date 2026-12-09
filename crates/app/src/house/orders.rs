@@ -139,6 +139,57 @@ pub(crate) fn draw_round(data: &str, addr: &str, now: u64, key: &Key) -> Option<
     last
 }
 
+struct DeskTake<'a> {
+    data: &'a str,
+    addr: &'a str,
+    key: &'a Key,
+}
+
+impl eravon_watch::limit::Senders for DeskTake<'_> {
+    fn ready(&mut self) -> bool {
+        self.key.get().is_some()
+    }
+
+    fn route(&self, chain: u64) -> eravon_goods::company::Route {
+        eravon_watch::wire_parts(self.data, self.addr, chain)
+    }
+
+    fn on(&mut self, chain: u64, go: &mut dyn FnMut(&mut dyn eravon_goods::goods::Sender)) {
+        if let Ok(w) = wire_on(self.data, self.addr, chain) {
+            go(&mut GoodsSend { key: self.key, addr: self.addr, w: &w, live: &|| true, last: None });
+        }
+    }
+}
+
+pub(crate) fn limits_round(data: &str, addr: &str, now: u64, key: &Key) -> Vec<String> {
+    eravon_watch::limit::round(data, crate::house::seam::WRITER, addr, now, &mut DeskTake { data, addr, key }).into_iter().map(|t| t.tx).collect()
+}
+
+pub(crate) fn with_revoked(said: Option<Said>, sent: &[String]) -> Option<Said> {
+    if sent.is_empty() {
+        return said;
+    }
+    let lines: Vec<String> = sent.iter().map(|tx| format!("{} · {tx}", crate::house::i18n::t(crate::house::i18n::Key::GoodsRevokedNow))).collect();
+    match said {
+        Some(s) if s.tone != crate::house::seller::Tone::Ok => Some(s),
+        Some(s) => Some(Said::ok(&format!("{}\n{}", s.detail, lines.join("\n")))),
+        None => Some(Said::ok(&lines.join("\n"))),
+    }
+}
+
+pub(crate) fn period_round(data: &str, addr: &str, now: u64, key: &Key) -> Option<Said> {
+    let k = key.get()?;
+    let mut last = None;
+    for chain in crate::house::sync::chains_of(data, addr) {
+        let Ok(w) = wire_on(data, addr, chain) else { continue };
+        let mut p = ShellPost { key: k, addr, w: &w, sent: None };
+        if let Ok(swept) = eravon_watch::scan::period(data, crate::house::seam::WRITER, now, addr, &sw(&w), &mut p) {
+            last = swept.sent.last().map(|(_, what, tx)| Said::ok(format!("{} · {tx}", bond_deliver::sent_say(what)))).or(last);
+        }
+    }
+    with_revoked(last, &limits_round(data, addr, now, key))
+}
+
 impl ShellPost<'_> {
     fn send(&mut self, call: &eravon_standard::call::Call, o: &eravon_cli::send::Opts, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
         let k = self.key;
@@ -245,11 +296,22 @@ impl Orders {
             eravon_standard::chain::past_gate(r.past).map_err(|f| Said::bad(&f.name(), f.detail()))?;
         }
         match what {
-            Plan::Refund if self.card.is_none() => return Err(Said::bad("E_ORDERS_CARD", crate::house::i18n::t(crate::house::i18n::Key::OrdersCardFirst))),
-            Plan::Deliver => match &self.deliver {
+            Plan::Refund if self.open.card.is_none() => return Err(Said::bad("E_ORDERS_CARD", crate::house::i18n::t(crate::house::i18n::Key::OrdersCardFirst))),
+            Plan::Deliver => match &self.open.deliver {
                 None => return Err(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersDeliverFirst))),
                 Some(m) if !m.key_on => return Err(m.refusal()),
-                _ => {}
+                Some(m) if m.reading => return Err(Said::bad("E_DELIVER_READING", crate::house::i18n::t(crate::house::i18n::Key::OrdersItemsReading))),
+                Some(m) => {
+                    let none = deliver::Items::new();
+                    let items = match &m.items {
+                        Some(Ok(i)) => Some(i),
+                        Some(Err(_)) => None,
+                        None => Some(&none),
+                    };
+                    if let Some(items) = items {
+                        deliver::told(items, Some(&m.note)).map_err(|(n, d)| Said::bad(&n, crate::house::refusal::said(crate::lang::lang(), &n, &d)))?;
+                    }
+                }
             },
             Plan::Settle(bps, days) => {
                 bps.trim().parse::<u64>().map_err(|_| Said::bad("E_DISPUTE_BPS", crate::fill!(crate::house::i18n::Key::OrdersBpsBad; bps.to_string())))?;
@@ -261,7 +323,7 @@ impl Orders {
             Some(Err(s)) => Err(s),
             Some(Ok(Some(_))) => {
                 if self.export_dir.is_empty() {
-                    return Err(self.export_why.clone().unwrap_or_else(|| Said::bad("E_ORDERS_EXPORT_DIR", crate::house::i18n::t(crate::house::i18n::Key::OrdersExportDirPick))));
+                    return Err(self.open.export_why.clone().unwrap_or_else(|| Said::bad("E_ORDERS_EXPORT_DIR", crate::house::i18n::t(crate::house::i18n::Key::OrdersExportDirPick))));
                 }
                 company_mode(data, addr).map(|_| ()).ok_or_else(|| Said::bad("E_ORDERS_COMPANY_OFF", crate::house::i18n::t(crate::house::i18n::Key::OrdersCompanyOff)))
             }
@@ -330,20 +392,9 @@ pub struct Orders {
     pub paste: String,
     pub pending_ask: Option<crate::house::action::Action>,
     pub order: Option<Order>,
-    pub deliver: Option<DeliverModal>,
-    pub todo: Option<todo::Todo>,
     pub scan: Option<Result<String, Said>>,
     pub said: Option<Said>,
     pub copied: Option<String>,
-    pub card: Option<CardView>,
-    pub evidence: Option<EvidenceModal>,
-    pub settle: Option<SettleModal>,
-    pub offer: Option<(u64, u64)>,
-    pub sig_settle: String,
-    pub sig_confirm: String,
-    pub face: Option<Result<FaceView, Said>>,
-    pub entries: Option<Result<Entries, Said>>,
-    pub opened: Option<String>,
     pub me: String,
     pub table: Option<Result<Vec<Row>, Said>>,
     pub unscanned: Option<Said>,
@@ -353,6 +404,26 @@ pub struct Orders {
     pub search: Search,
     pub sel: Option<String>,
     pub sel_chain: Option<u64>,
+    pub paste_open: bool,
+    pub export_dir: String,
+    pub ticket: crate::house::Ticket,
+    pub open: Open,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Open {
+    pub instance: String,
+    pub deliver: Option<DeliverModal>,
+    pub todo: Option<todo::Todo>,
+    pub card: Option<CardView>,
+    pub evidence: Option<EvidenceModal>,
+    pub settle: Option<SettleModal>,
+    pub offer: Option<(u64, u64)>,
+    pub sig_settle: String,
+    pub sig_confirm: String,
+    pub face: Option<Result<FaceView, Said>>,
+    pub entries: Option<Result<Entries, Said>>,
+    pub opened: Option<String>,
     pub tab: Tab,
     pub detail: Option<DetailView>,
     pub judge: Option<Result<crate::house::judge_card::Card, Said>>,
@@ -365,17 +436,14 @@ pub struct Orders {
     pub sealable: Option<crate::house::judge_card::Sealable>,
     pub seal_next: Option<crate::house::judge_card::Sealable>,
     pub sealed: Option<Result<eravon_dispute::seal::Sealed, Said>>,
-    pub paste_open: bool,
     pub terms_open: bool,
     pub saved: Option<Vec<String>>,
-    pub export_dir: String,
     pub exported: Option<Result<String, Said>>,
     pub originals: Vec<String>,
     pub co: Option<String>,
     pub co_err: Option<Said>,
     pub ask: Option<crate::house::ask::TimeAsk>,
     pub export_why: Option<Said>,
-    pub ticket: crate::house::Ticket,
 }
 
 #[derive(Clone, Debug)]
@@ -579,9 +647,165 @@ mod label_tests {
 
 crate::house::merge::lands!(Orders {
     whole: [me],
-    data: [company, scan, copied, opened, table, unscanned, follow, foreign, export_dir, ticket],
-    page: [paste, pending_ask, deliver, card, evidence, settle, sig_settle, sig_confirm, done_tab, search, sel, sel_chain, tab, judge_open, inner, paste_open, terms_open],
-    keyed(|m: &Orders| m.sel.clone()): [order, todo, offer, face, entries, detail, judge, history, papers, bench, complaint, sealable, seal_next, sealed, saved, exported, originals, co, co_err, ask, export_why],
-    nested: [],
+    data: [company, scan, copied, table, unscanned, follow, foreign, export_dir, ticket],
+    page: [paste, pending_ask, done_tab, search, sel, sel_chain, paste_open],
+    keyed(|m: &Orders| m.sel.clone()): [order],
+    nested: [open],
     said: [said],
 });
+
+impl crate::house::merge::Lands for Open {
+    fn land(live: &mut Self, from: &Self, got: Self, read: bool) {
+        use crate::house::merge::same;
+        if !same(&from.instance, &got.instance) {
+            if !read && same(&live.instance, &from.instance) {
+                *live = got;
+            }
+            return;
+        }
+        if !same(&live.instance, &from.instance) {
+            return;
+        }
+        if !read && !same(&from.deliver, &got.deliver) && same(&live.deliver, &from.deliver) {
+            live.deliver = got.deliver;
+        }
+        if !read && !same(&from.card, &got.card) && same(&live.card, &from.card) {
+            live.card = got.card;
+        }
+        if !read && !same(&from.evidence, &got.evidence) && same(&live.evidence, &from.evidence) {
+            live.evidence = got.evidence;
+        }
+        if !read && !same(&from.settle, &got.settle) && same(&live.settle, &from.settle) {
+            live.settle = got.settle;
+        }
+        if !read && !same(&from.sig_settle, &got.sig_settle) && same(&live.sig_settle, &from.sig_settle) {
+            live.sig_settle = got.sig_settle;
+        }
+        if !read && !same(&from.sig_confirm, &got.sig_confirm) && same(&live.sig_confirm, &from.sig_confirm) {
+            live.sig_confirm = got.sig_confirm;
+        }
+        if !read && !same(&from.tab, &got.tab) && same(&live.tab, &from.tab) {
+            live.tab = got.tab;
+        }
+        if !read && !same(&from.judge_open, &got.judge_open) && same(&live.judge_open, &from.judge_open) {
+            live.judge_open = got.judge_open;
+        }
+        if !read && !same(&from.inner, &got.inner) && same(&live.inner, &from.inner) {
+            live.inner = got.inner;
+        }
+        if !read && !same(&from.terms_open, &got.terms_open) && same(&live.terms_open, &from.terms_open) {
+            live.terms_open = got.terms_open;
+        }
+        if !same(&from.todo, &got.todo) {
+            live.todo = got.todo;
+        }
+        if !same(&from.offer, &got.offer) {
+            live.offer = got.offer;
+        }
+        if !same(&from.face, &got.face) {
+            live.face = got.face;
+        }
+        if !same(&from.entries, &got.entries) {
+            live.entries = got.entries;
+        }
+        if !same(&from.opened, &got.opened) {
+            live.opened = got.opened;
+        }
+        if !same(&from.detail, &got.detail) {
+            live.detail = got.detail;
+        }
+        if !same(&from.judge, &got.judge) {
+            live.judge = got.judge;
+        }
+        if !same(&from.history, &got.history) {
+            live.history = got.history;
+        }
+        if !same(&from.papers, &got.papers) {
+            live.papers = got.papers;
+        }
+        if !same(&from.bench, &got.bench) {
+            live.bench = got.bench;
+        }
+        if !same(&from.complaint, &got.complaint) {
+            live.complaint = got.complaint;
+        }
+        if !same(&from.sealable, &got.sealable) {
+            live.sealable = got.sealable;
+        }
+        if !same(&from.seal_next, &got.seal_next) {
+            live.seal_next = got.seal_next;
+        }
+        if !same(&from.sealed, &got.sealed) {
+            live.sealed = got.sealed;
+        }
+        if !same(&from.saved, &got.saved) {
+            live.saved = got.saved;
+        }
+        if !same(&from.exported, &got.exported) {
+            live.exported = got.exported;
+        }
+        if !same(&from.originals, &got.originals) {
+            live.originals = got.originals;
+        }
+        if !same(&from.co, &got.co) {
+            live.co = got.co;
+        }
+        if !same(&from.co_err, &got.co_err) {
+            live.co_err = got.co_err;
+        }
+        if !same(&from.ask, &got.ask) {
+            live.ask = got.ask;
+        }
+        if !same(&from.export_why, &got.export_why) {
+            live.export_why = got.export_why;
+        }
+    }
+
+    fn fresh(live: &mut Self, got: Self, read: bool) {
+        if !read {
+            *live = got;
+            return;
+        }
+        if !crate::house::merge::same(&live.instance, &got.instance) {
+            return;
+        }
+        live.todo = got.todo;
+        live.offer = got.offer;
+        live.face = got.face;
+        live.entries = got.entries;
+        live.opened = got.opened;
+        live.detail = got.detail;
+        live.judge = got.judge;
+        live.history = got.history;
+        live.papers = got.papers;
+        live.bench = got.bench;
+        live.complaint = got.complaint;
+        live.sealable = got.sealable;
+        live.seal_next = got.seal_next;
+        live.sealed = got.sealed;
+        live.saved = got.saved;
+        live.exported = got.exported;
+        live.originals = got.originals;
+        live.co = got.co;
+        live.co_err = got.co_err;
+        live.ask = got.ask;
+        live.export_why = got.export_why;
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use crate::house::seller::{Said, Tone};
+
+    #[test]
+    fn a_take_down_is_said_only_when_one_was_sent_and_never_over_a_refusal() {
+        assert_eq!(super::with_revoked(None, &[]), None, "the period round stays quiet when nothing was sent");
+        let one = super::with_revoked(None, &["0xaa".to_string()]).expect("said");
+        assert_eq!(one.tone, Tone::Ok);
+        assert!(one.detail.ends_with(" · 0xaa"), "{}", one.detail);
+        let after = super::with_revoked(Some(Said::ok("init · 0xbb")), &["0xaa".to_string()]).expect("said");
+        assert!(after.detail.starts_with("init · 0xbb\n") && after.detail.ends_with(" · 0xaa"), "victim: a seller who saw the last open and not the take-down it set off; {}", after.detail);
+        let bad = Said::bad("E_X", "no");
+        assert_eq!(super::with_revoked(Some(bad.clone()), &["0xaa".to_string()]), Some(bad), "a refusal is not covered over");
+    }
+}

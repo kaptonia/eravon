@@ -269,7 +269,7 @@ these members and no others:
 | `verifier` | hex20 | the signer (§3.1); compared by §6.4 |
 | `noteHash` | hex32 | compared with the `doc_id` of the note by §6.4 |
 | `protocol` | hex32 | compared with the note's by §6.4 |
-| `manifest` | hex32 | the digest of a courtevidence/1 manifest of the findings, in the sense of `galeed/1` §6.3's `evidence` element; data for readers |
+| `manifest` | hex32 | the digest of a courtevidence/1 or courtevidence/2 manifest of the findings, in the sense of `galeed/1` §6.3's `evidence` element; data for readers |
 | `at` | int | Unix seconds at which the verifier signed; data for readers, the verifier's own statement of when the report was made |
 | `note_md` | prose string | the verifier's words; may be the empty string |
 | `sig` | hex65 | the signature (§3) |

@@ -39,17 +39,17 @@ pub fn step(a: Step) -> Side {
         Step::SetEndpoints | Step::SetLang | Step::SetZone | Step::SetEvery | Step::QueueDirectCheck | Step::QueueDirectGiveUp |
         Step::QueueDirectOpen | Step::SetWay | Step::SetLook | Step::SetResetup | Step::SetSection | Step::SetTokenAdd | Step::SetToken |
         Step::SetTokenClose | Step::SetTokenRemove | Step::SetTokenDecimals | Step::SetKey | Step::SetSwitchOpen | Step::SetRename |
-        Step::SetKeyClose | Step::SetPastCases | Step::SetRotate | Step::SetRotateGo | Step::SetAutolock | Step::SetBackup | Step::SetBackupRestore
+        Step::SetKeyClose | Step::SetPastCases | Step::SetNotifyAll | Step::SetRotate | Step::SetRotateGo | Step::SetAutolock | Step::SetBackup | Step::SetBackupRestore
         | Step::SetRestMode | Step::SetRestAdd | Step::SetChainAdd | Step::SetChainCheck | Step::SetChainRemove | Step::SetRestRemove | Step::Input
         | Step::Tick | Step::HomeOrder | Step::Page | Step::PageMarked | Step::Seat | Step::IdOpen | Step::IdClose | Step::IdMove | Step::IdHover |
-        Step::IdEnter | Step::IdItem | Step::Mode | Step::Close | Step::Url | Step::Refresh | Step::NoteHandle | Step::NoteCopy | Step::HomeRefresh
+        Step::IdEnter | Step::IdItem | Step::Mode | Step::Close | Step::Url | Step::Refresh | Step::NoteHandle | Step::NoteCopy | Step::HomeRefresh | Step::HomeActs
         | Step::TimeAsk | Step::BoListTab | Step::BoOpen | Step::BoTab | Step::BoReload | Step::BoConfirmOpen | Step::BoConfirm |
         Step::BoConfirmHand | Step::BoRefundOpen | Step::BoDispute | Step::BoCommit | Step::BoOffer | Step::BoOffersScan | Step::BoSettle |
         Step::BoAdvance | Step::BoExpire | Step::BoCancel | Step::BoOpenCase | Step::BoPay | Step::BoOwed | Step::BoSweep | Step::BoEvidenceOpen | Step::BoSearch
         | Step::BoSheet | Step::BoSheetClose | Step::WlReload | Step::WlSend | Step::WlFormerMove | Step::WlAll | Step::WlSheet | Step::WlTx |
         Step::WlCopy | Step::ExTab | Step::ExPicker | Step::ExSearch | Step::ExPick | Step::ExDir | Step::ExRun | Step::ExReload | Step::BoExport |
         Step::PlTab | Step::PlOpen | Step::PlPick | Step::PlFile | Step::PlImport | Step::PlHistory | Step::PlPayout | Step::PlAttach | Step::PlPay
-        | Step::PlBack | Step::PlForm | Step::PlCompanyOpen | Step::RecoverCancel | Step::UrlOpen | Step::OrderBack
+        | Step::PlBack | Step::PlFresh | Step::PlForm | Step::PlCompanyOpen | Step::RecoverCancel | Step::UrlOpen | Step::OrderBack
         => Side::Buyer,
         Step::Payout | Step::Fund | Step::OpenWindow | Step::OpenAuto | Step::OpenBuyer | Step::OpeningSave | Step::CandsTab | Step::CandAdd |
         Step::CandOpen | Step::CandTab | Step::CandRename | Step::CandRemove | Step::CandBack | Step::PeNew | Step::PeOpen | Step::PeSet |
@@ -57,7 +57,7 @@ pub fn step(a: Step) -> Side {
         Step::PeCands | Step::PeTab | Step::PeSave | Step::PePublish | Step::PePublishNow | Step::PePublishGo | Step::PePublishSend |
         Step::PePublishRead | Step::PePublishCancel | Step::PeImport | Step::PeLeave | Step::PeAsk | Step::GoodsSearch | Step::PdOpen |
         Step::PdBack | Step::PdCopy | Step::PdPreview | Step::PdQr | Step::PdQrSave | Step::PdQrCopy | Step::PdQrClose | Step::PdList |
-        Step::PdPost | Step::PdFeesConfirm | Step::EvidenceJudge | Step::EvidenceJudgeClose | Step::EvidenceSeal | Step::PdRevoke | Step::PdEdit |
+        Step::PdPost | Step::PdFeesConfirm | Step::EvidenceJudge | Step::EvidenceJudgeClose | Step::EvidenceSeal | Step::PdRevoke | Step::PdEdit | Step::PdLeft |
         Step::PdDelete | Step::PdExportProposal | Step::PdCompanyCheck | Step::PeImage | Step::PeImageDel | Step::SetPayout |
         Step::HomeCand | Step::OrderInfo | Step::OrderPaste | Step::OrderOpen | Step::OrderPoll | Step::OrderCompanyOpen | Step::OrderDeploy |
         Step::OrderAdvance | Step::OrderScan | Step::PendingBump | Step::PendingVoid | Step::DeliverOpen | Step::DeliverPick | Step::DeliverNote |
@@ -119,6 +119,7 @@ pub fn fam(a: &Fam) -> Side {
         | Fam::CheckChain { .. }
         | Fam::RemoveChain { .. }
         | Fam::ListChains
+        | Fam::ReadChainGas
         | Fam::SetRefreshEvery { .. }
         | Fam::SetProxy { .. }
         | Fam::SetRestMode { .. }
@@ -150,8 +151,8 @@ mod tests {
     #[test]
     fn every_step_has_one_side_and_the_buyer_side_is_the_closed_list() {
         let n = |s: Side| Step::ALL.iter().filter(|a| step(**a) == s).count();
-        assert_eq!(Step::ALL.len(), 316);
-        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (160, 109, 40, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
+        assert_eq!(Step::ALL.len(), 320);
+        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (163, 110, 40, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
         for (s, want) in [(Step::PePublish, Side::Seller), (Step::PePublishNow, Side::Seller), (Step::BoSheet, Side::Buyer), (Step::BoSheetClose, Side::Buyer), (Step::QueueDirectOpen, Side::Buyer), (Step::PlBack, Side::Buyer), (Step::UrlOpen, Side::Buyer), (Step::OrderBack, Side::Buyer), (Step::PlBump, Side::Held), (Step::TakeOver, Side::Held), (Step::Word, Side::Desk)] {
             assert_eq!(step(s), want, "{}", s.name());
         }
@@ -199,8 +200,16 @@ mod tests {
             let unknown = matches!(&got, Err(e) if e.starts_with("not an action"));
             assert!(!unknown && !matches!(&got, Err(e) if *e == refused(name)), "victim: a phone user pressing a control whose action the library does not take, so nothing happens: {name}: {got:?}");
         }
-        let mut steps = quoted_after(&kt, "step(\"");
-        steps.extend(quoted_after(&kt, "act(\""));
+        let ports: Vec<String> = kt
+            .match_indices("fun ")
+            .filter_map(|(at, _)| {
+                let rest = &kt[at + 4..];
+                let name = rest.split('(').next()?;
+                (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric()) && rest[name.len()..].starts_with("(step: String")).then(|| name.to_string())
+            })
+            .collect();
+        assert!(["step", "act", "setting"].iter().all(|p| ports.iter().any(|n| n == p)), "the host's step ports are read from its source: {ports:?}");
+        let mut steps: Vec<String> = ports.iter().flat_map(|p| quoted_after(&kt, &format!("{p}(\""))).collect();
         steps.extend(quoted_after(&kt, "check = \""));
         steps.extend(quoted_after(&kt, "attach = \""));
         assert!(steps.len() > 40, "the host's steps are found: {steps:?}");

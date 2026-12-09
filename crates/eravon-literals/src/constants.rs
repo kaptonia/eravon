@@ -430,6 +430,8 @@ pub const BOARD_CODE_HASH: &str =
 pub const SUCCESSION_BOOK: &str = "0x3dB7c505dd25361F1A66f6c5Bd96b48df27f668c";
 pub const BOOK_CODE_HASH: &str = "0xdb3293b42187b8b7270e62d5eaafee45af02c9caf3a0c8fe376cb4195f2f6aca";
 pub const ROUTE_GAS: u64 = 1_000_000;
+pub const CANCEL_GAS: u64 = 300_000;
+pub const OPEN_GAS: u64 = 1_000_000;
 
 pub fn endpoint_table_factory_sample() -> Slot<&'static [&'static str]> {
     Slot::Fixed(default_network().factory)

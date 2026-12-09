@@ -316,9 +316,10 @@ impl Win {
                                 let refs: Vec<(&str, kv::Val)> = top.iter().map(|(k, x)| (k.as_str(), x.clone())).collect();
                                 kv::kv(ui, &refs);
                             }
-                            for (_, name, rows) in rotate_groups(lang, v, listing) {
+                            for (_, name, rows) in v.seat_groups(lang, *keep) {
                                 card::group_title(ui, &name);
-                                let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, x)| (k.as_str(), x.clone())).collect();
+                                let vals: Vec<(String, kv::Val)> = rows.into_iter().map(|(k, x)| (k, rot_val(x))).collect();
+                                let refs: Vec<(&str, kv::Val)> = vals.iter().map(|(k, x)| (k.as_str(), x.clone())).collect();
                                 kv::kv(ui, &refs);
                             }
                             if v.new.is_empty() && *keep {
@@ -326,9 +327,8 @@ impl Win {
                                     let at = ui.scope(|ui| states::okline(ui, eravon_ui::mark::Mark::Warn, words)).response.rect;
                                     let _ = eravon_ui::layer::tip(ui.interact(at, ui.id().with(("set-rotate-unread", i)), egui::Sense::hover()), why.as_str());
                                 }
-                                for (seat, name, why) in &v.refused {
-                                    let seat = t(if *seat == eravon_store::vault::Seat::Seller { crate::house::i18n::Key::IdSeatAuthor } else { crate::house::i18n::Key::IdSeatGrantee });
-                                    states::okline(ui, eravon_ui::mark::Mark::Warn, &format!("{seat} · {}", crate::house::refusal::line(lang, name, why)));
+                                for line in v.refused_lines(lang) {
+                                    states::okline(ui, eravon_ui::mark::Mark::Warn, &line);
                                 }
                             }
                             if v.opens_on_resume() {
@@ -357,6 +357,12 @@ impl Win {
                                     states::hint(ui, &crate::house::i18n::filln(crate::house::i18n::Key::IdRotateSeries, &[&eravon_orders::table::short(id), &have.to_string(), &all.to_string()]));
                                 }
                                 states::hint(ui, &t(crate::house::i18n::Key::IdRotateVoid));
+                            }
+                            if !*keep {
+                                states::hint(ui, &t(if v.new.is_empty() { crate::house::i18n::Key::IdRotateFreshSay } else { crate::house::i18n::Key::IdRotateFreshDone }));
+                            }
+                            if listing && !v.local.is_empty() {
+                                states::hint(ui, &t(crate::house::i18n::Key::IdRotateLocal));
                             }
                             if v.backup_again {
                                 states::hint(ui, &t(crate::house::i18n::Key::IdRotateBackupAgain));
@@ -636,61 +642,12 @@ impl Win {
     }
 }
 
-fn rotate_groups(lang: crate::lang::Lang, v: &crate::house::settings::RotView, listing: bool) -> Vec<(u64, String, Vec<(String, kv::Val)>)> {
-    use crate::house::i18n::Key;
-    let t = |k: Key| crate::house::i18n::get(lang, k).0;
-    let st = |w: &str| crate::house::i18n::get_named(lang, &format!("id.rotSt.{w}")).0;
-    let mut order: Vec<(u64, String)> = Vec::new();
-    for (n, c, ..) in &v.chains {
-        if !order.iter().any(|(x, _)| x == c) {
-            order.push((*c, crate::house::coin::chain_name_in(lang, *c, Some(n))));
-        }
+fn rot_val(c: crate::house::settings::RotCell) -> kv::Val {
+    match c {
+        crate::house::settings::RotCell::Text(x) => kv::Val::Text(x),
+        crate::house::settings::RotCell::Figure(x) => kv::Val::Figure(x),
+        crate::house::settings::RotCell::Mono(x) => kv::Val::Mono(x),
     }
-    for (c, _) in &v.former_on {
-        if !order.iter().any(|(x, _)| x == c) {
-            order.push((*c, net_name(lang, *c)));
-        }
-    }
-    order
-        .into_iter()
-        .map(|(chain, name)| {
-            let mut rows: Vec<(String, kv::Val)> = Vec::new();
-            for (_, _, w, d, seat) in v.chains.iter().filter(|x| x.1 == chain) {
-                let mut said = st(w);
-                if let Some(why) = unread_why(lang, w, d) {
-                    said = format!("{said} · {why}");
-                }
-                if let Some((_, _, step, why)) = v.stops_on.iter().find(|x| x.0 == chain && x.1 == *seat) {
-                    let at = match step.as_str() {
-                        eravon_cli::vaultverbs::rotate::STEP_READ => t(Key::IdRotateStepRead),
-                        eravon_cli::vaultverbs::rotate::STEP_DECLARE => t(Key::IdRotateStepDeclare),
-                        _ => t(Key::IdRotateStepAccede),
-                    };
-                    said = format!("{said} · {}", crate::house::i18n::filln_in(lang, Key::IdRotateStopAt, &[&at]));
-                    if let Some((n, rest)) = why.split_once(':') {
-                        said = format!("{said} · {}", crate::house::refusal::line(lang, n, rest));
-                    }
-                }
-                let seat = t(if *seat == eravon_store::vault::Seat::Seller { Key::IdSeatAuthor } else { Key::IdSeatGrantee });
-                rows.push((seat, kv::Val::Text(said)));
-            }
-            if listing {
-                if let Some(n) = v.counts.iter().find(|x| x.chain == chain) {
-                    rows.push((t(Key::IdRotateOrders), kv::Val::Figure(n.orders.to_string())));
-                    rows.push((t(Key::IdRotateOffers), kv::Val::Figure(n.offers.to_string())));
-                    rows.push((t(Key::IdRotateDeposits), kv::Val::Figure(n.deposits.to_string())));
-                    rows.push((t(Key::IdRotateCases), kv::Val::Figure(n.cases.to_string())));
-                    if n.handed > 0 {
-                        rows.push((t(Key::IdRotateHanded), kv::Val::Figure(n.handed.to_string())));
-                    }
-                }
-            }
-            if let Some((_, k)) = v.former_on.iter().find(|x| x.0 == chain) {
-                rows.push((t(Key::IdRotateFormerOn), kv::Val::Mono(k.clone())));
-            }
-            (chain, name, rows)
-        })
-        .collect()
 }
 
 fn net_name(lang: crate::lang::Lang, c: u64) -> String {
@@ -706,29 +663,8 @@ fn cases_said(lang: crate::lang::Lang, v: &crate::house::settings::RotView) -> (
     (kv::Val::Figure(v.cases.to_string()), lines)
 }
 
-fn unread_why(lang: crate::lang::Lang, state: &str, detail: &str) -> Option<String> {
-    if state != "unread" || detail.is_empty() {
-        return None;
-    }
-    match detail.split_once(':') {
-        Some((name, rest)) if name.starts_with("E_") => Some(crate::house::refusal::line(lang, name, rest)),
-        _ if lang == crate::lang::Lang::Zh => Some(detail.to_string()),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod rotate_row_tests {
-    #[test]
-    fn an_unread_network_says_why_and_a_read_one_says_its_state() {
-        use crate::lang::Lang;
-        assert_eq!(super::unread_why(Lang::Zh, "unread", "没有这条链的节点").as_deref(), Some("没有这条链的节点"));
-        assert_eq!(super::unread_why(Lang::En, "unread", "没有这条链的节点"), None);
-        let named = super::unread_why(Lang::En, "unread", "E_CHAIN_WRONG:节点在链 1,所选的网在链 11155111").expect("named");
-        assert!(!named.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{named}");
-        assert_eq!(super::unread_why(Lang::Zh, "attempt", ""), None);
-    }
-
     #[test]
     fn the_cases_cell_says_an_unread_network_in_words() {
         use crate::lang::Lang;

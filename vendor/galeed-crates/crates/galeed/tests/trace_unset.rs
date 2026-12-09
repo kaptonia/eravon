@@ -1,6 +1,3 @@
-//! The trace channel with its environment variable unset, in a process of its own: no sink, no file, nothing to say,
-//! marks still kept in the ring.
-
 use galeed::marks::{dropped, mark, ring, sink, take_full, take_trouble, Feature, ENV};
 
 #[test]

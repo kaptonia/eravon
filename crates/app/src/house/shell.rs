@@ -602,7 +602,17 @@ fn sync_rows(sync: &Sync, now: u64) -> eravon_literals::json::Out {
 pub enum Write {
     Vault,
     Local,
-    Chain,
+    Chain(u64),
+}
+
+impl Write {
+    pub fn order(company: bool, chain: u64) -> Write {
+        if company {
+            Write::Local
+        } else {
+            Write::Chain(chain)
+        }
+    }
 }
 
 pub fn write_block(locked: bool, writer: Option<eravon_store::lock::Mode>, mark_unread: bool, unheld: bool, has_key: bool, table: Table, w: Write) -> Option<&'static str> {
@@ -625,11 +635,11 @@ pub fn write_block(locked: bool, writer: Option<eravon_store::lock::Mode>, mark_
         return Some("write.noKey");
     }
     match (w, table) {
-        (Write::Chain, Table::Unset) => Some("write.noChain"),
-        (Write::Chain, Table::Unreadable) => Some("write.unread"),
-        (Write::Chain, Table::Bad) => Some("write.badChain"),
-        (Write::Chain, Table::WrongChain) => Some("write.wrongChain"),
-        (Write::Chain, Table::Unread) => Some("write.unread"),
+        (Write::Chain(_), Table::Unset) => Some("write.noChain"),
+        (Write::Chain(_), Table::Unreadable) => Some("write.unread"),
+        (Write::Chain(_), Table::Bad) => Some("write.badChain"),
+        (Write::Chain(_), Table::WrongChain) => Some("write.wrongChain"),
+        (Write::Chain(_), Table::Unread) => Some("write.unread"),
         _ => None,
     }
 }
@@ -652,10 +662,19 @@ mod write_block_tests {
         assert_eq!(write_block(false, W, false, false, false, Table::Unset, Write::Vault), None);
         assert_eq!(write_block(true, W, false, false, false, Table::Unset, Write::Vault), Some("write.locked"));
         assert_eq!(write_block(false, W, false, false, true, Table::Unset, Write::Local), None);
-        assert_eq!(write_block(false, W, false, false, true, Table::Unset, Write::Chain), Some("write.noChain"));
-        assert_eq!(write_block(false, W, false, false, true, Table::Bad, Write::Chain), Some("write.badChain"));
-        assert_eq!(write_block(false, W, false, false, true, Table::Unread, Write::Chain), Some("write.unread"));
-        assert_eq!(write_block(false, W, false, false, true, Table::Ready, Write::Chain), None);
+        assert_eq!(write_block(false, W, false, false, true, Table::Unset, Write::Chain(1)), Some("write.noChain"));
+        assert_eq!(write_block(false, W, false, false, true, Table::Bad, Write::Chain(1)), Some("write.badChain"));
+        assert_eq!(write_block(false, W, false, false, true, Table::Unread, Write::Chain(1)), Some("write.unread"));
+        assert_eq!(write_block(false, W, false, false, true, Table::Ready, Write::Chain(1)), None);
+    }
+
+    #[test]
+    fn an_order_on_chain_asks_its_own_chain_and_a_company_order_the_local_gate() {
+        assert_eq!(Write::order(false, 10), Write::Chain(10));
+        assert_eq!(Write::order(true, 10), Write::Local, "a company order is written as a proposal here and sent from the company's wallet");
+        assert_eq!(write_block(false, Some(eravon_store::lock::Mode::Writer), false, false, true, Table::Unread, Write::order(false, 10)), Some("write.unread"), "victim: a caller through the step door let send on a chain whose table was never read");
+        let company = crate::house::orders::Orders { company: true, sel_chain: Some(10), ..Default::default() };
+        assert_eq!((company.write(), company.key_write()), (Write::Local, Write::Chain(10)), "victim: a company-mode seller whose bump, void, open or advance is sent from the seat's own key on a chain whose write gate is shut");
     }
 }
 

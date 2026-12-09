@@ -115,8 +115,8 @@ mod qr_one_door {
             }
         }
         let here = include_str!("widgets.rs");
-        let start = here.find(concat!("pub(in crate::window) fn ", "qr_plate(")).expect("qr_plate 在");
-        let end = start + here[start..].find("\n}\n").expect("qr_plate 的尾");
+        let start = here.find(concat!("pub(in crate::window) fn ", "qr_plate_side(")).expect("qr_plate_side 在");
+        let end = start + here[start..].find("\n}\n").expect("qr_plate_side 的尾");
         let figure = std::path::Path::new("shown").join("figure.rs");
         let ok = |(f, i): &(std::path::PathBuf, usize)| (f.ends_with("widgets.rs") && (start..end).contains(i)) || f.ends_with(&figure);
         let outside: Vec<String> = hits.iter().filter(|h| !ok(h)).map(|(f, i)| format!("{}@{i}", f.display())).collect();
@@ -152,6 +152,10 @@ mod pair_and_name {
 }
 
 pub(in crate::window) fn qr_plate(ui: &mut egui::Ui, text: &str) {
+    qr_plate_side(ui, text, eravon_ui::house::QR_SIDE);
+}
+
+pub(in crate::window) fn qr_plate_side(ui: &mut egui::Ui, text: &str, side: f32) {
     let id = egui::Id::new(("eravon-qr", text));
     let code = ui.ctx().data_mut(|d| d.get_temp::<Option<std::sync::Arc<eravon_qr::Code>>>(id)).flatten().or_else(|| {
         let c = crate::house::shown::figure::qr(text).map(std::sync::Arc::new);
@@ -160,7 +164,7 @@ pub(in crate::window) fn qr_plate(ui: &mut egui::Ui, text: &str) {
     });
     match code {
         Some(code) => {
-            paint::qr(ui, &code.modules, eravon_ui::house::QR_SIDE);
+            paint::qr(ui, &code.modules, side);
         }
         None => states::hint_ex(ui, &crate::house::i18n::t(crate::house::i18n::Key::QrNotMade), true),
     }
@@ -248,9 +252,10 @@ pub(in crate::window) fn field_why(ui: &mut egui::Ui, line: egui::Rect, name: &s
     let _ = eravon_ui::layer::tip(cell, why);
 }
 
-pub(in crate::window) fn input_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub(in crate::window) fn input_row<R>(ui: &mut egui::Ui, end: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let w = ui.available_width();
-    ui.allocate_ui_with_layout(egui::vec2(w, tk::INPUT_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+    let layout = if end { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+    ui.allocate_ui_with_layout(egui::vec2(w, tk::INPUT_H), layout, |ui| {
         ui.spacing_mut().item_spacing.x = tk::S2;
         add(ui)
     })

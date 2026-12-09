@@ -24,21 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-
-private val calendarFilled: ImageVector by lazy {
-    ImageVector.Builder("calendar_today_filled", 24.dp, 24.dp, 960f, 960f)
-        .addGroup(translationY = 960f)
-        .addPath(addPathNodes("M200-80q-33 0-56.5-23.5T120-160v-560q0-33 23.5-56.5T200-800h40v-40q0-17 11.5-28.5T280-880q17 0 28.5 11.5T320-840v40h320v-40q0-17 11.5-28.5T680-880q17 0 28.5 11.5T720-840v40h40q33 0 56.5 23.5T840-720v560q0 33-23.5 56.5T760-80H200Z"), fill = SolidColor(Color.Black))
-        .clearGroup()
-        .build()
-}
 
 private fun dayOf(ms: Long?): String = ms?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString() } ?: ""
 
@@ -47,9 +35,8 @@ private fun rangeWords(from: String, to: String): String = runCatching { uniffi.
 @Composable
 fun RangeKey(from: String, to: String, set: (String, String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val on = from.isNotEmpty() || to.isNotEmpty()
     IconButton(onClick = { open = true }) {
-        Icon(if (on) calendarFilled else Sym.calendarToday, contentDescription = w("DateRangeKey"), tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Sym.calendarToday, contentDescription = w("DateRangeKey"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (open) RangePicker(from, to, close = { open = false }, save = { f, t -> open = false; set(f, t) })
 }

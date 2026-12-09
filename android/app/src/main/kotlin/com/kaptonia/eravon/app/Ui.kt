@@ -141,17 +141,20 @@ class Ui {
     var settings by mutableStateOf<JSONObject?>(null)
     var resultFor by mutableStateOf("")
     var scan by mutableStateOf("")
-    var scanBad by mutableStateOf(false)
+    var scanBad by mutableStateOf("")
     var torch by mutableStateOf(false)
     var receive by mutableStateOf(false)
     var exAt by mutableStateOf<java.io.File?>(null)
     var picker by mutableStateOf(false)
     var dialog by mutableStateOf("")
+    var wordsPage by mutableStateOf("")
+    var newStep by mutableIntStateOf(1)
+    var newAnswers by mutableStateOf(List(3) { "" })
+    var newLabel by mutableStateOf("")
     var proxyPage by mutableStateOf(false)
     var licences by mutableStateOf(false)
     var photos by mutableStateOf(false)
     var avatarSheet by mutableStateOf(false)
-    var payLeft by mutableStateOf("")
     var payPage by mutableStateOf("")
     var payOther by mutableStateOf(false)
     var avatarGen by mutableIntStateOf(0)
@@ -173,6 +176,7 @@ class Ui {
     var sweepToken by mutableStateOf("")
     var addChain by mutableStateOf<Long?>(null)
     var actSel by mutableStateOf<JSONObject?>(null)
+    var actsPage by mutableStateOf(false)
     var page by mutableStateOf("home")
     var card by mutableStateOf("none")
     var fresh by mutableStateOf(true)
@@ -199,11 +203,6 @@ class Ui {
         if (head.isEmpty()) return
         said.add(Said(head, next, bad, this.next++))
         while (said.size > 3) said.removeAt(0)
-    }
-
-    fun payAfresh() {
-        payLeft = ""
-        payPage = ""
     }
 
     fun troubleOn(face: String): String? = trouble?.takeIf { it.first == face }?.second

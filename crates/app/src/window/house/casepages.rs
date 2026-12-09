@@ -229,12 +229,12 @@ pub(in crate::window) fn bench_page(
     card: Option<&Result<crate::house::judge_card::Card, crate::house::seller::Said>>,
     guild_name: Option<&str>,
     fees: &Fees,
-    sat: &str,
+    view: Option<&eravon_dispute::view::CaseView>,
 ) -> Option<Asked> {
     let mut hit = None;
     let seated = card.and_then(|c| c.as_ref().ok());
-    let (title, sub, pill_say, shade, name, gname) = crate::house::shown::case::bench_head(crate::lang::lang(), bench, card, guild_name, sat);
-    let sat = Some(sat).filter(|a| a.trim_start_matches("0x").chars().any(|x| x != '0'));
+    let (title, sub, pill_say, shade, name, gname) = crate::house::shown::case::bench_head(crate::lang::lang(), bench, card, guild_name, view);
+    let sat = Some(view.map_or("", |v| v.judge.as_str())).filter(|a| a.trim_start_matches("0x").chars().any(|x| x != '0'));
     let pill = (pill_say, tone(shade));
     Win::hero(ui, &title, &sub, &[hero_pill(&pill.0, pill.1)]);
     if let Some(t) = page_tabs(ui, "case-judge-tabs", &[w(K::CandsTabOverview), w(K::CandsLaw), w(K::CandsTabQuotes)], tab) {

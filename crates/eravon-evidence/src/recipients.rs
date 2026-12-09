@@ -12,6 +12,11 @@ pub fn form_ok(r: &str) -> bool {
     galeed_evidence::recipient_form(r)
 }
 
+pub fn usable(r: &str) -> Result<(), Refused> {
+    mark::mark(mark::FEATURE);
+    galeed_evidence::usable(r).map(|_| ())
+}
+
 pub fn pick(audit_input: &eravon_galeed::Value) -> Pick {
     mark::mark(mark::FEATURE);
     galeed_evidence::pick(audit_input)

@@ -230,6 +230,24 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
             d.set(cell, v);
         }
     }
+    let limit_down = |(token, why): eravon_watch::Why| Fault::Down { layer: "S1", token, why };
+    if let Some(v) = f.one("--limit-orders") {
+        if !d.set(eravon_goods::draft::LIMIT_ORDERS, v) {
+            return Err(Fault::Arg(format!("--limit-orders 只收 true 或 false,给的是 {v:?}")));
+        }
+        if d.limit_orders && f.one("--max-orders").is_none() {
+            if let Some(cap) = eravon_watch::limit::turned_on(&c.data, &c.writer, &who, c.now, id.as_deref()).map_err(limit_down)? {
+                d.max_orders = Some(cap);
+            }
+        }
+    }
+    if let Some(v) = f.one("--max-orders") {
+        let cap = eravon_watch::limit::set(&c.data, &c.writer, &who, c.now, id.as_deref(), v).map_err(limit_down)?;
+        d.max_orders = Some(cap);
+    }
+    if publish {
+        eravon_watch::limit::publishable(&c.data, &who, id.as_deref(), &d).map_err(limit_down)?;
+    }
     let signer = eravon_goods::sign::Signer::of(Some(&session), &who);
     let registries = f.many("--registry");
     let make = |chain: u64| goods_ctx_on(c, f, &who, &signer, &registries, chain);
@@ -285,6 +303,8 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
         None => Vec::new(),
     };
     let group = pieces_now.first().map(|r| r.group.clone()).unwrap_or_default();
+    let covers: Vec<(u64, Vec<(&'static str, Out)>)> = each.iter().filter_map(|(ch, g)| g.as_ref().ok().map(|(sv, _)| (*ch, cover_rows(eravon_goods::fund::cover(&make(*ch), sv))))).collect();
+    let cover_on = |ch: u64| covers.iter().find(|(x, _)| *x == ch).map(|(_, r)| r.clone()).unwrap_or_default();
     let chains_out: Vec<Out> = each
         .iter()
         .map(|(ch, got)| match got {
@@ -292,6 +312,7 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
                 let mut m = saved_rows(sv, &d);
                 m.push(("chainId", Out::N(*ch)));
                 m.extend(sent_cells(post_rows));
+                m.extend(cover_on(*ch));
                 m.sort_by(|a, b| a.0.cmp(b.0));
                 Out::O(m)
             }
@@ -318,11 +339,27 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
     rows.push(("createdAt", Out::N(r.created)));
     rows.push(("updatedAt", Out::N(r.updated)));
     rows.push(("chainId", Out::N(sv.chain)));
+    rows.extend(cover_on(sv.chain));
     rows.push(("group", Out::S(group)));
     rows.push(("everyChain", Out::B(every)));
     rows.push(("chains", Out::A(chains_out)));
     rows.extend(post_rows.iter().cloned());
     Ok(ok(rows))
+}
+
+fn cover_rows(got: Option<eravon_goods::fund::Cover>) -> Vec<(&'static str, Out)> {
+    match got {
+        None => Vec::new(),
+        Some(eravon_goods::fund::Cover::Short { deposit, token, decimals, fund, allowance, balance }) => {
+            let mut m = vec![("allowance", Out::S(allowance.to_dec())), ("balance", Out::S(balance.to_dec())), ("deposit", Out::S(deposit.to_dec())), ("fund", Out::S(fund)), ("token", Out::S(token))];
+            if let Some(n) = decimals {
+                m.push(("decimals", Out::N(n)));
+            }
+            m.sort_by(|a, b| a.0.cmp(b.0));
+            vec![("depositShort", Out::O(m))]
+        }
+        Some(eravon_goods::fund::Cover::Unread((name, detail))) => vec![("depositUnread", Out::O(vec![("detail", Out::S(detail)), ("name", Out::S(name))]))],
+    }
 }
 
 fn sent_cells(post_rows: &[(&'static str, Out)]) -> Vec<(&'static str, Out)> {
@@ -502,6 +539,26 @@ pub(super) fn product_show(c: &Ctx, f: &Flags) -> R<Out> {
             .collect();
         rows.push(("group", Out::O(vec![("everyChain", Out::B(g.every)), ("id", Out::S(g.id.clone())), ("pieces", Out::A(pieces)), ("state", Out::S(g.state.word().into()))])));
     }
+    rows.extend(left_rows(eravon_watch::limit::left_of(&c.data, &who, &id)));
+    Ok(ok(rows))
+}
+
+fn left_rows(l: Option<eravon_watch::limit::Left>) -> Vec<(&'static str, Out)> {
+    l.map(|l| ("ordersLeft", shared::orders_left(l))).into_iter().collect()
+}
+
+pub(super) fn product_left(c: &Ctx, f: &Flags) -> R<Out> {
+    let who = c.who(f.one("--address"))?;
+    let asked = f.opt("--id").ok_or_else(|| Fault::Arg("要 --id".into()))?;
+    let entered = f.opt("--orders-left").ok_or_else(|| Fault::Arg("要 --orders-left".into()))?;
+    let id = match c.asked {
+        Some(ch) => on_chain(&group_pieces(c, &who, &asked)?, ch)?.id,
+        None => asked,
+    };
+    let _session = c.session(f.one("--passcode"))?;
+    let cap = eravon_watch::limit::set_on_page(&c.data, &c.writer, &who, c.now, &id, &entered).map_err(|(token, why)| Fault::Down { layer: "S1", token, why })?;
+    let mut rows = vec![("id", Out::S(id.clone())), ("maxOrders", Out::N(cap))];
+    rows.extend(left_rows(eravon_watch::limit::left_of(&c.data, &who, &id)));
     Ok(ok(rows))
 }
 
@@ -610,6 +667,29 @@ pub(crate) fn record_id(kind: Kind, given: Option<String>, fallback: &str) -> St
 
 #[cfg(test)]
 mod tests {
+    fn member(rows: &[(&'static str, eravon_literals::json::Out)]) -> String {
+        String::from_utf8(eravon_literals::json::write(&eravon_literals::json::Out::O(rows.to_vec()))).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_product_answer_carries_the_orders_left_in_each_state_and_none_with_the_limit_off() {
+        use eravon_watch::limit::Left;
+        assert_eq!(member(&super::left_rows(Some(Left::Cap(2)))), r#"{"ordersLeft":{"n":2,"state":"cap"}}"#, "never published: the cap");
+        assert_eq!(member(&super::left_rows(Some(Left::Left(1)))), r#"{"ordersLeft":{"n":1,"state":"left"}}"#, "victim: a seller selling from the command line who cannot read how many orders are left");
+        assert_eq!(member(&super::left_rows(Some(Left::Revoked))), r#"{"ordersLeft":{"n":0,"state":"revoked"}}"#, "taken down");
+        assert!(super::left_rows(None).is_empty(), "limit off: no member");
+    }
+
+    #[test]
+    fn a_save_answer_names_a_short_deposit_or_an_unread_one_and_says_nothing_when_enough() {
+        use eravon_goods::fund::Cover;
+        use eravon_terms::u256::U256;
+        assert!(super::cover_rows(None).is_empty(), "enough: nothing");
+        let short = Cover::Short { deposit: U256::from_u64(300), token: "0xc2".into(), decimals: Some(6), fund: "0xc4".into(), allowance: U256::from_u64(100), balance: U256::from_u64(500) };
+        assert_eq!(member(&super::cover_rows(Some(short))), r#"{"depositShort":{"allowance":"100","balance":"500","decimals":6,"deposit":"300","fund":"0xc4","token":"0xc2"}}"#, "victim: a seller saving from the command line, told only at a buyer's precheck that the vault cannot cover the deposit");
+        assert_eq!(member(&super::cover_rows(Some(Cover::Unread(("E_CHAIN_TRANSPORT".into(), "节点不答".into()))))), r#"{"depositUnread":{"detail":"节点不答","name":"E_CHAIN_TRANSPORT"}}"#, "not read: said so, not left out as if enough");
+    }
+
     #[test]
     fn a_locked_record_read_answers_as_a_locked_store_read() {
         let straight = crate::fault::Fault::from(eravon_store::fault::Fault::NoKey("锁着".into()));

@@ -77,8 +77,7 @@ pub(super) fn pick_label(kind: crate::platform::Pick) -> &'static str {
     match kind {
         crate::platform::Pick::File => t(Key::PickFile),
         crate::platform::Pick::Folder => t(Key::PickFolder),
-        crate::platform::Pick::FileOrFolder if crate::platform::dialog_brings_folders() => t(Key::PickEither),
-        crate::platform::Pick::FileOrFolder => t(Key::PickFile),
+        crate::platform::Pick::FileOrFolder => t(Key::PickEither),
     }
 }
 
@@ -398,7 +397,7 @@ impl Win {
 
     pub(super) fn auto(&mut self, a: Action, now: f64) {
         let _ = now;
-        let _ = apply(&mut self.shell, a);
+        let _ = self.note(a);
     }
 
     pub(super) fn one_drop(&mut self, d: &drop::Drop, now: f64) -> Option<String> {

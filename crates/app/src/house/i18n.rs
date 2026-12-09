@@ -41,7 +41,7 @@ pub fn words() -> &'static [Word] {
 mod alias;
 mod meta;
 mod shown;
-pub use shown::{absent_detail, judge_state, library, order_word, CONSTS};
+pub use shown::{absent_detail, judge_state, library, order_word, seat_key, CONSTS};
 
 pub use crate::lang::Key;
 

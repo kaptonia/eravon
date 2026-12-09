@@ -34,7 +34,7 @@ mod company;
 pub use company::{CoDraft, CoOrder, co_draft, co_keep, co_registered, expire_export, expire_plan, open_plan, seat_party, E_COMPANY_GUILD, E_COMPANY_PROPOSES};
 use company::*;
 mod case;
-pub use case::{cancel_calls, cancel_lost, keep_part_in, record_confirm_in, Cancel};
+pub use case::{cancel_afford, cancel_calls, cancel_legs, cancel_lost, cancel_plan, keep_part_in, record_confirm_in, Cancel};
 pub(crate) use case::{pack_chain_of_id, pack_chains};
 use case::*;
 mod standing;

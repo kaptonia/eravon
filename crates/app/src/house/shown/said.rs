@@ -66,6 +66,14 @@ pub fn write_why(lang: crate::lang::Lang, cause: &'static str) -> String {
     crate::house::i18n::get_named(lang, cause).0
 }
 
+pub fn strip(lang: crate::lang::Lang, s: &Said) -> (String, &'static str) {
+    match s.tone {
+        Tone::Bad => (crate::house::refusal::line(lang, &s.name, &s.detail), "bad"),
+        Tone::Note => (s.detail.clone(), "wait"),
+        _ => (s.detail.clone(), "ok"),
+    }
+}
+
 pub fn sheet_line(lang: crate::lang::Lang, said: Option<&Said>) -> Option<(String, String)> {
     let x = said.filter(|x| x.tone == Tone::Bad)?;
     Some((crate::house::refusal::line(lang, &x.name, &x.detail), raw_of(&x.name, &x.detail)))
@@ -102,5 +110,19 @@ mod split_raw_tests {
         assert_eq!(f.raw, vec!["/tmp/x/p.json".to_string()]);
         assert_eq!(super::sheet_line(lang, Some(&ok)), None, "only a refusal is boxed in a sheet");
         assert_eq!(super::sheet_line(lang, Some(&bad)).map(|(_, raw)| raw), Some("E_V_DOWN · 下层拒了 /tmp/x/a.json".to_string()));
+    }
+
+    #[test]
+    fn a_settings_result_is_said_in_words_with_its_tone() {
+        use crate::house::seller::{Said, Tone};
+        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+            let bad = Said { tone: Tone::Bad, name: "E_V_ROTATE_HELD".into(), detail: "卖家钥 0x01 上还有代币".into() };
+            let (text, tone) = super::strip(lang, &bad);
+            assert_eq!(tone, "bad");
+            assert_eq!(text, crate::house::refusal::line(lang, &bad.name, &bad.detail), "the same words the desktop sheet says");
+            assert!(!text.contains("E_V_") && !text.contains("0x01"), "victim: a phone user refused and shown an inner sentence: {text}");
+            assert_eq!(super::strip(lang, &Said { tone: Tone::Ok, name: String::new(), detail: "已保存".into() }), ("已保存".to_string(), "ok"));
+            assert_eq!(super::strip(lang, &Said { tone: Tone::Note, name: String::new(), detail: "进行中".into() }).1, "wait");
+        }
     }
 }

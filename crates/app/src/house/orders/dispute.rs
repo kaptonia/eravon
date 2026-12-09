@@ -45,7 +45,7 @@ impl Orders {
         let r = self.wire_sel(data, addr).and_then(|w| refund::card(data, addr, &sw(&w), &o).map_err(said));
         match r {
             Ok(c) => {
-                self.card = Some(CardView {
+                self.open.card = Some(CardView {
                     amount: c.amount.to_dec(),
                     accepted: c.accepted,
                     judge_fee: c.judge_fee.to_dec(),
@@ -63,7 +63,7 @@ impl Orders {
             return;
         }
         let Some(o) = self.need_order() else { return };
-        if self.card.is_none() {
+        if self.open.card.is_none() {
             self.said = Some(Said::bad("E_ORDERS_CARD", crate::house::i18n::t(crate::house::i18n::Key::OrdersCardFirst)));
             return;
         }
@@ -77,7 +77,7 @@ impl Orders {
         if co.is_some() {
             let plan = self.wire_sel(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| eravon_dispute::company::refund(&sw(&w), &o));
             if self.company_export(data, addr, 0, &o.id, plan, crate::house::ask::Post::None) {
-                self.card = None;
+                self.open.card = None;
             }
             return;
         }
@@ -95,13 +95,13 @@ impl Orders {
         let r = refund::refund(&sw(&w), &o, &mut p);
         self.said = Some(why_said(&r, "refund"));
         if r.is_ok() {
-            self.card = None;
+            self.open.card = None;
             self.read_detail(data, addr);
         }
     }
 
     pub fn refund_close(&mut self) {
-        self.card = None;
+        self.open.card = None;
     }
 
     pub fn evidence_open(&mut self, data: &str, addr: &str, home: &str) {
@@ -112,7 +112,7 @@ impl Orders {
             Ok((on, manual)) => (crate::house::settings::zk_kits(home, &manual, on), manual),
             Err(n) => (Err(Said::bad(&n.name, n.detail())), String::new()),
         };
-        self.evidence = Some(EvidenceModal {
+        self.open.evidence = Some(EvidenceModal {
             home: home.to_string(),
             manual,
             kits,
@@ -126,7 +126,7 @@ impl Orders {
     }
 
     pub fn evidence_kit_begin(&mut self, kit: Option<String>) {
-        let Some(m) = self.evidence.as_mut() else { return };
+        let Some(m) = self.open.evidence.as_mut() else { return };
         let listed = |id: &str| m.kits.as_ref().is_ok_and(|ks| ks.iter().any(|(k, _, _)| k == id));
         if kit.as_deref().is_some_and(|k| !listed(k)) {
             return;
@@ -138,7 +138,7 @@ impl Orders {
     }
 
     pub fn evidence_pick_begin(&mut self, path: &str) {
-        let Some(m) = self.evidence.as_mut() else { return };
+        let Some(m) = self.open.evidence.as_mut() else { return };
         m.path = path.to_string();
         m.items = None;
         m.sheet = None;
@@ -146,18 +146,18 @@ impl Orders {
     }
 
     pub fn evidence_read(&mut self, addr: &str) {
-        if !self.evidence.as_ref().is_some_and(|m| m.reading) {
+        if !self.open.evidence.as_ref().is_some_and(|m| m.reading) {
             return;
         }
         self.evidence_reread();
-        if let Some(m) = self.evidence.as_mut() {
+        if let Some(m) = self.open.evidence.as_mut() {
             m.reading = false;
         }
         self.evidence_resheet(addr);
     }
 
     pub fn evidence_note(&mut self, addr: &str, note: &str) {
-        let Some(m) = self.evidence.as_mut() else { return };
+        let Some(m) = self.open.evidence.as_mut() else { return };
         m.note = note.to_string();
         self.evidence_resheet(addr);
     }
@@ -165,7 +165,7 @@ impl Orders {
     pub(super) fn evidence_sheet(&self, addr: &str) -> Option<Result<evidence::Evidence, Said>> {
         let chain_here = self.chain();
         let o = self.order.as_ref()?;
-        let m = self.evidence.as_ref()?;
+        let m = self.open.evidence.as_ref()?;
         if m.kit.is_none() && m.path.is_empty() {
             return None;
         }
@@ -176,7 +176,7 @@ impl Orders {
     }
 
     pub(super) fn evidence_reread(&mut self) {
-        let Some(m) = self.evidence.as_mut() else { return };
+        let Some(m) = self.open.evidence.as_mut() else { return };
         let drop = (!m.path.is_empty()).then_some(m.path.as_str());
         m.items = (m.kit.is_some() || drop.is_some()).then(|| evidence::items(&m.home, Some(&m.manual), m.kit.as_deref(), drop).map_err(said));
     }
@@ -184,7 +184,7 @@ impl Orders {
     pub(super) fn evidence_resheet(&mut self, addr: &str) {
         let chain_here = self.chain();
         let Some(o) = self.order.clone() else { return };
-        let Some(m) = self.evidence.as_mut() else { return };
+        let Some(m) = self.open.evidence.as_mut() else { return };
         let Some(items) = m.items.clone() else {
             m.sheet = None;
             return;
@@ -193,7 +193,7 @@ impl Orders {
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
         m.sheet = Some(
             items
-                .and_then(|(v, source)| evidence::sheet_of(v, source, self.co.as_deref().unwrap_or(addr), &o, chain_id, logic, note).map_err(said))
+                .and_then(|(v, source)| evidence::sheet_of(v, source, self.open.co.as_deref().unwrap_or(addr), &o, chain_id, logic, note).map_err(said))
                 .map(|e| (eravon_standard::order::hex_of(&e.manifest), e.files)),
         );
     }
@@ -229,9 +229,9 @@ impl Orders {
             }
         };
         if co.is_some() {
-            self.seal_next = self.evidence_sealable(&ev.bytes);
+            self.open.seal_next = self.evidence_sealable(&ev.bytes);
             if self.company_export(data, addr, now, &o.id, eravon_dispute::company::commit(&sw(&w), &o, &ev), crate::house::ask::Post::None) {
-                self.evidence = None;
+                self.open.evidence = None;
             }
             return;
         }
@@ -242,29 +242,29 @@ impl Orders {
         let r = evidence::commit(data, seam::WRITER, now, addr, &sw(&w), &o, &ev, &mut p);
         self.said = Some(why_said(&r, "commit"));
         if r.is_ok() {
-            self.sealable = self.evidence_sealable(&ev.bytes);
-            self.sealed = None;
-            self.evidence = None;
+            self.open.sealable = self.evidence_sealable(&ev.bytes);
+            self.open.sealed = None;
+            self.open.evidence = None;
             self.open_one(data, addr, now, &o.id);
         }
     }
 
     fn evidence_sealable(&self, manifest: &[u8]) -> Option<crate::house::judge_card::Sealable> {
-        self.evidence.as_ref().and_then(|m| {
+        self.open.evidence.as_ref().and_then(|m| {
             let drop = (!m.path.is_empty()).then_some(m.path.as_str());
             eravon_dispute::seal::origins(&m.home, Some(&m.manual), m.kit.as_deref(), drop).ok()
         }).map(|origins| crate::house::judge_card::Sealable { origins, manifest: manifest.to_vec() })
     }
 
     pub fn evidence_close(&mut self) {
-        self.evidence = None;
+        self.open.evidence = None;
     }
 
     pub fn settle_open(&mut self) {
         if self.need_order().is_none() {
             return;
         }
-        self.settle = Some(SettleModal::default());
+        self.open.settle = Some(SettleModal::default());
     }
 
     pub fn settle_make(&mut self, data: &str, addr: &str, now: u64, key: &Key, bps: &str, days: &str) {
@@ -273,7 +273,7 @@ impl Orders {
             return;
         }
         let Some(o) = self.need_order() else { return };
-        let Some(m) = self.settle.as_mut() else { return };
+        let Some(m) = self.open.settle.as_mut() else { return };
         m.bps = bps.to_string();
         m.days = days.to_string();
         let co = match order_company(data, addr, &o) {
@@ -331,17 +331,17 @@ impl Orders {
             Ok((of, link))
         });
         let view = made.map(|(of, link)| OfferView { preview: Ok(link), digest: eravon_standard::order::hex_of(&of.digest) });
-        if let Some(m) = self.settle.as_mut() {
+        if let Some(m) = self.open.settle.as_mut() {
             m.offer = Some(view);
         }
         self.open_one(data, addr, now, &o.id);
     }
 
     pub fn settle_preview(&mut self) -> Option<String> {
-        let got = self.settle.as_ref().and_then(|m| m.offer.as_ref()).map(|r| r.as_ref().map(|v| v.preview.clone()));
+        let got = self.open.settle.as_ref().and_then(|m| m.offer.as_ref()).map(|r| r.as_ref().map(|v| v.preview.clone()));
         match got {
             Some(Ok(Ok(u))) => {
-                self.opened = Some(u.clone());
+                self.open.opened = Some(u.clone());
                 Some(u)
             }
             Some(Ok(Err(s))) => {
@@ -356,16 +356,16 @@ impl Orders {
     }
 
     pub fn settle_close(&mut self) {
-        self.settle = None;
+        self.open.settle = None;
     }
 
     pub fn paste_settle(&mut self, data: &str, addr: &str, now: u64, key: &Key, sig: &str) {
-        self.sig_settle = sig.to_string();
+        self.open.sig_settle = sig.to_string();
         self.paste_sig(data, addr, now, key, sig, true);
     }
 
     pub fn paste_confirm(&mut self, data: &str, addr: &str, now: u64, key: &Key, sig: &str) {
-        self.sig_confirm = sig.to_string();
+        self.open.sig_confirm = sig.to_string();
         self.paste_sig(data, addr, now, key, sig, false);
     }
 
@@ -394,9 +394,9 @@ impl Orders {
         self.said = Some(why_said(&r, what));
         if r.is_ok() {
             if settle_one {
-                self.sig_settle.clear();
+                self.open.sig_settle.clear();
             } else {
-                self.sig_confirm.clear();
+                self.open.sig_confirm.clear();
             }
             self.open_one(data, addr, now, &o.id);
         }
@@ -413,7 +413,7 @@ impl Orders {
                     Some(plan) => {
                         let dir = self.export_dir.clone();
                         if self.export_now(data, addr, now, &o.id, &dir, plan, crate::house::ask::Post::None, false) {
-                            if let (Some(Ok(path)), Ok(mut o2)) = (self.exported.clone(), eravon_watch::order::load(data, addr, &o.id)) {
+                            if let (Some(Ok(path)), Ok(mut o2)) = (self.open.exported.clone(), eravon_watch::order::load(data, addr, &o.id)) {
                                 o2.set_extra("sweepProposal", &path);
                                 if let Err(e) = eravon_watch::order::save(data, seam::WRITER, now, addr, &o2, &[]) {
                                     self.said = Some(said(e));
@@ -428,15 +428,15 @@ impl Orders {
                         Err(e) => said(e),
                     }),
                 };
-                self.face = Some(Ok(face_view(&t.face, redraw, sweep)));
-                self.entries = Some(t.entries.map_err(said));
+                self.open.face = Some(Ok(face_view(&t.face, redraw, sweep)));
+                self.open.entries = Some(t.entries.map_err(said));
             }
-            Err(e) => self.face = Some(Err(said(e))),
+            Err(e) => self.open.face = Some(Err(said(e))),
         }
     }
 
     pub(super) fn dispute_rows(&self, m: &mut Vec<(&'static str, Out)>) {
-        if let Some(c) = &self.card {
+        if let Some(c) = &self.open.card {
             m.push((
                 "card",
                 Out::O(vec![
@@ -454,7 +454,7 @@ impl Orders {
                 ]),
             ));
         }
-        if let Some(e) = &self.evidence {
+        if let Some(e) = &self.open.evidence {
             let kits = match &e.kits {
                 Ok(ks) => Out::A(
                     ks.iter()
@@ -473,7 +473,7 @@ impl Orders {
             sheet_rows(&mut x, &e.sheet);
             m.push(("evidence", Out::O(x)));
         }
-        if let Some(st) = &self.settle {
+        if let Some(st) = &self.open.settle {
             let mut x = vec![("bps", Out::S(st.bps.clone())), ("days", Out::S(st.days.clone()))];
             match &st.offer {
                 Some(Ok(v)) => x.push((
@@ -485,12 +485,12 @@ impl Orders {
             }
             m.push(("settle", Out::O(x)));
         }
-        if let Some((b, e)) = self.offer {
+        if let Some((b, e)) = self.open.offer {
             m.push(("proposal", Out::O(vec![("buyerBps", Out::N(b)), ("expiry", Out::N(e))])));
         }
-        m.push(("sigConfirm", Out::S(self.sig_confirm.clone())));
-        m.push(("sigSettle", Out::S(self.sig_settle.clone())));
-        match &self.face {
+        m.push(("sigConfirm", Out::S(self.open.sig_confirm.clone())));
+        m.push(("sigSettle", Out::S(self.open.sig_settle.clone())));
+        match &self.open.face {
             Some(Ok(f)) => {
                 let mut x = vec![
                     ("disputed", Out::B(f.disputed)),
@@ -510,7 +510,7 @@ impl Orders {
             Some(Err(s)) => m.push(("face", s.out())),
             None => {}
         }
-        match &self.entries {
+        match &self.open.entries {
             Some(Ok(es)) => {
                 m.push((
                     "entries",
@@ -542,7 +542,7 @@ impl Orders {
             Some(Err(s)) => m.push(("entries", s.out())),
             None => {}
         }
-        if let Some(u) = &self.opened {
+        if let Some(u) = &self.open.opened {
             m.push(("opened", Out::S(u.clone())));
         }
     }

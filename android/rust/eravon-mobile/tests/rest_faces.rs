@@ -86,7 +86,7 @@ fn the_wallet_queue_export_and_settings_faces_carry_their_words_and_the_key_file
 #[test]
 fn the_phone_licences_are_what_the_phone_library_links() {
     let t = eravon_mobile::third_party();
-    for has in ["uniffi ", "ring ", "rquickjs ", "rquickjs-sys", "QuickJS-LICENSE.txt", "OFL-Inter.txt", "OFL-JetBrainsMono.txt"] {
+    for has in ["uniffi ", "ring ", "rquickjs ", "rquickjs-sys", "QuickJS-LICENSE.txt", "OFL-Inter.txt", "OFL-JetBrainsMono.txt", "OFL-NotoSansSC.txt"] {
         assert!(t.contains(has), "victim: a phone user not told of {has} in the app: the notices list it");
     }
     for not in ["winit ", "eframe ", "wgpu ", "clap "] {

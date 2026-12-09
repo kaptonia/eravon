@@ -144,7 +144,25 @@ and read against this.
   disagreements and exits 1 where any divergence or disagreement was found,
   0 otherwise.
 
+## The evidence layer's successor (`courtevidence/2`, docs/courtevidence-v2.md)
+
+- `evidence2-py/`: the criterion candidate of `courtevidence/2`, pure
+  Python 3 over the `galeed/1` core above (`gev2.py`, `gev2law.py`). Its
+  release digest is computed by `criterion-digest-evidence2.sh` and named
+  by §8.5 of that law.
+- `HARNESS-EVIDENCE2.md`: the command-line contract
+  (`gev2 check|digest|recipient-check|pick-recipient`).
+- `evidence-corpus2/gen.py`: the corpus generator with hand-written
+  predictions; seed 1 is committed; the README carries the boundary list
+  the law's §8.1 makes a precondition.
+- `compare-evidence2.py`: runs a candidate named by `GEV2_CANDIDATE` and
+  the criterion over that corpus, by the rules `compare-evidence.py`
+  keeps, and prints the manifest's seed and sha256 first; a run is refused
+  (exit 2) where `GEV2_CANDIDATE` is set and empty or the interpreter is
+  older than Python 3.12.
+
 Review records: `docs/galeed-v1-review.md`; the papers law's rounds are
 recorded in `docs/galeed-papers-v1-review.md`, the roster law's in
 `docs/galeed-roster-v1-review.md`, the evidence law's in
-`docs/courtevidence-v1-review.md`.
+`docs/courtevidence-v1-review.md`, its successor's in
+`docs/courtevidence-v2-review.md`.

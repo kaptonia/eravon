@@ -43,3 +43,93 @@ pub(crate) fn need_seller(sh: &Shell) -> Result<(), String> {
 pub(crate) fn said_of(s: &Option<crate::house::seller::Said>) -> String {
     s.as_ref().map_or(String::new(), |x| format!("{} · {}", x.name, x.detail))
 }
+
+#[cfg(test)]
+mod gate_on_chain_tests {
+    use crate::house::act::Act;
+    use crate::house::action::Action as Step;
+    use crate::house::seller::goods::{Goods, Shown, ShownPiece};
+    use crate::house::shell::{Seat, Table, Write};
+    use eravon_goods::goods as g1;
+
+    const SECOND: u64 = 11_155_111;
+
+    fn two_chains(first: Table, second: Table) -> crate::shell::Shell {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.vault = crate::shell::Vault::Read(crate::keybox::State::Open);
+        sh.home = Some(crate::home::Home::open(std::env::temp_dir()).expect("the temp dir is a directory"));
+        sh.desk.addr = "0x00000000000000000000000000000000000000a1".to_string();
+        sh.desk.sh.on_mut(1).sync.table = first;
+        sh.desk.sh.on_mut(SECOND).sync.table = second;
+        sh
+    }
+
+    fn view(chain: u64, id: &str) -> g1::View {
+        let row = g1::Row { id: id.into(), name: "x".into(), description: String::new(), price: String::new(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 0, listed: true, pending: vec![g1::POST.to_string()], series: None, chain, group: "g".into(), every: false, created: 0, revoked: false, revoking: false, editing: false, fees_new: false, company: false, fault: None };
+        g1::View { row, draft: eravon_goods::draft::Draft::default(), links: Vec::new(), revoked: None, link_state: String::new(), pending: vec![g1::POST.to_string()], company: None, editing: false, fees_signed: Vec::new(), fees_new: Vec::new(), fault: None, sent: None }
+    }
+
+    fn goods_on(sh: &mut crate::shell::Shell) {
+        sh.desk.sh.set_seat(Seat::Seller);
+        let piece = |chain: u64, id: &str| ShownPiece { chain, id: id.into(), state: g1::PieceState::Unsent, view: Ok(view(chain, id)) };
+        let shown = Shown { id: "a".into(), group: "g".into(), every: false, pieces: vec![piece(1, "a"), piece(SECOND, "b")], waiting: Vec::new(), state: (g1::PieceState::Unsent, 0, 2), qr_chain: None, view: Ok(view(1, "a")), qr: None, opened: None, copied: None, hashes: Vec::new(), taken: None, regs: None, exported: None, inner: None, checked: None, left: None, left_open: None };
+        let mut g = Goods::blank("0x00000000000000000000000000000000000000a1");
+        g.shown = Some(shown);
+        sh.desk.sh.seller.goods = Some(g);
+    }
+
+    #[test]
+    fn a_write_onto_a_chain_is_judged_by_that_chains_own_table() {
+        let sh = two_chains(Table::Unread, Table::Ready);
+        assert_eq!(sh.write_cause(Write::Chain(SECOND)), None, "victim: a user of a two-chain home held from paying, posting or sending on the second chain because the first chain's node is down");
+        assert_eq!(sh.write_cause(Write::Chain(1)), Some("write.unread"), "the chain not read is held");
+        let sh = two_chains(Table::Ready, Table::Unread);
+        assert_eq!(sh.write_cause(Write::Chain(SECOND)), Some("write.unread"), "victim: a user let through on a chain never read because the first chain read, refused only further down");
+        assert_eq!((sh.write_cause(Write::Local), sh.write_cause(Write::Vault)), (None, None), "local and vault writes read no table");
+    }
+
+    #[test]
+    fn the_payment_page_asks_the_gate_for_the_chain_of_its_link() {
+        let mut sh = two_chains(Table::Unread, Table::Ready);
+        sh.desk.sh.paylink = Some(crate::house::paylink::PayLink { chain: Some(SECOND), ..Default::default() });
+        assert_eq!(sh.pay_write(), Write::Chain(SECOND), "victim: a buyer paying a second-chain link held by the first chain");
+        sh.desk.sh.paylink = Some(crate::house::paylink::PayLink { chain: Some(10), ..Default::default() });
+        assert_eq!(sh.pay_write(), Write::Local, "a chain the home has not added is the link check's to name");
+        sh.desk.sh.paylink = Some(crate::house::paylink::PayLink::default());
+        assert_eq!(sh.pay_write(), Write::Local, "no link: only what holds on every chain is said");
+        sh.desk.sh.on.clear();
+        sh.desk.sh.paylink = Some(crate::house::paylink::PayLink { chain: Some(10), ..Default::default() });
+        assert_eq!(sh.pay_write(), Write::Chain(10), "no chain read yet at all: the link's chain is asked and held as not read");
+    }
+
+    #[test]
+    fn moving_a_former_keys_coins_asks_the_gate_for_the_chain_it_sends_on() {
+        let mut sh = two_chains(Table::Unread, Table::Ready);
+        sh.desk.sh.wallet = Some(crate::house::wallet::Wallet::default());
+        let on = |sh: &mut crate::shell::Shell, chain: &str| super::wallet::run(sh, &Act::with(Step::WlFormerMove, &[("a", "0x00000000000000000000000000000000000000b2"), ("chain", chain)])).expect("a step").expect("answered");
+        assert!(on(&mut sh, "1").contains("E_APP_WRITE"), "the chain not read is held");
+        assert!(!on(&mut sh, &SECOND.to_string()).contains("E_APP_WRITE"), "victim: a user moving a former key's coins on the second chain held by the first");
+    }
+
+    #[test]
+    fn posting_asks_the_gate_for_the_pieces_chain_and_revoking_holds_only_the_chains_not_read() {
+        let mut sh = two_chains(Table::Unread, Table::Ready);
+        goods_on(&mut sh);
+        let post = |sh: &mut crate::shell::Shell, args: &[(&str, &str)]| super::goods::run(sh, &Act::with(Step::PdPost, args)).expect("a step");
+        let unread = sh.write_why(Write::Chain(1)).expect("the first chain is held");
+        assert_eq!(post(&mut sh, &[("chain", "1")]), Err(unread.clone()), "the piece on the chain not read is held");
+        assert!(post(&mut sh, &[("chain", &SECOND.to_string())]).is_ok(), "victim: a seller held from posting the second chain's piece because the first chain's node is down");
+        assert_eq!(post(&mut sh, &[]), Err(unread.clone()), "no chain named: the piece shown first, on the first chain");
+        assert!(post(&mut sh, &[("ask", "true")]).expect_err("one chain of several held").contains(&unread), "posting every unposted piece names the chain held");
+        assert!(super::goods::run(&mut sh, &Act::of(Step::PdRevoke)).expect("a step").is_ok(), "victim: a seller unable to revoke on the second chain while the first chain's node is down");
+        let mut sh = two_chains(Table::Unread, Table::Unread);
+        goods_on(&mut sh);
+        assert!(super::goods::run(&mut sh, &Act::of(Step::PdRevoke)).expect("a step").is_err(), "every chain held: revoking is held");
+        let mut gd = sh.desk.sh.seller.goods.clone().expect("goods");
+        let key = crate::house::orders::Key::of(&sh.desk.session, "0x00000000000000000000000000000000000000a1");
+        let blocked = vec![(1, unread.clone()), (SECOND, unread.clone())];
+        gd.revoke("", "0x00000000000000000000000000000000000000a1", 0, &key, &|| true, "w", Ok(String::new()), "at", &blocked);
+        let said = gd.said.expect("said");
+        assert!(said.name == "E_APP_WRITE" && said.detail.ends_with(&unread) && said.detail.starts_with(&crate::house::coin::chain_name(1, None)), "a piece on a chain held is named with its chain, not sent: {said:?}");
+    }
+}

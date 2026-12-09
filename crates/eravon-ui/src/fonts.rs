@@ -75,8 +75,9 @@ pub const ROLES: [(Role, &str, u32, Place); 5] = [
     (Role::Strong, "NotoSansSC-Regular.otf", 0, Place::Embedded),
 ];
 
-#[cfg(not(target_os = "macos"))]
 const NOTO_SANS_SC: &[u8] = include_bytes!("../fonts/NotoSansSC-Regular.otf");
+
+pub const CJK_FILE: &str = "NotoSansSC-Regular.otf";
 
 pub fn embedded(file: &str) -> Option<&'static [u8]> {
     match file {
@@ -85,7 +86,6 @@ pub fn embedded(file: &str) -> Option<&'static [u8]> {
         "Inter-Regular.ttf" => Some(INTER),
         "Inter-Medium.ttf" => Some(INTER_MEDIUM),
         "Inter-SemiBold.ttf" => Some(INTER_SEMIBOLD),
-        #[cfg(not(target_os = "macos"))]
         "NotoSansSC-Regular.otf" => Some(NOTO_SANS_SC),
         _ => None,
     }

@@ -12,7 +12,7 @@ What a program needs to call each binary Eravon ships besides `eravon`: verbs, i
 - `erl`: the link (`eravon.link/1`): listings, links, receipts, case packs, settlement offers, their transports and bindings, record history.
 - `erd`: the dossier (`eravon.dossier/1`): offline dossier checks.
 - `erj`: the roster: guild resolution, candidate sets, pool candidates, panel hashes, the candidate gate.
-- `erv`: the evidence (`courtevidence/1`): evidence sheets, file digests, recipients, folder listings.
+- `erv`: the evidence (`courtevidence/2`; sheets in either `spec` literal are read, `courtevidence/1` is written): evidence sheets, file digests, recipients, folder listings.
 - `erk`: recheck: recomputes a dossier's items from the chain.
 - `erq`: candidates: the client's checks at the act and the pool form's checks over the live chain.
 - `erx`: scan: case scans by key, order rebuilds, event history, judge ledgers, board posts, order numbers.
@@ -143,9 +143,9 @@ Lists (`pointers`, `allow`, `parties`, `members`, `hashes`) are comma-separated,
 
 ## 9 · `erv`
 
-- `check`: an evidence sheet; `sheet-file`; `manifest`; refused by the `courtevidence/1` sheet set, `index` naming the file (exit 0).
+- `check`: an evidence sheet in either `spec` literal; `sheet-file`; `manifest`; refused by the `courtevidence/2` sheet set, `index` naming the file (exit 0).
 - `digest`: any file; `any-file`; `bytes`, `sha256` (no `ok`).
-- `recipient-check`: a recipient's form; `recipient`; `ok` only; refused `E_RECIPIENT`.
+- `recipient-check`: a recipient's form (the 1,959-character post-quantum hybrid form); `recipient`; `ok` only; refused `E_RECIPIENT`.
 - `listing`: a folder listed as a sheet; `listing-dir subject-file party media-type`; `files`, `manifest`, `sheet`; refused as `check`.
 
 ## 10 · `erk`

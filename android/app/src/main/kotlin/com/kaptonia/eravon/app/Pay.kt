@@ -105,7 +105,7 @@ private fun LinkPage(host: Host, act: MainActivity, s: JSONObject) {
             Box2(f.obj("box"))
             if (!f.isNull("addChain")) {
                 Gap(8)
-                Item(f.optString("addLabel"), sub = Words.fill("ChainNumbered", "${f.optLong("addChain")}"), lead = Sym.addLink, leadTint = MaterialTheme.colorScheme.primary, onClick = { ui.addChain = f.optLong("addChain") }, trailing = { Chev() })
+                Item(f.optString("addLabel"), sub = Words.fill("ChainNumbered", "${f.optLong("addChain")}"), lead = Sym.addLink, onClick = { ui.addChain = f.optLong("addChain") }, trailing = { Chev() })
             }
         }
         Trouble(ui.troubleOn("paylink"))
@@ -129,78 +129,93 @@ private fun PayOpen(host: Host, act: MainActivity, o: JSONObject) {
     FaceOwns(ui, "paylink")
     val key = o.obj("payKey") ?: JSONObject()
     val paying = ui.flying("paylink-pay") || ui.flying("paylink-company")
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            if (o.optBoolean("backRefused")) Note(w("PlBackRefused"), Sym.warning)
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp)) {
-                Text(o.optString("title"), fontSize = 22.sp, lineHeight = 28.sp)
-                Box(Modifier.padding(top = 10.dp)) { BigAmount(o.obj("amount")?.optString("shown") ?: "", 36) }
-            }
-            Verify(o)
-            Head(w("GoodsBasics"))
-            Kv(w("PlTitle"), o.optString("title"))
-            Kv(w("OrdersAmount"), o.optString("amountFull"))
-            Kv(w("GoodsT1"), o.optString("t1"))
-            Kv(w("GoodsT2"), o.optString("t2"))
-            Kv(w("PlSource"), o.optString("sourceShort"), mono = true)
-            Kv(w("PlStepBalance"), o.text("balance") ?: w("SetNotRead"), quiet = o.isNull("balance"))
-            Kv(w("IdSeatAuthor"), o.optString("sellerShort"), mono = true, copy = o.optString("seller"), act = act)
-            Kv(w("PlHistory"), "", chevron = true, onClick = { host.step("pl-history", "a" to o.optString("seller")) })
-            o.text("gap")?.let { Note(it, Sym.warning) }
-            o.obj("described")?.let { d ->
-                Head(w("GoodsDescribed"))
-                Item(w("PlSegGoods"), tv = d.optString("goods"), onClick = { host.step("pd-doc", "k" to "goods") }, trailing = { Chev() })
-                Item(w("GoodsDeliveryNote"), tv = d.optString("delivery"), onClick = { host.step("pd-doc", "k" to "delivery") }, trailing = { Chev() })
-                d.text("page")?.let { page -> Item(w("GoodsPage"), sub = page, trailing = { Icon(Sym.openInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, onClick = { host.step("url-open", "k" to "goods-page") }) }
-            }
-            Head(w("GoodsLadder"))
-            val rungs = o.arr("rungs")
-            for (i in 0 until rungs.length()) {
-                val p = rungs.optJSONArray(i) ?: continue
-                val v = p.optString(1)
-                Kv(p.optString(0), if (v.contains(" · ")) v.substringBeforeLast(" · ") + "\n" + v.substringAfterLast(" · ") else v)
-            }
-            o.obj("terms")?.let { t ->
-                Head(w("PlStepTerms"))
-                if (t.optString("human").isNotBlank()) Prose(t.optString("human"))
-                Item(w("PlTerms"), onClick = { ui.payPage = "terms" }, trailing = { Chev() })
-            }
-            Head(w("PlCands"))
-            for (c in o.arr("cands").objects()) CandRow(host, c)
-            Head(w("PlHistory"))
-            for (h in o.arr("histories").objects()) Item(h.optString("label"), onClick = { host.step("pl-history", "a" to h.optString("address")) }, trailing = { Chev() })
-            o.obj("covenant")?.let { cv ->
-                Head(w("CandsGuildLaw"))
-                KvList(cv.optJSONArray("rows"))
-                cv.text("text")?.let { Prose(it) }
-                cv.text("unread")?.let { Note(it, Sym.warning, bad = true) }
-                if (cv.optBoolean("loading")) Loading()
-            }
-            val lapses = o.arr("lapses").objects()
-            if (lapses.isNotEmpty()) {
-                Head(w("CandsQLapse"))
-                for (l in lapses) {
-                    if (l.has("err")) Item(l.optString("title"), sub = l.optString("err"), wrap = true)
-                    else Item(l.optString("title"), sub = l.optString("sub"), tv = l.optString("word"), onClick = { host.step("lapse-open", "a" to l.optString("key")) })
+    Pull(ui.reading("paylink") || ui.reading("sync"), { host.step("refresh") }) {
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                if (o.optBoolean("backRefused")) Note(w("PlBackRefused"), Sym.warning)
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp)) {
+                    Text(o.optString("title"), fontSize = 22.sp, lineHeight = 28.sp)
+                    Box(Modifier.padding(top = 10.dp)) { BigAmount(o.obj("amount")?.optString("shown") ?: "", 36) }
                 }
-            }
-            val p = o.obj("payout") ?: JSONObject()
-            val mine = p.optString("accepted").isEmpty() || p.optString("accepted").equals(o.optString("source"), ignoreCase = true)
-            Head(w("PlPayout"))
-            Item(if (mine) w("WlCurrent") else w("PhoneOtherAddress"), sub = short(p.optString("accepted").ifEmpty { o.optString("source") }), onClick = { ui.payOther = !mine; ui.payPage = "addr" }, trailing = { Chev() }, subTint = null)
-            p.text("why")?.let { Note(it, Sym.error, bad = true) }
-            o.text("write")?.let { Note(it, Sym.warning) }
-            Paid(host, o)
-            Gap(16)
-        }
-        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(key.optString("why").ifEmpty { o.optString("title") }, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    Text(o.optString("amountFull"), fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
+                o.obj("again")?.let { g ->
+                    Banner("", tone = "info", head = g.optString("head"))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        OutlinedButton(onClick = { host.step("pl-fresh") }, enabled = !paying) { Text(w("PlAgainFresh")) }
+                        Button(onClick = { ui.payConfirm = true; host.step("pl-pay", face = "paylink") }, enabled = !paying && g.optBoolean("enabled")) { Text(w("PlAgainPay")) }
+                    }
                 }
-                Spacer(Modifier.width(16.dp))
-                BusyButton(paying, { ui.payConfirm = true }, enabled = key.optBoolean("enabled"), modifier = Modifier.height(56.dp)) { Text(w(if (o.optBoolean("company")) "OrdersCompanyExportKey" else "PlTabPay"), fontSize = 16.sp) }
+                o.obj("heldUnread")?.let { h ->
+                    Banner(h.optString("detail"), tone = "warn", head = h.optString("head"))
+                    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        OutlinedButton(onClick = { host.step("pl-fresh") }, enabled = !paying) { Text(w("PlAgainFresh")) }
+                    }
+                }
+                Verify(o)
+                Head(w("GoodsBasics"))
+                Kv(w("PlTitle"), o.optString("title"))
+                Kv(w("OrdersAmount"), o.optString("amountFull"))
+                Kv(w("GoodsT1"), o.optString("t1"))
+                Kv(w("GoodsT2"), o.optString("t2"))
+                Kv(w("PlSource"), o.optString("sourceShort"), mono = true)
+                Kv(w("PlStepBalance"), o.text("balance") ?: w("SetNotRead"), quiet = o.isNull("balance"))
+                Kv(w("IdSeatAuthor"), o.optString("sellerShort"), mono = true, copy = o.optString("seller"), act = act)
+                Kv(w("PlHistory"), "", chevron = true, onClick = { host.step("pl-history", "a" to o.optString("seller")) })
+                o.text("gap")?.let { Note(it, Sym.warning) }
+                o.obj("described")?.let { d ->
+                    Head(w("GoodsDescribed"))
+                    Item(w("PlSegGoods"), tv = d.optString("goods"), onClick = { host.step("pd-doc", "k" to "goods") }, trailing = { Chev() })
+                    Item(w("GoodsDeliveryNote"), tv = d.optString("delivery"), onClick = { host.step("pd-doc", "k" to "delivery") }, trailing = { Chev() })
+                    d.text("page")?.let { page -> Item(w("GoodsPage"), sub = page, trailing = { Icon(Sym.openInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, onClick = { host.step("url-open", "k" to "goods-page") }) }
+                }
+                Head(w("GoodsLadder"))
+                val rungs = o.arr("rungs")
+                for (i in 0 until rungs.length()) {
+                    val p = rungs.optJSONArray(i) ?: continue
+                    val v = p.optString(1)
+                    Kv(p.optString(0), if (v.contains(" · ")) v.substringBeforeLast(" · ") + "\n" + v.substringAfterLast(" · ") else v)
+                }
+                o.obj("terms")?.let { t ->
+                    Head(w("PlStepTerms"))
+                    if (t.optString("human").isNotBlank()) Prose(t.optString("human"))
+                    Item(w("PlTerms"), onClick = { ui.payPage = "terms" }, trailing = { Chev() })
+                }
+                Head(w("PlCands"))
+                for (c in o.arr("cands").objects()) CandRow(host, c)
+                Head(w("PlHistory"))
+                for (h in o.arr("histories").objects()) Item(h.optString("label"), onClick = { host.step("pl-history", "a" to h.optString("address")) }, trailing = { Chev() })
+                o.obj("covenant")?.let { cv ->
+                    Head(w("CandsGuildLaw"))
+                    KvList(cv.optJSONArray("rows"))
+                    cv.text("text")?.let { Prose(it) }
+                    cv.text("unread")?.let { Note(it, Sym.warning, bad = true) }
+                    if (cv.optBoolean("loading")) Loading()
+                }
+                val lapses = o.arr("lapses").objects()
+                if (lapses.isNotEmpty()) {
+                    Head(w("CandsQLapse"))
+                    for (l in lapses) {
+                        if (l.has("err")) Item(l.optString("title"), sub = l.optString("err"), wrap = true)
+                        else Item(l.optString("title"), sub = l.optString("sub"), tv = l.optString("word"), onClick = { host.step("lapse-open", "a" to l.optString("key")) })
+                    }
+                }
+                val p = o.obj("payout") ?: JSONObject()
+                val mine = p.optString("accepted").isEmpty() || p.optString("accepted").equals(o.optString("source"), ignoreCase = true)
+                Head(w("PlPayout"))
+                Item(if (mine) w("WlCurrent") else w("PhoneOtherAddress"), sub = short(p.optString("accepted").ifEmpty { o.optString("source") }), onClick = { ui.payOther = !mine; ui.payPage = "addr" }, trailing = { Chev() }, subTint = null)
+                p.text("why")?.let { Note(it, Sym.error, bad = true) }
+                o.text("write")?.let { Note(it, Sym.warning) }
+                Paid(host, o)
+                Gap(16)
+            }
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(key.optString("why").ifEmpty { o.optString("title") }, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(o.optString("amountFull"), fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    BusyButton(paying, { ui.payConfirm = true }, enabled = key.optBoolean("enabled"), modifier = Modifier.height(56.dp)) { Text(w(if (o.optBoolean("company")) "OrdersCompanyExportKey" else "PlTabPay"), fontSize = 16.sp) }
+                }
             }
         }
     }
@@ -209,12 +224,16 @@ private fun PayOpen(host: Host, act: MainActivity, o: JSONObject) {
 @Composable
 private fun Verify(o: JSONObject) {
     var open by remember { mutableStateOf(false) }
-    val pass = o.optBoolean("passed")
+    val state = o.optString("stepsState")
+    val pass = state == "pass"
+    val due = state == "due"
+    val steps = o.arr("steps").objects()
     val c = MaterialTheme.colorScheme
-    Item(o.optString("stepsSummary"), lead = if (pass) Sym.verifiedUser else Sym.gppBad, leadTint = if (pass) c.primary else c.error, onClick = { open = !open }, trailing = { Icon(if (open) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = c.onSurfaceVariant) })
-    if (open) for (st in o.arr("steps").objects()) {
+    Item(o.optString("stepsSummary"), lead = if (pass) Sym.verifiedUser else if (due) Sym.schedule else Sym.gppBad, onClick = { open = !open }, trailing = { Icon(if (open) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = c.onSurfaceVariant) })
+    if (open) for (st in steps) {
         val ok = st.optBoolean("pass")
-        Item(st.optString("title"), sub = st.optString("why"), lead = if (ok) Sym.check else Sym.close, leadTint = if (ok) c.primary else c.error, wrap = true, trailing = { Pill(st.optString("word"), if (ok) "ok" else "bad") })
+        val wait = st.optBoolean("due")
+        Item(st.optString("title"), sub = st.optString("why"), lead = if (ok) Sym.check else if (wait) Sym.schedule else Sym.close, wrap = true, trailing = { Pill(st.optString("word"), if (ok) "ok" else if (wait) "" else "bad") })
     }
 }
 
@@ -259,7 +278,7 @@ private fun CandRow(host: Host, c: JSONObject) {
     }
     for (a in c.arr("addChains").objects()) {
         Row(Modifier.padding(start = 40.dp)) {
-            Item(a.optString("label"), lead = Sym.addLink, leadTint = cs.primary, onClick = { ui.addChain = a.optLong("chain") }, trailing = { Chev() })
+            Item(a.optString("label"), lead = Sym.addLink, onClick = { ui.addChain = a.optLong("chain") }, trailing = { Chev() })
         }
     }
 }
@@ -275,11 +294,11 @@ private fun Paid(host: Host, o: JSONObject) {
     val c = MaterialTheme.colorScheme
     p.obj("line")?.let { l ->
         val tone = l.optString("tone")
-        Item(l.optString("text"), lead = when (tone) { "ok" -> Sym.checkCircle; "wait" -> Sym.hourglassTop; else -> Sym.warning }, leadTint = if (tone == "bad") c.error else c.primary, wrap = true)
+        Item(l.optString("text"), lead = when (tone) { "ok" -> Sym.checkCircle; "wait" -> Sym.hourglassTop; else -> Sym.warning }, wrap = true)
     }
-    p.obj("said")?.let { Item(it.optString("head"), lead = Sym.error, leadTint = c.error, wrap = true) }
+    p.obj("said")?.let { Item(it.optString("head"), lead = Sym.error, wrap = true) }
     p.obj("goOrder")?.let { g -> Item(g.optString("label"), lead = Sym.receiptLong, onClick = { host.step("home-order", "i" to g.optString("instance")) }, trailing = { Chev() }) }
-    o.obj("back")?.let { b -> Item(b.optString("key"), sub = b.optString("going"), lead = Sym.undo, leadTint = c.primary, onClick = { host.step("pl-back") }, trailing = { Chev() }) }
+    o.obj("back")?.let { b -> Item(b.optString("key"), sub = b.optString("going"), lead = Sym.undo, onClick = { host.step("pl-back") }, trailing = { Chev() }) }
     val det = p.arr("details")
     if (det.length() > 0) Fold(w("ToastDetail")) { KvList(det, mono = true) }
 }
@@ -298,7 +317,7 @@ private fun ConfirmSheet(host: Host, o: JSONObject) {
             ui.payConfirm = false
         }
     }
-    val title = w(if (company) "OrdersCompanyExportKey" else "PlTabPay")
+    val title = w(if (company) "OrdersCompanyExportKey" else if (o.obj("again") != null) "PlAgainPay" else "PlTabPay")
     if (paying && !company) {
         BottomSheet({}, w("DoingPay"), lock = true) {
             val at = o.optInt("payStep", 0)
@@ -338,7 +357,7 @@ fun PaySteps(names: List<String>, at: Int, done: String = "") {
         names.forEachIndexed { i, t ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                 when {
-                    i < at -> Icon(Sym.checkCircle, contentDescription = null, tint = LocalTones.current.ok, modifier = Modifier.size(20.dp))
+                    i < at -> Icon(Sym.checkCircle, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     i == at -> Spin(20, 2)
                     else -> Box(Modifier.size(20.dp).clip(CircleShape).background(c.outlineVariant).padding(2.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerLow))
                 }
@@ -419,9 +438,9 @@ private fun companyKey(ui: Ui): String? {
 fun companyShown(ui: Ui): Boolean = companyKey(ui)?.let { it != ui.resultFor } ?: false
 
 @Composable
-private fun ResultFace(icon: androidx.compose.ui.graphics.vector.ImageVector, bad: Boolean, line: String?, below: @Composable () -> Unit) {
+private fun ResultFace(icon: androidx.compose.ui.graphics.vector.ImageVector, line: String?, below: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 48.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, contentDescription = null, tint = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp))
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(56.dp))
         Spacer(Modifier.height(16.dp))
         if (!line.isNullOrEmpty()) Text(line, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
         below()
@@ -441,11 +460,11 @@ private fun PayResult(host: Host, act: MainActivity, o: JSONObject) {
     val back = o.obj("back")
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            ResultFace(when (tone) { "ok" -> Sym.checkCircle; "wait" -> Sym.hourglassTop; else -> Sym.warning }, tone == "bad", l?.optString("text")) {
+            ResultFace(when (tone) { "ok" -> Sym.checkCircle; "wait" -> Sym.hourglassTop; else -> Sym.warning }, l?.optString("text")) {
                 back?.text("going")?.let { Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
                 if (back?.optBoolean("failed") == true) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                        Icon(Sym.error, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                        Icon(Sym.error, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(Words.fill("PlBackFailed", back.optString("shown")), fontSize = 14.sp, color = MaterialTheme.colorScheme.error)
                     }
@@ -491,7 +510,7 @@ private fun CompanyResult(host: Host, act: MainActivity, o: JSONObject) {
     FaceOwns(ui, "paylink:company")
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            ResultFace(Sym.checkCircle, false, "${w("PlCompanyExported")} · ${list.firstOrNull()?.name ?: ""}") {}
+            ResultFace(Sym.checkCircle, "${w("PlCompanyExported")} · ${list.firstOrNull()?.name ?: ""}") {}
             Gap(16)
             Item(w("PhonePickFolder"), lead = Sym.folderOpen, onClick = { act.storeFolder(list) { ok -> if (ok == false) ui.say(w("LandIoSay"), bad = true) } }, trailing = { Chev() })
             Item(w("PhoneShare"), lead = Sym.share, onClick = { act.share(list) }, trailing = { Chev() })
@@ -630,7 +649,7 @@ fun AddChainDialog(host: Host, chain: Long) {
                 if (fixed.length() > 0) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp).clickable { fixedOpen = !fixedOpen }.padding(vertical = 8.dp)) {
                         Text(w("PhoneFixedContracts"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
-                        Icon(if (fixedOpen) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Icon(if (fixedOpen) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                     if (fixedOpen) for (i in 0 until fixed.length()) fixed.optJSONArray(i)?.let { SheetKv(it.optString(0), short(it.optString(1)), mono = true) }
                 }

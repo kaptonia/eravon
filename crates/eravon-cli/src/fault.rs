@@ -136,7 +136,8 @@ const PRECHECK_HEAD: &str = "本地先验的 ";
 const PRECHECK_SAYS: &str = " 那一扇拦住了:";
 
 pub fn precheck_of(detail: &str) -> Option<(&str, &str)> {
-    let (gate, why) = detail.strip_prefix(PRECHECK_HEAD)?.split_once(PRECHECK_SAYS)?;
+    let (_, said) = detail.split_once(PRECHECK_HEAD)?;
+    let (gate, why) = said.split_once(PRECHECK_SAYS)?;
     (!gate.is_empty()).then_some((gate, why))
 }
 

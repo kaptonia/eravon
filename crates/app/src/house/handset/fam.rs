@@ -113,6 +113,7 @@ pub fn of(st: &In) -> Result<Fam, String> {
         "CheckChain" => Fam::CheckChain { cells: texts(st, "cells")? },
         "RemoveChain" => Fam::RemoveChain { chain: text(st, "chain")? },
         "ListChains" => Fam::ListChains,
+        "ReadChainGas" => Fam::ReadChainGas,
         "SetRefreshEvery" => Fam::SetRefreshEvery { typed: text(st, "typed")? },
         "SetProxy" => Fam::SetProxy { choice: text(st, "choice")? },
         "SetRestMode" => Fam::SetRestMode { on: flag(st, "on")? },

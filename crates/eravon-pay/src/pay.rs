@@ -35,6 +35,7 @@ pub struct Taken {
 #[derive(Clone, Debug)]
 pub enum Stop {
     Short { address: String, gap: String, decimals: Option<u64> },
+    FeeShort(Fault),
     Stale(Fault),
     Revoked(Fault),
     DepositShort(Fault),
@@ -102,6 +103,38 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
         eravon_cli::buyer::Gate::Refused(r) => return Err(Fault::new(r.name.clone(), format!("{}:{}", r.gate, r.why))),
         _ => {}
     }
+    let mut ahead: Option<(k2::u256::U256, check::Balance)> = None;
+    let mut pinned = Pinned::default();
+    if fresh.is_some() {
+        let d = o.derive(c.w.chain_id, &p.logic)?;
+        let (owe, bal) = owed(c, p, &d.instance)?;
+        if let Some(g) = check::gap(&owe, &bal.have) {
+            return unsigned(Stop::Short { address: me, gap: g.to_dec(), decimals: bal.decimals });
+        }
+        let opens = p.order.buyer_may_open && !matches!(gate, eravon_cli::buyer::Gate::AwaitStage(..) | eravon_cli::buyer::Gate::DepositShort(..));
+        if !owe.is_zero() || opens {
+            use eravon_cli::send::Leg;
+            let transfer = (!owe.is_zero()).then(|| a1::call::erc20_transfer(&p.token, &d.instance, &owe.to_be())).transpose()?;
+            let bare = opens && eravon_chain::read::code(&c.w.t, &c.w.table, &d.instance, eravon_chain::seam::TAG_LATEST)?.0.is_empty();
+            let deploy_call = bare.then(|| a1::call::deploy_instance(&d.salt, &p.logic)).transpose()?;
+            let init = a1::call::Call { to: d.instance.clone(), data: a1::sol::INIT.selector().to_vec() };
+            let mut legs: Vec<Leg<'_>> = transfer.iter().map(Leg::Call).collect();
+            legs.extend(deploy_call.iter().map(Leg::Call));
+            if opens {
+                legs.push(Leg::Capped(&init, eravon_literals::constants::OPEN_GAS));
+            }
+            let plan = eravon_cli::send::plan(&c.w, &me, &legs, &eravon_cli::send::Opts::default()).map_err(Fault::from)?;
+            pinned = Pinned::of(&plan, transfer.is_some(), deploy_call.is_some(), opens);
+            if let Err(f) = fees_afford(c, &plan) {
+                let f: Fault = f.into();
+                if eravon_cli::send::fee_gap(&f.detail).is_none() {
+                    return Err(f);
+                }
+                return unsigned(Stop::FeeShort(f));
+            }
+        }
+        ahead = Some((owe, bal));
+    }
     let sd = match (again, &fresh) {
         (Some(t), _) => t.signed.clone(),
         (None, Some(pick)) => {
@@ -166,8 +199,10 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
         eravon_cli::buyer::Gate::AwaitStage(..) => true,
         _ => false,
     };
-    let at_instance = k2::u256::U256::from_be(&a1::chain::erc20_balance(&c.w.t, &c.w.table, &p.token, &sd.instance)?.value);
-    let owe = if at_instance.cmp_u(&p.order.amount) == std::cmp::Ordering::Less { p.order.amount.overflowing_sub(&at_instance).0 } else { k2::u256::U256::ZERO };
+    let (owe, bal) = match ahead {
+        Some(x) => x,
+        None => owed(c, p, &sd.instance)?,
+    };
     let sent = took.as_ref().map(|t| t.sent.clone()).unwrap_or_default();
     if !owe.is_zero() && !sent.is_empty() {
         match eravon_chain::sending::receipt(&c.w.t, &c.w.table, &sent) {
@@ -176,7 +211,6 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
             Err(f) => return Ok(paid(Stop::Unsure(f.into()))),
         }
     }
-    let bal = check::balance(c, &p.token)?;
     if let Some(g) = check::gap(&owe, &bal.have) {
         return Ok(paid(Stop::Short { address: me, gap: g.to_dec(), decimals: bal.decimals }));
     }
@@ -189,7 +223,8 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
         String::new()
     } else {
         let transfer = a1::call::erc20_transfer(&p.token, &sd.instance, &owe.to_be())?;
-        let r = send(i, &me, &transfer, &eravon_wallet::tx::Tag::moving(eravon_wallet::tx::Kind::Pay, &sd.instance, &p.token, &owe.to_dec()));
+        let head = c.w.table.list.iter().filter_map(|n| eravon_chain::action::head_of(n)).max();
+        let r = send(i, &me, &transfer, &eravon_wallet::tx::Tag::moving(eravon_wallet::tx::Kind::Pay, &sd.instance, &p.token, &owe.to_dec()), &pinned.transfer);
         if let Some(t) = took.as_mut() {
             t.sent = match &r {
                 Err(f) if f.token == UNCONFIRMED => sent_hash(&f.detail),
@@ -198,7 +233,8 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
         }
         match r {
             Ok(tx) => tx,
-            Err(f) => match landed_after(c, p, &sd.instance, &f) {
+            Err(f) if eravon_cli::send::fee_gap(&f.detail).is_some() => return Ok(paid(Stop::FeeShort(f))),
+            Err(f) => match landed_after(c, p, &sd.instance, &f, head) {
                 Landed::Yes => String::new(),
                 Landed::No => return Err(f),
                 Landed::Maybe => return Ok(paid(Stop::Unsure(f))),
@@ -215,7 +251,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
         return Ok(paid(Stop::Locked { pay_tx, funded: true }));
     }
     (i.at)(3);
-    let open_tx = match deploy(i, &buyer_key, &sd.sig, open_by, &prev) {
+    let open_tx = match deploy(i, &buyer_key, &sd.sig, open_by, &prev, &pinned) {
         Ok(tx) => tx,
         Err(f) if f.token == eravon_cli::seller::E_OPEN_OPENED => String::new(),
         Err(f) => {
@@ -227,6 +263,101 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
 }
 
 const UNCONFIRMED: &str = "E_V_UNCONFIRMED";
+
+pub const E_CANDIDATE: &str = "E_P3_QUOTE";
+
+pub fn taken_of(pk: &k3::pack::Pack, bytes: &[u8]) -> R<Taken> {
+    let rc = &pk.receipt;
+    let candidate = usize::try_from(rc.candidate).map_err(|_| Fault::new(E_CANDIDATE, "订单档的候选号读不成"))?;
+    let sig = eravon_watch::poll::sig_bytes(&rc.sig).map_err(|(n, d)| Fault::new(&n, d))?;
+    let signed = eravon_cli::buyer::Signed { instance: pk.instance.clone(), case_id: pk.case_id.clone(), order_digest: String::new(), sig: eravon_cli::answer::hex(&sig), receipt: rc.bytes.clone(), pack: bytes.to_vec() };
+    Ok(Taken { candidate, payout: rc.buyer_payout.to_ascii_lowercase(), buyer_key: rc.buyer_key.to_ascii_lowercase(), bumped: false, open_by: rc.open_by, prev: rc.prev.clone(), signed, sent: String::new() })
+}
+
+struct Offer<'a> {
+    terms: &'a str,
+    chain: u64,
+    seller: &'a str,
+    buyer: &'a str,
+}
+
+fn same_hex(a: &str, b: &str) -> bool {
+    a.trim_start_matches("0x").eq_ignore_ascii_case(b.trim_start_matches("0x"))
+}
+
+fn still_mine(have: &Offer, want: &Offer, open_by: u64, now: u64) -> bool {
+    same_hex(have.terms, want.terms) && have.chain == want.chain && same_hex(have.seller, want.seller) && same_hex(have.buyer, want.buyer) && open_by > now
+}
+
+pub fn held(c: &Chain, p: &k3::listing::Listing) -> R<Option<Taken>> {
+    let s = eravon_vault::store::open_read(&c.data)?;
+    let want = Offer { terms: &p.terms_hash, chain: p.chain_id, seller: &p.order.seller_key, buyer: &c.buyer };
+    let mut found: Vec<Taken> = Vec::new();
+    for owner in eravon_vault::store::archive_of(&c.data, &c.buyer)? {
+        let rows = match s.list(&owner, eravon_store::seam::Box_::Packs) {
+            Ok(r) => r,
+            Err(eravon_store::fault::Fault::Missing(_)) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        for r in rows.into_iter().filter(|r| r.kind == eravon_store::record::Kind::OrderFile) {
+            let unread = |name: &str, detail: String| Fault::new(name, format!("{} · {detail}", r.id));
+            let b = s.part(&owner, eravon_store::seam::Box_::Packs, &r.id, "pack.json").map_err(|e| unread(e.name(), e.detail()))?;
+            let pk = k3::pack::pack(&b).map_err(|e| unread(e.token.name(), format!("{e:?}")))?;
+            let t = taken_of(&pk, &b).map_err(|e| unread(e.name(), e.detail()))?;
+            let have = Offer { terms: &pk.receipt.terms_hash, chain: pk.listing.chain_id, seller: &pk.listing.order.seller_key, buyer: &t.buyer_key };
+            if t.signed.sig.len() > 2 && still_mine(&have, &want, t.open_by, c.now) {
+                found.push(t);
+            }
+        }
+    }
+    found.sort_by(|a, b| b.open_by.cmp(&a.open_by));
+    let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
+    for t in found {
+        if !matches!(eravon_cli::buyer::case_at(&sw, &t.signed.instance)?, eravon_cli::buyer::Case::Unopened) {
+            continue;
+        }
+        let at = k2::u256::U256::from_be(&a1::chain::erc20_balance(&c.w.t, &c.w.table, &p.token, &t.signed.instance)?.value);
+        if at.cmp_u(&p.order.amount) == std::cmp::Ordering::Less {
+            return Ok(Some(t));
+        }
+    }
+    Ok(None)
+}
+
+fn owed(c: &Chain, p: &k3::listing::Listing, instance: &str) -> R<(k2::u256::U256, check::Balance)> {
+    let at_instance = k2::u256::U256::from_be(&a1::chain::erc20_balance(&c.w.t, &c.w.table, &p.token, instance)?.value);
+    let owe = if at_instance.cmp_u(&p.order.amount) == std::cmp::Ordering::Less { p.order.amount.overflowing_sub(&at_instance).0 } else { k2::u256::U256::ZERO };
+    Ok((owe, check::balance(c, &p.token)?))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Pinned {
+    transfer: eravon_cli::send::Opts,
+    deploy: eravon_cli::send::Opts,
+    init: eravon_cli::send::Opts,
+}
+
+impl Pinned {
+    fn of(plan: &eravon_cli::send::Plan, transfer: bool, deploy: bool, opens: bool) -> Pinned {
+        let mut at = 0;
+        let mut next = |on: bool| {
+            if !on {
+                return eravon_cli::send::Opts::default();
+            }
+            at += 1;
+            plan.leg(at - 1)
+        };
+        let transfer = next(transfer);
+        let deploy = next(deploy && opens);
+        let init = next(opens);
+        Pinned { transfer, deploy, init }
+    }
+}
+
+fn fees_afford(c: &Chain, plan: &eravon_cli::send::Plan) -> Result<(), eravon_cli::fault::Fault> {
+    plan.afford(c.w.chain_id)
+}
+
 
 fn again_of<'a>(taken: Option<&'a Taken>, candidate: usize, payout: &str) -> Option<&'a Taken> {
     taken.filter(|t| t.candidate == candidate && t.payout.eq_ignore_ascii_case(payout))
@@ -244,10 +375,18 @@ enum Landed {
     Maybe,
 }
 
-fn landed_after(c: &Chain, p: &k3::listing::Listing, instance: &str, f: &Fault) -> Landed {
-    let read = a1::chain::erc20_balance(&c.w.t, &c.w.table, &p.token, instance).map(|b| k2::u256::U256::from_be(&b.value));
+fn landed_after(c: &Chain, p: &k3::listing::Listing, instance: &str, f: &Fault, head: Option<u64>) -> Landed {
+    let read = eravon_chain::action::within(Some(eravon_chain::action::fresh(None)), || {
+        let unknown = f.token == UNCONFIRMED || f.detail.starts_with(eravon_chain::fault::Fault::Echo(String::new()).name());
+        if let Some(h) = head.filter(|_| unknown) {
+            c.w.table.list.iter().for_each(|n| eravon_chain::action::landed(n, h.saturating_add(1)));
+        }
+        a1::chain::erc20_balance(&c.w.t, &c.w.table, &p.token, instance)
+    })
+    .map(|b| k2::u256::U256::from_be(&b.value));
     landed_of(read.as_ref().ok(), &p.order.amount, &f.token)
 }
+
 
 fn landed_of(at: Option<&k2::u256::U256>, amount: &k2::u256::U256, token: &str) -> Landed {
     match at {
@@ -255,6 +394,23 @@ fn landed_of(at: Option<&k2::u256::U256>, amount: &k2::u256::U256, token: &str) 
         Some(_) if token == UNCONFIRMED => Landed::Maybe,
         Some(_) => Landed::No,
         None => Landed::Maybe,
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::{still_mine, Offer};
+
+    #[test]
+    fn an_order_on_disk_is_this_links_unpaid_one_only_for_the_same_terms_chain_seller_and_key_inside_its_window() {
+        let want = Offer { terms: "0xAA", chain: 1, seller: "0xbb", buyer: "0xcc" };
+        let have = |terms, chain, seller, buyer| Offer { terms, chain, seller, buyer };
+        assert!(still_mine(&have("0xaa", 1, "0xBB", "0xCC"), &want, 11, 10), "victim: a buyer back on the link to pay the order already signed");
+        assert!(!still_mine(&have("0xab", 1, "0xbb", "0xcc"), &want, 11, 10), "another version of the terms is another offer");
+        assert!(!still_mine(&have("0xaa", 2, "0xbb", "0xcc"), &want, 11, 10), "another chain is another order");
+        assert!(!still_mine(&have("0xaa", 1, "0xbd", "0xcc"), &want, 11, 10), "another seller is another order");
+        assert!(!still_mine(&have("0xaa", 1, "0xbb", "0xcd"), &want, 11, 10), "victim: a buyer on another key offered an order this key cannot sign for");
+        assert!(!still_mine(&have("0xaa", 1, "0xbb", "0xcc"), &want, 10, 10), "victim: a buyer offered an order whose opening window has closed");
     }
 }
 
@@ -274,7 +430,7 @@ mod landed_tests {
     }
 }
 
-fn deploy(i: &PayIn<'_>, buyer_key: &str, sig_buyer: &str, open_by: u64, prev: &str) -> R<String> {
+fn deploy(i: &PayIn<'_>, buyer_key: &str, sig_buyer: &str, open_by: u64, prev: &str, pinned: &Pinned) -> R<String> {
     let (c, p, n) = (i.c, i.p, i.candidate);
     let o = eravon_cli::shared::order_of(p.terms_text.as_bytes(), n as u64, buyer_key, i.payout, open_by, prev)?;
     let sig_seller = a1::order::bytes_of("要约签名", p.candidate_sig(n)).unwrap_or_default();
@@ -295,18 +451,18 @@ fn deploy(i: &PayIn<'_>, buyer_key: &str, sig_buyer: &str, open_by: u64, prev: &
         _ => Fault::from(f),
     })?;
     if let Some(dep) = &opened.deploy {
-        send(i, &c.buyer, dep, &eravon_wallet::tx::Tag::of(eravon_wallet::tx::Kind::Open, &opened.instance))?;
+        send(i, &c.buyer, dep, &eravon_wallet::tx::Tag::of(eravon_wallet::tx::Kind::Open, &opened.instance), &pinned.deploy)?;
     }
     let tag = eravon_wallet::tx::Tag::of(eravon_wallet::tx::Kind::Open, &opened.instance);
-    send(i, &c.buyer, &opened.init, &tag)
+    send(i, &c.buyer, &opened.init, &tag, &pinned.init)
 }
 
 
-fn send(i: &PayIn<'_>, who: &str, call: &a1::call::Call, tag: &eravon_wallet::tx::Tag) -> R<String> {
+fn send(i: &PayIn<'_>, who: &str, call: &a1::call::Call, tag: &eravon_wallet::tx::Tag, o: &eravon_cli::send::Opts) -> R<String> {
     let s = i.s;
     let k = eravon_wallet::tx::Keep { data: s.data(), writer: i.writer, owner: &i.c.buyer };
     let key = || s.own_key(&i.c.buyer, who).map_err(|e| eravon_cli::fault::Fault::Arg(format!("{}:{}", e.name(), e.detail())));
-    eravon_wallet::tx::post(&k, &i.c.w, who, &key, &eravon_cli::send::Opts::default(), call, "0", tag).map_err(|f| Fault::new(f.token, f.detail))
+    eravon_wallet::tx::post(&k, &i.c.w, who, &key, o, call, "0", tag).map_err(|f| Fault::new(f.token, f.detail))
 }
 
 #[cfg(test)]

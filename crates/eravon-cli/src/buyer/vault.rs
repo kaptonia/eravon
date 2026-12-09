@@ -28,6 +28,7 @@ pub(super) fn vault_init(c: &Ctx, f: &Flags) -> R<Out> {
     h2::accounts::switch(&c.data, Seat::Buyer, &born.address).map_err(home::down)?;
     s.init(&g)?;
     s.init_identity(&born.address, c.now)?;
+    h2::firstseat::mark(&c.data, &born.address).map_err(home::down)?;
     h2::store::change_home(&c.data, &born.address, |h| h2::store::found(h, chain, false))?;
     let (params, ms) = born.sealed_at;
     Ok(ok(vec![

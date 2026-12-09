@@ -165,6 +165,7 @@ fn machine_unread(e: eravon_os::machine::Unread) -> Fault {
     match e {
         Unread::NoHome => Fault::known(Known::NoHomeDir, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail161).to_string())),
         Unread::PointerShape(p) => Fault::known(Known::MachineShape, p.display().to_string()),
+        Unread::NotAbsolute(p) => Fault::known(Known::MachineShape, format!("{}={}", eravon_os::DATA_VAR, p.display())),
         Unread::Pointer(p, e) => crate::fault::classify(&e, &p.display().to_string()),
     }
 }

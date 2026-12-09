@@ -89,7 +89,71 @@ fn limits() -> eravon_net::Limits {
     eravon_net::Limits::from_env()
 }
 
+pub const LOG_READS_PER_NODE: usize = 2;
+
+struct Node {
+    flying: std::sync::Mutex<std::collections::BTreeMap<String, usize>>,
+    freed: std::sync::Condvar,
+}
+
+static NODES: Node = Node { flying: std::sync::Mutex::new(std::collections::BTreeMap::new()), freed: std::sync::Condvar::new() };
+
+pub fn node_of(url: &Url) -> String {
+    let host = if eravon_net::is_loopback(&url.host) { "loopback".to_string() } else { url.host.to_ascii_lowercase() };
+    format!("{host}:{}", url.port)
+}
+
+pub fn asks_logs(body: &[u8]) -> bool {
+    body.windows(LOGS_METHOD.len()).any(|w| w == LOGS_METHOD.as_bytes())
+}
+
+const LOGS_METHOD: &str = "\"eth_getLogs\"";
+
+struct Held(String);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut f = NODES.flying.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = f.get_mut(&self.0) {
+            *n = n.saturating_sub(1);
+        }
+        NODES.freed.notify_all();
+    }
+}
+
+fn hold(node: String, wait: std::time::Duration) -> Option<Held> {
+    let until = (!wait.is_zero()).then(|| std::time::Instant::now() + wait);
+    let mut f = NODES.flying.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let n = f.entry(node.clone()).or_insert(0);
+        if *n < LOG_READS_PER_NODE {
+            *n += 1;
+            return Some(Held(node));
+        }
+        f = match until {
+            None => NODES.freed.wait(f).unwrap_or_else(|e| e.into_inner()),
+            Some(at) => {
+                let left = at.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return None;
+                }
+                NODES.freed.wait_timeout(f, left).unwrap_or_else(|e| e.into_inner()).0
+            }
+        };
+    }
+}
+
 fn carry(url: &Url, body: &[u8], limits: &eravon_net::Limits, how: eravon_net::Ask) -> Result<Answer, (Fault, crate::rpc::Broke)> {
+    let _held = match asks_logs(body) {
+        true => match hold(node_of(url), limits.deadline) {
+            Some(h) => Some(h),
+            None => {
+                let f = eravon_net::Fail::Late(limits.deadline);
+                return Err((transport_fault(url, &f), broke_of(url, &f)));
+            }
+        },
+        false => None,
+    };
     eravon_net::post_json(&url.target(), body, limits, how).map_err(|f| (transport_fault(url, &f), broke_of(url, &f)))
 }
 
@@ -540,5 +604,82 @@ mod bare_query {
         assert!(!url.host.contains(KEY) && !url.authority().contains(KEY), "{url:?}");
         let f = transport_fault(&url, &eravon_net::Fail::Name(url.host.clone()));
         assert!(f.name() == "E_CHAIN_TRANSPORT" && !f.detail().contains(KEY), "{}", f.detail());
+    }
+}
+
+#[cfg(test)]
+mod node_gate_tests {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    fn stand_in(now: Arc<AtomicUsize>, most: Arc<AtomicUsize>) -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let (now, most) = (now.clone(), most.clone());
+                std::thread::spawn(move || {
+                    let mut s = s;
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        let req = loop {
+                            match s.read(&mut buf) {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => raw.extend_from_slice(&buf[..n]),
+                            }
+                            let text = String::from_utf8_lossy(&raw).to_string();
+                            if let Some(i) = text.find("\r\n\r\n") {
+                                let len: usize = text[..i].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                                if raw.len() >= i + 4 + len {
+                                    let body = text[i + 4..i + 4 + len].to_string();
+                                    raw.drain(..i + 4 + len);
+                                    break body;
+                                }
+                            }
+                        };
+                        let at = now.fetch_add(1, Ordering::SeqCst) + 1;
+                        most.fetch_max(at, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                        now.fetch_sub(1, Ordering::SeqCst);
+                        let result = if req.contains("eth_getLogs") { "[]" } else { "\"0x1\"" };
+                        let body = format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{result}}}");
+                        if s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    fn most_at_once(method: &str) -> usize {
+        use super::Transport;
+        let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let port = stand_in(now, most.clone());
+        let body = format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{method}\",\"params\":[]}}");
+        let asks: Vec<_> = (0..8)
+            .map(|i| {
+                let body = body.clone();
+                std::thread::spawn(move || {
+                    let host = if i % 2 == 0 { "127.0.0.1" } else { "localhost" };
+                    let url = crate::seam::Url { scheme: "http".into(), host: host.into(), port, path: "/".into() };
+                    super::Http::with_timeout(std::time::Duration::from_secs(20)).post(&url, body.as_bytes()).map(|a| a.status)
+                })
+            })
+            .collect();
+        for a in asks {
+            assert_eq!(a.join().expect("joins").expect("answered"), 200);
+        }
+        most.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn log_reads_to_one_node_by_any_of_its_names_are_never_more_than_two_at_once() {
+        assert!(most_at_once("eth_getLogs") <= super::LOG_READS_PER_NODE, "victim: a buyer whose payment link with several judges answering by call is refused as unverified, the node timing out under a dozen wide log reads at once");
+        assert!(most_at_once("eth_blockNumber") > super::LOG_READS_PER_NODE, "other questions are not held back");
+        assert_eq!(super::node_of(&crate::seam::Url { scheme: "http".into(), host: "LOCALHOST".into(), port: 8545, path: "/".into() }), super::node_of(&crate::seam::Url { scheme: "http".into(), host: "127.0.0.1".into(), port: 8545, path: "/x".into() }));
     }
 }

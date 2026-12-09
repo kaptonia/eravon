@@ -22,7 +22,7 @@ impl Win {
             _ => t(Key::IdCreatedNone).to_string(),
         };
         let addr = self.shell.anchor.filter(|_| !unseated).map(|a| a.hex());
-        let gas = self.own_gas_fact().unwrap_or_else(|| (Mark::Todo, eravon_ui::layer::Amount::new(t(Key::SetNotRead), t(Key::SetNotRead))));
+        let middle = self.own_id_middle();
         let seen = self.shell.backup_seen.clone();
         let file = seen.as_ref().map(file_backup);
         let backed = match &current {
@@ -69,11 +69,14 @@ impl Win {
             (None, true) => card::Fact::Warn(t(Key::IdSeatEmpty)),
             (None, false) => card::Fact::Warn(t(if current.is_some() { Key::IdKeyMissing } else { Key::SetNoKey })),
         };
-        let gas_fact = match gas.0 {
-            Mark::Ok => card::Fact::Amount(&gas.1),
-            Mark::Todo => card::Fact::Quiet(&gas.1.shown),
-            _ => card::Fact::Warn(&gas.1.shown),
-        };
+        let middle_fact = middle.as_ref().map(|(label, m, said)| {
+            let fact = match m {
+                Mark::Ok => card::Fact::Text(said),
+                Mark::Todo => card::Fact::Quiet(said),
+                _ => card::Fact::Warn(said),
+            };
+            (*label, fact)
+        });
         let backed_fact = if backup_at.0 == Mark::Bad {
             card::Fact::Warn(&backup_at.1)
         } else if backed.0 == Mark::Ok {
@@ -85,7 +88,10 @@ impl Win {
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
                 copy = f.summary(ui, Glyph::Key, card::Tint::Blue, &name, None, &sub, |ui| addr.is_some() && key::key(ui, t(Key::IdDoCopy), Role::Secondary, true).clicked());
-                f.facts(ui, &[(t(Key::IdAddress), addr_fact), (t(Key::IdGas), gas_fact), (t(Key::IdBackupState), backed_fact)]);
+                let mut facts = vec![(t(Key::IdAddress), addr_fact)];
+                facts.extend(middle_fact);
+                facts.push((t(Key::IdBackupState), backed_fact));
+                f.facts(ui, &facts);
             });
         });
         let pin_set = !self.shell.vault.absent();

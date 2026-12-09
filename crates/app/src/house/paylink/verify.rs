@@ -8,7 +8,7 @@ pub fn open_plan(text: &str) -> Result<(), Said> {
         .map_err(|e| Said::bad(e.token.name(), crate::house::i18n::t(crate::house::i18n::Key::PlNotPayLink)))
 }
 
-pub fn verify(text: &str, buyer: &str, chain: Result<&eravon_pay::check::Chain, &eravon_pay::fault::Fault>) -> Result<Opened, Said> {
+pub fn verify(text: &str, buyer: &str, chain: Result<&eravon_pay::check::Chain, &eravon_pay::fault::Fault>, land: &dyn Fn(&Opened)) -> Result<Opened, Said> {
     crate::house::mark::mark(crate::house::mark::FEATURE_P1);
     let (link, _) = k3::transport::decode_link(text.trim().as_bytes())
         .map_err(|e| Said::bad(e.token.name(), crate::house::i18n::t(crate::house::i18n::Key::PlNotPayLink)))?;
@@ -16,15 +16,26 @@ pub fn verify(text: &str, buyer: &str, chain: Result<&eravon_pay::check::Chain, 
         Ok(c) => eravon_cli::buyer::posted(&c.w, &link).map_err(|f| Said::bad(f.name(), f.detail()))?,
         Err(f) => return Err(Said::bad(&f.token, f.detail.clone())),
     };
-    verify_listing(&link, &listing, buyer, chain)
+    verify_listing(&link, &listing, buyer, chain, land)
 }
 
-pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&eravon_pay::check::Chain, &eravon_pay::fault::Fault>) -> Result<Opened, Said> {
+pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&eravon_pay::check::Chain, &eravon_pay::fault::Fault>, land: &dyn Fn(&Opened)) -> Result<Opened, Said> {
     let words = words();
     let hooks = hooks(&words);
     match chain {
-        Ok(c) => eravon_cli::deskops::paypage::verify_listing(link, listing, buyer, Ok(&c.view()), &hooks),
-        Err(f) => eravon_cli::deskops::paypage::verify_listing(link, listing, buyer, Err(&(f.token.clone(), f.detail.clone())), &hooks),
+        Ok(c) => eravon_cli::deskops::paypage::verify_listing(link, listing, buyer, Ok(&c.view()), &hooks, land),
+        Err(f) => eravon_cli::deskops::paypage::verify_listing(link, listing, buyer, Err(&(f.token.clone(), f.detail.clone())), &hooks, land),
+    }
+}
+
+pub fn reread_balance(o: &mut Opened, chain: Result<&eravon_pay::check::Chain, &eravon_pay::fault::Fault>) {
+    let words = words();
+    let hooks = hooks(&words);
+    match chain {
+        Ok(c) => {
+            let _ = eravon_cli::deskops::paypage::reread_balance(&c.view(), o, &hooks);
+        }
+        Err(f) => eravon_cli::deskops::paypage::balance_unread(o, (f.token.clone(), f.detail.clone())),
     }
 }
 
@@ -137,6 +148,10 @@ pub(crate) fn paid_view(r: eravon_pay::pay::Paid) -> PaidView {
             v.short_address = address;
             v.gap = gap;
             v.decimals = decimals;
+        }
+        Stop::FeeShort(f) => {
+            v.stop = "feeShort";
+            v.stale = Some(Said::bad(&f.token, f.detail));
         }
         Stop::Stale(f) => {
             v.stop = "stale";

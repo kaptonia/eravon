@@ -55,11 +55,11 @@ impl Orders {
                 m.key_off = Some(Said::bad(&n, d));
             }
         }
-        self.deliver = Some(m);
+        self.open.deliver = Some(m);
     }
 
     pub fn deliver_pick_begin(&mut self, path: &str) {
-        let Some(m) = self.deliver.as_mut() else { return };
+        let Some(m) = self.open.deliver.as_mut() else { return };
         m.path = path.to_string();
         m.items = None;
         m.sheet = None;
@@ -67,7 +67,7 @@ impl Orders {
     }
 
     pub fn deliver_pick_read(&mut self, addr: &str) {
-        let Some(m) = self.deliver.as_mut() else { return };
+        let Some(m) = self.open.deliver.as_mut() else { return };
         if !m.reading {
             return;
         }
@@ -77,7 +77,7 @@ impl Orders {
     }
 
     pub fn deliver_note(&mut self, addr: &str, note: &str) {
-        let Some(m) = self.deliver.as_mut() else { return };
+        let Some(m) = self.open.deliver.as_mut() else { return };
         m.note = note.to_string();
         self.deliver_resheet(addr);
     }
@@ -85,7 +85,7 @@ impl Orders {
     pub(super) fn deliver_resheet(&mut self, addr: &str) {
         let chain_here = self.chain();
         let Some(o) = self.order.clone() else { return };
-        let Some(m) = self.deliver.as_mut() else { return };
+        let Some(m) = self.open.deliver.as_mut() else { return };
         let items = match m.items.clone() {
             Some(i) => i,
             None if m.reading || m.note.trim().is_empty() => {
@@ -98,7 +98,7 @@ impl Orders {
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
         m.sheet = Some(
             items
-                .and_then(|v| deliver::sheet_of(v, self.co.as_deref().unwrap_or(addr), &o, chain_id, logic, note).map_err(said))
+                .and_then(|v| deliver::sheet_of(v, self.open.co.as_deref().unwrap_or(addr), &o, chain_id, logic, note).map_err(said))
                 .map(|s| (eravon_standard::order::hex_of(&s.manifest), s.files)),
         );
     }
@@ -135,7 +135,7 @@ impl Orders {
             return;
         }
         let Some(o) = self.order.clone() else { return };
-        let Some(m) = self.deliver.clone() else { return };
+        let Some(m) = self.open.deliver.clone() else { return };
         if !m.key_on {
             self.said = Some(m.refusal());
             return;
@@ -156,9 +156,9 @@ impl Orders {
                 claimed = Some(s.bytes.clone());
                 eravon_deliver::company::deliver(&sw(&w), &o, &s)
             });
-            self.seal_next = claimed.map(|manifest| crate::house::judge_card::Sealable { origins: eravon_dispute::seal::Origins { kit_root: None, drop: Some(m.path.clone()) }, manifest });
+            self.open.seal_next = claimed.map(|manifest| crate::house::judge_card::Sealable { origins: eravon_dispute::seal::Origins { kit_root: None, drop: Some(m.path.clone()) }, manifest });
             if self.company_export(data, addr, now, &o.id, plan, crate::house::ask::Post::None) {
-                self.deliver = None;
+                self.open.deliver = None;
             }
             return;
         }
@@ -180,9 +180,9 @@ impl Orders {
         });
         self.said = Some(match r {
             Ok((tx, manifest)) => {
-                self.sealable = Some(crate::house::judge_card::Sealable { origins: eravon_dispute::seal::Origins { kit_root: None, drop: Some(m.path.clone()) }, manifest });
-                self.sealed = None;
-                self.deliver = None;
+                self.open.sealable = Some(crate::house::judge_card::Sealable { origins: eravon_dispute::seal::Origins { kit_root: None, drop: Some(m.path.clone()) }, manifest });
+                self.open.sealed = None;
+                self.open.deliver = None;
                 Said::ok(format!("{} · {tx}", sent_say("claimDelivery")))
             }
             Err(e) => said(e),
@@ -191,6 +191,6 @@ impl Orders {
     }
 
     pub fn deliver_close(&mut self) {
-        self.deliver = None;
+        self.open.deliver = None;
     }
 }

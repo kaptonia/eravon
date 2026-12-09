@@ -9,6 +9,5 @@ class EravonApp : Application() {
     override fun onCreate() {
         super.onCreate()
         host = Host(this)
-        host.start()
     }
 }

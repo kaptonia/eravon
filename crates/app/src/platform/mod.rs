@@ -43,13 +43,11 @@ pub fn ask_path(kind: Pick) -> Result<Wait, crate::fault::Fault> {
 }
 
 #[cfg(feature = "desktop")]
-pub fn dialog_brings_folders() -> bool {
-    imp::dialog_brings_folders()
-}
+pub const ONE_DIALOG_TAKES_BOTH: bool = imp::ONE_DIALOG_TAKES_BOTH;
 
 #[cfg(feature = "desktop")]
 pub fn asks_file_or_folder() -> bool {
-    imp::asks_file_or_folder()
+    !ONE_DIALOG_TAKES_BOTH
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,6 +83,14 @@ pub fn home_dir() -> Option<std::path::PathBuf> {
 
 pub fn app_data_dir(user_home: &std::path::Path) -> std::path::PathBuf {
     eravon_os::app_data_dir(user_home)
+}
+
+pub fn data_dir() -> Result<std::path::PathBuf, eravon_os::NoData> {
+    eravon_os::data_dir()
+}
+
+pub fn data_named() -> Option<std::path::PathBuf> {
+    eravon_os::data_named().ok().flatten()
 }
 
 #[cfg(feature = "desktop")]

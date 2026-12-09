@@ -715,7 +715,7 @@ internal interface UniffiCallbackInterfaceListenerMethod1 : com.sun.jna.Callback
     fun callback(`uniffiHandle`: Long,`events`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceListenerMethod2 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`id`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceListenerMethod3 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`url`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
@@ -799,6 +799,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_version(
     ): Int
+    external fun uniffi_eravon_mobile_checksum_func_watch_round(
+    ): Int
     external fun uniffi_eravon_mobile_checksum_func_word(
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_word_keys(
@@ -844,6 +846,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_eravon_mobile_checksum_method_engine_touch(
     ): Int
     external fun uniffi_eravon_mobile_checksum_method_engine_turn(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_method_engine_watch(
     ): Int
     external fun uniffi_eravon_mobile_checksum_method_engine_wiz_chain_landed(
     ): Int
@@ -931,6 +935,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_eravon_mobile_fn_method_engine_turn(`ptr`: Long,`nowMs`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_method_engine_watch(`ptr`: Long,`path`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_eravon_mobile_fn_method_engine_wiz_chain_landed(`ptr`: Long,`cells`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_eravon_mobile_fn_method_engine_wizard(`ptr`: Long,`at`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -949,7 +955,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_eravon_mobile_fn_method_listener_turned(`ptr`: Long,`events`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_eravon_mobile_fn_method_listener_notify(`ptr`: Long,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_eravon_mobile_fn_method_listener_notify(`ptr`: Long,`id`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_method_listener_open_external(`ptr`: Long,`url`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -978,6 +984,8 @@ internal object UniffiLib {
     external fun uniffi_eravon_mobile_fn_func_third_party(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_version(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_func_watch_round(`path`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_word(`lang`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1143,6 +1151,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_eravon_mobile_checksum_func_version() and 0xFFFF) != 19672) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_eravon_mobile_checksum_func_watch_round() and 0xFFFF) != 59750) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_eravon_mobile_checksum_func_word() and 0xFFFF) != 11848) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1212,6 +1223,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_eravon_mobile_checksum_method_engine_turn() and 0xFFFF) != 59440) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_eravon_mobile_checksum_method_engine_watch() and 0xFFFF) != 42487) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_eravon_mobile_checksum_method_engine_wiz_chain_landed() and 0xFFFF) != 55902) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1230,7 +1244,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_eravon_mobile_checksum_method_listener_turned() and 0xFFFF) != 64986) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_eravon_mobile_checksum_method_listener_notify() and 0xFFFF) != 43753) {
+    if ((lib.uniffi_eravon_mobile_checksum_method_listener_notify() and 0xFFFF) != 43240) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_method_listener_open_external() and 0xFFFF) != 49756) {
@@ -1760,6 +1774,8 @@ public interface EngineInterface {
     
     fun `turn`(`nowMs`: kotlin.ULong): kotlin.ULong?
     
+    fun `watch`(`path`: kotlin.String, `key`: kotlin.ByteArray?)
+    
     fun `wizChainLanded`(`cells`: List<kotlin.String>): kotlin.Boolean
     
     fun `wizard`(`at`: kotlin.String?)
@@ -2168,6 +2184,21 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     
 
     
+    @Throws(MobileException::class)override fun `watch`(`path`: kotlin.String, `key`: kotlin.ByteArray?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_method_engine_watch(
+        it,
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterOptionalByteArray.lower(`key`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(MobileException::class)override fun `wizChainLanded`(`cells`: List<kotlin.String>): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -2382,7 +2413,7 @@ public interface Listener {
     
     fun `turned`(`events`: kotlin.String)
     
-    fun `notify`(`title`: kotlin.String, `body`: kotlin.String): kotlin.String?
+    fun `notify`(`id`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String): kotlin.String?
     
     fun `openExternal`(`url`: kotlin.String): kotlin.String?
     
@@ -2520,13 +2551,14 @@ open class ListenerImpl: Disposable, AutoCloseable, Listener
     
     
 
-    override fun `notify`(`title`: kotlin.String, `body`: kotlin.String): kotlin.String? {
+    override fun `notify`(`id`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_eravon_mobile_fn_method_listener_notify(
         it,
         
+        FfiConverterString.lower(`id`),
         FfiConverterString.lower(`title`),
         FfiConverterString.lower(`body`),_status)
 }
@@ -2591,10 +2623,11 @@ internal object uniffiCallbackInterfaceListener {
         }
     }
     internal object `notify`: UniffiCallbackInterfaceListenerMethod2 {
-        override fun callback(`uniffiHandle`: Long,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+        override fun callback(`uniffiHandle`: Long,`id`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
                 uniffiObj.`notify`(
+                    FfiConverterString.lift(`id`),
                     FfiConverterString.lift(`title`),
                     FfiConverterString.lift(`body`),
                 )
@@ -2737,6 +2770,87 @@ public object FfiConverterTypeChainCells: FfiConverterRustBuffer<ChainCells> {
             FfiConverterUInt.write(value.`from`, buf)
             FfiConverterUInt.write(value.`nodes`, buf)
             FfiConverterUInt.write(value.`token`, buf)
+    }
+}
+
+
+
+data class WatchNote (
+    var `id`: kotlin.String
+    , 
+    var `title`: kotlin.String
+    , 
+    var `body`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWatchNote: FfiConverterRustBuffer<WatchNote> {
+    override fun read(buf: ByteBuffer): WatchNote {
+        return WatchNote(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: WatchNote) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`body`)
+    )
+
+    override fun write(value: WatchNote, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`body`, buf)
+    }
+}
+
+
+
+data class WatchRound (
+    var `notes`: List<WatchNote>
+    , 
+    var `said`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWatchRound: FfiConverterRustBuffer<WatchRound> {
+    override fun read(buf: ByteBuffer): WatchRound {
+        return WatchRound(
+            FfiConverterSequenceTypeWatchNote.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: WatchRound) = (
+            FfiConverterSequenceTypeWatchNote.allocationSize(value.`notes`) +
+            FfiConverterOptionalString.allocationSize(value.`said`)
+    )
+
+    override fun write(value: WatchRound, buf: ByteBuffer) {
+            FfiConverterSequenceTypeWatchNote.write(value.`notes`, buf)
+            FfiConverterOptionalString.write(value.`said`, buf)
     }
 }
 
@@ -2910,6 +3024,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteArray?> {
+    override fun read(buf: ByteBuffer): kotlin.ByteArray? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterByteArray.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.ByteArray?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterByteArray.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.ByteArray?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterByteArray.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceBoolean: FfiConverterRustBuffer<List<kotlin.Boolean>> {
     override fun read(buf: ByteBuffer): List<kotlin.Boolean> {
         val len = buf.getInt()
@@ -2956,6 +3102,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeWatchNote: FfiConverterRustBuffer<List<WatchNote>> {
+    override fun read(buf: ByteBuffer): List<WatchNote> {
+        val len = buf.getInt()
+        return List<WatchNote>(len) {
+            FfiConverterTypeWatchNote.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<WatchNote>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeWatchNote.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<WatchNote>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeWatchNote.write(it, buf)
         }
     }
 }
@@ -3154,6 +3328,20 @@ public object FfiConverterSequenceSequenceBoolean: FfiConverterRustBuffer<List<L
     UniffiLib.uniffi_eravon_mobile_fn_func_version(
     
         _status)
+}
+    )
+    }
+    
+
+    @Throws(MobileException::class) fun `watchRound`(`path`: kotlin.String, `key`: kotlin.ByteArray, `nowMs`: kotlin.ULong): WatchRound {
+            return FfiConverterTypeWatchRound.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_watch_round(
+    
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterByteArray.lower(`key`),
+        FfiConverterULong.lower(`nowMs`),_status)
 }
     )
     }

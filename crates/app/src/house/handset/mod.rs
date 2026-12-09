@@ -350,7 +350,7 @@ impl Hand {
 
     pub fn open_wallet(&mut self, uri: &str) {
         let open = self.open.clone();
-        self.shell.desk.sh.open_wallet(uri, &*open);
+        self.shell.desk.sh.open_wallet(uri, &crate::house::platform::opens, &*open);
     }
 
     pub fn backup_stored(&mut self, stored: bool) -> Result<(), String> {
@@ -471,6 +471,14 @@ impl Hand {
         said_out(&self.act(name, args))
     }
 
+    pub fn act_taken(&mut self, name: &str, args: &In) -> Result<Out, String> {
+        let taken = Step::of(name).is_some_and(|a| buyer::step(a) == buyer::Side::Buyer && Self::seat_arg_ok(a, args));
+        if !taken {
+            return Err(crate::house::i18n::t(crate::house::i18n::Key::StepNotTaken));
+        }
+        Ok(self.act_out(name, args))
+    }
+
     pub fn family_in(&mut self, st: &In) -> Result<Applied, String> {
         let f = fam::of(st)?;
         if buyer::fam(&f) != buyer::Side::Buyer || matches!(&f, Fam::House(a) if !Self::seat_arg_ok(a.step, &args_in(&a.args))) {
@@ -487,6 +495,14 @@ impl Hand {
             Ok(a) => applied_out(&a),
             Err(e) => Out::O(vec![("applied", Out::S(String::new())), ("ok", Out::B(false)), ("said", Out::S(e))]),
         }
+    }
+
+    pub fn watch(&mut self, path: &str, key: Option<&[u8]>) -> Result<(), String> {
+        let key = match key {
+            Some(k) => Some(<[u8; 32]>::try_from(k).map_err(|_| format!("the watch key is 32 bytes, not {}", k.len()))?),
+            None => None,
+        };
+        self.shell.watch_set(std::path::Path::new(path), key)
     }
 
     pub fn check_pin(&mut self, pin: crate::secret::Secret) -> Result<(), String> {
@@ -586,9 +602,10 @@ impl Hand {
         due.into_iter().min()
     }
 
-    fn mark(&self) -> (u64, Option<(String, String, u64)>, &'static str, Vec<Kind>, Seat, bool) {
+    fn mark(&self) -> (u64, Option<(String, String, u64)>, &'static str, Vec<Kind>, Seat, bool, Option<usize>) {
         let sh = &self.shell;
-        (sh.desk.rows_gen, crate::house::notice::toast_key(&sh.desk.sh), sh.vault.as_str(), sh.tasks.flying(), sh.desk.seat(), sh.desk.sh.back_out.is_some())
+        let due = sh.desk.sh.paylink.as_ref().and_then(|p| p.opened.as_ref()).map(|o| o.as_ref().map_or(0, |o| o.steps.iter().filter(|(_, s)| matches!(s, eravon_cli::deskops::paypage::State::Due)).count()));
+        (sh.desk.rows_gen, crate::house::notice::toast_key(&sh.desk.sh), sh.vault.as_str(), sh.tasks.flying(), sh.desk.seat(), sh.desk.sh.back_out.is_some(), due)
     }
 
     pub fn turn(&mut self, now_ms: u64) -> Turned {
@@ -685,18 +702,18 @@ impl Hand {
             "export" => &["export"],
             "settings" => &["settings"],
             "queue" => &[],
-            "vault" => return Ok(vault_out(sh)),
-            "wizard" => return Ok(wizard_out(sh)),
+            "vault" => return Ok(bare(vault_out(sh))),
+            "wizard" => return Ok(bare(wizard_out(sh))),
             _ => &["backOut", "book", "chains", "drawAsked", "links", "mode", "rail", "refresh", "seat", "sheetOpen", "sync", "toastBumps", "toasts", "urlOpen"],
         };
-        let mut m: Vec<(&'static str, Out)> = sh.desk.sh.rows().into_iter().filter(|(k, _)| keys.contains(k)).collect();
+        let mut m: Vec<(&'static str, Out)> = crate::house::drive::page_rows(sh).into_iter().filter(|(k, _)| keys.contains(k)).collect();
         match page {
             "queue" => m.push(("queue", sh.desk.sh.queue.as_ref().map_or(Out::O(Vec::new()), |p| p.rows()))),
             "settings" => m.extend(crate::house::drive::settings_rows(sh)),
             "shell" => m.extend(crate::house::drive::shell_rows(sh)),
             _ => {}
         }
-        m.push(("shown", shown_out(sh, page)));
+        m.push(("shown", bare(shown_out(sh, page))));
         m.sort_by(|a, b| a.0.cmp(b.0));
         Ok(Out::O(m))
     }
@@ -709,6 +726,17 @@ impl Hand {
         let _ = crate::action::apply(&mut self.shell, Fam::Quit);
         crate::keybox::lock();
         true
+    }
+}
+
+pub fn bare(o: Out) -> Out {
+    match o {
+        Out::O(m) => Out::O(m.into_iter().filter_map(|(k, v)| match bare(v) {
+            Out::Null => None,
+            v => Some((k, v)),
+        }).collect()),
+        Out::A(a) => Out::A(a.into_iter().map(bare).collect()),
+        other => other,
     }
 }
 

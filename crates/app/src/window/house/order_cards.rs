@@ -27,7 +27,7 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let said = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.said.clone());
-        let Some(c) = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.card.clone()) else { return };
+        let Some(c) = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.open.card.clone()) else { return };
         let order = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.order.clone());
         let m = |x: &str| crate::house::orders::money_tip(crate::house::coin::home(&self.shell.settings), lang, order.as_ref(), x);
         let full = |x: &str| format!("{} · {x}", crate::house::orders::money(crate::house::coin::home(&self.shell.settings), lang, order.as_ref(), x));
@@ -79,7 +79,7 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let said = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.said.clone());
-        let Some(m) = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.evidence.clone()) else { return };
+        let Some(m) = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.open.evidence.clone()) else { return };
         let (mut kit, mut picked) = (None::<Option<String>>, None::<String>);
         let mut note = m.note.clone();
         let (co, co_err) = self.order_route();
@@ -138,7 +138,7 @@ impl Win {
         });
         let addr = self.shell.desk.addr.clone();
         if let Some(os) = self.shell.desk.sh.seller.orders.as_mut() {
-            if os.evidence.as_ref().is_some_and(|x| x.note != note) {
+            if os.open.evidence.as_ref().is_some_and(|x| x.note != note) {
                 os.evidence_note(&addr, &note);
             }
         }
@@ -159,7 +159,7 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let said = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.said.clone());
-        let Some(m) = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.settle.clone()) else {
+        let Some(m) = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.open.settle.clone()) else {
             self.shell.desk.settle_form = None;
             return;
         };
@@ -221,7 +221,7 @@ impl Win {
         let bps = pct_to_bps(&pct).unwrap_or_default();
         let days = seg.map_or_else(|| free.trim().to_string(), |i| SETTLE_DAYS[i].to_string());
         self.shell.desk.settle_form = Some((pct, seg, free));
-        if let Some(x) = self.shell.desk.sh.seller.orders.as_mut().and_then(|o| o.settle.as_mut()) {
+        if let Some(x) = self.shell.desk.sh.seller.orders.as_mut().and_then(|o| o.open.settle.as_mut()) {
             x.bps = bps.clone();
             x.days = days.clone();
         }
@@ -244,7 +244,7 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let said = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.said.clone());
-        let Some(m) = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.deliver.clone()) else { return };
+        let Some(m) = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.open.deliver.clone()) else { return };
         let mut picked = None::<String>;
         let (mut note, mut method) = (m.note.clone(), m.method.clone());
         let (co, co_err) = self.order_route();
@@ -278,16 +278,16 @@ impl Win {
             if !m.key_on {
                 states::note_box(ui, &crate::house::i18n::library(lang, &m.key_note));
             }
-            let ready = m.key_on && co_err.is_none() && matches!(m.sheet, Some(Ok(_)));
+            let ready = m.key_on && co_err.is_none() && !m.reading && !matches!(m.sheet, Some(Err(_)));
             let go = if co { t(crate::house::i18n::Key::OrdersCompanyExportKey) } else { t(crate::house::i18n::Key::OrdersDeliverKey) };
             Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&go, Role::Commit, ready)));
         });
         let addr = self.shell.desk.addr.clone();
         if let Some(os) = self.shell.desk.sh.seller.orders.as_mut() {
-            if let Some(x) = os.deliver.as_mut() {
+            if let Some(x) = os.open.deliver.as_mut() {
                 x.method = method;
             }
-            if os.deliver.as_ref().is_some_and(|x| x.note != note) {
+            if os.open.deliver.as_ref().is_some_and(|x| x.note != note) {
                 os.deliver_note(&addr, &note);
             }
         }

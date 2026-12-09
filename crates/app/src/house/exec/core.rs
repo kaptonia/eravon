@@ -40,9 +40,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         Step::Tick => a.arg("at").and_then(|at| {
             let at = at.parse::<u64>().map_err(|_| "at 要是整数".to_string())?;
             sh.desk.sh.at(std::time::Duration::from_secs(at).as_millis() as u64);
-            let m = &sh.machine;
-            if sh.unlocked() && m.auto_lock && crate::machine::idle_due(sh.desk.sh.last_input as f64, at as f64, m.auto_lock_secs) {
-                crate::house::act::family_said(sh, crate::action::Action::Lock);
+            if sh.idle_tick(sh.desk.sh.last_input as f64, at as f64) {
                 return Ok(format!("{} · 闲置到时", crate::house::i18n::t(crate::house::i18n::Key::PinLockedTitle)));
             }
             sh.desk.clock = Some(at);
@@ -69,6 +67,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             Ok(format!("首页判官行会那一行 · {c}"))
         }),
         Step::NoteHandle | Step::NoteCopy | Step::HomeRefresh => note(sh, a),
+        Step::HomeActs => acts(sh, a),
         Step::OrderInfo => order_info(sh, a),
         _ => return None,
     })
@@ -144,8 +143,19 @@ pub(super) fn switch_seat(sh: &mut Shell, s: Seat) -> Result<bool, String> {
 
 pub(super) fn refresh(sh: &mut Shell) -> String {
     sh.desk.sh.read_forget();
+    sh.desk.catch_up_due = true;
     sh.refresh_for(crate::house::refresh::Cause::Key, None);
-    sh.orders_catch_up();
+    if sh.desk.seat() == Seat::Buyer {
+        sh.desk.bo_sweep_due = true;
+        if sh.desk.sh.seller.page() == Some(Page::PayLink) {
+            sh.quietly(|sh| sh.spawn_paylink_reread());
+        }
+    }
+    if sh.house_in_flight(crate::task::Kind::Sync) {
+        sh.desk.sync_asked = true;
+    } else if std::mem::take(&mut sh.desk.catch_up_due) {
+        sh.orders_catch_up();
+    }
     sh.desk.sh.sync().table.name().to_string()
 }
 
@@ -172,7 +182,7 @@ fn time_ask(sh: &mut Shell, a: &Act) -> Said {
     let word = if go { "go" } else { "cancel" };
     let now = sh.desk.now();
     let d = &sh.desk.sh;
-    let (g, o, b, p) = (d.seller.goods.as_ref().is_some_and(|x| x.ask.is_some()), d.seller.orders.as_ref().is_some_and(|x| x.ask.is_some()), d.buyer_orders.as_ref().is_some_and(|x| x.ask.is_some()), d.paylink.as_ref().is_some_and(|x| x.ask.is_some()));
+    let (g, o, b, p) = (d.seller.goods.as_ref().is_some_and(|x| x.ask.is_some()), d.seller.orders.as_ref().is_some_and(|x| x.open.ask.is_some()), d.buyer_orders.as_ref().is_some_and(|x| x.ask.is_some()), d.paylink.as_ref().is_some_and(|x| x.ask.is_some()));
     if g {
         let done = crate::house::i18n::t(crate::house::i18n::Key::OrdersProposalAt);
         sh.spawn_goods(move |gd, data, addr, _field, _signer| gd.ask_answer(data, addr, go, &done));
@@ -254,6 +264,21 @@ fn home_order(sh: &mut Shell, a: &Act) -> Said {
     Ok(format!("首页订单那一行 · {i}"))
 }
 
+fn acts(sh: &mut Shell, a: &Act) -> Said {
+    let now = sh.desk.now();
+    match a.opt("open") {
+        Some("true") => sh.desk.acts = Some(crate::house::home::Find::week(now)),
+        Some("false") => sh.desk.acts = None,
+        _ => {
+            let f = sh.desk.acts.as_mut().ok_or_else(|| "先打开更多动态".to_string())?;
+            *f = crate::house::home::Find { q: a.opt("q").unwrap_or_default().to_string(), from: a.opt("from").unwrap_or_default().to_string(), to: a.opt("to").unwrap_or_default().to_string() };
+        }
+    }
+    let say = sh.desk.acts.as_ref().map_or_else(|| "更多动态 · 收起".to_string(), |f| format!("{} · {} · {}", f.q, f.from, f.to));
+    sh.desk.tr.push(Step::HomeActs, eravon_home::mark::FEATURE, say.clone());
+    Ok(say)
+}
+
 fn note(sh: &mut Shell, a: &Act) -> Said {
     let (data, addr, now) = (sh.desk.data.clone(), sh.desk.addr.clone(), sh.desk.now());
     if sh.desk.seat() == Seat::Buyer {
@@ -311,7 +336,7 @@ fn note(sh: &mut Shell, a: &Act) -> Said {
 
 fn order_info(sh: &mut Shell, a: &Act) -> Said {
     let o = sh.desk.sh.seller.orders.as_ref().ok_or_else(|| "先打开订单那一面".to_string())?;
-    let d = o.detail.as_ref().ok_or_else(|| "先打开那一单".to_string())?;
+    let d = o.open.detail.as_ref().ok_or_else(|| "先打开那一单".to_string())?;
     let n: usize = a.arg("n")?.parse().map_err(|_| "n 要是整数".to_string())?;
     use crate::house::i18n::Key as K;
     let t = crate::house::i18n::t;
@@ -327,5 +352,42 @@ fn order_info(sh: &mut Shell, a: &Act) -> Said {
             Ok(format!("{} · {} · {} · {}", t(K::OrdersFileSheet), f.0, f.1, f.2))
         }
         other => Err(format!("页单只开记录与交付两张表:{other}")),
+    }
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use crate::house::act::Act;
+    use crate::house::action::Action as Step;
+
+    fn open(secs: u64) -> crate::shell::Shell {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.vault = crate::shell::Vault::Read(crate::keybox::State::Open);
+        sh.machine.auto_lock = true;
+        sh.machine.auto_lock_secs = secs;
+        sh.desk.sh.last_input = 0;
+        sh
+    }
+
+    fn tick(sh: &mut crate::shell::Shell, at: u64) -> String {
+        crate::house::exec::run(sh, &Act::with(Step::Tick, &[("at", &at.to_string())])).expect("a tick answers")
+    }
+
+    #[test]
+    fn the_drive_tick_locks_only_where_the_window_and_phone_would() {
+        let mut sh = open(900);
+        assert_eq!(tick(&mut sh, 899), "未到时 · 899", "not due yet");
+        let mut sh = open(900);
+        sh.rekeying = true;
+        assert_eq!(tick(&mut sh, 900), "未到时 · 900", "a key change under way is not locked under it");
+        assert!(sh.unlocked());
+        let mut sh = open(900);
+        sh.lock_pending = true;
+        assert_eq!(tick(&mut sh, 900), "未到时 · 900", "a lock already waiting is not asked twice");
+        assert!(sh.unlocked());
+        let mut sh = open(900);
+        sh.machine.auto_lock = false;
+        assert_eq!(tick(&mut sh, 5_000), "未到时 · 5000", "idle locking off");
+        assert!(sh.unlocked());
     }
 }

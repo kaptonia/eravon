@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "foreign": "ZIKARON",
- "foreignCommit": "659c7c9b01dffa991e56c51d10a1d9e49f6fd34f",
+ "foreignCommit": "33331b002de9191700f47cf259fe1f8b6afc6d2a",
  "words": [
   [
    "zikaron",
@@ -34,6 +34,10 @@
   [
    "ZIKARON_TRACE",
    "ERAVON_TRACE"
+  ],
+  [
+   "ZIKARON_DATA",
+   "ERAVON_DATA"
   ],
   [
    "ZIKARON_TRACE_CAP_BYTES",
@@ -182,6 +186,14 @@
   [
    "zkp_",
    "evp_"
+  ],
+  [
+   "zkp_test",
+   "evp_test"
+  ],
+  [
+   "zkp_other",
+   "evp_other"
   ],
   [
    "ZK_SETTLED_TOP",
@@ -2442,6 +2454,11 @@
    "component": "ui-kit",
    "home": "crates/eravon-ui/tests/whole_rows.rs",
    "from": "crates/zikaron-ui/tests/whole_rows.rs"
+  },
+  {
+   "component": "ui-kit",
+   "home": "crates/app/tests/data_folder.rs",
+   "from": "crates/app/tests/data_folder.rs"
   },
   {
    "component": "transport",

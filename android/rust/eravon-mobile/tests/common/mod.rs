@@ -24,7 +24,7 @@ impl Listener for Heard {
     fn turned(&self, events: String) {
         self.turned.lock().unwrap().push(events);
     }
-    fn notify(&self, _title: String, _body: String) -> Option<String> {
+    fn notify(&self, _id: String, _title: String, _body: String) -> Option<String> {
         None
     }
     fn open_external(&self, url: String) -> Option<String> {

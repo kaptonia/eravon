@@ -70,6 +70,7 @@ pub const SELLER_VERBS: &[&str] = &[
     "product-publish",
     "product-list",
     "product-show",
+    "product-left",
     "product-live",
     "product-link",
     "product-qr",

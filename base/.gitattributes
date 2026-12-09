@@ -3,6 +3,7 @@ galeed-conformance/** -text
 galeed-core/** -text
 docs/galeed-*.md -text
 docs/courtevidence-v1.md -text
+docs/courtevidence-v2.md -text
 zikaron-conformance/** -text
 zikaron-core/** -text
 docs/zikaron-*.md -text

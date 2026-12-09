@@ -44,7 +44,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             let buyer = o.open_buyer().ok_or_else(|| "先打开一单".to_string())?;
             let me = sh.desk.addr.clone();
             let said = crate::house::history::ask(sh, crate::house::history::Page::Orders, &me, &buyer)?;
-            with_orders(sh, |o| o.inner = Some(crate::house::orders::Inner::History))?;
+            with_orders(sh, |o| o.open.inner = Some(crate::house::orders::Inner::History))?;
             Ok(said)
         })(),
         Step::OrderPaste => {
@@ -76,11 +76,11 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         }
         Step::PendingBump => {
             let now = sh.desk.now();
-            orders_do(sh, a, s, "加价重发".into(), move |o, d, ad, k| o.pending_bump(d, ad, now, k))
+            orders_chain_do(sh, a, s, "加价重发".into(), move |o, d, ad, k| o.pending_bump(d, ad, now, k))
         }
         Step::PendingVoid => {
             let now = sh.desk.now();
-            orders_do(sh, a, s, "作废".into(), move |o, d, ad, _k| o.pending_void(d, ad, now))
+            orders_chain_do(sh, a, s, "作废".into(), move |o, d, ad, _k| o.pending_void(d, ad, now))
         }
         Step::DeliverOpen => orders_do(sh, a, s, "交付".into(), |o, d, ad, _k| o.deliver_open(d, ad)),
         Step::RefundOpen => orders_do(sh, a, s, "退款".into(), |o, d, ad, _k| o.refund_open(d, ad)),
@@ -93,9 +93,9 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             orders_do(sh, a, s, "判官".into(), move |o, d, ad, _k| o.judge_read(d, ad, now, sheet))
         }
         Step::CaseJudge => crate::house::orders::Inner::of("judge", a.opt("tab").unwrap_or_default()).and_then(|inner| {
-            let fresh = !matches!(sh.desk.sh.seller.orders.as_ref().and_then(|o| o.inner), Some(crate::house::orders::Inner::Judge(_)) | Some(crate::house::orders::Inner::Lapse));
+            let fresh = !matches!(sh.desk.sh.seller.orders.as_ref().and_then(|o| o.open.inner), Some(crate::house::orders::Inner::Judge(_)) | Some(crate::house::orders::Inner::Lapse));
             if fresh {
-                with_orders(sh, |o| o.bench = None)?;
+                with_orders(sh, |o| o.open.bench = None)?;
             }
             let (now, tab) = (sh.desk.now(), inner.tab());
             orders_do(sh, a, s, format!("本案判官 {tab}"), move |o, d, ad, _k| o.case_judge(d, ad, now, tab))
@@ -131,9 +131,9 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         Step::OrderCompanyOpen => orders_send(sh, a, Sends::Open),
         Step::OrderDeploy => {
             let now = sh.desk.now();
-            orders_do(sh, a, s, "开案".into(), move |o, d, ad, k| o.deploy(d, ad, now, k))
+            orders_chain_do(sh, a, s, "开案".into(), move |o, d, ad, k| o.deploy(d, ad, now, k))
         }
-        Step::OrderAdvance => orders_do(sh, a, s, "到期结清".into(), move |o, d, ad, k| o.advance_send(d, ad, k)),
+        Step::OrderAdvance => orders_chain_do(sh, a, s, "到期结清".into(), move |o, d, ad, k| o.advance_send(d, ad, k)),
         _ => return None,
     })
 }
@@ -164,11 +164,11 @@ fn local(sh: &mut Shell, a: &Act) -> Said {
         Step::OrderSearch => o.search_set(a.opt("q").unwrap_or_default(), a.opt("from").unwrap_or_default(), a.opt("to").unwrap_or_default()),
         Step::OrderSearchOff => o.search_off(),
         Step::OrderTerms => {
-            o.terms_open = a.opt("v") != Some("close");
-            if o.terms_open {
+            o.open.terms_open = a.opt("v") != Some("close");
+            if o.open.terms_open {
                 o.case_docs(&data, &addr, 0);
-            } else if matches!(o.inner, Some(crate::house::orders::Inner::Docs(_))) {
-                o.inner = None;
+            } else if matches!(o.open.inner, Some(crate::house::orders::Inner::Docs(_))) {
+                o.open.inner = None;
             }
         }
         Step::OrderPasteOpen => o.paste_open = true,
@@ -176,7 +176,7 @@ fn local(sh: &mut Shell, a: &Act) -> Said {
         Step::DeliverNote => o.deliver_note(&addr, &a.arg("v")?),
         Step::DeliverMethod => {
             let v = a.arg("v")?;
-            if let Some(m) = o.deliver.as_mut() {
+            if let Some(m) = o.open.deliver.as_mut() {
                 m.method = v;
             }
         }
@@ -221,7 +221,7 @@ fn feature_of(step: Step) -> eravon_literals::trace::Feature {
 fn export_dir(o: &mut Orders, a_dir: Option<&str>, home: &str, data: &str) {
     match a_dir {
         Some(d) => o.export_dir = d.to_string(),
-        None => crate::house::orders::set_export_dir(&mut o.export_dir, &mut o.export_why, home, data),
+        None => crate::house::orders::set_export_dir(&mut o.export_dir, &mut o.open.export_why, home, data),
     }
 }
 
@@ -238,6 +238,19 @@ fn orders_do(sh: &mut Shell, a: &Act, step: Step, say: String, f: impl FnOnce(&m
     });
     sh.desk.tr.push(step, feature_of(step), say.clone());
     Ok(say)
+}
+
+fn orders_chain_do(sh: &mut Shell, a: &Act, step: Step, say: String, f: impl FnOnce(&mut Orders, &str, &str, &crate::house::orders::Key) + Send + 'static) -> Said {
+    need_seller(sh)?;
+    let on = sh.desk.sh.seller.orders.as_ref().map_or(crate::house::shell::Write::Local, |o| o.key_write());
+    if let Some(w) = sh.write_why(on) {
+        let s = crate::house::seller::Said::bad("E_APP_WRITE", w);
+        sh.desk.tr.push(step, feature_of(step), format!("{say} · 未起 · {}", s.name));
+        let line = format!("{} · {}", s.name, s.detail);
+        sh.orders_said(s);
+        return Ok(line);
+    }
+    orders_do(sh, a, step, say, f)
 }
 
 #[derive(Clone, Debug)]
@@ -268,7 +281,8 @@ fn orders_send(sh: &mut Shell, a: &Act, x: Sends) -> Said {
         Sends::Open => (Plan::Open, "open", "init".to_string()),
     };
     let key = crate::house::orders::Key::of(&sh.desk.session, &addr);
-    let why = sh.write_why(crate::house::shell::Write::Local).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
+    let on = sh.desk.sh.seller.orders.as_ref().map_or(crate::house::shell::Write::Local, |o| o.write());
+    let why = sh.write_why(on).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
     let asked = sh.desk.sh.seller.orders.as_ref().map_or(Ok(()), |o| crate::house::asked(o.plan(&data, &addr, &key, &plan))).and_then(|()| why.map_or(Ok(()), Err));
     if let Err(s) = asked {
         sh.desk.tr.push(a.step, eravon_watch::mark::FEATURE, format!("{say} · 未起 · {}", s.name));
@@ -278,7 +292,7 @@ fn orders_send(sh: &mut Shell, a: &Act, x: Sends) -> Said {
     }
     sh.desk.retry_on(crate::task::Kind::Orders, a.clone());
     let now = sh.desk.now();
-    sh.desk.act_company = sh.desk.sh.seller.orders.as_ref().is_some_and(|o| o.co.is_some());
+    sh.desk.act_company = sh.desk.sh.seller.orders.as_ref().is_some_and(|o| o.open.co.is_some());
     sh.spawn_orders(Site::Sheet(site), true, move |mut o, t| {
         let key = key.bound(t);
         match x {

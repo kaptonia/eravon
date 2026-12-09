@@ -138,32 +138,51 @@ pub fn identities(sh: &crate::shell::Shell, lang: Lang) -> Out {
 
 pub fn rotate_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
     let Some(st) = sh.desk.sh.seller.settings.as_ref() else { return Out::Null };
-    let open = matches!(sh.desk.set_card, Some(crate::house::cards::SetCard::Rotate { .. }));
+    let (open, keep) = match &sh.desk.set_card {
+        Some(crate::house::cards::SetCard::Rotate { keep, .. }) => (true, *keep),
+        _ => (false, false),
+    };
     let busy = sh.house_in_flight(crate::task::Kind::Settings);
     let name = |c: u64| crate::house::coin::chain_name(c, sh.settings.chain(c).and_then(|x| x.name.as_deref()));
+    let head = vec![("busy", Out::B(busy)), ("keep", Out::B(keep)), ("open", Out::B(open))];
     match &st.rotate {
-        None => obj(vec![("busy", Out::B(busy)), ("open", Out::B(open))]),
-        Some(Err(e)) => obj(vec![("busy", Out::B(busy)), ("open", Out::B(open)), ("refused", s(crate::house::refusal::line(lang, &e.name, &e.detail)))]),
+        None => obj(head),
+        Some(Err(e)) => {
+            let mut m = head;
+            m.push(("fault", s(crate::house::settings::rotate_refused_line(lang, &e.name, &e.detail))));
+            m.push(("held", Out::B(e.name == eravon_cli::vaultverbs::rotate::E_ROTATE_HELD)));
+            obj(m)
+        }
         Some(Ok(v)) => {
-            let chains: Vec<(String, String)> = v.chains.iter().map(|(n, c, st, d, seat)| (format!("{} · {}", if n.is_empty() { name(*c) } else { n.clone() }, w(lang, if *seat == eravon_store::vault::Seat::Seller { Key::IdSeatAuthor } else { Key::IdSeatGrantee })), if d.is_empty() { (*st).to_string() } else { format!("{st} · {d}") })).collect();
-            obj(vec![
+            let listing = v.new.is_empty() && keep;
+            let chains: Vec<(String, String)> = v.seat_groups(lang, keep).into_iter().flat_map(|(_, n, rows)| rows.into_iter().map(move |(k, c)| (format!("{n} \u{b7} {k}"), c.text().to_string()))).collect();
+            let mut m = head;
+            m.extend([
                 ("awaiting", Out::B(v.awaiting())),
-                ("backupAgain", Out::B(v.backup_again)),
-                ("busy", Out::B(busy)),
-                ("chains", pairs(&chains)),
+                ("backupAgain", opt(v.backup_again.then(|| w(lang, Key::IdRotateBackupAgain)))),
+                ("blocked", Out::B(v.blocked())),
+                ("chains", if keep { pairs(&chains) } else { Out::Null }),
+                ("fresh", opt((!keep).then(|| w(lang, if v.new.is_empty() { Key::IdRotateFreshSay } else { Key::IdRotateFreshDone })))),
                 ("left", Out::A(v.left.iter().map(|x| s(x.clone())).collect())),
+                ("local", opt((listing && !v.local.is_empty()).then(|| w(lang, Key::IdRotateLocal)))),
                 ("new", opt((!v.new.is_empty()).then(|| v.new.clone()))),
-                ("open", Out::B(open)),
                 ("orderIds", Out::A(v.order_ids.iter().map(|x| s(x.clone())).collect())),
                 ("phrase", Out::B(!v.phrase.is_empty())),
                 ("productIds", Out::A(v.product_ids.iter().map(|x| s(x.clone())).collect())),
-                ("refused", Out::A(v.refused.iter().map(|(_, n, why)| s(crate::house::refusal::line(lang, n, why))).collect())),
+                ("refused", Out::A(v.refused_lines(lang).into_iter().map(s).collect())),
                 ("sent", Out::N(v.sent as u64)),
-                ("txs", Out::N(v.txs)),
+                ("txs", if listing { Out::N(v.txs) } else { Out::Null }),
                 ("unswept", Out::A(v.unswept.iter().map(|c| s(name(*c))).collect())),
-            ])
+            ]);
+            obj(m)
         }
     }
+}
+
+fn st_said(sh: &crate::shell::Shell, lang: Lang) -> Out {
+    let Some(x) = sh.desk.sh.seller.settings.as_ref().and_then(|st| st.said.as_ref()) else { return Out::Null };
+    let (text, tone) = super::said::strip(lang, x);
+    obj(vec![("text", s(text)), ("tone", s(tone))])
 }
 
 pub fn past_cases_shown(settings: &eravon_vault::settings::Settings) -> bool {
@@ -224,7 +243,8 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     m.push(("base", s(crate::house::settings::about().1)));
     m.push(("archive", sh.archive.as_ref().map_or(Out::Null, |a| obj(vec![("records", Out::N(a.records as u64)), ("size", s(super::figure::size_say(a.bytes)))]))));
     m.push(("now", s(zone_example(lang, sh.desk.now()))));
-    m.push(("selfCheck", opt(sh.last.as_ref().map(|r| crate::house::notice::landed::self_checked(r).head))));
+    m.push(("selfCheck", s(sh.last.as_ref().map_or_else(|| w(lang, Key::PhoneSelfCheckNone), |r| crate::house::notice::landed::self_checked(r).head))));
+    m.push(("said", st_said(sh, lang)));
     m.push(("chainAdd", super::pay::chain_add_out(sh, lang)));
     m.sort_by(|a, b| a.0.cmp(b.0));
     m

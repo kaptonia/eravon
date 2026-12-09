@@ -198,6 +198,7 @@ fn told(tool: &str) -> &'static str {
         "seller-product-edit" => ("编辑商品", "Edit a product"),
         "seller-product-save" => ("保存商品", "Save a product"),
         "seller-product-publish" => ("发布商品", "Publish a product"),
+        "seller-product-left" => ("改一件商品的剩余下单次数", "Change a product's orders left"),
         "seller-product-link" => ("生成商品的挂牌", "Build a product's listing"),
         "seller-product-qr" => ("生成商品二维码", "Make a product's QR code"),
         "seller-product-resign" => ("重签商品条款与要约", "Re-sign a product's terms and offers"),

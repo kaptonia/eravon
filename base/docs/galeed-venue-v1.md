@@ -357,8 +357,9 @@ by side, and shows nothing of the kind once `accepted` is nonzero.
 
 ### 2.8 Commitments
 
-`commit(caseId, manifest)` records a commitment to a courtevidence/1
-manifest digest and emits `Committed(caseId, msg.sender, manifest)`. The
+`commit(caseId, manifest)` records a commitment to a courtevidence/1 or
+courtevidence/2 manifest digest and emits `Committed(caseId, msg.sender,
+manifest)`. The
 venue MUST accept a commitment from any address at every moment, from the
 case's existence on, at which some seat of it is in flight or, until the
 case ends, no seat of it has yet existed, MUST NOT gate it on identity, and
@@ -735,7 +736,8 @@ record there.
 
 - `termsHash` is `sha256` over the bytes of the governing document, and
   the venue's documentation states how a seated judge obtains those bytes.
-- `manifest` is the digest of a courtevidence/1 manifest.
+- `manifest` is the digest of a courtevidence/1 or courtevidence/2
+  manifest.
 - `amanahHash` is the word §2.4 names, byte for byte.
 - `entry`, in `rule` and `resign`, is the bytes of the judgment or
   resignation entry whose `entry_id` is `entryId`, as `galeed/1` §2.1 and

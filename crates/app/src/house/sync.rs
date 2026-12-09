@@ -299,6 +299,7 @@ pub fn unconfigured(sh: &mut Shell, chain: u64) {
 pub enum Say {
     Doing { kind: crate::task::Kind, others: usize },
     Syncing,
+    Done,
     Unconfigured,
     Unreadable,
     BadTable,
@@ -375,6 +376,7 @@ pub fn task_key(k: crate::task::Kind) -> crate::house::i18n::Key {
         Kind::Seat => Key::TaskSeat,
         Kind::Keep => Key::TaskKeep,
         Kind::ChainCheck => Key::TaskChainCheck,
+        Kind::ChainGas => Key::TaskChainGas,
         Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead | Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal => task_key(k.page_of()),
         k => task_key(k.page_of()),
     }
@@ -398,6 +400,7 @@ pub fn say_words_by(lang: crate::house::i18n::Lang, s: &Say, named: &dyn Fn(crat
             (words, Voice::Task)
         }
         Say::Syncing => (t(crate::house::i18n::Key::SyncSyncing), Voice::Quiet),
+        Say::Done => (t(crate::house::i18n::Key::SyncDone), Voice::Quiet),
         Say::Unconfigured => (t(crate::house::i18n::Key::ErrEP4NOENDPOINT), Voice::Bad),
         Say::Unreadable => (t(crate::house::i18n::Key::SyncSettingsUnread), Voice::Bad),
         Say::BadTable => (t(crate::house::i18n::Key::SyncBad), Voice::Bad),

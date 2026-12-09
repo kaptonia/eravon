@@ -191,7 +191,7 @@ fn a_custom_chain_founds_the_home_where_no_machine_settings_file_is_yet_and_the_
     assert!(eravon_vault::tokens::on_chain(&eravon_vault::tokens::list(&data), 4_242).iter().any(|r| r.address.eq_ignore_ascii_case(TOKEN)), "its settlement token row is kept");
     let rec = h.chains[0].clone();
     let m = eravon_vault::chains::record(&h, 4_242).map(|r| r.measured).unwrap_or_default();
-    app::house::first::found_new(&data, &me, false, Some((rec, m))).expect("the seat lands");
+    eravon_vault::onboard::found_row(&data, &me, 4_242, false, Some((rec, m))).expect("the seat lands");
     let after = eravon_vault::store::home_settings(&data, &me).expect("reads").expect("the home");
     assert_eq!((after.chains.iter().map(|c| (c.chain_id, c.nodes.clone())).collect::<Vec<_>>(), after.testing), (vec![(4_242, vec!["http://127.0.0.1:9".to_string()])], false), "after the seat lands the home is still that chain, its nodes as given");
 }
@@ -233,4 +233,64 @@ fn a_chain_added_shows_at_once_on_the_settings_page_and_its_token_section() {
     assert!(chains.contains(&4_242), "victim: a seller adding coins to the chain just added, its section not there: {chains:?}");
     let rows = face.member("tokens").and_then(|t| t.member("rows")).and_then(|v| v.as_arr()).cloned().unwrap_or_default();
     assert!(rows.iter().any(|r| r.member("chainId").and_then(|c| c.as_int()) == Some(4_242)), "the token rows have the new chain's");
+}
+
+struct WalletTap {
+    frames: std::sync::Arc<std::sync::Mutex<Vec<Vec<(String, egui::Rect)>>>>,
+}
+
+impl egui::Plugin for WalletTap {
+    fn debug_name(&self) -> &'static str {
+        "wallet-tap"
+    }
+
+    fn output_hook(&mut self, output: &mut egui::FullOutput) {
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match s {
+                egui::Shape::Text(x) => out.push((x.galley.job.text.clone(), x.visual_bounding_rect())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut seen = Vec::new();
+        for c in &output.shapes {
+            walk(&c.shape, &mut seen);
+        }
+        self.frames.lock().unwrap().push(seen);
+    }
+}
+
+#[test]
+fn the_deposit_vault_switch_pressed_on_the_seller_wallet_page_is_saved() {
+    if super::alone_in(module_path!(), "the_deposit_vault_switch_pressed_on_the_seller_wallet_page_is_saved") {
+        return;
+    }
+    let mut s = seller_shell("fundown");
+    let (data, me) = (s.desk.data.clone(), s.desk.addr.clone());
+    s.desk.sh.wallet = Some(app::house::wallet::Wallet { me: me.clone(), ..Default::default() });
+    let own = || eravon_payways::ways::read(&data, &me).expect("the ways read").own;
+    let before = own();
+    let place = app::nav::Place::View(app::nav::View::Wallet, 0);
+    let word = get(Lang::Zh, Key::WlOwnSwitch).0;
+    let run = |shell: app::shell::Shell, steps: Vec<(f64, Vec<egui::Event>)>| {
+        let frames = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        ctx.add_plugin(WalletTap { frames: frames.clone() });
+        let (shell, _) = app::window::probe_shell_input(&ctx, shell, place, steps, 1180.0, 1600.0);
+        let got = frames.lock().unwrap().clone();
+        (shell, got)
+    };
+    let idle = |n: usize| -> Vec<(f64, Vec<egui::Event>)> { (0..n).map(|_| (0.1, Vec::new())).collect() };
+    let (s, frames) = run(s, idle(4));
+    let last = frames.last().cloned().unwrap_or_default();
+    let row = last.iter().find(|(t, _)| *t == word).map(|(_, r)| *r).unwrap_or_else(|| panic!("the switch is drawn: {:?}", last.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>()));
+    let edge = last.iter().find(|(t, _)| *t == get(Lang::Zh, Key::PaySetPayout).0).map(|(_, r)| r.max.x).expect("the payout row's key stands at the card's right edge");
+    let at = egui::pos2(edge - eravon_ui::tokens::SWITCH_W / 2.0 + 6.0, row.center().y);
+    let press = |down| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() };
+    let mut steps = vec![(0.1, vec![egui::Event::PointerMoved(at)]), (0.1, vec![press(true), press(false)]), (0.1, vec![egui::Event::PointerGone])];
+    steps.extend(idle(3));
+    let (s, _) = run(s, steps);
+    assert_eq!(own(), !before, "victim: a seller pressing the deposit vault switch and nothing happening");
+    assert!(String::from_utf8_lossy(&eravon_literals::json::write(&s.desk.tr.rows())).contains("wl-fund-own"), "the step went through the house");
 }

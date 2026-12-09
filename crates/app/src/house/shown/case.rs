@@ -150,24 +150,36 @@ pub fn lapse_rows(ck: &eravon_cands::lapse::Clocks, guild: bool) -> Vec<(String,
         .collect()
 }
 
-pub fn bench_head(lang: crate::lang::Lang, bench: Option<&Result<crate::house::case::Bench, crate::house::seller::Said>>, card: Option<&Result<crate::house::judge_card::Card, crate::house::seller::Said>>, guild_name: Option<&str>, sat: &str) -> (String, String, String, super::Shade, Option<String>, Option<String>) {
+pub fn bench_head(lang: crate::lang::Lang, bench: Option<&Result<crate::house::case::Bench, crate::house::seller::Said>>, card: Option<&Result<crate::house::judge_card::Card, crate::house::seller::Said>>, guild_name: Option<&str>, view: Option<&eravon_dispute::view::CaseView>) -> (String, String, String, super::Shade, Option<String>, Option<String>) {
     use crate::house::case::Track;
     let w = |k: Key| get(lang, k).0;
     let seated = card.and_then(|c| c.as_ref().ok());
-    let sat = Some(sat).filter(|a| a.trim_start_matches("0x").chars().any(|x| x != '0'));
+    let sat = Some(view.map_or("", |v| v.judge.as_str())).filter(|a| a.trim_start_matches("0x").chars().any(|x| x != '0'));
     let guild = bench.and_then(|b| b.as_ref().ok()).and_then(|b| match &b.track {
         Track::Guild(g) => Some(g.clone()),
         Track::Named(_) => None,
     });
     let gname = guild.as_ref().map(|g| guild_name.map(str::to_string).unwrap_or_else(|| eravon_orders::table::short(g)));
     let name = seated.map(|c| c.name.clone().unwrap_or_else(|| eravon_orders::table::short(&c.address))).or_else(|| sat.map(eravon_orders::table::short));
+    let (seat_pill, seat_shade) = seat_pill(view);
     let (title, sub, pill, shade) = match (&name, &gname) {
-        (Some(n), Some(g)) => (n.clone(), crate::house::i18n::filln_in(lang, Key::CaseJudgeBy, &[g]), w(Key::OrdersJudgeAccepted), super::Shade::Ok),
-        (Some(n), None) => (n.clone(), w(Key::CaseJudgeTitle), w(Key::OrdersJudgeAccepted), super::Shade::Ok),
+        (Some(n), Some(g)) => (n.clone(), crate::house::i18n::filln_in(lang, Key::CaseJudgeBy, &[g]), w(seat_pill), seat_shade),
+        (Some(n), None) => (n.clone(), w(Key::CaseJudgeTitle), w(seat_pill), seat_shade),
         (None, Some(g)) => (g.clone(), crate::house::i18n::filln_in(lang, Key::CaseNotDrawn, &[g]), w(Key::OrdersFacePendingRedraw), super::Shade::Warn),
         (None, None) => (w(Key::CaseJudgeTitle), String::new(), w(Key::OrdersFacePendingRedraw), super::Shade::Warn),
     };
     (title, sub, pill, shade, name, gname)
+}
+
+fn seat_pill(view: Option<&eravon_dispute::view::CaseView>) -> (Key, super::Shade) {
+    use eravon_orders::status::Seat;
+    let seat = view.map_or(Seat::Accepted, eravon_orders::status::seat);
+    let shade = match seat {
+        Seat::Accepted => super::Shade::Ok,
+        Seat::NotAccepted => super::Shade::Grey,
+        Seat::Redraw | Seat::AwaitAccept => super::Shade::Warn,
+    };
+    (crate::house::i18n::seat_key(seat), shade)
 }
 
 pub fn bench_out(lang: crate::lang::Lang, tab: u8, o: &crate::house::buyer_orders::Open, r: &crate::house::buyer_orders::BRow, coin: &dyn Fn(&str) -> String) -> eravon_literals::json::Out {
@@ -180,7 +192,7 @@ pub fn bench_out(lang: crate::lang::Lang, tab: u8, o: &crate::house::buyer_order
         crate::house::case::Track::Named(_) => None,
     });
     let sat_raw = r.row.chain.as_ref().map_or("", |v| v.judge.as_str());
-    let (title, sub, pill, shade, name, gname) = bench_head(lang, o.bench.as_ref(), o.judge.as_ref(), guild_short.as_deref(), sat_raw);
+    let (title, sub, pill, shade, name, gname) = bench_head(lang, o.bench.as_ref(), o.judge.as_ref(), guild_short.as_deref(), r.row.chain.as_ref());
     let seated = o.judge.as_ref().and_then(|c| c.as_ref().ok());
     let sat = Some(sat_raw).filter(|a| a.trim_start_matches("0x").chars().any(|x| x != '0'));
     let mut m = vec![("pill", s(pill)), ("shade", s(shade.word())), ("sub", s(sub)), ("title", s(title)), ("tabs", Out::A(vec![s(w(Key::CandsTabOverview)), s(w(Key::CandsLaw)), s(w(Key::CandsTabQuotes))]))];
@@ -355,5 +367,78 @@ mod step_tests {
         }
         let book = super::step_why(crate::lang::Lang::En, crate::house::seam::PL_STEP_BOOK, "E_V_DOWN", "下层拒了", None);
         assert!(!book.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{book}");
+    }
+}
+
+#[cfg(test)]
+mod bench_pill_tests {
+    fn view(pending_redraw: bool, accepted: u64) -> eravon_dispute::view::CaseView {
+        let z = eravon_terms::u256::U256::ZERO;
+        eravon_dispute::view::CaseView { phase: 1, seats: 1, premium: z, deposit: z, lf_held: z, pending_redraw, redraw_deadline: 0, judge: format!("0x{}", "ab".repeat(20)), accepted, window_end: 0, seat_state: None, amount: z, token: String::new(), buyer_payout: String::new(), seller_fund: String::new(), seller_payout: String::new(), lf: z, events: Vec::new(), past: false, logic: String::new() }
+    }
+
+    fn row(v: &eravon_dispute::view::CaseView) -> eravon_orders::table::Row {
+        eravon_orders::table::Row {
+            chain_id: 1,
+            instance: String::new(),
+            case_id: String::new(),
+            record: String::new(),
+            number: String::new(),
+            buyer: String::new(),
+            label: String::new(),
+            product: String::new(),
+            amount: String::new(),
+            token: String::new(),
+            status: eravon_orders::status::judge(None, Some(v)),
+            deadline: 0,
+            placed: 0,
+            block: None,
+            chain: Some(v.clone()),
+            local: None,
+            handed: false,
+            note: String::new(),
+            terms_hash: String::new(),
+            decimals: None,
+            past: false,
+            logic: String::new(),
+            series: None,
+        }
+    }
+
+    #[test]
+    fn the_pill_and_the_overview_line_give_one_word_for_a_seat_in_every_phase() {
+        use crate::house::i18n::{get, Key, Lang};
+        let ev = |name: &str, args: &[&str]| eravon_dispute::view::Ev { name: name.into(), block: 1, log_index: 0, tx: String::new(), args: args.iter().map(|a| a.to_string()).collect() };
+        let at = |phase: u64, pending: bool, accepted: u64, events: Vec<eravon_dispute::view::Ev>| eravon_dispute::view::CaseView { phase, events, ..view(pending, accepted) };
+        let forms = [
+            (at(1, true, 0, vec![]), Key::OrdersFacePendingRedraw),
+            (at(2, true, 1_758_412_800, vec![]), Key::OrdersFacePendingRedraw),
+            (at(1, false, 0, vec![]), Key::OrdersWordAwaitAccept),
+            (at(2, false, 1_758_412_800, vec![]), Key::OrdersJudgeAccepted),
+            (at(4, false, 0, vec![ev("Refunded", &["1"])]), Key::OrdersJudgeNotAccepted),
+            (at(8, false, 0, vec![ev("Resigned", &["0x00", "0"])]), Key::OrdersJudgeNotAccepted),
+            (at(8, false, 1_758_412_800, vec![ev("Resigned", &["0x00", "1"])]), Key::OrdersJudgeAccepted),
+        ];
+        for (v, key) in forms {
+            let line = eravon_orders::detail::overview("", "", &row(&v), None).judge.state;
+            for lang in [Lang::Zh, Lang::En] {
+                let (_, _, pill, _, _, _) = super::bench_head(lang, None, None, None, Some(&v));
+                assert_eq!(pill, get(lang, key).0, "victim: a buyer or seller reading the judge card in phase {} with accepted {}", v.phase, v.accepted);
+                assert_eq!(crate::house::i18n::judge_state(lang, line), pill, "victim: an order overview naming the judge's seat otherwise than the judge card beside it, phase {}", v.phase);
+            }
+        }
+    }
+
+    #[test]
+    fn the_judge_card_pill_asks_the_seats_accepted_bit_as_the_order_page_does() {
+        use crate::house::i18n::{get, Key, Lang};
+        use eravon_orders::status::Word;
+        for (v, key, word) in [(view(false, 0), Key::OrdersWordAwaitAccept, Word::AwaitAccept), (view(true, 0), Key::OrdersFacePendingRedraw, Word::AwaitRedraw), (view(false, 1_758_412_800), Key::OrdersJudgeAccepted, Word::AwaitDelivery)] {
+            let (_, _, pill, _, name, _) = super::bench_head(Lang::Zh, None, None, None, Some(&v));
+            assert!(name.is_some(), "a seated judge is named");
+            assert_eq!(pill, get(Lang::Zh, key).0, "victim: a buyer or seller reading the judge card as accepted while the order page says the judge has not taken the case");
+            let page = eravon_orders::status::judge_noted(None, Some(&v), false, "").expect("phase 1 reads");
+            assert_eq!(page.word, word, "the order page answers from the same bit");
+        }
     }
 }

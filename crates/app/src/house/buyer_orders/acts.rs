@@ -16,6 +16,33 @@ pub fn offer_text(data: &str, r: &BRow) -> Option<String> {
 
 pub(super) use eravon_cli::deskops::buyerpage::{key_party, E_READONLY};
 
+#[derive(Clone, Debug)]
+pub struct Owing {
+    pub token: String,
+    pub name: String,
+    pub got: Result<act::Owed, Said>,
+}
+
+pub fn sweepable(w: &eravon_cli::shared::Wire, r: &BRow) -> Vec<Owing> {
+    let listed = crate::house::shown::bo::sweep_tokens_on(r.row.chain_id, Some(r.row.chain_id), crate::lang::lang());
+    let tokens: Vec<(Option<String>, String)> = listed.into_iter().filter(|(a, _)| a.is_empty() || !a.eq_ignore_ascii_case(&r.row.token)).map(|(a, n)| ((!a.is_empty()).then_some(a), n)).collect();
+    let ahead: Vec<(String, String)> = tokens.iter().map(|(t, _)| (t.clone().unwrap_or_else(|| r.row.token.clone()), r.row.instance.clone())).collect();
+    eravon_standard::chain::ahead_erc20_balances(&w.t, &w.table, &ahead);
+    let mut out: Vec<Owing> = Vec::new();
+    for (token, name) in tokens {
+        let at = token.clone().unwrap_or_else(|| r.row.token.clone());
+        if out.iter().any(|x| x.token.eq_ignore_ascii_case(&at)) {
+            continue;
+        }
+        match act::owed(w, &r.case(), token.as_deref()) {
+            Ok(o) if o.amount.trim_start_matches('0').is_empty() => {}
+            Ok(o) => out.push(Owing { token: o.token.clone(), name, got: Ok(o) }),
+            Err(e) => out.push(Owing { token: at, name, got: Err(bad(e)) }),
+        }
+    }
+    out
+}
+
 pub const E_DEPOSIT_SHORT: &str = "E_P6_DEPOSIT_SHORT";
 
 pub(super) fn open_case(w: &eravon_cli::shared::Wire, b: &act::By<'_>, r: &BRow) -> eravon_after::fault::R<String> {
@@ -213,8 +240,9 @@ impl BOrders {
         if let Some(o) = self.open.clone() {
             let keep = (o.offer.clone(), o.card.clone(), o.refund.clone(), o.owed.clone(), o.kits.clone(), o.first_kits.clone());
             let sealing = (o.judge.clone(), o.judge_open, o.sealable.clone(), o.sealed.clone());
-            self.open_row(data, me, &o.instance, o.tab);
+            self.open_at(data, me, &o.instance, o.tab, false);
             if let Some(x) = self.open.as_mut() {
+                x.sweepable = o.sweepable.clone().filter(|_| x.instance.eq_ignore_ascii_case(&o.instance));
                 (x.offer, x.card, x.refund, x.owed, x.kits, x.first_kits) = keep;
                 (x.judge, x.judge_open, x.sealable, x.sealed) = sealing;
                 x.complaint = o.complaint;
@@ -267,26 +295,36 @@ impl BOrders {
         };
         let t = self.ticket.clone();
         let stop = move || !t.live();
-        let got = (|| -> Result<Said, Said> {
+        let got = (|| -> Result<(Said, bool), Said> {
             key_party(&r).map_err(|note| Said::bad(E_READONLY, note))?;
             let bytes = r.pack.as_ref().ok_or_else(|| Said::bad("E_P6_NO_PACK", crate::house::i18n::t(crate::house::i18n::Key::BoTermsMissing)))?;
             let pk = eravon_link::pack::pack(bytes).map_err(|f| Said::bad(f.token.name(), crate::house::i18n::t(crate::house::i18n::Key::BoTermsMissing)))?;
-            let (p, rc) = (&pk.listing, &pk.receipt);
-            let n = usize::try_from(rc.candidate).map_err(|_| Said::bad("E_P3_QUOTE", crate::house::i18n::t(crate::house::i18n::Key::BoTermsMissing)))?;
-            let sig = eravon_watch::poll::sig_bytes(&rc.sig).map_err(|(n, d)| Said::bad(&n, d))?;
-            let signed = eravon_cli::buyer::Signed { instance: pk.instance.clone(), case_id: pk.case_id.clone(), order_digest: String::new(), sig: eravon_cli::answer::hex(&sig), receipt: rc.bytes.clone(), pack: bytes.clone() };
-            let taken = eravon_pay::pay::Taken { candidate: n, payout: rc.buyer_payout.to_ascii_lowercase(), buyer_key: rc.buyer_key.to_ascii_lowercase(), bumped: false, open_by: rc.open_by, prev: rc.prev.clone(), signed, sent: String::new() };
+            let taken = eravon_pay::pay::taken_of(&pk, bytes).map_err(|f| if f.token == eravon_pay::pay::E_CANDIDATE { Said::bad(&f.token, crate::house::i18n::t(crate::house::i18n::Key::BoTermsMissing)) } else { Said::bad(&f.token, f.detail) })?;
+            let (p, n) = (&pk.listing, taken.candidate);
             let c = eravon_pay::check::Chain::of(data, me, p.chain_id, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
             let mut took = Some(taken.clone());
             let paid = eravon_pay::pay::pay(&eravon_pay::pay::PayIn { c: &c, s, link: &[], listing: &[], p, candidate: n, payout: &taken.payout, writer: crate::house::seam::WRITER, attachments: &[], stop: &stop, at: &|_| {}, taken: Some(&taken) }, &mut took).map_err(|f| Said::bad(&f.token, f.detail))?;
-            Ok(paid_said(&crate::house::paylink::paid_view(paid), &r))
+            let mut v = crate::house::paylink::paid_view(paid);
+            v.receipt = r.receipt.clone().unwrap_or_default();
+            Ok((paid_said(&v, &r), crate::house::paylink::receipt_pops(&v, false)))
         })();
-        let ok = got.as_ref().is_ok_and(|x| x.tone != crate::house::seller::Tone::Bad);
+        let ok = got.as_ref().is_ok_and(|(x, _)| x.tone != crate::house::seller::Tone::Bad);
         if ok {
             self.sent_close();
             self.reread_open(data, me);
         }
-        self.said = Some(got.unwrap_or_else(|e| e));
+        if got.as_ref().is_ok_and(|(_, pops)| *pops) {
+            self.pop_receipt = Some(r.row.instance.clone());
+        }
+        self.said = Some(got.map(|(s, _)| s).unwrap_or_else(|e| e));
+    }
+
+    pub fn cancel_gas(&mut self, data: &str, me: &str) {
+        let Some(r) = self.open.as_ref().and_then(|o| self.find(&o.instance)).cloned() else { return };
+        let got = crate::house::orders::wire_on(data, me, r.row.chain_id).and_then(|w| act::cancel_cost(&w, me, &r.case()).map_err(bad));
+        if let Some(o) = self.open.as_mut().filter(|o| o.instance.eq_ignore_ascii_case(&r.row.instance)) {
+            o.gas = Some(got);
+        }
     }
 
     pub fn cancel(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, now: u64) {
@@ -313,6 +351,28 @@ impl BOrders {
         if let (Some((tx, o, decimals, chain)), true) = (got, self.said.as_ref().is_some_and(|x| x.tone == crate::house::seller::Tone::Ok)) {
             let amount = crate::house::coin::pair(chain, crate::lang::lang(), &o.amount, decimals, &o.token).0;
             self.said = Some(Said::ok(crate::fill!(crate::house::i18n::Key::BoSweepSaid; amount, eravon_orders::table::short(&o.payout), tx)));
+            if let Some(x) = self.open.as_mut() {
+                x.sweepable = None;
+            }
+            self.sweep_read(data, me);
+        }
+    }
+
+    pub fn sweep_read(&mut self, data: &str, me: &str) {
+        let Some(o) = self.open.as_ref() else { return };
+        if !self.find(&o.instance).is_some_and(|r| eravon_orders::table::done(&r.row)) {
+            if let Some(x) = self.open.as_mut() {
+                x.sweepable = Some(Ok(Vec::new()));
+            }
+            return;
+        }
+        let said = self.said.clone();
+        let got = match self.with_open(data, me, |w, r| Ok(sweepable(w, r))) {
+            Some(g) => g,
+            None => Err(std::mem::replace(&mut self.said, said).unwrap_or_else(|| Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::BoOpenThatFirst)))),
+        };
+        if let Some(x) = self.open.as_mut() {
+            x.sweepable = Some(got);
         }
     }
 
@@ -436,7 +496,7 @@ impl BOrders {
         self.co_other = None;
         let got = self.with_open(data, me, |w, r| (run(w, r).map_err(bad), eravon_import::import::record_id(&r.row.case_id)));
         let Some((plan, id)) = got else {
-            self.seal_next = None;
+            self.seal_drop();
             return;
         };
         match plan {
@@ -447,7 +507,7 @@ impl BOrders {
             Err(e) => {
                 self.said = Some(e.clone());
                 self.exported = Some(Err(e));
-                self.seal_next = None;
+                self.seal_drop();
             }
         }
     }
@@ -456,7 +516,7 @@ impl BOrders {
         self.co_other = None;
         let got = self.with_open(data, me, |w, r| (eravon_after::company::open(w, &r.case(), data, me).map_err(bad), eravon_import::import::record_id(&r.row.case_id)));
         let Some((plan, id)) = got else {
-            self.seal_next = None;
+            self.seal_drop();
             return;
         };
         match plan {
@@ -468,7 +528,7 @@ impl BOrders {
             Err(e) => {
                 self.said = Some(e.clone());
                 self.exported = Some(Err(e));
-                self.seal_next = None;
+                self.seal_drop();
             }
         }
     }
@@ -477,7 +537,7 @@ impl BOrders {
         self.co_other = None;
         let got = self.with_open(data, me, |w, r| (eravon_after::company::expire(w, &r.case()).map_err(bad), eravon_import::import::record_id(&r.row.case_id)));
         let Some((plan, id)) = got else {
-            self.seal_next = None;
+            self.seal_drop();
             return;
         };
         match plan {
@@ -489,7 +549,7 @@ impl BOrders {
             Err(e) => {
                 self.said = Some(e.clone());
                 self.exported = Some(Err(e));
-                self.seal_next = None;
+                self.seal_drop();
             }
         }
     }
@@ -499,7 +559,7 @@ impl BOrders {
         if let (true, Some(w)) = (dir.is_empty(), &self.export_why) {
             self.said = Some(w.clone());
             self.exported = Some(Err(w.clone()));
-            self.seal_next = None;
+            self.seal_drop();
             return;
         }
         let on = self.open.as_ref().and_then(|o| o.chain.or_else(|| self.find(&o.instance).map(|r| r.row.chain_id))).unwrap_or_else(|| crate::house::coin::here(data, me));
@@ -508,7 +568,7 @@ impl BOrders {
                 self.ask = None;
                 self.said = Some(Said::ok(crate::house::orders::exported_say(&p, &face)));
                 self.exported = Some(Ok(p));
-                let next = if matches!(plan.verb, "commit" | "dispute") { self.seal_next.take() } else { None };
+                let next = self.open.as_mut().and_then(|o| o.seal_next.take()).filter(|_| matches!(plan.verb, "commit" | "dispute"));
                 if let Some(o) = self.open.as_mut() {
                     if let Some(s) = next {
                         o.sealable = Some(s);
@@ -528,15 +588,21 @@ impl BOrders {
             Err(e) => {
                 self.said = Some(e.clone());
                 self.exported = Some(Err(e));
-                self.seal_next = None;
+                self.seal_drop();
             }
+        }
+    }
+
+    fn seal_drop(&mut self) {
+        if let Some(o) = self.open.as_mut() {
+            o.seal_next = None;
         }
     }
 
     pub fn ask_answer(&mut self, data: &str, me: &str, now: u64, go: bool) {
         let Some(a) = self.ask.take() else { return };
         if !go {
-            self.seal_next = None;
+            self.seal_drop();
             self.said = Some(Said::ok(crate::house::i18n::t(crate::house::i18n::Key::SaidCanceled)));
             return;
         }
@@ -557,7 +623,7 @@ impl BOrders {
             Err(s) => {
                 self.said = Some(s.clone());
                 self.exported = Some(Err(s));
-                self.seal_next = None;
+                self.seal_drop();
             }
         }
     }

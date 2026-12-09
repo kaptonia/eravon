@@ -40,6 +40,7 @@ fn misuse_body(m: &eravon_literals::misuse::Misuse, argv: &[String]) -> String {
     let (reason, subject) = crate::verbwire::misuse_parts(m, argv);
     let subject = match subject {
         Subject::Program => Out::O(vec![("program", Out::B(true))]),
+        Subject::Variable(name) => Out::O(vec![("variable", Out::S(name.to_string()))]),
         Subject::Flags(names) => Out::O(vec![("flags", Out::A(names.into_iter().map(|n| Out::S(n.to_string())).collect()))]),
         Subject::Placed { bytes, .. } | Subject::Endpoint { bytes, .. } | Subject::Unplaced { bytes } => Out::O(vec![("bytes", Out::N(bytes as u64))]),
     };
@@ -60,6 +61,7 @@ fn misused_here(m: &eravon_literals::json::In) -> Answer {
     };
     let subject = match m.get("subject") {
         Some(s) if s.get("program").is_some() => Subject::Program,
+        Some(s) if s.get("variable").and_then(|v| v.as_str()) == Some(eravon_os::DATA_VAR) => Subject::Variable(eravon_os::DATA_VAR),
         Some(s) if s.get("flags").is_some() => {
             let names: Option<Vec<&'static str>> = s.get("flags").and_then(|f| f.as_arr()).map(|a| a.iter().map(|n| n.as_str().and_then(crate::verbs::flag_named)).collect()).flatten();
             match names {

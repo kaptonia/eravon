@@ -58,8 +58,9 @@ pub fn statement_rows(o: &crate::house::export::Outcome, e: &crate::house::expor
     if let Some(st) = &o.statement {
         let p = e.pick(&st.instance);
         let money = |a: &str| crate::house::coin::amount(p.map_or(eravon_literals::constants::default_network().chain_id, |p| p.row.chain_id), lang, a, p.and_then(|p| p.row.decimals), &st.token, crate::house::coin::Form::Full);
-        let state = p.and_then(|p| p.row.status.as_ref().ok()).map(|x| crate::house::i18n::order_word(lang, x.word)).unwrap_or_else(|| crate::house::i18n::library(lang, &st.state));
-        v.push((w(lang, Key::ExTerminal), state, false));
+        let state = crate::house::transcript::terminal_word(lang, &st.state);
+        let open = state == w(lang, Key::ExNoTerminal);
+        v.push((w(lang, Key::ExTerminal), state, open));
         v.push((w(lang, Key::ExPrice), money(&st.price), false));
         if !st.judge_fee.is_empty() {
             v.push((w(lang, Key::CandsQPremium), money(&st.judge_fee), false));
@@ -104,7 +105,7 @@ pub fn dossier_out(o: &crate::house::export::Outcome, lang: Lang) -> Out {
         rows.push((w(lang, Key::ExResTerms), w(lang, Key::ExHas), false));
         rows.push((w(lang, Key::ExRows), crate::house::i18n::filln_in(lang, Key::BoTxs, &[&n.to_string()]), false));
         match term {
-            Some(x) => rows.push((w(lang, Key::ExTerminal), x.clone(), false)),
+            Some(x) => rows.push((w(lang, Key::ExTerminal), crate::house::transcript::terminal_word(lang, x), false)),
             None => rows.push((w(lang, Key::ExTerminal), w(lang, Key::ExNoTerminal), true)),
         }
         if !posted.0.is_empty() {
@@ -143,6 +144,39 @@ pub fn dossier_out(o: &crate::house::export::Outcome, lang: Lang) -> Out {
         ("selfcheck", if o.selfcheck.is_some() { s(w(lang, Key::PlPass)) } else { Out::Null }),
         ("title", s(w(lang, if clean { Key::ExDoneDossier } else { Key::ExDoneDossierDiff }))),
     ])
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub label: String,
+    pub at: Result<String, String>,
+    pub mime: &'static str,
+}
+
+pub fn pieces(o: &crate::house::export::Outcome, lang: Lang) -> Vec<Piece> {
+    use crate::house::transcript::Ext;
+    let mut v: Vec<Piece> = Vec::new();
+    for (ext, got) in crate::house::export::pieces(o) {
+        let label = w(lang, match ext {
+            Ext::Pdf => Key::TrPiecePdf,
+            Ext::Zip => Key::TrPieceZip,
+            Ext::Csv => Key::TrPieceCsv,
+        });
+        match got {
+            Some(Ok(p)) => v.push(Piece { label, at: Ok(p.clone()), mime: ext.mime() }),
+            Some(Err(e)) => v.push(Piece { label, at: Err(crate::house::refusal::line(lang, &e.name, &e.detail)), mime: ext.mime() }),
+            None => {}
+        }
+    }
+    for f in &o.files {
+        let dir = std::path::Path::new(f).is_dir();
+        v.push(Piece { label: w(lang, Key::TrPieceOriginal), at: Ok(f.clone()), mime: if dir { "inode/directory" } else { "application/json" } });
+    }
+    v
+}
+
+pub fn hand(o: &crate::house::export::Outcome) -> Vec<(String, &'static str)> {
+    crate::house::export::pieces(o).into_iter().filter_map(|(ext, got)| got.and_then(|r| r.as_ref().ok()).map(|p| (p.clone(), ext.mime()))).collect()
 }
 
 fn rows_out(rows: &[(String, String, bool)]) -> Out {
@@ -193,7 +227,17 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
                     Tab::Dossier => dossier_out(o, lang),
                     Tab::Statement => obj(vec![("rows", rows_out(&statement_rows(o, e, lang))), ("title", s(w(lang, Key::ExDoneStatement))), ("clean", Out::B(true))]),
                 };
-                obj(vec![("body", body), ("files", Out::A(o.files.iter().map(|f| s(f.clone())).collect())), ("tab", s(o.tab.name())), ("wroteWord", s(w(lang, Key::ExWrote)))])
+                let shown = pieces(o, lang);
+                let name = |p: &str| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                obj(vec![
+                    ("body", body),
+                    ("faults", Out::A(shown.iter().filter_map(|p| p.at.as_ref().err().map(|e| s(format!("{} \u{b7} {e}", p.label)))).collect())),
+                    ("files", Out::A(o.files.iter().map(|f| s(f.clone())).collect())),
+                    ("hand", Out::A(hand(o).into_iter().map(|(p, m)| obj(vec![("mime", s(m)), ("path", s(p))])).collect())),
+                    ("pieces", Out::A(shown.iter().filter_map(|p| p.at.as_ref().ok().map(|a| obj(vec![("k", s(p.label.clone())), ("v", s(name(a)))]))).collect())),
+                    ("tab", s(o.tab.name())),
+                    ("wroteWord", s(w(lang, Key::ExWrote))),
+                ])
             }
         },
     ));
@@ -206,6 +250,130 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_phone_hands_over_the_transcripts_with_their_own_types_and_names_a_failed_one() {
+        use crate::house::export::{Outcome, Tab};
+        let o = Outcome {
+            tab: Tab::Dossier,
+            files: vec!["/o/dossier-a-1".into()],
+            report: None,
+            selfcheck: None,
+            shape: None,
+            statement: None,
+            compliance: None,
+            pdf: Some(Ok("/o/dossier-a-1.pdf".into())),
+            zip: Some(Ok("/o/dossier-a-1.zip".into())),
+            csv: None,
+        };
+        assert_eq!(super::hand(&o), vec![("/o/dossier-a-1.pdf".to_string(), "application/pdf"), ("/o/dossier-a-1.zip".to_string(), "application/zip")], "victim: a buyer saving a PDF the phone files as raw bytes");
+        let failed = Outcome { zip: Some(Err(crate::house::seller::Said::bad(crate::house::transcript::E_TRANSCRIPT, "盘满"))), ..o };
+        assert_eq!(super::hand(&failed).len(), 1);
+        let shown = super::pieces(&failed, crate::house::i18n::Lang::Zh);
+        assert!(shown.iter().any(|p| p.at.is_err()), "the failed pack is shown, not dropped");
+        assert_eq!(shown.last().map(|p| p.at.clone()), Some(Ok("/o/dossier-a-1".to_string())), "the original stays listed");
+    }
+
+    #[test]
+    fn the_result_card_words_the_terminal_as_the_pdf_does() {
+        use crate::house::export::{Outcome, Tab};
+        use crate::house::i18n::Lang;
+        for (raw, lang) in [("Released", Lang::Zh), ("Refunded", Lang::Zh), ("Ruled", Lang::Zh)] {
+            let o = Outcome {
+                tab: Tab::Dossier,
+                files: vec![],
+                report: None,
+                selfcheck: None,
+                shape: Some(eravon_cli::deskops::export::Shape { rows: 1, kinds: vec![], terminal: Some(raw.to_string()), entry: false, compliance: false, posted: (String::new(), String::new()), attachments: 0 }),
+                statement: None,
+                compliance: None,
+                pdf: None,
+                zip: None,
+                csv: None,
+            };
+            let said = String::from_utf8(eravon_literals::json::write(&super::dossier_out(&o, lang))).unwrap();
+            let word = crate::house::transcript::terminal_word(lang, raw);
+            assert_ne!(word, raw, "the table words {raw}");
+            assert!(said.contains(&word), "victim: a reader seeing the contract word {raw} beside a PDF that says {word}: {said}");
+        }
+    }
+
+    #[test]
+    fn the_statement_card_words_the_terminal_of_its_own_run_as_the_pdf_does() {
+        use crate::house::export::{Export, Outcome, Tab};
+        use crate::house::i18n::{get, Key, Lang};
+        let instance = format!("0x{:040x}", 9);
+        let picked = |word: eravon_orders::status::Word| {
+            let row = eravon_orders::table::Row {
+                chain_id: 1,
+                instance: instance.clone(),
+                case_id: String::new(),
+                record: String::new(),
+                number: String::new(),
+                buyer: String::new(),
+                label: String::new(),
+                product: String::new(),
+                amount: String::new(),
+                token: String::new(),
+                status: Ok(eravon_orders::status::Status { word, reason: String::new() }),
+                deadline: 0,
+                placed: 0,
+                block: None,
+                chain: None,
+                local: None,
+                handed: false,
+                note: String::new(),
+                terms_hash: String::new(),
+                decimals: None,
+                past: false,
+                logic: String::new(),
+                series: None,
+            };
+            Export { picks: Some(Ok(vec![eravon_export::pick::Pick { row, missing: Vec::new() }])), ..Export::default() }
+        };
+        let exports = [Export::default(), picked(eravon_orders::status::Word::AwaitDelivery), picked(eravon_orders::status::Word::Refunded)];
+        for raw in ["Refunded", "Released", "Settled", "Ruled", "Resigned", "Lapsed", "expired", "open"] {
+            let o = Outcome {
+                tab: Tab::Statement,
+                files: vec![],
+                report: None,
+                selfcheck: None,
+                shape: None,
+                statement: Some(eravon_statement::Statement {
+                    case_id: String::new(),
+                    instance: instance.clone(),
+                    state: raw.into(),
+                    cause: None,
+                    token: String::new(),
+                    price: "1".into(),
+                    premium: String::new(),
+                    deposit: String::new(),
+                    lf: "0".into(),
+                    lf_source: "Quoted",
+                    judge_fee: String::new(),
+                    split: None,
+                    received: Vec::new(),
+                    rows: Vec::new(),
+                }),
+                compliance: None,
+                pdf: None,
+                zip: None,
+                csv: None,
+            };
+            for lang in [Lang::Zh, Lang::En] {
+                let word = crate::house::transcript::terminal_word(lang, raw);
+                if lang == Lang::Zh {
+                    assert_ne!(word, raw, "the table words {raw}");
+                }
+                for e in &exports {
+                    let rows = super::statement_rows(&o, e, lang);
+                    let cell = rows.iter().find(|(k, _, _)| *k == get(lang, Key::ExTerminal).0).expect("the card has a terminal cell");
+                    assert_eq!(cell.1, word, "victim: an accountant handed a statement PDF saying {word} beside a result card saying {}", cell.1);
+                    assert_eq!(cell.2, raw == "open", "an unfinished case shows no terminal as the dossier card does");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_order_search_on_the_buyer_seat_names_the_seller() {
         for lang in [crate::house::i18n::Lang::Zh, crate::house::i18n::Lang::En] {

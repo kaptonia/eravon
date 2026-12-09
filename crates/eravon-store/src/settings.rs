@@ -13,6 +13,8 @@ pub struct Global {
     pub tokens: Option<Vec<TokenRow>>,
     pub refresh_every: Option<u64>,
     pub past_cases: bool,
+    pub first_seats: Vec<(String, String)>,
+    pub notify_all: bool,
     pub extra: Vec<(String, In)>,
 }
 
@@ -62,12 +64,14 @@ impl Default for Global {
             tokens: None,
             refresh_every: None,
             past_cases: false,
+            first_seats: Vec::new(),
+            notify_all: false,
             extra: Vec::new(),
         }
     }
 }
 
-const GLOBAL_MEMBERS: [&str; 8] = ["buyerReady", "exportDir", "lastWriter", "pastCases", "refreshEvery", "sellerReady", "tokens", "v"];
+const GLOBAL_MEMBERS: [&str; 10] = ["buyerReady", "exportDir", "firstSeats", "lastWriter", "notifyAll", "pastCases", "refreshEvery", "sellerReady", "tokens", "v"];
 
 const IDENTITY_MEMBERS: [&str; 13] = ["company", "companyMode", "companyPast", "former", "formerOn", "handOn", "payout", "rotation", "swept", "timeCheck", "v", "zikaronDir", "zikaronLink"];
 
@@ -110,6 +114,12 @@ impl Global {
         if self.past_cases {
             m.push(("pastCases", Out::B(true)));
         }
+        if self.notify_all {
+            m.push(("notifyAll", Out::B(true)));
+        }
+        if !self.first_seats.is_empty() {
+            m.push(("firstSeats", Out::A(self.first_seats.iter().map(|(id, seat)| Out::O(vec![("id", Out::S(id.clone())), ("seat", Out::S(seat.clone()))])).collect())));
+        }
         with_extra(doc::seal(seam::V_SETTINGS, m), &self.extra)
     }
 
@@ -137,6 +147,14 @@ impl Global {
             past_cases: match v.get("pastCases") {
                 None => false,
                 Some(_) => need_bool(v, "pastCases")?,
+            },
+            first_seats: match v.get("firstSeats") {
+                None => Vec::new(),
+                Some(_) => doc::need_arr(v, "firstSeats")?.iter().map(|x| Ok((doc::need_str(x, "id")?, doc::need_str(x, "seat")?))).collect::<R<Vec<_>>>()?,
+            },
+            notify_all: match v.get("notifyAll") {
+                None => false,
+                Some(_) => need_bool(v, "notifyAll")?,
             },
             extra: unknown_members(v, &GLOBAL_MEMBERS),
         })
@@ -610,3 +628,15 @@ mod generation_tests {
     }
 }
 
+
+#[cfg(test)]
+mod notify_tests {
+    #[test]
+    fn the_notification_kind_is_kept_and_an_old_file_reads_as_only_what_needs_me() {
+        let g = super::Global { notify_all: true, ..Default::default() };
+        assert!(super::Global::open(&g.seal()).expect("reads").notify_all, "victim: a buyer who asked for all activity and gets only the two that need them");
+        let plain = super::Global::default().seal();
+        assert!(!String::from_utf8_lossy(&plain).contains("notifyAll"));
+        assert!(!super::Global::open(&plain).expect("reads").notify_all);
+    }
+}

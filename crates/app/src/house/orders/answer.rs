@@ -27,41 +27,41 @@ impl Orders {
         m.push(("pasteOpen", Out::B(self.paste_open)));
         if let Some(sel) = &self.sel {
             m.push(("sel", s(sel)));
-            m.push(("tab", s(self.tab.word())));
+            m.push(("tab", s(self.open.tab.word())));
         }
-        if let Some(p) = &self.saved {
+        if let Some(p) = &self.open.saved {
             m.push(("saved", Out::A(p.iter().map(|x| s(x)).collect())));
         }
-        if let Some(j) = &self.judge {
+        if let Some(j) = &self.open.judge {
             m.push(("judge", crate::house::judge_card::card_out(j)));
-            m.push(("judgeOpen", Out::B(self.judge_open)));
+            m.push(("judgeOpen", Out::B(self.open.judge_open)));
         }
-        if let Some(h) = crate::house::history::out(&self.history) {
+        if let Some(h) = crate::house::history::out(&self.open.history) {
             m.push(("history", h));
         }
-        if let Some(i) = self.inner {
+        if let Some(i) = self.open.inner {
             m.push(("inner", s(i.word())));
             m.push(("innerTab", Out::N(u64::from(i.tab()))));
         }
-        if let Some(b) = &self.bench {
+        if let Some(b) = &self.open.bench {
             m.push(("bench", crate::house::case::bench_out(b)));
-            if let (Some(crate::house::orders::Inner::Lapse), Ok(x)) = (self.inner, b) {
+            if let (Some(crate::house::orders::Inner::Lapse), Ok(x)) = (self.open.inner, b) {
                 if let Ok(q) = &x.quote {
                     m.push(("lapse", crate::house::case::lapse_out(&q.clocks, matches!(x.track, crate::house::case::Track::Guild(_)))));
                 }
             }
         }
-        if let Some(p) = &self.papers {
+        if let Some(p) = &self.open.papers {
             m.push(("papers", crate::house::case::papers_out(p)));
         }
-        m.push(("sealable", Out::B(self.sealable.is_some())));
-        if let Some(x) = &self.sealed {
+        m.push(("sealable", Out::B(self.open.sealable.is_some())));
+        if let Some(x) = &self.open.sealed {
             m.push(("sealed", crate::house::judge_card::sealed_out(x)));
         }
-        if let Some(c) = &self.complaint {
+        if let Some(c) = &self.open.complaint {
             m.push(("complaint", eravon_cli::deskops::complaint::complaint_out(c)));
         }
-        let (Some(d), Some(r)) = (&self.detail, self.row()) else { return };
-        m.push(("detail", eravon_cli::deskops::orderpage::detail_out(d, r, self.order.as_ref(), &crate::house::coin::rows(), self.terms_open)));
+        let (Some(d), Some(r)) = (&self.open.detail, self.row()) else { return };
+        m.push(("detail", eravon_cli::deskops::orderpage::detail_out(d, r, self.order.as_ref(), &crate::house::coin::rows(), self.open.terms_open)));
     }
 }

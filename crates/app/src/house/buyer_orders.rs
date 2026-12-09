@@ -7,7 +7,7 @@ use crate::house::seller::Said;
 
 
 mod acts;
-pub use acts::{offer_text};
+pub use acts::{offer_text, sweepable, Owing};
 mod judge;
 mod answer;
 pub use answer::{acts, hit_act, shown_acts, CLOSES, HITS, SHEETS};
@@ -51,6 +51,7 @@ pub struct Open {
     pub card: Option<Result<act::ConfirmCard, Said>>,
     pub refund: Option<Result<act::Refund, Said>>,
     pub owed: Option<Result<act::Owed, Said>>,
+    pub sweepable: Option<Result<Vec<Owing>, Said>>,
     pub offer: Option<Result<act::Offer, Said>>,
     pub kits: Option<Result<Vec<(String, String, u64)>, Said>>,
     pub first_kits: Option<Result<Vec<(String, String, u64)>, Said>>,
@@ -59,12 +60,14 @@ pub struct Open {
     pub judge_open: bool,
     pub history: crate::house::history::Hist,
     pub sealable: Option<crate::house::judge_card::Sealable>,
+    pub seal_next: Option<crate::house::judge_card::Sealable>,
     pub sealed: Option<Result<eravon_dispute::seal::Sealed, Said>>,
     pub inner: Option<crate::house::orders::Inner>,
     pub bench: Option<Result<crate::house::case::Bench, Said>>,
     pub papers: Option<crate::house::case::Papers>,
     pub advance: Option<Result<act::AdvanceCard, Said>>,
     pub complaint: Option<crate::house::complaint::Complaint>,
+    pub gas: Option<Result<eravon_cli::send::Cost, Said>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -87,9 +90,9 @@ pub struct BOrders {
     pub export_dir: String,
     pub exported: Option<Result<String, Said>>,
     pub ask: Option<crate::house::ask::TimeAsk>,
-    pub seal_next: Option<crate::house::judge_card::Sealable>,
     pub export_why: Option<Said>,
     pub queued: Option<usize>,
+    pub pop_receipt: Option<String>,
 }
 
 pub(crate) use eravon_cli::deskops::buyerpage::key_set;
@@ -244,7 +247,14 @@ impl BOrders {
         self.hits().err()
     }
 
-    fn find(&self, instance: &str) -> Option<&BRow> {
+    pub(crate) fn write(&self) -> crate::house::shell::Write {
+        match self.open.as_ref().and_then(|o| self.find(&o.instance)) {
+            Some(r) => crate::house::shell::Write::order(r.access == eravon_after::act::Access::Company, r.row.chain_id),
+            None => crate::house::shell::Write::Local,
+        }
+    }
+
+    pub(crate) fn find(&self, instance: &str) -> Option<&BRow> {
         match &self.rows {
             Some(Ok(r)) => r.iter().find(|x| x.row.instance.eq_ignore_ascii_case(instance)),
             _ => None,
@@ -262,6 +272,10 @@ impl BOrders {
     }
 
     pub fn open_row(&mut self, data: &str, me: &str, instance: &str, tab: Tab) {
+        self.open_at(data, me, instance, tab, true);
+    }
+
+    fn open_at(&mut self, data: &str, me: &str, instance: &str, tab: Tab, sweep: bool) {
         if self.said_on.as_deref().is_some_and(|s| !s.eq_ignore_ascii_case(instance)) {
             self.leave();
         }
@@ -270,11 +284,13 @@ impl BOrders {
             return;
         };
         let keep = self.open.take().filter(|o| o.instance.eq_ignore_ascii_case(instance));
-        let w = crate::house::orders::wire_on(data, me, r.row.chain_id).ok();
-        let detail = w.as_ref().map(|w| detail_rows(data, &r, w, &self.owners));
+        let wire = crate::house::orders::wire_on(data, me, r.row.chain_id);
+        let w = wire.as_ref().ok();
+        let detail = w.map(|w| detail_rows(data, &r, w, &self.owners));
         let opened = r.row.chain.as_ref().is_some_and(|v| v.phase != 0);
-        let advance = w.as_ref().filter(|_| opened).map(|w| act::advance_card(w, &r.case()).map_err(bad));
-        let mut open = Open { instance: r.row.instance.clone(), chain: Some(r.row.chain_id), tab, detail, advance, ..Open::default() };
+        let advance = w.filter(|_| opened).map(|w| act::advance_card(w, &r.case()).map_err(bad));
+        let sweepable = (sweep && eravon_orders::table::done(&r.row)).then(|| wire.as_ref().map_err(Clone::clone).map(|w| sweepable(w, &r)));
+        let mut open = Open { instance: r.row.instance.clone(), chain: Some(r.row.chain_id), tab, detail, advance, sweepable, ..Open::default() };
         if let Some(k) = keep {
             (open.offer, open.judge, open.judge_open, open.sealable, open.sealed) = (k.offer, k.judge, k.judge_open, k.sealable, k.sealed);
             (open.inner, open.bench, open.papers) = (k.inner, k.bench, k.papers);
@@ -352,7 +368,7 @@ mod rung_numbers {
 
 crate::house::merge::lands!(BOrders {
     whole: [me],
-    data: [co_other, ticket, rows, unscanned, follow, drew, owners, export_dir, exported, ask, seal_next, export_why, queued],
+    data: [co_other, ticket, rows, unscanned, follow, drew, owners, export_dir, exported, ask, export_why, queued, pop_receipt],
     page: [done_tab, q, from, to],
     keyed(|_: &BOrders| ()): [],
     nested: [open],
@@ -363,7 +379,7 @@ crate::house::merge::lands!(Open {
     whole: [],
     data: [],
     page: [instance, chain, tab, card, refund, judge_open, inner],
-    keyed(|m: &Open| m.instance.clone()): [detail, owed, offer, kits, first_kits, handed, judge, history, sealable, sealed, bench, papers, advance, complaint],
+    keyed(|m: &Open| m.instance.clone()): [detail, owed, sweepable, offer, kits, first_kits, handed, judge, history, sealable, seal_next, sealed, bench, papers, advance, complaint, gas],
     nested: [],
     said: [],
 });

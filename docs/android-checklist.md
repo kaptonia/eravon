@@ -57,36 +57,45 @@ Use a phone without Eravon installed for items 1 to 4.
     would have been a notification is said in the app, not more than once per kind in a row.
 15. **Allowed**: allow notifications in the system settings (Settings › Notifications in the app opens them). With the
     app open, an order near its deadline gives one system notification.
+16. **Background watch, locked**: turn on Settings › Notifications › Background watch, lock the phone, and have the
+    seller deliver an order. Within about fifteen minutes one notification comes: the product name as its title,
+    "The seller delivered; please confirm receipt" as its text, no order number. Tapping it opens the app.
+17. **Background watch, killed**: with the watch on, force-stop the app in system settings, restart the phone, and
+    have the seller deliver another order. The notification still comes without opening the app.
+18. **Background watch, off**: turn the watch off. The app's private storage holds no `watch` files and no further
+    background notification comes; Settings › Apps › Eravon shows no pending background work.
+19. **Battery saving**: with battery saving on, the round may come later than fifteen minutes; note how late.
 
 ## Life cycle
 
-16. **Lock by idle time**: set the idle time to one minute, leave the app for two minutes, and come back. The lock screen
+20. **Lock by idle time**: set the idle time to one minute, leave the app for two minutes, and come back. The lock screen
     is shown. Typing in a dialog counts as use: in Change passcode, type for ninety seconds; the app does not lock.
-17. **Killed**: with the app in the background, have the system stop it (or force-stop it in system settings). Opening
+21. **Killed**: with the app in the background, have the system stop it (or force-stop it in system settings). Opening
     it again asks for the passcode and keeps everything that had landed.
-18. **Turning**: on each main page, turn the phone. No page loses what was typed.
+22. **Turning**: on each main page, turn the phone. No page loses what was typed.
 
 ## Low-memory unlock
 
-19. **Time**: on a phone with 3 GB of memory or less, unlock with the passcode. Note the time from the last digit to the
+23. **Time**: on a phone with 3 GB of memory or less, unlock with the passcode. Note the time from the last digit to the
     home page, and whether the app was ever stopped by the system while unlocking.
-20. **Fingerprint**: turn on fingerprint unlock (Settings › Security), unlock with it, then add a new fingerprint in the
+24. **Fingerprint**: turn on fingerprint unlock (Settings › Security), unlock with it, then add a new fingerprint in the
     system settings: the next unlock says fingerprint unlock was turned off and takes the passcode. Change the passcode,
     restore a backup and reset the key store: each turns fingerprint unlock off.
 
 ## Platform
 
-21. **Not checked elsewhere**: note whether the app keeps the right time zone after the phone's zone changes, whether hard links and `/dev/urandom` work on this vendor's build, whether the phone uses 16 KB pages,
+25. **Not checked elsewhere**: note whether the app keeps the right time zone after the phone's zone changes, whether hard links and `/dev/urandom` work on this vendor's build, whether the phone uses 16 KB pages,
     whether a system proxy set in Wi-Fi settings is followed (Settings › Network › Proxy › System), and that the app's
     data is not in the system's cloud backup (Settings › System › Backup lists no Eravon data). The app's permissions
-    (Settings › Apps › Eravon › Permissions) are network, notifications, fingerprint and camera, and nothing else.
+    (Settings › Apps › Eravon › Permissions) are network, network state, notifications, fingerprint, camera and running
+    at startup (for the background watch), and nothing else.
 
 ## Scanning
 
-22. **Scan**: on the payment link page, press Scan. The system asks for the camera once; allow it. Point the camera at a
+26. **Scan**: on the payment link page, press Scan. The system asks for the camera once; allow it. Point the camera at a
     payment link's QR code: the payment page opens on that link. Point it at another QR code (a web address): the
     viewfinder says it is not an Eravon payment link. Turn the flashlight on and off.
-23. **Refused**: on a fresh install, refuse the camera. The page says there is no camera access and offers the system
+27. **Refused**: on a fresh install, refuse the camera. The page says there is no camera access and offers the system
     settings and photos; pressing Scan again does not ask again.
-24. **From photos**: choose a picture of a payment link's QR code from photos: the payment page opens on it. No storage
+28. **From photos**: choose a picture of a payment link's QR code from photos: the payment page opens on it. No storage
     permission was asked for.

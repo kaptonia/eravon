@@ -22,6 +22,10 @@ pub mod platform {
         eravon_os::app_data_dir(user_home)
     }
 
+    pub fn data_dir() -> Result<std::path::PathBuf, eravon_os::NoData> {
+        eravon_os::data_dir()
+    }
+
     pub fn zone_rules() -> Option<Zone> {
         eravon_os::zone_rules()
     }

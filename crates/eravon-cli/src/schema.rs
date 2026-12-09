@@ -3,7 +3,7 @@ use eravon_literals::schema::{T_ARR, T_BOOL, T_INT, T_PATH, T_STR};
 
 use crate::seam;
 
-const TYPES: [(&str, &str); 134] = [
+const TYPES: [(&str, &str); 137] = [
     ("--address", T_STR),
     ("--advance", T_STR),
     ("--again", T_STR),
@@ -60,6 +60,7 @@ const TYPES: [(&str, &str); 134] = [
     ("--kit", T_STR),
     ("--label", T_STR),
     ("--let-expire", T_ARR),
+    ("--limit-orders", T_BOOL),
     ("--link", T_STR),
     ("--listing", T_PATH),
     ("--logic", T_STR),
@@ -68,6 +69,7 @@ const TYPES: [(&str, &str); 134] = [
     ("--manifest-dir", T_PATH),
     ("--manifest-file", T_PATH),
     ("--max-fee", T_STR),
+    ("--max-orders", T_INT),
     ("--media-type", T_STR),
     ("--member", T_ARR),
     ("--new-home", T_PATH),
@@ -79,6 +81,7 @@ const TYPES: [(&str, &str); 134] = [
     ("--on", T_BOOL),
     ("--open-by", T_INT),
     ("--open-window", T_INT),
+    ("--orders-left", T_INT),
     ("--out", T_PATH),
     ("--out-pack", T_PATH),
     ("--out-receipt", T_PATH),
@@ -140,13 +143,13 @@ const TYPES: [(&str, &str); 134] = [
     ("--zone", T_STR),
 ];
 
-const WRITES: [&str; 119] = [
+const WRITES: [&str; 120] = [
     "seller-vault-init", "seller-vault-import", "seller-vault-unlock", "seller-vault-passcode",
     "seller-vault-recover", "seller-vault-new-key", "seller-vault-import-words", "seller-vault-switch", "seller-vault-rotate",
     "seller-vault-remove", "seller-vault-reset", "seller-vault-backup", "seller-vault-restore",
     "seller-vault-rebuild", "seller-vault-phrase", "seller-payout-set", "seller-terms-build", "seller-offer-sign",
     "seller-receipt-paste", "seller-claim", "seller-dossier-export", "seller-product-new", "seller-product-edit",
-    "seller-product-save", "seller-product-publish", "seller-product-link", "seller-product-qr",
+    "seller-product-save", "seller-product-publish", "seller-product-left", "seller-product-link", "seller-product-qr",
     "seller-product-resign", "seller-candidate-add", "seller-candidate-remove", "buyer-vault-init",
     "buyer-vault-import", "buyer-vault-unlock", "buyer-vault-passcode", "buyer-vault-recover", "buyer-vault-new-key",
     "buyer-vault-import-words", "buyer-vault-switch", "buyer-vault-rotate", "buyer-vault-remove", "buyer-vault-reset", "buyer-vault-backup",

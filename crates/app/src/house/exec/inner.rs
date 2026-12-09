@@ -50,9 +50,9 @@ fn back(sh: &mut Shell) -> Said {
 fn seller_back(sh: &mut Shell) -> Option<String> {
     let d = &mut sh.desk.sh.seller;
     match d.page() {
-        Some(Page::Orders) => d.orders.as_mut().filter(|o| o.inner.is_some()).map(|o| {
+        Some(Page::Orders) => d.orders.as_mut().filter(|o| o.open.inner.is_some()).map(|o| {
             o.inner_back();
-            o.inner.map_or("订单", |i| i.word()).to_string()
+            o.open.inner.map_or("订单", |i| i.word()).to_string()
         }),
         Some(Page::Goods) => d.goods.as_mut().and_then(|g| g.shown.as_mut()).filter(|s| s.inner.is_some()).map(|s| {
             s.inner = None;
@@ -163,8 +163,8 @@ fn url_of(sh: &Shell, k: &str, member: Option<&str>) -> Result<String, String> {
         };
     }
     match (k, d.page()) {
-        ("judge-home", Some(Page::Orders)) => d.orders.as_ref().and_then(|o| o.judge.as_ref()).and_then(|j| j.as_ref().ok()).and_then(|c| c.home.clone()).ok_or_else(none),
-        ("guild-home", Some(Page::Orders)) => d.orders.as_ref().and_then(|o| o.complaint.as_ref()).and_then(|c| crate::house::complaint::home(c, member)).ok_or_else(none),
+        ("judge-home", Some(Page::Orders)) => d.orders.as_ref().and_then(|o| o.open.judge.as_ref()).and_then(|j| j.as_ref().ok()).and_then(|c| c.home.clone()).ok_or_else(none),
+        ("guild-home", Some(Page::Orders)) => d.orders.as_ref().and_then(|o| o.open.complaint.as_ref()).and_then(|c| crate::house::complaint::home(c, member)).ok_or_else(none),
         ("judge-home", Some(Page::Cands)) => match d.cands.as_ref().and_then(|c| c.detail.as_ref()).map(|(_, x, _)| x) {
             Some(Ok(eravon_cands::view::Detail::Judge(j))) => j.home.clone().ok_or_else(none),
             Some(Ok(eravon_cands::view::Detail::Guild(g))) => g.members.iter().find(|m| member.is_some_and(|a| m.listed.eq_ignore_ascii_case(a) || m.resolved.eq_ignore_ascii_case(a))).and_then(|m| m.home.clone()).ok_or_else(none),
@@ -175,7 +175,7 @@ fn url_of(sh: &Shell, k: &str, member: Option<&str>) -> Result<String, String> {
             _ => Err(none()),
         },
         ("goods-page", Some(Page::Goods)) => d.goods.as_ref().and_then(|g| g.shown.as_ref()).and_then(|s| s.texts()).and_then(|(g, _)| eravon_goods::refs::read(&g).refs.page).ok_or_else(none),
-        ("goods-page", Some(Page::Orders)) => d.orders.as_ref().and_then(|o| o.papers.as_ref()).and_then(|p| p.goods.as_ref()).and_then(|g| g.text.as_ref()).and_then(|t| eravon_goods::refs::read(t).refs.page).ok_or_else(none),
+        ("goods-page", Some(Page::Orders)) => d.orders.as_ref().and_then(|o| o.open.papers.as_ref()).and_then(|p| p.goods.as_ref()).and_then(|g| g.text.as_ref()).and_then(|t| eravon_goods::refs::read(t).refs.page).ok_or_else(none),
         _ => Err(none()),
     }
 }

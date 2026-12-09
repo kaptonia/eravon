@@ -22,6 +22,7 @@ pub const PL_STEP_CURRENT: &str = "current";
 pub const PL_STEP_SERIES: &str = "series";
 pub const PL_STEP_DEPOSIT: &str = "deposit";
 pub const PL_STEP_ACT: &str = "act";
+pub const PL_STEP_BALANCE: &str = "balance";
 pub const PL_OVER_CAP: &str = "超出该判官的接单上限";
 pub const PL_PARTY: &str = "判官是本单当事人";
 
@@ -59,6 +60,7 @@ pub type Fail = (String, String);
 pub enum State {
     Pass,
     Fail(String, String),
+    Due,
 }
 
 impl State {
@@ -66,6 +68,7 @@ impl State {
         match self {
             State::Pass => "pass",
             State::Fail(..) => "fail",
+            State::Due => "due",
         }
     }
 
@@ -267,7 +270,7 @@ impl PayHooks<'_> {
 
 pub const NOT_LISTING: &str = "E_P1_NOT_LISTING";
 
-pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&PayChain, &Fail>, h: &PayHooks) -> Result<Opened, Said> {
+pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&PayChain, &Fail>, h: &PayHooks, land: &dyn Fn(&Opened)) -> Result<Opened, Said> {
     let p = match k3::link::resolve(link, listing).map_err(|v| Said::bad(&v.name, h.words.link_broken))? {
         k3::link::Resolved::Listing(s) => *s,
         k3::link::Resolved::Settle(_) => return Err(Said::bad(NOT_LISTING, h.words.not_pay_link)),
@@ -288,61 +291,107 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
             return Ok(page(&p, link, steps, buyer, Some((&notes, &quotes)), h));
         }
     };
+    land(&page(&p, link, ordered(p.terms.series.is_some(), &steps), buyer, None, h));
     let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
-    let standing = crate::buyer::standing(&sw, listing, &p, buyer);
-    let state = |r: &Result<(), (String, String)>| match r {
-        Ok(()) => State::Pass,
-        Err((n, _)) if n == crate::buyer::E_REVOKED => State::Fail(n.clone(), h.words.revoked.to_string()),
-        Err((n, d)) => State::Fail(n.clone(), d.clone()),
-    };
-    steps.push((PL_STEP_BOOK, state(&standing.book)));
-    steps.push((PL_STEP_PLACE, state(&standing.place)));
-    steps.push((PL_STEP_REVOKED, state(&standing.revoked)));
+    #[derive(Clone, Copy)]
+    struct Fns {
+        candidates: fn(&PayChain, &k3::listing::Listing) -> Each,
+        standard: fn(&PayChain, &k3::listing::Listing) -> Result<(), Fail>,
+        price: fn(&PayChain, &k2::quote::Quote) -> Result<(), Fail>,
+    }
+    enum Got {
+        Standing(crate::buyer::Standing),
+        Series(crate::fault::R<String>),
+        Read(Each),
+        Price(Vec<(usize, Option<Result<(), Fail>>)>),
+        Standard(Result<(), Fail>),
+        Consent(Vec<(usize, bool, String)>),
+        Names(Vec<(String, Option<Result<String, String>>)>),
+        Balance(Result<Balance, Fail>),
+    }
+    type Job = Box<dyn FnOnce() + Send>;
+    let fns = Fns { candidates: h.candidates, standard: h.standard, price: h.price };
+    let held = std::sync::Arc::new((PayHeld::of(c), p.clone(), listing.to_vec(), buyer.to_string()));
+    let (tx, rx) = std::sync::mpsc::channel::<Got>();
+    let mut jobs: Vec<Job> = Vec::new();
+    {
+        let (held, tx) = (held.clone(), tx.clone());
+        jobs.push(Box::new(move || {
+            let c = held.0.chain();
+            let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
+            let _ = tx.send(Got::Standing(crate::buyer::standing(&sw, &held.2, &held.1, &held.3)));
+        }));
+    }
+    if held.1.terms.series.is_some() {
+        let (held, tx) = (held.clone(), tx.clone());
+        jobs.push(Box::new(move || {
+            let c = held.0.chain();
+            let _ = tx.send(Got::Series(crate::buyer::series_prev(c.data, &held.3, &held.3, &held.1, &crate::buyer::live_on(c.w, c.now))));
+        }));
+    }
+    {
+        let (held, tx) = (held.clone(), tx.clone());
+        jobs.push(Box::new(move || {
+            let h = fns;
+            let c = held.0.chain();
+            let read = (h.candidates)(&c, &held.1);
+            let quotes: Vec<(usize, Option<k2::quote::Quote>)> = read.iter().map(|(n, r)| (*n, r.as_ref().ok().and_then(|b| k2::quote::decode(b).ok()))).collect();
+            let _ = tx.send(Got::Read(read));
+            let held = held.clone();
+            let _ = tx.send(Got::Price(eravon_chain::read::side_by_side(quotes, move |(n, q)| (n, q.as_ref().map(|q| (h.price)(&held.0.chain(), q))))));
+        }));
+    }
+    {
+        let (held, tx) = (held.clone(), tx.clone());
+        jobs.push(Box::new(move || {
+            let c = held.0.chain();
+            let _ = tx.send(Got::Standard((fns.standard)(&c, &held.1)));
+            let _ = tx.send(Got::Consent(consent(&c, &held.1)));
+        }));
+    }
+    {
+        let (held, tx) = (held.clone(), tx.clone());
+        jobs.push(Box::new(move || {
+            let _ = tx.send(Got::Names(names(&held.0.chain(), &held.1)));
+        }));
+    }
+    {
+        let (held, tx) = (held.clone(), tx.clone());
+        jobs.push(Box::new(move || {
+            let _ = tx.send(Got::Balance(balance(&held.0.chain(), &held.1.token)));
+        }));
+    }
+    drop(tx);
+    let (scope, action) = (eravon_chain::recall::scope(), eravon_chain::action::current().map(|a| a.worker()));
+    let reading = std::thread::spawn(move || {
+        let _on = action.map(eravon_chain::action::enter);
+        eravon_chain::recall::within_all(&scope, || eravon_chain::read::side_by_side(jobs, |j: Job| j()))
+    });
+    let (mut standing, mut series, mut read, mut priced, mut consented, mut named, mut paid_from) = (None, None, None, None, None, None, None);
+    let mut standard_said: Option<Result<(), Fail>> = None;
+    for got in rx {
+        match got {
+            Got::Standing(s) => standing = Some(s),
+            Got::Series(r) => series = Some(r),
+            Got::Read(r) => read = Some(r),
+            Got::Price(r) => priced = Some(r),
+            Got::Standard(r) => standard_said = Some(r),
+            Got::Consent(r) => consented = Some(r),
+            Got::Names(r) => named = Some(r),
+            Got::Balance(r) => paid_from = Some(r),
+        }
+        let (now, _) = checked(&p, &steps, h, standing.as_ref(), series.as_ref(), read.as_ref(), priced.as_ref(), standard_said.as_ref(), consented.as_ref());
+        land(&page(&p, link, ordered(p.terms.series.is_some(), &now), buyer, None, h));
+    }
+    if let Err(e) = reading.join() {
+        std::panic::resume_unwind(e);
+    }
+    let (standing, read) = (standing.unwrap_or_else(|| crate::buyer::standing(&sw, listing, &p, buyer)), read.unwrap_or_default());
+    let (checks, mut notes) = checked(&p, &steps, h, Some(&standing), series.as_ref(), Some(&read), priced.as_ref(), standard_said.as_ref(), consented.as_ref());
+    steps = checks;
+    let quotes: Vec<Option<k2::quote::Quote>> = read.iter().map(|(_, r)| r.as_ref().ok().and_then(|b| k2::quote::decode(b).ok())).collect();
+    let spelled: Vec<Vec<u8>> = read.into_iter().map(|(_, r)| r.unwrap_or_default()).collect();
     let live = crate::buyer::live_on(c.w, c.now);
-    let series = p.terms.series.as_ref().map(|_| crate::buyer::series_prev(c.data, buyer, buyer, &p, &live));
-    if let Some(r) = &series {
-        let held = r.as_ref().err().and_then(crate::buyer::series_held);
-        steps.push((PL_STEP_SERIES, held.map_or(State::Pass, |why| State::Fail(crate::buyer::E_SERIES_SAME.into(), why))));
-    }
-    let mut notes: Vec<Note> = Vec::new();
-    let read = (h.candidates)(c, &p);
-    for (n, r) in &read {
-        if let Err(f) = r {
-            notes.push((*n, f.0.clone(), f.1.clone(), true));
-        }
-    }
-    steps.push((PL_STEP_JUDGES, all_hidden(&p, &notes, "E_P3_NO_CANDIDATE", h.words.all_hidden_docs)));
-    let mut quotes: Vec<Option<k2::quote::Quote>> = Vec::new();
-    let mut spelled: Vec<Vec<u8>> = Vec::new();
-    for (n, r) in read {
-        let q = r.as_ref().ok().map(|b| k2::quote::decode(b));
-        if let Some(Err(f)) = &q {
-            notes.push((n, "E_P3_QUOTE".into(), format!("报价读不成:{:?}", f.token), true));
-        }
-        quotes.push(q.and_then(Result::ok));
-        spelled.push(r.unwrap_or_default());
-    }
-    steps.push((PL_STEP_QUOTE, all_hidden(&p, &notes, "E_P3_QUOTE", h.words.all_hidden_docs)));
-    steps.push((PL_STEP_STANDARD, State::of(&(h.standard)(c, &p))));
-    let (price, held) = (h.price, std::sync::Arc::new(PayHeld::of(c)));
-    for (n, got) in eravon_chain::read::side_by_side(quotes.iter().cloned().enumerate().collect::<Vec<_>>(), move |(n, q)| (n, q.as_ref().map(|q| price(&held.chain(), q)))) {
-        if let Some(Err(f)) = got {
-            notes.push((n, f.0.clone(), f.1.clone(), true));
-        }
-    }
-    steps.push((PL_STEP_PRICE, all_hidden(&p, &notes, "E_P3_PRICE_STALE", h.words.price_stale)));
-    for (n, ok, note) in consent(c, &p) {
-        if !ok {
-            notes.push((n, String::new(), note, false));
-        }
-    }
-    steps.push((PL_STEP_CONSENT, all_hidden(&p, &notes, "E_P3_NO_CANDIDATE", h.words.all_hidden_unregistered)));
-    for (n, ok, note) in standing.may_open {
-        if !ok {
-            notes.push((n, "E_P3_OFFER_RETIRED".into(), note, false));
-        }
-    }
-    steps.push((PL_STEP_CURRENT, all_hidden(&p, &notes, "E_P3_OFFER_RETIRED", h.words.all_hidden_retired)));
     let mut short: Vec<(usize, String, String)> = Vec::new();
     let mut acted: Vec<Note> = Vec::new();
     let mut unread: Vec<(usize, Vec<u64>)> = Vec::new();
@@ -369,6 +418,7 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
     let rest: Vec<usize> = open.iter().copied().filter(|n| !short.iter().any(|(m, ..)| m == n)).collect();
     notes.extend(acted);
     steps.push(act_step(&rest, &notes, h));
+    land(&page(&p, link, ordered(p.terms.series.is_some(), &steps), buyer, None, h));
     let mut o = page(&p, link, steps, buyer, Some((&notes, &quotes)), h);
     o.deposit_short = short;
     for (n, chains) in unread {
@@ -390,22 +440,9 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
             Err(f) => x.priced_why = f,
         }
     }
-    let addrs: Vec<String> = o.cands.iter().map(|x| x.address.to_ascii_lowercase()).collect();
-    if !addrs.is_empty() {
-        let logs = eravon_cands::registry::logs_of(c.cw, &addrs);
-        let guilds: Vec<String> = o.cands.iter().filter(|x| x.kind == "guild").map(|x| x.address.to_ascii_lowercase()).collect();
-        let held = std::sync::Arc::new((logs.clone(), c.cw.clone()));
-        let mut rosters = eravon_chain::read::side_by_side(guilds, move |at| held.0.as_ref().map_err(|e| format!("{} · {}", e.name(), e.detail())).and_then(|l| eravon_cands::guild::open(&held.1, l, &at).map_err(|e| format!("{} · {}", e.name(), e.detail())))).into_iter();
-        for x in o.cands.iter_mut() {
-            let at = x.address.to_ascii_lowercase();
-            if x.kind == "guild" {
-                let Some(view) = rosters.next() else { continue };
-                x.name = view.as_ref().ok().and_then(|v| v.name.clone()).unwrap_or_default();
-                x.covenant = Some(view.and_then(|v| v.terms.map(|t| t.text).unwrap_or_else(|| Err("E_POOL_NO_GUILD_TERMS".into()))));
-            } else if let Ok(l) = &logs {
-                x.name = eravon_cands::judge::name_of(l, &at).unwrap_or_default();
-            }
-        }
+    for (x, (name, covenant)) in o.cands.iter_mut().zip(named.unwrap_or_else(|| names(c, &p))) {
+        x.name = name;
+        x.covenant = covenant;
     }
     if p.terms.series.as_ref().is_some_and(|s| s.stage > 1) {
         let prev = series.and_then(Result::ok);
@@ -416,15 +453,147 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
                 .is_some_and(|r| crate::buyer::stage_gate(&r))
         });
     }
-    match balance(c, &p.token) {
+    put_balance(&mut o, paid_from.unwrap_or_else(|| balance(c, &p.token)), h.gap, &p);
+    Ok(o)
+}
+
+pub fn ordered(in_series: bool, got: &[(&'static str, State)]) -> Vec<(&'static str, State)> {
+    let series: &[&'static str] = if in_series { &[PL_STEP_SERIES] } else { &[] };
+    [PL_STEP_PAYLOAD, PL_STEP_TERMS, PL_STEP_BOUND, PL_STEP_BOOK, PL_STEP_PLACE, PL_STEP_REVOKED]
+        .iter()
+        .chain(series)
+        .chain(&[PL_STEP_JUDGES, PL_STEP_QUOTE, PL_STEP_STANDARD, PL_STEP_PRICE, PL_STEP_CONSENT, PL_STEP_CURRENT, PL_STEP_DEPOSIT, PL_STEP_ACT])
+        .map(|n| (*n, got.iter().find(|(m, _)| m == n).map_or(State::Due, |(_, s)| s.clone())))
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn checked(
+    p: &k3::listing::Listing,
+    head: &[(&'static str, State)],
+    h: &PayHooks,
+    standing: Option<&crate::buyer::Standing>,
+    series: Option<&crate::fault::R<String>>,
+    read: Option<&Each>,
+    priced: Option<&Vec<(usize, Option<Result<(), Fail>>)>>,
+    standard: Option<&Result<(), Fail>>,
+    consented: Option<&Vec<(usize, bool, String)>>,
+) -> (Vec<(&'static str, State)>, Vec<Note>) {
+    let mut steps = head.to_vec();
+    let mut notes: Vec<Note> = Vec::new();
+    if let Some(s) = standing {
+        let state = |r: &Result<(), (String, String)>| match r {
+            Ok(()) => State::Pass,
+            Err((n, _)) if n == crate::buyer::E_REVOKED => State::Fail(n.clone(), h.words.revoked.to_string()),
+            Err((n, d)) => State::Fail(n.clone(), d.clone()),
+        };
+        steps.push((PL_STEP_BOOK, state(&s.book)));
+        steps.push((PL_STEP_PLACE, state(&s.place)));
+        steps.push((PL_STEP_REVOKED, state(&s.revoked)));
+    }
+    if let Some(r) = series {
+        let held = r.as_ref().err().and_then(crate::buyer::series_held);
+        steps.push((PL_STEP_SERIES, held.map_or(State::Pass, |why| State::Fail(crate::buyer::E_SERIES_SAME.into(), why))));
+    }
+    if let Some(read) = read {
+        for (n, r) in read {
+            if let Err(f) = r {
+                notes.push((*n, f.0.clone(), f.1.clone(), true));
+            }
+        }
+        steps.push((PL_STEP_JUDGES, all_hidden(p, &notes, "E_P3_NO_CANDIDATE", h.words.all_hidden_docs)));
+        for (n, r) in read {
+            if let Some(Err(f)) = r.as_ref().ok().map(|b| k2::quote::decode(b)) {
+                notes.push((*n, "E_P3_QUOTE".into(), format!("报价读不成:{:?}", f.token), true));
+            }
+        }
+        steps.push((PL_STEP_QUOTE, all_hidden(p, &notes, "E_P3_QUOTE", h.words.all_hidden_docs)));
+    }
+    if let Some(r) = standard {
+        steps.push((PL_STEP_STANDARD, State::of(r)));
+    }
+    if let (Some(_), Some(priced)) = (read, priced) {
+        for (n, got) in priced {
+            if let Some(Err(f)) = got {
+                notes.push((*n, f.0.clone(), f.1.clone(), true));
+            }
+        }
+        steps.push((PL_STEP_PRICE, all_hidden(p, &notes, "E_P3_PRICE_STALE", h.words.price_stale)));
+    }
+    let all_in = read.is_some() && priced.is_some();
+    if let (true, Some(consented)) = (all_in, consented) {
+        for (n, ok, note) in consented {
+            if !ok {
+                notes.push((*n, String::new(), note.clone(), false));
+            }
+        }
+        steps.push((PL_STEP_CONSENT, all_hidden(p, &notes, "E_P3_NO_CANDIDATE", h.words.all_hidden_unregistered)));
+        if let Some(s) = standing {
+            for (n, ok, note) in &s.may_open {
+                if !ok {
+                    notes.push((*n, "E_P3_OFFER_RETIRED".into(), note.clone(), false));
+                }
+            }
+            steps.push((PL_STEP_CURRENT, all_hidden(p, &notes, "E_P3_OFFER_RETIRED", h.words.all_hidden_retired)));
+        }
+    }
+    (steps, notes)
+}
+
+fn names(c: &PayChain, p: &k3::listing::Listing) -> Vec<(String, Option<Result<String, String>>)> {
+    let rows: Vec<(&'static str, String)> = p.judges.iter().map(|j| ("judge", j.judge.to_ascii_lowercase())).chain(p.guilds.iter().map(|g| ("guild", g.address.to_ascii_lowercase()))).collect();
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let addrs: Vec<String> = rows.iter().map(|(_, a)| a.clone()).collect();
+    let logs = eravon_cands::registry::logs_of(c.cw, &addrs);
+    let guilds: Vec<String> = rows.iter().filter(|(k, _)| *k == "guild").map(|(_, a)| a.clone()).collect();
+    let held = std::sync::Arc::new((logs.clone(), c.cw.clone()));
+    let mut rosters = eravon_chain::read::side_by_side(guilds, move |at| held.0.as_ref().map_err(|e| format!("{} · {}", e.name(), e.detail())).and_then(|l| eravon_cands::guild::open(&held.1, l, &at).map_err(|e| format!("{} · {}", e.name(), e.detail())))).into_iter();
+    rows.iter()
+        .map(|(kind, at)| {
+            if *kind == "guild" {
+                match rosters.next() {
+                    Some(view) => (view.as_ref().ok().and_then(|v| v.name.clone()).unwrap_or_default(), Some(view.and_then(|v| v.terms.map(|t| t.text).unwrap_or_else(|| Err("E_POOL_NO_GUILD_TERMS".into()))))),
+                    None => (String::new(), None),
+                }
+            } else {
+                (logs.as_ref().ok().and_then(|l| eravon_cands::judge::name_of(l, at)).unwrap_or_default(), None)
+            }
+        })
+        .collect()
+}
+
+pub fn fill_balance(c: &PayChain, o: &mut Opened, p: &k3::listing::Listing, gap: fn(&k2::u256::U256, &k2::u256::U256) -> Option<k2::u256::U256>) {
+    put_balance(o, balance(c, &p.token), gap, p);
+}
+
+fn put_balance(o: &mut Opened, got: Result<Balance, Fail>, gap: fn(&k2::u256::U256, &k2::u256::U256) -> Option<k2::u256::U256>, p: &k3::listing::Listing) {
+    o.steps.retain(|(s, _)| *s != PL_STEP_BALANCE);
+    match got {
         Ok(b) => {
             o.balance = Some(b.have.to_dec());
             o.decimals = b.decimals;
-            o.gap = (h.gap)(&p.order.amount, &b.have).map(|g| g.to_dec());
+            o.gap = gap(&p.order.amount, &b.have).map(|g| g.to_dec());
         }
-        Err(f) => o.steps.push(("balance", State::Fail(f.0, f.1))),
+        Err(f) => balance_unread(o, f),
     }
-    Ok(o)
+}
+
+pub fn balance_unread(o: &mut Opened, f: Fail) {
+    o.steps.retain(|(s, _)| *s != PL_STEP_BALANCE);
+    o.balance = None;
+    o.gap = None;
+    o.steps.push((PL_STEP_BALANCE, State::Fail(f.0, f.1)));
+}
+
+pub fn reread_balance(c: &PayChain, o: &mut Opened, h: &PayHooks) -> Result<(), Said> {
+    let p = match k3::link::resolve(&o.link, &o.listing).map_err(|v| Said::bad(&v.name, h.words.link_broken))? {
+        k3::link::Resolved::Listing(s) => *s,
+        k3::link::Resolved::Settle(_) => return Err(Said::bad(NOT_LISTING, h.words.not_pay_link)),
+    };
+    fill_balance(c, o, &p, h.gap);
+    Ok(())
 }
 
 pub type Note = (usize, String, String, bool);
@@ -626,6 +795,19 @@ pub fn opened_rows(o: &Opened) -> Out {
 #[cfg(test)]
 mod page_tests {
     use super::*;
+
+    #[test]
+    fn a_page_landing_early_lists_every_check_in_its_place_and_marks_the_unread_due() {
+        let early = ordered(false, &[(PL_STEP_PAYLOAD, State::Pass), (PL_STEP_BOOK, State::Fail("E_X".into(), "x".into()))]);
+        assert_eq!(early.len(), 14);
+        assert_eq!(early[0], (PL_STEP_PAYLOAD, State::Pass));
+        assert_eq!(early[3], (PL_STEP_BOOK, State::Fail("E_X".into(), "x".into())), "a check that landed keeps its own word in its own place");
+        assert!(early.iter().filter(|(n, _)| *n != PL_STEP_PAYLOAD && *n != PL_STEP_BOOK).all(|(_, s)| *s == State::Due), "victim: a buyer shown a check as passed before it was read");
+        assert!(!early.iter().any(|(n, _)| *n == PL_STEP_SERIES), "a single sale has no series row");
+        let staged = ordered(true, &[]);
+        assert_eq!(staged.len(), 15);
+        assert_eq!(staged[6], (PL_STEP_SERIES, State::Due), "a stage of a series shows its series check, due until read");
+    }
 
     #[test]
     fn a_candidate_row_says_it_is_priced_at_opening() {

@@ -38,6 +38,9 @@ pub struct Outcome {
     pub shape: Option<eravon_cli::deskops::export::Shape>,
     pub statement: Option<Statement>,
     pub compliance: Option<Result<String, Said>>,
+    pub pdf: Option<Result<String, Said>>,
+    pub zip: Option<Result<String, Said>>,
+    pub csv: Option<Result<String, Said>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -72,6 +75,7 @@ pub struct Job {
     pub dir: String,
     pub registries: Vec<String>,
     pub now: u64,
+    pub lang: crate::house::i18n::Lang,
 }
 
 fn said((n, d): eravon_export::Why) -> Said {
@@ -197,6 +201,7 @@ impl Export {
             dir: dir.to_string(),
             registries: registries.to_vec(),
             now,
+            lang: crate::house::i18n::current(),
         })
     }
 
@@ -281,15 +286,29 @@ pub fn run(j: &Job, still: &dyn Fn() -> bool) -> Result<Outcome, Said> {
         _ => Said::bad(&n.name, n.detail()),
     };
     let o = eravon_cli::deskops::export::run(&job, &w, still).map_err(said_no)?;
+    let report = o.report.map(|r| r.map_err(|n| Said::bad(&n.name, n.detail())));
+    let facts = crate::house::transcript::Facts { lang: j.lang, buyer: j.buyer, now: j.now, chain: j.chain, report: report.clone() };
+    let made = match j.tab {
+        Tab::Dossier => o.files.first().map(|d| crate::house::transcript::dossier(d, &facts)).unwrap_or_default(),
+        Tab::Statement => crate::house::transcript::statement(&o.files, &facts),
+    };
     Ok(Outcome {
         tab: j.tab,
         files: o.files,
-        report: o.report.map(|r| r.map_err(|n| Said::bad(&n.name, n.detail()))),
+        report,
         selfcheck: o.selfcheck,
         shape: o.shape,
         statement: o.statement,
         compliance: o.compliance.map(|r| r.map_err(|n| Said::bad(&n.name, n.detail()))),
+        pdf: made.pdf,
+        zip: made.zip,
+        csv: made.csv,
     })
+}
+
+pub fn pieces(o: &Outcome) -> [(crate::house::transcript::Ext, Option<&Result<String, Said>>); 3] {
+    use crate::house::transcript::Ext;
+    [(Ext::Pdf, o.pdf.as_ref()), (Ext::Zip, o.zip.as_ref()), (Ext::Csv, o.csv.as_ref())]
 }
 
 pub fn outcome_rows(o: &Outcome) -> Out {
@@ -307,7 +326,18 @@ pub fn outcome_rows(o: &Outcome) -> Out {
         statement: o.statement.clone(),
         compliance: o.compliance.as_ref().map(|r| r.clone().map_err(|e| no(&e))),
     };
-    raw.out_by(&|n: &No| Said::bad(&n.name, n.detail()).out())
+    let mut m = match raw.out_by(&|n: &No| Said::bad(&n.name, n.detail()).out()) {
+        Out::O(m) => m,
+        other => return other,
+    };
+    for (ext, got) in pieces(o) {
+        match got {
+            Some(Ok(p)) => m.push((ext.word(), Out::S(p.clone()))),
+            Some(Err(e)) => m.push((ext.word(), Out::O(vec![("detail", Out::S(e.detail.clone())), ("name", Out::S(e.name.clone()))]))),
+            None => {}
+        }
+    }
+    Out::O(m)
 }
 
 pub const NEEDS: [&str; 2] = ["E_S7_NO_ORDER", "E_S7_NO_DIR"];
@@ -326,6 +356,19 @@ mod tests {
         for t in [Tab::Dossier, Tab::Statement] {
             assert_eq!(Tab::of(t.name()), Some(t));
         }
+    }
+
+    #[test]
+    fn the_three_transcript_keys_follow_the_original_and_vanish_when_absent() {
+        let mut o = Outcome { tab: Tab::Statement, files: vec!["/o/statement-a-1.json".into()], report: None, selfcheck: None, shape: None, statement: None, compliance: None, pdf: Some(Ok("/o/statement-a-1.pdf".into())), zip: None, csv: Some(Err(Said::bad(crate::house::transcript::E_TRANSCRIPT, "/o 写不进"))) };
+        let text = String::from_utf8(eravon_literals::json::write(&outcome_rows(&o))).expect("utf8");
+        assert!(text.contains(r#""files":["/o/statement-a-1.json"]"#), "victim: an anchor reading files[0] that finds a transcript there: {text}");
+        assert!(text.contains(r#""pdf":"/o/statement-a-1.pdf""#) && !text.contains(r#""zip""#), "{text}");
+        assert!(text.contains(r#""csv":{"detail":"/o 写不进","name":"E_S7_TRANSCRIPT"}"#), "a transcript not written answers its named fault, no tone: {text}");
+        o.pdf = None;
+        o.csv = None;
+        let bare = String::from_utf8(eravon_literals::json::write(&outcome_rows(&o))).expect("utf8");
+        assert!(!bare.contains("pdf") && !bare.contains("csv"), "{bare}");
     }
 
     #[test]

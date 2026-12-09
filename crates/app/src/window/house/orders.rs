@@ -101,8 +101,8 @@ impl Win {
                     table::col(&heads[0], table::Col::Px(table::fit_width(widest, eravon_ui::house::COL_ORDER_NO, f32::MAX))),
                     table::col(&heads[1], table::Col::Px(eravon_ui::house::COL_WHO)),
                     table::col(&heads[2], eravon_ui::house::REST),
-                    table::col(&heads[3], table::Col::Px(eravon_ui::house::COL_DEADLINE)),
-                    table::col(&heads[5], STATE_COL),
+                    table::col_c(&heads[3], table::Col::Px(eravon_ui::house::COL_DEADLINE)),
+                    table::col_c(&heads[5], STATE_COL),
                     table::col_r(&heads[4], table::Col::Auto { min: eravon_ui::house::COL_AMOUNT, max: f32::MAX }),
                     table::CHEV,
                 ];
@@ -160,7 +160,7 @@ impl Win {
                 }
             },
         };
-        if let Some(inner) = os.inner {
+        if let Some(inner) = os.open.inner {
             self.order_inner(ui, os, &r, inner);
             return;
         }
@@ -173,17 +173,17 @@ impl Win {
             }
             Self::hero(ui, &goods, &sub, &[hero_pill(&state_say(&r, lang), state_tone(&r))]);
         }
-        let has_dispute = os.detail.as_ref().is_some_and(|d| d.dispute.is_some());
+        let has_dispute = os.open.detail.as_ref().is_some_and(|d| d.dispute.is_some());
         let tabs: Vec<crate::house::orders::Tab> = crate::house::orders::Tab::ALL.into_iter().filter(|x| *x != crate::house::orders::Tab::Dispute || has_dispute).collect();
         let labels: Vec<String> = tabs.iter().map(|x| crate::house::i18n::get_named(lang, x.key()).0).collect();
         let refs: Vec<&str> = labels.iter().map(|x| x.as_str()).collect();
-        let at = tabs.iter().position(|x| *x == os.tab).unwrap_or(0);
+        let at = tabs.iter().position(|x| *x == os.open.tab).unwrap_or(0);
         if let Some(i) = eravon_ui::seg::tabs(ui, &&refs.join("\u{1f}"), &refs, at) {
             let tab = tabs[i];
             self.step(Step::OrderTab, &[("v", tab.word())]);
         }
         let reading = self.shell.key_busy(crate::task::Kind::Orders, Step::ComplaintWrite);
-        self.complaint_sheet(ui.ctx(), &r.instance, os.complaint.as_ref(), os.said.as_ref(), reading);
+        self.complaint_sheet(ui.ctx(), &r.instance, os.open.complaint.as_ref(), os.said.as_ref(), reading);
         match tabs.get(at).copied().unwrap_or_default() {
             crate::house::orders::Tab::Overview => self.overview_tab(ui, os, &r),
             crate::house::orders::Tab::Delivery => self.delivery_tab(ui, os, &r),
@@ -201,29 +201,29 @@ impl Win {
         let names = |a: &str| self.cand_label(a);
         let asked = match inner {
             Inner::Judge(tab) => {
-                let fee = os.detail.as_ref().map(|d| d.fee.clone()).unwrap_or_default();
+                let fee = os.open.detail.as_ref().map(|d| d.fee.clone()).unwrap_or_default();
                 let fees = super::casepages::Fees { premium: coin(&fee.judge_fee), lf: coin(&fee.lf.0), deposit: coin(&fee.deposit) };
-                let guild = os.bench.as_ref().and_then(|b| b.as_ref().ok()).and_then(|b| match &b.track {
+                let guild = os.open.bench.as_ref().and_then(|b| b.as_ref().ok()).and_then(|b| match &b.track {
                     crate::house::case::Track::Guild(g) => Some(self.cand_label(g)),
                     crate::house::case::Track::Named(_) => None,
                 });
-                super::casepages::bench_page(ui, tab, os.bench.as_ref(), os.judge.as_ref(), guild.as_deref(), &fees, r.chain.as_ref().map_or("", |v| v.judge.as_str()))
+                super::casepages::bench_page(ui, tab, os.open.bench.as_ref(), os.open.judge.as_ref(), guild.as_deref(), &fees, r.chain.as_ref())
             }
             Inner::Docs(tab) => {
                 let goods = crate::house::shown::order::product_name(r, crate::lang::lang());
                 let number = crate::house::orders::row_label(r);
-                super::casepages::papers_page(ui, tab, os.papers.as_ref(), &goods, &number, &coin, &names)
+                super::casepages::papers_page(ui, tab, os.open.papers.as_ref(), &goods, &number, &coin, &names)
             }
             Inner::History => {
-                super::history::page(ui, lang, "order-history", &r.buyer, &os.history, self.shell.house_in_flight(crate::task::Kind::History));
+                super::history::page(ui, lang, "order-history", &r.buyer, &os.open.history, self.shell.house_in_flight(crate::task::Kind::History));
                 None
             }
             Inner::Lapse => {
-                if let Some(Ok(b)) = os.bench.as_ref() {
+                if let Some(Ok(b)) = os.open.bench.as_ref() {
                     if let Ok(q) = &b.quote {
                         let (who, guild) = match &b.track {
                             crate::house::case::Track::Guild(g) => (self.cand_label(g), true),
-                            crate::house::case::Track::Named(j) => (os.judge.as_ref().and_then(|c| c.as_ref().ok()).and_then(|c| c.name.clone()).unwrap_or_else(|| self.cand_label(j)), false),
+                            crate::house::case::Track::Named(j) => (os.open.judge.as_ref().and_then(|c| c.as_ref().ok()).and_then(|c| c.name.clone()).unwrap_or_else(|| self.cand_label(j)), false),
                         };
                         super::casepages::lapse_page(ui, &who, guild, &q.clocks);
                     }
@@ -262,16 +262,16 @@ impl Win {
     pub(super) fn overview_tab(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders, r: &eravon_orders::table::Row) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let Some(d) = &os.detail else { return };
+        let Some(d) = &os.open.detail else { return };
         let ov = &d.overview;
         let order = os.order.clone();
         let co = os.company;
         let locked = past_locked(r.past);
-        let can = !locked && self.write_banner_on(ui, if co { crate::house::shell::Write::Local } else { crate::house::shell::Write::Chain }, r.chain_id);
+        let can = !locked && self.write_banner(ui, crate::house::shell::Write::order(co, r.chain_id));
         let why = past_why(locked, lang);
         let acts = crate::house::orders::shown_acts(r);
         let has = |a: eravon_orders::status::Act| acts.contains(&a);
-        let face = os.face.as_ref().and_then(|f| f.as_ref().ok());
+        let face = os.open.face.as_ref().and_then(|f| f.as_ref().ok());
         let live = face.is_some_and(|f| f.word != "closed");
         let disputed = face.is_some_and(|f| f.disputed) && live;
         let done = eravon_orders::table::done(r);
@@ -290,7 +290,7 @@ impl Win {
             Open,
             Nothing,
         }
-        let ready = os.co.is_none() && order.as_ref().is_some_and(|o| o.state == eravon_watch::order::State::Ready) && r.chain.is_none();
+        let ready = os.open.co.is_none() && order.as_ref().is_some_and(|o| o.state == eravon_watch::order::State::Ready) && r.chain.is_none();
         let main = if has(eravon_orders::status::Act::Deliver) {
             Main::Deliver
         } else if disputed {
@@ -381,12 +381,12 @@ impl Win {
             return;
         };
         let (_, gap_row) = crate::house::orders::line(crate::house::coin::home(&self.shell.settings), &o);
-        let face_say = matches!(&os.face, Some(Ok(f)) if !f.say.is_empty() || f.redraw.is_some() || f.sweep.is_some()) || matches!(&os.face, Some(Err(_)));
+        let face_say = matches!(&os.open.face, Some(Ok(f)) if !f.say.is_empty() || f.redraw.is_some() || f.sweep.is_some()) || matches!(&os.open.face, Some(Err(_)));
         let pend = o.pending().zip(o.pending_at());
         let paste = has(eravon_orders::status::Act::PasteConfirm);
         if gap_row.is_some() || !o.note.is_empty() || (!o.notice.is_empty() && o.notice != o.note) || face_say || pend.is_some() || paste {
             let mut ask: Option<crate::house::action::Action> = None;
-            let mut sig = os.sig_confirm.clone();
+            let mut sig = os.open.sig_confirm.clone();
             let mut sig_go = false;
             let mut view_tx: Option<String> = None;
             card::section(ui, &t(crate::house::i18n::Key::OrdersProgress), "", |ui| {
@@ -420,7 +420,7 @@ impl Win {
                     if !o.notice.is_empty() && o.notice != o.note {
                         raw.push(o.notice.clone());
                     }
-                    match &os.face {
+                    match &os.open.face {
                         Some(Ok(fv)) => {
                             if !fv.say.is_empty() {
                                 let m = if fv.word == "resigned" { Mark::Bad } else { Mark::Warn };
@@ -468,8 +468,8 @@ impl Win {
                 });
             });
             if let Some(x) = self.shell.desk.sh.seller.orders.as_mut() {
-                if x.sig_confirm != sig {
-                    x.sig_confirm = sig.clone();
+                if x.open.sig_confirm != sig {
+                    x.open.sig_confirm = sig.clone();
                 }
                 if ask.is_some() {
                     x.pending_ask = ask;
@@ -492,7 +492,7 @@ impl Win {
         card::section(ui, &t(crate::house::i18n::Key::OrdersOps), "", |ui| {
             card::form(ui, |ui, f| {
                 let free = |s: Step| can && !self.shell.key_busy(crate::task::Kind::Orders, s);
-                if os.co.is_some() && unopened && f.go(ui, &t(crate::house::i18n::Key::OrdersCompanyOpenKey), "", free(Step::OrderCompanyOpen), &why).clicked() {
+                if os.open.co.is_some() && unopened && f.go(ui, &t(crate::house::i18n::Key::OrdersCompanyOpenKey), "", free(Step::OrderCompanyOpen), &why).clicked() {
                     go = Some(Step::OrderCompanyOpen);
                 }
                 if ready && main != Main::Open && f.go(ui, &t(crate::house::i18n::Key::OrdersOpenKey), "", free(Step::OrderDeploy), &why).clicked() {
@@ -507,7 +507,8 @@ impl Win {
                 if has(eravon_orders::status::Act::Deliver) && main != Main::Deliver && f.go(ui, &t(crate::house::i18n::Key::OrdersDeliverKey), "", can, &why).clicked() {
                     go = Some(Step::DeliverOpen);
                 }
-                if crate::house::complaint::seated(r).is_some() && f.go(ui, &t(crate::house::i18n::Key::OrdersComplain), "", true, "").clicked() {
+                let signed = os.order.as_ref().filter(|_| os.open.co_err.is_none()).map(|_| Ok(os.open.co.clone()));
+                if crate::house::complaint::seller_may(r, signed).is_ok() && f.go(ui, &t(crate::house::i18n::Key::OrdersComplain), "", true, "").clicked() {
                     go = Some(Step::ComplaintOpen);
                 }
             });
@@ -517,10 +518,10 @@ impl Win {
             Some(s) => self.step(s, &[]),
             None => {}
         }
-        if let (Some(Ok(p)), false) = (&os.exported, os.originals.is_empty()) {
-            details_card(ui, "order-proposal", &[(&t(crate::house::i18n::Key::GoodsProposalAt), kv::Val::Mono(p.clone())), (&t(crate::house::i18n::Key::OrdersOriginals), kv::Val::Mono(os.originals.join("\n")))]);
+        if let (Some(Ok(p)), false) = (&os.open.exported, os.open.originals.is_empty()) {
+            details_card(ui, "order-proposal", &[(&t(crate::house::i18n::Key::GoodsProposalAt), kv::Val::Mono(p.clone())), (&t(crate::house::i18n::Key::OrdersOriginals), kv::Val::Mono(os.open.originals.join("\n")))]);
         }
-        if !os.detail.as_ref().is_some_and(|d| d.dispute.is_some()) {
+        if !os.open.detail.as_ref().is_some_and(|d| d.dispute.is_some()) {
             self.entries_area(ui, os);
         }
         self.overview_tail(ui, os, r);
@@ -588,13 +589,13 @@ impl Win {
             (keys[2].as_str(), kv::Val::Mono(r.case_id.clone())),
             (keys[3].as_str(), kv::Val::Mono(r.instance.clone())),
             (keys[4].as_str(), kv::Val::Mono(r.buyer.clone())),
-            (keys[5].as_str(), kv::Val::Mono(os.detail.as_ref().map(|d| d.overview.judge.addr.clone()).unwrap_or_default())),
+            (keys[5].as_str(), kv::Val::Mono(os.open.detail.as_ref().map(|d| d.overview.judge.addr.clone()).unwrap_or_default())),
             (keys[6].as_str(), kv::Val::Mono(r.token.clone())),
         ];
         if let Some(x) = state_raw(r) {
             rows.push((keys[7].as_str(), kv::Val::Figure(x)));
         }
-        let refund = matches!(&os.face, Some(Ok(f)) if f.refundable);
+        let refund = matches!(&os.open.face, Some(Ok(f)) if f.refundable);
         let mut hit = false;
         let copied = card::form(ui, |ui, f| {
             let (detail, widest) = detail_rows_of(ui, &rows);
@@ -619,7 +620,7 @@ impl Win {
     pub(super) fn delivery_tab(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders, r: &eravon_orders::table::Row) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let Some(d) = &os.detail else { return };
+        let Some(d) = &os.open.detail else { return };
         let mut open_file: Option<Vec<(String, String, bool)>> = None;
         let dl = &d.delivery;
         let mut save = false;
@@ -679,7 +680,7 @@ impl Win {
                     save = f.act(ui, &t(crate::house::i18n::Key::OrdersSaveOriginals), "", key::Key::new(&t(crate::house::i18n::Key::OrdersSaveKey), Role::Secondary).enabled(os.order.is_some())).clicked();
                 });
             }
-            if let Some(p) = &os.saved {
+            if let Some(p) = &os.open.saved {
                 for x in p {
                     states::okline(ui, Mark::Ok, &eravon_ui::width::file_name(x));
                 }
@@ -708,10 +709,10 @@ impl Win {
                 Err(s) => self.shell.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: s.detail.clone(), next: crate::house::sync::next_of(&s), detail: Some(s.name.clone()) }),
             }
         }
-        if os.sealable.is_some() || os.sealed.is_some() {
-            self.seal_card(ui, os.judge.as_ref(), os.sealable.is_some(), os.sealed.as_ref(), Step::EvidenceJudge, Step::EvidenceSeal);
+        if os.open.sealable.is_some() || os.open.sealed.is_some() {
+            self.seal_card(ui, os.open.judge.as_ref(), os.open.sealable.is_some(), os.open.sealed.as_ref(), Step::EvidenceJudge, Step::EvidenceSeal);
         }
-        if let Some(td) = &os.todo {
+        if let Some(td) = &os.open.todo {
             let mut copied_item: Option<&'static str> = None;
             card::section(ui, &crate::house::i18n::library(lang, eravon_deliver::todo::TODO_SAY), "", |ui| {
                 card::form(ui, |ui, f| {
@@ -751,10 +752,9 @@ impl Win {
         let lang = crate::lang::lang();
         let past = past_locked(os.open_past());
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let Some(x) = os.detail.as_ref().and_then(|d| d.dispute.clone()) else { return };
+        let Some(x) = os.open.detail.as_ref().and_then(|d| d.dispute.clone()) else { return };
         let mut open_own: Option<u64> = None;
-        let co = os.company;
-        let can = !past && self.write_banner_on(ui, if co { crate::house::shell::Write::Local } else { crate::house::shell::Write::Chain }, os.chain());
+        let can = !past && self.write_banner(ui, os.write());
         let why = past_why(past, lang);
         card::section(ui, &t(crate::house::i18n::Key::OrdersClaimSection), "", |ui| {
             card::form(ui, |ui, f| {
@@ -795,9 +795,9 @@ impl Win {
             });
             tell_copied(ui.ctx(), copied);
         });
-        self.seal_card(ui, os.judge.as_ref(), os.sealable.is_some(), os.sealed.as_ref(), Step::EvidenceJudge, Step::EvidenceSeal);
-        let live = matches!(&os.face, Some(Ok(f)) if f.word != "closed");
-        let refundable = matches!(&os.face, Some(Ok(f)) if f.refundable);
+        self.seal_card(ui, os.open.judge.as_ref(), os.open.sealable.is_some(), os.open.sealed.as_ref(), Step::EvidenceJudge, Step::EvidenceSeal);
+        let live = matches!(&os.open.face, Some(Ok(f)) if f.word != "closed");
+        let refundable = matches!(&os.open.face, Some(Ok(f)) if f.refundable);
         let mut go: Option<Step> = None;
         if live || refundable {
             card::section(ui, &t(crate::house::i18n::Key::OrdersOps), "", |ui| {
@@ -817,8 +817,8 @@ impl Win {
         if let Some(s) = go {
             self.step(s, &[]);
         }
-        if let Some((bps, expiry)) = os.offer.filter(|_| live) {
-            let mut sig = os.sig_settle.clone();
+        if let Some((bps, expiry)) = os.open.offer.filter(|_| live) {
+            let mut sig = os.open.sig_settle.clone();
             let mut sig_go = false;
             card::section(ui, &t(crate::house::i18n::Key::OrdersProposal), "", |ui| {
                 card::form(ui, |ui, f| {
@@ -832,8 +832,8 @@ impl Win {
                 });
             });
             if let Some(x) = self.shell.desk.sh.seller.orders.as_mut() {
-                if x.sig_settle != sig {
-                    x.sig_settle = sig.clone();
+                if x.open.sig_settle != sig {
+                    x.open.sig_settle = sig.clone();
                 }
             }
             if sig_go {
@@ -860,7 +860,7 @@ impl Win {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let mut audit: Option<String> = None;
         let mut add_chain: Option<u64> = None;
-        match &os.entries {
+        match &os.open.entries {
             Some(Ok(es)) if !es.rows.is_empty() || es.undecided.is_some() || es.broken || !es.unadded.is_empty() || !es.unread.is_empty() => {
                 card::section(ui, &t(crate::house::i18n::Key::OrdersEntries), "", |ui| {
                     if es.broken {
@@ -917,7 +917,7 @@ impl Win {
     pub(super) fn record_tab(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let Some(d) = &os.detail else { return };
+        let Some(d) = &os.open.detail else { return };
         let mut open_tx: Option<Vec<(String, String, bool)>> = None;
         match &d.record {
             Ok(rows) => {
@@ -949,7 +949,7 @@ impl Win {
     pub(super) fn fee_tab(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders, r: &eravon_orders::table::Row) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let Some(d) = &os.detail else { return };
+        let Some(d) = &os.open.detail else { return };
         let f = &d.fee;
         let word = |x: &str| crate::house::coin::amount(r.chain_id, lang, x, r.decimals, &r.token, crate::house::coin::Form::Full);
         card::section(ui, &t(crate::house::i18n::Key::BoTabFee), "", |ui| {
@@ -988,7 +988,7 @@ impl Win {
 
     pub(super) fn order_route(&self) -> (bool, Option<crate::house::seller::Said>) {
         let o = self.shell.desk.sh.seller.orders.as_ref();
-        (o.is_some_and(|o| o.co.is_some()), o.and_then(|o| o.co_err.clone()))
+        (o.is_some_and(|o| o.open.co.is_some()), o.and_then(|o| o.open.co_err.clone()))
     }
 }
 

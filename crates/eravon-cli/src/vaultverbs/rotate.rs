@@ -60,6 +60,7 @@ pub struct Checklist {
     pub stranded: Vec<(String, u64, Seat)>,
     pub refused: Vec<(Seat, String, String)>,
     pub former_on: Vec<(u64, String)>,
+    pub local: Vec<Seat>,
 }
 
 impl Checklist {
@@ -99,6 +100,11 @@ impl Checklist {
                 self.former_on.push(f);
             }
         }
+        for x in l.local {
+            if !self.local.contains(&x) {
+                self.local.push(x);
+            }
+        }
     }
 }
 
@@ -136,7 +142,10 @@ pub struct In<'a> {
     pub let_expire: &'a [String],
     pub revoke: &'a [String],
     pub coins: Option<&'a [String]>,
+    pub sends: &'a [Seat],
 }
+
+pub const BOTH_SEATS: [Seat; 2] = [Seat::Buyer, Seat::Seller];
 
 pub const E_ROTATE_MOVED: &str = "E_V_ROTATE_MOVED";
 pub const E_ROTATE_ENTERED: &str = "E_V_ROTATE_ENTERED";
@@ -145,6 +154,7 @@ pub const E_ROTATE_NO_CHAIN: &str = "E_V_ROTATE_NO_CHAIN";
 pub const E_ROTATE_RECORD: &str = "E_V_ROTATE_RECORD";
 pub const E_ROTATE_DECIDED: &str = "E_V_ROTATE_DECIDED";
 pub const E_ROTATE_HELD: &str = "E_V_ROTATE_HELD";
+pub const E_ROTATE_DESKTOP: &str = "E_V_ROTATE_DESKTOP";
 
 pub fn home_chain(data: &str, key: &str) -> Option<u64> {
     eravon_vault::store::network(data, key).ok()
@@ -251,6 +261,113 @@ fn held_gate(i: &In<'_>) -> R<()> {
     Err(named(E_ROTATE_HELD, format!("卖家钥 {seller} 上还有代币:{}", held.join("、"))))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trace {
+    Used(String),
+    Unused,
+    Unread(String),
+}
+
+impl Trace {
+    pub fn why(&self, seat: Seat) -> String {
+        match self {
+            Trace::Used(what) => format!("{} 席用过({what}),这一端不发它的交易:回桌面换钥", seat.word()),
+            Trace::Unread(what) => format!("{} 席的足迹读不到({what}),这一端不发它的交易:回桌面换钥", seat.word()),
+            Trace::Unused => String::new(),
+        }
+    }
+}
+
+pub fn footprint(i: &In<'_>, key: &str) -> Trace {
+    let mut unread: Option<String> = None;
+    let mut miss = |what: &str, why: String| {
+        unread.get_or_insert_with(|| format!("{what}:{why}"));
+    };
+    match eravon_goods::goods::list(i.data, key, "") {
+        Ok(rows) if rows.iter().any(|r| r.listed) => return Trace::Used("商品".into()),
+        Ok(_) => {}
+        Err(e) => miss("商品", e.detail()),
+    }
+    let mut tokens: Vec<String> = Vec::new();
+    match eravon_watch::order::all(i.data, key) {
+        Ok(orders) => {
+            use eravon_watch::order::State as S;
+            if orders.iter().any(|o| !matches!(o.state, S::Cancelled | S::Expired | S::Revoked)) {
+                return Trace::Used("在案的单".into());
+            }
+            tokens.extend(orders.into_iter().map(|o| o.token.to_ascii_lowercase()).filter(|t| eravon_chain::seam::address_ok(t)));
+        }
+        Err((n, d)) => miss("在案的单", format!("{n}:{d}")),
+    }
+    match eravon_payways::ways::read(i.data, key) {
+        Ok(w) if !w.fund.is_empty() && !w.fund.eq_ignore_ascii_case(key) => return Trace::Used("押金金库".into()),
+        Ok(_) => {}
+        Err(e) => miss("押金金库", e.detail()),
+    }
+    let nets = nets_of(i.data, key);
+    if nets.is_empty() {
+        miss("链", "没有一条链".into());
+    }
+    let rows = eravon_vault::tokens::current();
+    for (chain, _) in nets {
+        let w = match wire_on(i.reach, i.data, key, chain) {
+            Ok(Some(w)) => w,
+            Ok(None) => {
+                miss(&format!("链 {chain}"), "没有这条链的节点".into());
+                continue;
+            }
+            Err(f) => {
+                miss(&format!("链 {chain}"), format!("{}:{}", f.name(), f.detail()));
+                continue;
+            }
+        };
+        match a1::chain::entered(&w.t, &w.table, key) {
+            Ok(r) if r.value => return Trace::Used(format!("链 {chain} 换钥簿")),
+            Ok(_) => {}
+            Err(f) => miss(&format!("链 {chain} 换钥簿"), format!("{}:{}", f.name(), f.detail())),
+        }
+        match eravon_chain::read::balance(&w.t, &w.table, key, "latest") {
+            Ok(b) if !b.0.trim_start_matches('0').is_empty() => return Trace::Used(format!("链 {chain} 余额")),
+            Ok(_) => {}
+            Err(f) => miss(&format!("链 {chain} 余额"), format!("{}:{}", f.name(), f.detail())),
+        }
+        let mut coins: Vec<String> = eravon_vault::tokens::on_chain(&rows, chain).into_iter().map(|r| r.address.to_ascii_lowercase()).collect();
+        for t in &tokens {
+            if !coins.contains(t) {
+                coins.push(t.clone());
+            }
+        }
+        a1::chain::ahead_erc20_balances(&w.t, &w.table, &coins.iter().map(|t| (t.clone(), key.to_string())).collect::<Vec<_>>());
+        for t in &coins {
+            match a1::chain::erc20_balance(&w.t, &w.table, t, key) {
+                Ok(b) if b.value != [0u8; 32] => return Trace::Used(format!("链 {chain} 代币 {t}")),
+                Ok(_) => {}
+                Err(f) => miss(&format!("链 {chain} 代币 {t}"), format!("{}:{}", f.name(), f.detail())),
+            }
+        }
+        match in_flight(&w, i.data, key) {
+            Ok(c) if !c.is_empty() => return Trace::Used(format!("链 {chain} 在途的单")),
+            Ok(_) => {}
+            Err(f) => miss(&format!("链 {chain} 在途的单"), f.detail()),
+        }
+    }
+    unread.map_or(Trace::Unused, Trace::Unread)
+}
+
+fn sends_gate(i: &In<'_>) -> R<()> {
+    let mut seats: Vec<(Seat, String)> = vec![(i.seat, i.old.to_ascii_lowercase())];
+    if let Some(o) = eravon_vault::accounts::other_seat(i.data, i.old) {
+        seats.push((other_of(i.seat), o.to_ascii_lowercase()));
+    }
+    for (seat, key) in seats.into_iter().filter(|(s, _)| !i.sends.contains(s)) {
+        let t = footprint(i, &key);
+        if t != Trace::Unused {
+            return Err(named(E_ROTATE_DESKTOP, t.why(seat)));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn named(token: &str, why: impl Into<String>) -> Fault {
     Fault::Down { layer: "rotate", token: token.to_string(), why: why.into() }
 }
@@ -312,10 +429,17 @@ pub fn checklist(i: &In<'_>, new: Option<&str>) -> R<Checklist> {
         None => eravon_vault::accounts::other_seat(i.data, i.old).map(|o| (other_of(i.seat), o, None)).into_iter().collect(),
     };
     for (seat, old, newk) in others {
+        if !i.sends.contains(&seat) {
+            match footprint(i, &old) {
+                Trace::Unused => out.local.push(seat),
+                t => out.refused.push((seat, E_ROTATE_DESKTOP.to_string(), t.why(seat))),
+            }
+            continue;
+        }
         if passed_by(i.data, &old) {
             continue;
         }
-        let j = In { data: i.data, s: i.s, reach: i.reach, seat, old: &old, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins };
+        let j = In { data: i.data, s: i.s, reach: i.reach, seat, old: &old, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
         match seat_list(&j, newk.as_deref()) {
             Ok(l) => out.join(l),
             Err(Fault::Down { token, .. }) if token == E_ROTATE_NO_CHAIN => {}
@@ -669,6 +793,12 @@ fn add_new(i: &In<'_>, writer: &str) -> R<(String, String, Vec<Left>)> {
             Ok(()) => {}
         }
     }
+    let home = eravon_vault::store::home_settings(i.data, i.old).map_err(|e| Fault::State(e.detail()))?;
+    if home.as_ref().is_some_and(|h| h.testing) {
+        let chain = home.as_ref().map(eravon_vault::store::chain_of).unwrap_or(k7::NETWORK_SEPOLIA.chain_id);
+        eravon_vault::onboard::found_row(i.data, &new, chain, true, None).map_err(|e| Fault::State(e.detail()))?;
+    }
+    eravon_vault::onboard::new_defaults(i.data, &new).map_err(|e| Fault::State(e.detail()))?;
     Ok((new, phrase, left))
 }
 
@@ -805,7 +935,7 @@ mod tests {
     fn a_new_key_is_born_on_each_seat_with_that_seats_old_nodes() {
         let (data, s, seller, buyer) = both_seats();
         let reach = super::Reach::default();
-        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         let done = super::fresh(&i, WRITER).expect("换得了一把新钥");
         assert!(done.left.is_empty(), "{:?}", done.left);
         let pairs = super::seat_pairs(&data, &seller, &done.new).expect("两席成对");
@@ -821,7 +951,7 @@ mod tests {
     fn a_new_key_is_not_current_until_it_took_the_record_over() {
         let (data, s, seller, _) = both_seats();
         let reach = super::Reach::default();
-        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         let rows = eravon_vault::vault::read(&data).expect("身份表").identities.len();
         let (new, phrase, _) = super::make_new(&i, WRITER).expect("造得出新钥");
         assert_ne!(new.to_ascii_lowercase(), seller);
@@ -839,7 +969,7 @@ mod tests {
     fn a_rotation_hands_over_in_the_identitys_own_row() {
         let (data, s, seller, buyer) = both_seats();
         let reach = super::Reach::default();
-        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         let before = eravon_vault::vault::read(&data).expect("身份表").identities.len();
         let home = eravon_vault::records::seat_of(&seller).expect("身份").0.home(eravon_vault::roles::Role::Author).expect("卖家席的家");
         let (new, phrase, _) = super::make_new(&i, WRITER).expect("造得出新钥");
@@ -874,7 +1004,7 @@ mod tests {
     fn each_key_of_a_row_is_taken_from_its_own_slot_and_a_slot_that_is_not_its_key_is_refused() {
         let (data, s, seller, _) = both_seats();
         let reach = super::Reach::default();
-        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         let signer = |k: &str| crate::shared::address_of(&s.key_for(k).expect("钥在库里")).expect("地址").to_ascii_lowercase();
         let (next, _, _) = super::make_new(&i, WRITER).expect("造得出新钥");
         let next = next.to_ascii_lowercase();
@@ -892,7 +1022,7 @@ mod tests {
     fn a_rotation_finishes_only_what_this_vault_holds_and_reads_by_the_current_key() {
         let (data, s, seller, _) = both_seats();
         let reach = super::Reach::default();
-        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         assert!(super::held(&i, &seller), "the seat's key is in the vault");
         assert!(!super::held(&i, &format!("0x{}", "f1".repeat(20))), "a key the vault never held");
         assert_eq!(super::nodes_of(&i).to_ascii_lowercase(), seller, "before the seat moves, the old key's nodes");
@@ -1054,7 +1184,7 @@ mod tests {
         use eravon_store::settings::{hand_on, HandOn};
         let (data, s, seller, buyer) = both_seats();
         let reach = super::Reach::default();
-        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         let (new, _, _) = super::make_new(&i, WRITER).expect("造得出新钥");
         let new = new.to_ascii_lowercase();
         eravon_vault::accounts::hand_over(&data, &new).expect("新钥接任");
@@ -1065,7 +1195,7 @@ mod tests {
             t.hand_on = vec![item(false)];
         })
         .expect("记录落得下");
-        let j = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let j = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         assert_eq!(super::unfinished(&j).expect("读得出").as_deref(), Some(seller.as_str()), "an item not landed: unfinished, from the former key");
         assert_eq!(super::owed_from(super::record_of(&data, &new).expect("读得出"), &seller), vec![item(false)], "what is owed, as decided");
         assert_eq!(super::other_owed(&data, &new).expect("读得出"), 0);
@@ -1083,7 +1213,7 @@ mod tests {
         assert_eq!(super::unfinished(&j).expect("读得出").as_deref(), Some(seller.as_str()), "the other seat owes: unfinished");
         assert_eq!(super::other_owed(&data, &new).expect("读得出"), 1);
         let held = vec!["0x00000000000000000000000000000000000000aa".to_string()];
-        let k = super::In { coins: Some(&held), ..super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: None } };
+        let k = super::In { coins: Some(&held), ..super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: None, sends: &super::BOTH_SEATS } };
         let went = super::continue_on(&k, WRITER);
         assert!(!matches!(&went, Err(crate::fault::Fault::Down { token, .. }) if token == super::E_ROTATE_HELD), "a rotation left part way goes on past the gate: {went:?}");
         eravon_vault::store::change_identity(&data, &new, |t| t.hand_on = vec![HandOn { kind: "bogus".into(), ..item(false) }]).expect("记录落得下");
@@ -1110,14 +1240,14 @@ mod tests {
         let before = eravon_vault::store::keys_of(&data, &seller).unwrap_or_default().len();
         let table = eravon_chain::endpoints::Table::new(away, vec!["http://127.0.0.1:18599".to_string()]).expect("节点表");
         for reach in [super::Reach { given: Some((away, table, crate::home::Source::Inline)), asked: Some(away), ..super::Reach::default() }, super::Reach { asked: Some(away), ..super::Reach::default() }] {
-            let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+            let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
             let f = super::continue_on(&i, WRITER).expect_err("集外的链");
             assert!(matches!(&f, crate::fault::Fault::Down { token, .. } if token == crate::deskops::chain::E_CHAIN_NOT_ADDED), "{f:?}");
             assert!(matches!(super::listed(&i), Err(crate::fault::Fault::Down { token, .. }) if token == crate::deskops::chain::E_CHAIN_NOT_ADDED), "the list too");
         }
         assert_eq!(eravon_vault::store::keys_of(&data, &seller).unwrap_or_default().len(), before, "nothing made");
         let inside = super::Reach { asked: Some(560_048), ..super::Reach::default() };
-        let i = super::In { data: &data, s: &s, reach: &inside, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &inside, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         assert!(super::on_home(&i).is_ok(), "a chain of the set is no refusal");
     }
 
@@ -1126,7 +1256,7 @@ mod tests {
         use eravon_store::settings::Passed;
         let (data, s, seller, _) = both_seats();
         let reach = super::Reach::default();
-        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         let (new, _, _) = super::make_new(&i, WRITER).expect("造得出新钥");
         let new = new.to_ascii_lowercase();
         eravon_vault::accounts::hand_over(&data, &new).expect("新钥接任");
@@ -1138,11 +1268,11 @@ mod tests {
         })
         .expect("记录落得下");
         add_chain(&data, &new, 10, "http://127.0.0.1:18597");
-        let j = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let j = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         assert_eq!(super::unfinished(&j).expect("读得出"), None, "a chain added after the rotation is none of its business, read or not");
         eravon_vault::store::change_identity(&data, &new, |t| t.rotation.push(Passed { from: seller.clone(), chain: 10, done: false, step: super::STEP_ACCEDE.into(), why: "E_V_STATE:付不起费".into() })).expect("记录落得下");
         assert_eq!(super::unfinished(&j).expect("读得出").as_deref(), Some(seller.as_str()), "a chain of the pass left undone, unread now, is part way");
-        let w = super::walked(&super::In { old: &seller, ..super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) } }, Some(&new));
+        let w = super::walked(&super::In { old: &seller, ..super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS } }, Some(&new));
         assert_eq!(w.iter().map(|x| x.0).collect::<Vec<_>>(), vec![home, 10], "going on walks the pass's own chains");
     }
 
@@ -1151,7 +1281,7 @@ mod tests {
         use eravon_store::settings::Passed;
         let (data, s, seller, buyer) = both_seats();
         let reach = super::Reach::default();
-        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         let (new, _, _) = super::make_new(&i, WRITER).expect("造得出新钥");
         let new = new.to_ascii_lowercase();
         eravon_vault::accounts::hand_over(&data, &new).expect("新钥接任");
@@ -1162,7 +1292,7 @@ mod tests {
             t.swept = vec![format!("{home}:{seller}")];
         })
         .expect("记录落得下");
-        let j = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let j = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         assert_eq!(super::unfinished(&j).expect("读得出"), None, "this seat done and the other has nothing open");
         let other = super::other_seat_key(&data, &new).expect("另一席");
         let theirs = super::home_chain(&data, &other).expect("另一席的网");
@@ -1185,12 +1315,12 @@ mod tests {
         for k in [&seller, &buyer] {
             add_chain(&data, k, 11_155_111, "http://127.0.0.1:18596");
         }
-        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         let (new, _, _) = super::make_new(&i, WRITER).expect("造得出新钥");
         let new = new.to_ascii_lowercase();
         let pairs = super::seat_pairs(&data, &seller, &new).expect("两席成对");
         let (_, old_b, new_b) = pairs.iter().find(|(st, ..)| *st == Seat::Buyer).cloned().expect("买家席那一对");
-        let j = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Buyer, old: &old_b, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let j = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Buyer, old: &old_b, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         let walks = || super::walked(&j, Some(&new_b)).iter().map(|x| x.0).collect::<Vec<_>>();
         let every: Vec<u64> = super::nets_of(&data, &old_b).into_iter().map(|(c, _)| c).collect();
         assert!(every.len() > 1 || every.contains(&11_155_111), "the buyer seat's home holds the added chain: {every:?}");
@@ -1208,14 +1338,53 @@ mod tests {
         let keys = || eravon_vault::store::keys_of(&data, &seller).unwrap_or_default().len();
         let before = keys();
         for (seat, old) in [(Seat::Seller, &seller), (Seat::Buyer, &buyer)] {
-            let i = super::In { data: &data, s: &s, reach: &reach, seat, old, now: NOW, let_expire: &[], revoke: &[], coins: Some(&held) };
+            let i = super::In { data: &data, s: &s, reach: &reach, seat, old, now: NOW, let_expire: &[], revoke: &[], coins: Some(&held), sends: &super::BOTH_SEATS };
             let f = super::continue_on(&i, WRITER).expect_err("钥上有币");
             assert!(matches!(&f, crate::fault::Fault::Down { token, .. } if token == super::E_ROTATE_HELD), "{seat:?}: {f:?}");
             assert_eq!(keys(), before, "{seat:?}: nothing made");
         }
-        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
         let f = super::continue_on(&i, WRITER).expect_err("读不到链");
         assert!(!matches!(&f, crate::fault::Fault::Down { token, .. } if token == super::E_ROTATE_HELD), "nothing held, nothing read: past the gate: {f:?}");
+    }
+
+    #[test]
+    fn an_identity_made_by_rotating_without_keeping_takes_the_seller_key_as_payout() {
+        let (data, s, seller, _buyer) = both_seats();
+        let reach = super::Reach::default();
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: None, sends: &super::BOTH_SEATS };
+        let d = super::fresh(&i, WRITER).expect("a new identity");
+        assert!(eravon_vault::payout::own(&data, &d.new).expect("read"), "victim: a seller whose identity made by rotating without keeping has its payout switch off, unlike every other new identity");
+        assert!(!eravon_vault::payout::own(&data, &seller).expect("read"), "the identity before is left as it was");
+    }
+
+    #[test]
+    fn a_seat_this_end_sends_nothing_for_is_judged_by_its_trace_before_any_key_is_made() {
+        let (data, s, seller, buyer) = both_seats();
+        let reach = super::Reach::default();
+        let phone = [Seat::Buyer];
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Buyer, old: &buyer, now: NOW, let_expire: &[], revoke: &[], coins: None, sends: &phone };
+        match super::footprint(&i, &seller) {
+            super::Trace::Unread(why) => assert!(why.contains("1"), "the chain that could not be read is named: {why}"),
+            t => panic!("victim: a phone buyer whose seller seat could not be read, handed over as if never used: {t:?}"),
+        }
+        let e = super::continue_on(&i, WRITER).expect_err("refused whole");
+        assert_eq!(e.name(), "E_V_DOWN");
+        assert!(matches!(&e, crate::fault::Fault::Down { token, why, .. } if token == super::E_ROTATE_DESKTOP && why.contains("seller") && why.contains("回桌面")), "{e:?}");
+        assert!(eravon_vault::accounts::next_of(&data, &buyer).is_none() && eravon_vault::accounts::next_of(&data, &seller).is_none(), "victim: a refused run that still made new keys");
+        let both = super::In { sends: &super::BOTH_SEATS, ..i };
+        assert!(super::sends_gate(&both).is_ok(), "the desktop and the command line send for both seats: no trace is asked");
+        assert_eq!(super::Trace::Used("商品".into()).why(Seat::Seller), "seller 席用过(商品),这一端不发它的交易:回桌面换钥");
+    }
+
+    #[test]
+    fn a_seat_with_products_or_open_orders_has_been_used_whatever_the_chain_says() {
+        let (data, s, seller, buyer) = both_seats();
+        let reach = super::Reach::default();
+        let phone = [Seat::Buyer];
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Buyer, old: &buyer, now: NOW, let_expire: &[], revoke: &[], coins: None, sends: &phone };
+        eravon_payways::ways::save(&data, WRITER, NOW, &seller, &eravon_payways::ways::Edit { own: Some(false), fund: Some("0x00000000000000000000000000000000000000f1".into()), ..Default::default() }).expect("an outside vault saved");
+        assert_eq!(super::footprint(&i, &seller), super::Trace::Used("押金金库".into()), "victim: a seller seat bound to an outside vault changed on the phone without its acceptance");
     }
 }
 
@@ -1254,14 +1423,15 @@ pub fn continue_on(i: &In<'_>, writer: &str) -> R<Done> {
         let former = eravon_vault::store::keys_of(i.data, i.old).ok().and_then(|k| k.into_iter().skip(1).last());
         return Ok(Done { new: i.old.to_ascii_lowercase(), finished: former, ..Done::default() });
     }
+    sends_gate(i)?;
     if let Some(former) = eravon_vault::accounts::waiting_other(i.data, i.old) {
-        let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: &former, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins };
+        let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: &former, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
         let mut done = hand_on(&j, i.old.to_ascii_lowercase(), None, Vec::new(), writer)?;
         done.finished = Some(former.clone());
         return Ok(done);
     }
     if let Some(former) = unfinished(i)? {
-        let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: &former, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins };
+        let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: &former, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
         let mut done = hand_on(&j, i.old.to_ascii_lowercase(), None, Vec::new(), writer)?;
         done.finished = Some(former.clone());
         return Ok(done);
@@ -1298,7 +1468,7 @@ pub fn listed(i: &In<'_>) -> R<(String, Option<String>, Checklist)> {
         None => unfinished(i)?,
     };
     if let Some(former) = found {
-        let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: &former, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins };
+        let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: &former, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
         let l = checklist(&j, Some(i.old))?;
         return Ok((former, Some(i.old.to_ascii_lowercase()), l));
     }
@@ -1322,7 +1492,7 @@ fn unfinished(i: &In<'_>) -> R<Option<String>> {
         if !held(i, f) {
             continue;
         }
-        let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: f, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins };
+        let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: f, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
         let pass = passed_of(i.data, i.old, f);
         let mut left = false;
         for (chain, _) in nets(&j, Some(i.old)) {
@@ -1413,10 +1583,10 @@ fn hand_on(i: &In<'_>, new: String, phrase: Option<String>, left: Vec<Left>, wri
     let mut mine = 0..0;
     let mut wait: Vec<Seat> = Vec::new();
     for (seat, old, newk) in &pairs {
-        if *seat != i.seat && passed_by(i.data, old) {
+        if *seat != i.seat && (!i.sends.contains(seat) || passed_by(i.data, old)) {
             continue;
         }
-        let j = In { data: i.data, s: i.s, reach: i.reach, seat: *seat, old, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins };
+        let j = In { data: i.data, s: i.s, reach: i.reach, seat: *seat, old, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
         let from = done.chains.len();
         let (took, stop) = continue_key(&j, newk, writer, &mut done);
         if *seat == i.seat {
@@ -1566,10 +1736,10 @@ pub const STEP_ACCEDE: &str = "accede";
 fn passes_begun(i: &In<'_>, new: &str, mine: &[u64]) -> R<()> {
     pass_begun(i.data, new, i.old, mine)?;
     for (seat, old, newk) in seat_pairs(i.data, i.old, new)? {
-        if seat == i.seat || passed_by(i.data, &old) {
+        if seat == i.seat || !i.sends.contains(&seat) || passed_by(i.data, &old) {
             continue;
         }
-        let j = In { data: i.data, s: i.s, reach: i.reach, seat, old: &old, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins };
+        let j = In { data: i.data, s: i.s, reach: i.reach, seat, old: &old, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
         let set: Vec<u64> = walked(&j, None).into_iter().map(|(c, _)| c).collect();
         pass_begun(i.data, &newk, &old, &set)?;
     }

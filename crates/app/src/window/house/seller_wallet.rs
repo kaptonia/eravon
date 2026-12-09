@@ -16,8 +16,11 @@ impl Win {
         let (mut set_vault, mut adjust): (bool, Option<(u64, String)>) = (false, None);
         let mut flip: Option<bool> = None;
         let (mut own_in, mut own_out): (bool, Option<(u64, Option<String>)>) = (false, None);
-        let can_send = self.shell.write_why(crate::house::shell::Write::Chain).is_none();
-        let own_on = w.vaults.iter().any(|(_, v)| v.as_ref().is_ok_and(|v| v.own && v.company.is_empty()));
+        let open: Vec<u64> = self.shell.chains_open(&w.chains());
+        if self.shell.desk.sh.seller.pay.is_none() {
+            self.shell.open_pay();
+        }
+        let (own_on, payout_on) = self.shell.desk.sh.seller.pay.as_ref().map_or((false, false), |p| (p.ways.as_ref().is_ok_and(|x| x.own), p.payout_own));
         let names: Vec<(u64, String)> = self.shell.settings.chains.iter().map(|c| (c.chain_id, crate::house::coin::chain_name(c.chain_id, c.name.as_deref()))).collect();
         let chain_said = |c: u64| names.iter().find(|(x, _)| *x == c).map_or_else(|| crate::house::coin::chain_name(c, None), |(_, n)| n.clone());
         let many = w.purses.len() > 1;
@@ -26,20 +29,46 @@ impl Win {
         }
         let solo = !w.vaults.iter().any(|(_, v)| v.as_ref().is_ok_and(|v| !v.company.is_empty()));
         if solo {
-            if w.vaults.iter().any(|(_, v)| v.is_ok()) {
-                flip = own_switch(ui, own_on, vault_busy);
-            }
             let generation = self.shell.desk.rows_gen;
             let sums = w.vault_sums();
-            if own_on {
-                let flying = w.in_flight_sums();
-                let sub = format!("{} · {}", t(Key::WlOwnVault), short(&w.me));
-                let in_flight = t(Key::WlInFlight);
-                own_in |= super::buyer_home::worth_card(ui, &sums, &t(Key::OrdersKvBond), &sub, &t(Key::WlVaultTotal), &chain_said, &t(Key::WlIn), Some((in_flight.as_str(), crate::house::coin::usd(&flying.total))));
+            let held = w.sums();
+            let unpriced = |n: usize| (n > 0).then(|| crate::house::i18n::filln(Key::WlUnpricedN, &[&n.to_string()]));
+            let total = |key: bool| Money {
+                title: t(Key::WlAvailTotal),
+                sub: format!("{} · {}", t(Key::WlCurrent), short(&w.me)),
+                key: key.then(|| t(Key::WlIn)),
+                figure: crate::house::coin::usd(&held.total),
+                small: held.top.iter().filter_map(|c| held.chains.iter().find(|x| x.0 == *c).and_then(|x| x.1.as_ref()).map(|u| (chain_said(*c), crate::house::coin::usd(u)))).collect(),
+                note: unpriced(held.unpriced),
+            };
+            let flying = |key: bool| Money {
+                title: t(Key::WlInFlight),
+                sub: format!("{} · {}", t(Key::WlOwnVault), short(&w.me)),
+                key: key.then(|| t(Key::WlIn)),
+                figure: crate::house::coin::usd(&w.in_flight_sums().total),
+                small: vec![(t(Key::WlAvailable), crate::house::coin::usd(&sums.total))],
+                note: unpriced(sums.unpriced),
+            };
+            match top_cards(own_on, payout_on) {
+                TopCards::Both => {
+                    let (l, r) = (total(true), flying(false));
+                    let lines = l.lines().max(r.lines());
+                    let (a, b) = halves(ui, |ui| money_card(ui, &l, lines), |ui| money_card(ui, &r, lines));
+                    own_in |= a || b;
+                }
+                TopCards::Deposit => {
+                    let m = flying(true);
+                    own_in |= money_card(ui, &m, m.lines());
+                }
+                TopCards::Total => {
+                    let m = total(true);
+                    own_in |= money_card(ui, &m, m.lines());
+                }
+                TopCards::None => {}
             }
-            let pressable = !send_busy && can_send;
             for (chain, _, _) in &sums.chains {
                 let chain = *chain;
+                let pressable = !send_busy && open.contains(&chain);
                 let Some(vault) = w.vault_on(chain) else { continue };
                 let title = chain_said(chain);
                 match vault {
@@ -100,20 +129,14 @@ impl Win {
         if set_vault {
             self.shell.desk.vault_fund = Some(String::new());
         }
-        if let Some(on) = flip {
-            self.step(Step::WlFundOwn, &[("on", if on { "true" } else { "false" })]);
-        }
         if let Some((chain, token)) = adjust {
             self.shell.desk.vault_adjust = Some((chain, token, String::new()));
             self.step(Step::WlVaultClose, &[]);
         }
-        if self.shell.desk.sh.seller.pay.is_none() {
-            self.shell.open_pay();
-        }
         let (payout, payout_own, own_shown) = self.shell.desk.sh.seller.pay.as_ref().map(|p| (p.payout.clone(), p.payout_own, p.own_shown)).unwrap_or_default();
         let mut change = false;
         let mut own_flip: Option<bool> = None;
-        card::section(ui, &t(Key::WlReceive), "", |ui| {
+        card::section(ui, &t(Key::WlDepositReceive), "", |ui| {
             let copied = card::form(ui, |ui, f| {
                 let word = if payout.is_empty() { Key::PaySetPayout } else { Key::ExChange };
                 let mut copied = None;
@@ -125,6 +148,12 @@ impl Win {
                         copied = super::casepages::copy_mono(ui, &payout);
                     }
                 });
+                if solo {
+                    f.key("wl-own-switch");
+                    if f.switch(ui, &t(Key::WlOwnSwitch), "", own_on, !vault_busy) {
+                        flip = Some(!own_on);
+                    }
+                }
                 if own_shown {
                     f.key("wl-payout-own");
                     if f.switch(ui, &t(Key::WlPayoutOwn), "", payout_own, true) {
@@ -135,6 +164,9 @@ impl Win {
             });
             tell_copied(ui.ctx(), copied);
         });
+        if let Some(on) = flip {
+            self.step(Step::WlFundOwn, &[("on", if on { "true" } else { "false" })]);
+        }
         if change {
             self.shell.desk.pay_payout = Some((String::new(), String::new()));
         }
@@ -145,9 +177,9 @@ impl Win {
             }
         }
         if !solo {
-            self.company_trade_key(ui, &w, many, &chain_said, send_busy, can_send, &mut own_out);
+            self.company_trade_key(ui, &w, many, &chain_said, send_busy, &open, &mut own_out);
         }
-        self.formers_section(ui, &w, former_busy, can_send);
+        self.formers_section(ui, &w, former_busy, &open);
         if let Some((chain, token)) = own_out {
             self.shell.desk.wl_again.clear();
             self.open_send(chain, token.as_deref());
@@ -261,7 +293,7 @@ impl Win {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn company_trade_key(&mut self, ui: &mut egui::Ui, w: &crate::house::wallet::Wallet, many: bool, chain_said: &dyn Fn(u64) -> String, send_busy: bool, can_send: bool, own_out: &mut Option<(u64, Option<String>)>) {
+    fn company_trade_key(&mut self, ui: &mut egui::Ui, w: &crate::house::wallet::Wallet, many: bool, chain_said: &dyn Fn(u64) -> String, send_busy: bool, open: &[u64], own_out: &mut Option<(u64, Option<String>)>) {
         let lang = crate::lang::lang();
         let t = |k: Key| crate::house::i18n::get(lang, k).0;
         card::section(ui, &t(Key::WlTradeKey), "", |ui| {
@@ -287,7 +319,7 @@ impl Win {
                             let label = if many { format!("{coin} · {}", chain_said(p.chain)) } else { coin };
                             let a = crate::house::coin::figure_tip(lang, held.have.as_deref().unwrap_or("0"), held.decimals);
                             let (_, out) = f.line(ui, None, &label, "", false, false, c(C::Ink), |ui| {
-                                let out = key::key(ui, &t(Key::WlSend), Role::Secondary, !send_busy && can_send).clicked();
+                                let out = key::key(ui, &t(Key::WlSend), Role::Secondary, !send_busy && open.contains(&p.chain)).clicked();
                                 let r = ui.label(egui::RichText::new(&a.shown).font(Type::Body.font()).color(c(C::Ink)));
                                 let _ = eravon_ui::layer::amount_tip(r, &a);
                                 out
@@ -433,18 +465,103 @@ fn kv_label(ui: &mut egui::Ui, k: &str, w: f32) {
     });
 }
 
-fn own_switch(ui: &mut egui::Ui, own: bool, busy: bool) -> Option<bool> {
-    let lang = crate::lang::lang();
-    let t = |k: Key| crate::house::i18n::get(lang, k).0;
-    let mut flip = None;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TopCards {
+    Both,
+    Deposit,
+    Total,
+    None,
+}
+
+pub(crate) struct Money {
+    pub title: String,
+    pub sub: String,
+    pub key: Option<String>,
+    pub figure: String,
+    pub small: Vec<(String, String)>,
+    pub note: Option<String>,
+}
+
+impl Money {
+    pub fn lines(&self) -> usize {
+        1 + usize::from(self.note.is_some())
+    }
+}
+
+pub(crate) fn money_card(ui: &mut egui::Ui, m: &Money, lines: usize) -> bool {
+    let mut hit = false;
     card::form(ui, |ui, f| {
-        f.keep(ui);
-        f.key("wl-own-switch");
-        if f.switch(ui, &t(Key::WlOwnSwitch), "", own, !busy) {
-            flip = Some(!own);
-        }
+        f.summary(ui, Glyph::Vault, card::Tint::Blue, &m.title, None, &m.sub, |ui| {
+            if let Some(k) = &m.key {
+                hit = key::key(ui, k, Role::Secondary, true).clicked();
+            }
+        });
+        f.free(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(egui::RichText::new(&m.figure).font(egui::FontId::new(30.0, eravon_ui::fonts::strong())).color(c(C::Ink)));
+                ui.label(egui::RichText::new(USD).font(egui::FontId::new(14.0, eravon_ui::fonts::medium())).color(c(C::Ink2)));
+            });
+            let line = |ui: &mut egui::Ui, add: &dyn Fn(&mut egui::Ui)| {
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), SMALL_LINE), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_height(SMALL_LINE);
+                    add(ui);
+                });
+            };
+            line(ui, &|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (i, (k, v)) in m.small.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(10.0);
+                    }
+                    ui.label(egui::RichText::new(k).font(egui::FontId::new(13.0, egui::FontFamily::Proportional)).color(c(C::Ink2)));
+                    ui.label(egui::RichText::new(v).font(egui::FontId::new(13.0, eravon_ui::fonts::medium())).color(c(C::Ink)));
+                }
+            });
+            let mut used = 1;
+            if let Some(n) = &m.note {
+                line(ui, &|ui| {
+                    ui.label(egui::RichText::new(n).font(egui::FontId::new(13.0, egui::FontFamily::Proportional)).color(c(C::WarnInk)));
+                });
+                used += 1;
+            }
+            for _ in used..lines {
+                line(ui, &|_| {});
+            }
+        });
     });
-    flip
+    hit
+}
+
+const USD: &str = "USD";
+const SMALL_LINE: f32 = 18.0;
+
+pub(crate) fn top_cards(deposit_vault: bool, payout: bool) -> TopCards {
+    match (deposit_vault, payout) {
+        (true, true) => TopCards::Both,
+        (true, false) => TopCards::Deposit,
+        (false, true) => TopCards::Total,
+        (false, false) => TopCards::None,
+    }
+}
+
+fn halves<A, B>(ui: &mut egui::Ui, left: impl FnOnce(&mut egui::Ui) -> A, right: impl FnOnce(&mut egui::Ui) -> B) -> (A, B) {
+    let gap = 14.0;
+    let w = ((ui.available_width() - gap) / 2.0).max(0.0);
+    let at = ui.cursor().min;
+    let column = |ui: &mut egui::Ui, x: f32, salt: &str| {
+        let mut c = ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(egui::Rect::from_min_size(egui::pos2(x, at.y), egui::vec2(w, f32::INFINITY))).layout(egui::Layout::top_down(egui::Align::Min)));
+        c.set_width(w);
+        c
+    };
+    let mut lc = column(ui, at.x, "wl-half-l");
+    let a = left(&mut lc);
+    let mut rc = column(ui, at.x + w + gap, "wl-half-r");
+    let b = right(&mut rc);
+    let h = lc.min_rect().height().max(rc.min_rect().height());
+    ui.allocate_exact_size(egui::vec2(w * 2.0 + gap, h), egui::Sense::hover());
+    (a, b)
 }
 
 fn waiting_card(ui: &mut egui::Ui, chain: u64, v: &crate::house::wallet::Vault) {
@@ -585,4 +702,35 @@ fn seller_key_card(ui: &mut egui::Ui, chain: u64, native: &Result<String, eravon
         }
     });
     hit
+}
+
+#[cfg(test)]
+mod top_card_tests {
+    use super::{top_cards, TopCards};
+
+    #[test]
+    fn the_top_of_the_seller_wallet_follows_the_two_switches_as_saved() {
+        assert_eq!(top_cards(true, true), TopCards::Both, "victim: a seller taking the payout on the seller key who sees only the deposit");
+        assert_eq!(top_cards(true, false), TopCards::Deposit, "only the deposit vault: one card, the deposit in flight");
+        assert_eq!(top_cards(false, true), TopCards::Total, "only the payout: one card, the available total");
+        assert_eq!(top_cards(false, false), TopCards::None, "both off: no card, only setting the vault");
+    }
+
+    #[test]
+    fn the_two_top_cards_stand_equally_tall_and_carry_no_repeated_title() {
+        use super::{money_card, Money};
+        let ctx = eravon_ui::egui::Context::default();
+        let _ = eravon_ui::fonts::install(&ctx, &eravon_ui::fonts::Found::none());
+        let total = Money { title: "可用总额".into(), sub: "当前钥".into(), key: Some("转入".into()), figure: "\u{2248} $0.00".into(), small: Vec::new(), note: None };
+        let flying = Money { title: "在途押金".into(), sub: "本机金库".into(), key: None, figure: "\u{2248} $0.00".into(), small: vec![("可用押金".into(), "\u{2248} $0.00".into())], note: Some("2 种币未计价".into()) };
+        let lines = total.lines().max(flying.lines());
+        let mut tall = (0.0f32, 0.0f32);
+        let _ = ctx.run_ui(eravon_ui::egui::RawInput { screen_rect: Some(eravon_ui::egui::Rect::from_min_size(eravon_ui::egui::Pos2::ZERO, eravon_ui::egui::vec2(1200.0, 800.0))), ..Default::default() }, |root| {
+            eravon_ui::egui::CentralPanel::default().show_inside(root, |ui| {
+                tall.0 = ui.scope(|ui| money_card(ui, &total, lines)).response.rect.height();
+                tall.1 = ui.scope(|ui| money_card(ui, &flying, lines)).response.rect.height();
+            });
+        });
+        assert!((tall.0 - tall.1).abs() < 0.5, "victim: a seller seeing one card a step shorter than its neighbour: {tall:?}");
+    }
 }

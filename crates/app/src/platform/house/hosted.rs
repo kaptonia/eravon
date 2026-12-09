@@ -34,6 +34,14 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
+pub fn opens(url: &str) -> Result<bool, String> {
+    super::scheme_of(url).map(|_| true).ok_or_else(|| format!("{url}:不是带协议名的链接"))
+}
+
+pub fn reveal(path: &str) -> Result<(), String> {
+    Err(format!("{path}:手机上没有文件夹可显示"))
+}
+
 pub const COMMAND_WORD: &str = "key.commandOther";
 
 pub const LINK_DELIVERY: &str = "host";

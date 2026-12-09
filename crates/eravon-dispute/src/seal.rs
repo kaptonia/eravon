@@ -6,6 +6,7 @@ use eravon_zikaron as a4;
 use crate::{Why, why};
 
 pub type Pick = k6::recipients::Pick;
+pub type Refused = k6::recipients::Refused;
 
 pub const E_SEAL_SEATS: &str = "E_EVIDENCE_SEATS";
 pub const E_SEAL_RECIPIENT: &str = "E_EVIDENCE_NO_RECIPIENT";
@@ -73,6 +74,13 @@ fn on_candidates(_list: &[k6::recipients::Binding], p: &Pick) -> Result<k6::reci
     Err(why(E_SEAL_RECIPIENT, format!("判官的收件钥挑不出唯一一把({}):不导出,也不发明文", said(p))))
 }
 
+
+pub fn usable(p: &Pick) -> Option<Result<(), Refused>> {
+    match p {
+        Pick::One(b) => Some(k6::recipients::usable(b.recipient())),
+        _ => None,
+    }
+}
 
 pub fn said(p: &Pick) -> String {
     match p {
@@ -466,5 +474,77 @@ mod tests {
         assert_eq!(names[0], names[1], "单档与目录:落下同一组名");
         assert_eq!(names[0].iter().filter(|n| n.ends_with(SEALED_SUFFIX)).count(), 7, "六件原件与清单本身:{:#?}", names[0]);
         assert_eq!(reader_folders(), before, "读出单档的那个文件夹事后不留");
+    }
+
+    fn bech(hrp: &str, data: &[u8]) -> String {
+        const ALPHA: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+        let poly = |v: &[u8]| {
+            let mut chk: u32 = 1;
+            for x in v {
+                let top = chk >> 25;
+                chk = ((chk & 0x01ff_ffff) << 5) ^ u32::from(*x);
+                for (i, g) in [0x3b6a_57b2u32, 0x2650_8e6d, 0x1ea1_19fa, 0x3d42_33dd, 0x2a14_62b3].iter().enumerate() {
+                    if (top >> i) & 1 == 1 {
+                        chk ^= g;
+                    }
+                }
+            }
+            chk
+        };
+        let (mut acc, mut bits, mut groups) = (0u32, 0, Vec::new());
+        for b in data {
+            acc = (acc << 8) | u32::from(*b);
+            bits += 8;
+            while bits >= 5 {
+                bits -= 5;
+                groups.push(((acc >> bits) & 31) as u8);
+            }
+        }
+        if bits > 0 {
+            groups.push(((acc << (5 - bits)) & 31) as u8);
+        }
+        let mut v: Vec<u8> = hrp.bytes().map(|c| c >> 5).chain(std::iter::once(0)).chain(hrp.bytes().map(|c| c & 31)).collect();
+        v.extend(&groups);
+        v.extend([0u8; 6]);
+        let sum = poly(&v) ^ 1;
+        groups.extend((0..6).map(|i| ((sum >> (5 * (5 - i))) & 31) as u8));
+        format!("{hrp}1{}", groups.iter().map(|g| char::from(ALPHA[*g as usize])).collect::<String>())
+    }
+
+    #[test]
+    fn a_judge_key_out_of_form_past_the_modulus_or_on_a_small_order_point_is_refused_by_name() {
+        let good = galeed::cryptox::AgeIdentity::generate().recipient();
+        let key = galeed_evidence::recipient_key(&good).expect("参照形的新形钥");
+        assert_eq!(bech("age1pq", &key), good, "the test's own encoder writes the reference form");
+        let mut past = key;
+        past[0] = 0xff;
+        past[1] |= 0x0f;
+        let mut small = key;
+        small[1184..].fill(0);
+        let old = bech("age", &[9u8; 32]);
+        let Pick::One(fine) = one(&good) else { panic!("挑出一枚") };
+        assert!(k6::recipients::seal(&fine, "a.txt", "text/plain", b"x").is_ok(), "可用的新形钥照封");
+        assert_eq!(usable(&Pick::One(fine)), Some(Ok(())));
+        for (r, name) in [(old, "recipient-form"), (bech("age1pq", &past), "modulus"), (bech("age1pq", &small), "small-order")] {
+            let p = one(&r);
+            let Pick::One(b) = p.clone() else { panic!("{name}:挑出一枚") };
+            let e = k6::recipients::seal(&b, "a.txt", "text/plain", b"x").expect_err(name);
+            assert_eq!(e.name(), name, "victim: a party whose evidence would go to a key the judge cannot open, or to one layer of elliptic-curve protection");
+            assert_eq!(usable(&p).and_then(Result::err).map(|r| r.name()), Some(name), "the entry asks the same refusal the export meets");
+        }
+        assert_eq!(usable(&Pick::None), None);
+    }
+
+    #[test]
+    fn a_manifest_in_either_literal_exports_and_the_sealed_copy_is_its_own_bytes() {
+        let root = tmp("literal");
+        let (o, v1) = sheet(&root);
+        assert!(String::from_utf8_lossy(&v1).contains(r#""spec":"courtevidence/1""#), "本家写的仍是 courtevidence/1");
+        let v2 = String::from_utf8(v1.clone()).expect("文").replacen(r#""spec":"courtevidence/1""#, r#""spec":"courtevidence/2""#, 1).into_bytes();
+        let judge = galeed::cryptox::AgeIdentity::generate();
+        let out = root.join("out-v2");
+        export(&o, &v2, &[one(&judge.recipient())], &out.to_string_lossy()).expect("别的工具写的新字面清单照导出");
+        let ct = std::fs::read(out.join(format!("{MANIFEST_NAME}{SEALED_SUFFIX}"))).expect("清单密文");
+        assert_eq!(galeed_evidence::decrypt(&judge, &ct), Some(v2), "victim: a party holding a manifest another tool wrote in the courtevidence/2 literal");
     }
 }

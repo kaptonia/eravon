@@ -1,4 +1,4 @@
-pub use eravon_cli::deskops::complaint::{buyer_may, company_party, files_arg, files_of, home, listing_unread, picked, said_of, seated, write, written_say, Case, Complaint, Form, Guild};
+pub use eravon_cli::deskops::complaint::{buyer_may, seller_may, company_party, files_arg, files_of, home, listing_unread, picked, said_of, seated, write, written_say, Case, Complaint, Form, Guild};
 
 use crate::house::seller::Said;
 

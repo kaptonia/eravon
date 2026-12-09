@@ -161,6 +161,21 @@ abstract contract VenueReplay is Test {
     /// `openCase()` with the terms naming the guild by `guild`.
     function openCaseNaming(address) internal virtual returns (bytes32 caseId, uint64 seat) { return (bytes32(0), 0); }
 
+    /// Where the venue draws: whether the draw opened seating `seat` of the
+    /// case; `true` by default. A venue that also opens seatings for the judge
+    /// who stands by on a standing relationship (a claim's seating, s2.2)
+    /// answers `false` for those: such a seating seats the judge of the last
+    /// drawn seating before it, the route view describes the drawn seating
+    /// (s4), and the rule that a draw seats only a member neither seated nor
+    /// offered on the case binds the drawn seatings.
+    function seatDrawn(bytes32, uint64) internal view virtual returns (bool) { return true; }
+
+    /// The last seating at or before `seat` that the draw opened.
+    function _drawnAt(bytes32 C, uint64 seat) internal view returns (uint64) {
+        while (seat > 0 && !seatDrawn(C, seat)) seat--;
+        return seat;
+    }
+
     /// Bring an accepted seat to `disputed` by the venue's own path, in the
     /// form the venue's documentation names for the dispute `outcomeOf` takes
     /// as made (s2.12, s7 item 17); a no-op where the seat is disputed already.
@@ -1348,7 +1363,7 @@ abstract contract VenueReplay is Test {
         _roll();
         for (uint256 n = 0; n < 4; n++) {
             (bytes32 Cf, uint64 sf, ) = _openExpect(GUILD, "a router reading the view's fields");
-            IGaleedVenue.Seat memory sv = venueOf(Cf).seatOf(Cf, sf);
+            IGaleedVenue.Seat memory sv = venueOf(Cf).seatOf(Cf, _drawnAt(Cf, sf));
             uint256 want = uint256(keccak256(abi.encode(Cf, sv.termsHash, sv.token, sv.amount, sv.rungs, sv.parties))) % 16;
             assertEq(sv.judge, sixteen[want], "s4 the view carries the caseId, the seat's termsHash, token, amount and rungs, and the parties as seatOf reports them");
         }
@@ -2341,8 +2356,13 @@ abstract contract VenueReplay is Test {
                     IGaleedVenue.Seat memory ns = IGaleedVenue(l.emitter).seatOf(cc, sv);
                     assertEq(ns.amanahHash, fp.word, "s4 every seat of a drawn case carries its frozen panel's word");
                     assertTrue(_in(ns.judge, fp.members), "s4 every seat of a drawn case is a member of its frozen panel");
-                    for (uint64 q = 0; q < sv; q++) {
-                        assertTrue(IGaleedVenue(l.emitter).seatOf(cc, q).judge != ns.judge, "s4 no draw seats a member seated or offered on the case");
+                    if (seatDrawn(cc, sv)) {
+                        for (uint64 q = 0; q < sv; q++) {
+                            assertTrue(IGaleedVenue(l.emitter).seatOf(cc, q).judge != ns.judge, "s4 no draw seats a member seated or offered on the case");
+                        }
+                    } else {
+                        assertEq(ns.judge, IGaleedVenue(l.emitter).seatOf(cc, _drawnAt(cc, sv)).judge,
+                            "s2.2 a seating the draw did not open seats the judge who stands by");
                     }
                 }
             }

@@ -13,7 +13,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     if a.step == Step::ComplaintOpen {
         sh.desk.complaint = Some(Form::default());
         if let Some(o) = sh.desk.sh.seller.orders.as_mut() {
-            o.complaint = None;
+            o.open.complaint = None;
         }
         if let Some(o) = sh.desk.sh.buyer_orders.as_mut().and_then(|b| b.open.as_mut()) {
             o.complaint = None;

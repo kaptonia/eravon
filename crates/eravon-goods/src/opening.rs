@@ -14,10 +14,24 @@ pub struct Opening {
 pub fn of(d: Option<&Draft>, home: &eravon_payways::ways::Ways) -> Opening {
     Opening {
         auto_open: d.and_then(|d| d.auto_open).unwrap_or(home.auto_open),
-        buyer_may_open: d.and_then(|d| d.buyer_may_open).unwrap_or(home.buyer_may_open),
+        buyer_may_open: !limited(d) && d.and_then(|d| d.buyer_may_open).unwrap_or(home.buyer_may_open),
         open_window: d.and_then(|d| d.open_window).unwrap_or(home.open_window),
     }
 }
+
+fn limited(d: Option<&Draft>) -> bool {
+    d.is_some_and(|d| d.limit_orders)
+}
+
+
+pub fn later_stage(d: &Draft) -> bool {
+    crate::series::cells(d).ok().flatten().is_some_and(|s| s.stage > 1)
+}
+
+pub fn cap_of(d: &Draft) -> Option<u64> {
+    (d.limit_orders && !later_stage(d)).then(|| d.cap())
+}
+
 
 pub fn staged(own: Opening, before: Option<u64>) -> (u64, bool) {
     match before {
@@ -130,6 +144,49 @@ mod tests {
         let r = eravon_vault::store::open_read(&data).expect("可读");
         let d = Draft::open(&r.part(&me, Box_::Products, "p1", PART_DRAFT).expect("那一份"), 1).expect("读得回");
         assert_eq!(d.auto_open, Some(true), "the switch is on the disk, not only in the editor");
+    }
+
+    #[test]
+    fn the_limit_switch_signs_the_buyer_out_and_a_later_stage_ignores_it() {
+        let home = home_of(true, true, 3_600);
+        let mut d = Draft { buyer_may_open: Some(true), ..Draft::default() };
+        assert!(of(Some(&d), &home).buyer_may_open, "switch off: as before");
+        d.limit_orders = true;
+        assert!(!of(Some(&d), &home).buyer_may_open, "victim: a seller of a limited item whose buyers open past the cap themselves");
+        assert!(!of(Some(&Draft { buyer_may_open: None, ..d.clone() }), &home).buyer_may_open, "the home switch is overruled too");
+        assert_eq!(cap_of(&d), Some(1), "the cap defaults to 1");
+        d.max_orders = Some(4);
+        assert_eq!(cap_of(&d), Some(4));
+        d.series_id = format!("0x{}", "ab".repeat(32));
+        d.stages = "3".into();
+        d.stage = "1".into();
+        assert_eq!(cap_of(&d), Some(4), "the first stage of a series carries the cap");
+        d.stage = "2".into();
+        assert_eq!(cap_of(&d), None, "victim: a later stage taken down while a buyer of the first stage still waits to open it");
+        d.limit_orders = false;
+        d.stage = String::new();
+        d.stages = String::new();
+        d.series_id = String::new();
+        assert_eq!(cap_of(&d), None, "switch off: no cap");
+    }
+
+    #[test]
+    fn the_two_limit_cells_ride_the_draft_and_refuse_what_is_no_count() {
+        let mut d = Draft::default();
+        let old = d.seal();
+        assert!(!String::from_utf8_lossy(&old).contains("limitOrders") && !String::from_utf8_lossy(&old).contains("maxOrders"), "a draft that never set them seals as before");
+        assert_eq!(Draft::open(&old, 1).map(|x| (x.limit_orders, x.max_orders, x.cap())), Some((false, None, 1)), "an old draft reads with the switch off");
+        assert!(d.set("limitOrders", "true") && d.set("maxOrders", "3"));
+        assert!(!d.set("limitOrders", "yes") && !d.set("limitOrders", ""));
+        for bad in ["0", "", "abc", "-1", "1.5", "9223372036854775808"] {
+            assert!(!d.set("maxOrders", bad), "{bad:?}");
+        }
+        assert!(d.set("maxOrders", "9223372036854775807"), "the top of the draft's other whole-number cells");
+        assert!(d.set("maxOrders", " 3 "));
+        let back = Draft::open(&d.seal(), 1).expect("reads back");
+        assert_eq!((back.limit_orders, back.max_orders), (true, Some(3)));
+        assert!(d.set("limitOrders", "false"));
+        assert!(!String::from_utf8_lossy(&d.seal()).contains("limitOrders"), "off is not written");
     }
 
     #[test]

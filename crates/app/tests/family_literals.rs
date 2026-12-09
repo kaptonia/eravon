@@ -38,6 +38,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::family::path_text(Author)", app::family::path_text(Role::Author)),
         ("app::family::path_text(Grantee)", app::family::path_text(Role::Grantee)),
         ("app::home::HOME_ENV", app::home::HOME_ENV.into()),
+        ("eravon_os::DATA_VAR", eravon_os::DATA_VAR.into()),
         ("app::trace::SINK_ENV", app::trace::SINK_ENV.into()),
         ("app::chainx::REST_KEYS_ENV", app::chainx::REST_KEYS_ENV.into()),
         ("eravon_send::sent::LOGS_INFO", eravon_send::sent::LOGS_INFO.into()),

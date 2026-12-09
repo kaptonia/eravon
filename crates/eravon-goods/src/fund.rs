@@ -25,6 +25,39 @@ impl State {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cover {
+    Short { deposit: U256, token: String, decimals: Option<u64>, fund: String, allowance: U256, balance: U256 },
+    Unread(Why),
+}
+
+pub fn least(fees: &[crate::resolve::Fee]) -> Option<(U256, String, Option<u64>)> {
+    fees.iter().filter_map(|f| f.priced.as_ref().ok().map(|q| (q.deposit, f.token.clone(), f.decimals))).min_by(|a, b| a.0.cmp_u(&b.0))
+}
+
+pub fn judged(need: U256, token: String, decimals: Option<u64>, read: Result<Option<State>, Why>) -> Option<Cover> {
+    let short = |fund: String, allowance: U256, balance: U256, available: U256| (available.cmp_u(&need) == std::cmp::Ordering::Less).then(|| Cover::Short { deposit: need, token: token.clone(), decimals, fund, allowance, balance });
+    match read {
+        Err(w) => Some(Cover::Unread(w)),
+        Ok(None) => short(String::new(), U256::ZERO, U256::ZERO, U256::ZERO),
+        Ok(Some(s)) => short(s.fund, s.allowance, s.balance, s.available),
+    }
+}
+
+pub fn cover(c: &crate::goods::Ctx<'_>, sv: &crate::goods::Saved) -> Option<Cover> {
+    if sv.company_refused.is_some() {
+        return None;
+    }
+    let (need, token, decimals) = least(&sv.resolved.fees)?;
+    let fund = eravon_payways::ways::read(c.data, c.me).map(|w| w.fund).unwrap_or_default();
+    let read = if fund.trim().is_empty() {
+        Ok(None)
+    } else {
+        c.route.as_ref().map_err(Clone::clone).and_then(|(t, table)| state(t, table, eravon_literals::constants::STANDARD_TABLE.logic, c.me, &fund, &token).map(Some))
+    };
+    judged(need, token, decimals, read)
+}
+
 pub fn stands(available: &U256, ds: &[U256]) -> usize {
     let mut left = *available;
     for (i, d) in ds.iter().enumerate() {
@@ -136,6 +169,36 @@ mod tests {
     const TOKEN: &str = "0x00000000000000000000000000000000000000c2";
     const SELLER: &str = "0x00000000000000000000000000000000000000c3";
     const FUND: &str = "0x00000000000000000000000000000000000000c4";
+
+    fn held(balance: u64, allowance: u64) -> State {
+        let (b, a) = (U256::from_u64(balance), U256::from_u64(allowance));
+        State { fund: FUND.into(), bound: true, balance: b, allowance: a, available: if b.cmp_u(&a) == std::cmp::Ordering::Less { b } else { a }, agreement: "agreed" }
+    }
+
+    fn short(deposit: u64, balance: u64, allowance: u64, fund: &str) -> Option<Cover> {
+        Some(Cover::Short { deposit: U256::from_u64(deposit), token: TOKEN.into(), decimals: Some(6), fund: fund.into(), allowance: U256::from_u64(allowance), balance: U256::from_u64(balance) })
+    }
+
+    #[test]
+    fn the_deposit_read_names_what_is_short_and_never_answers_enough_when_it_could_not_read() {
+        let need = U256::from_u64(300);
+        let judge = |read| judged(need, TOKEN.into(), Some(6), read);
+        assert_eq!(judge(Ok(Some(held(500, 500)))), None, "enough: nothing is said");
+        assert_eq!(judge(Ok(Some(held(300, 300)))), None, "exactly the least deposit is enough");
+        assert_eq!(judge(Ok(Some(held(500, 299)))), short(300, 500, 299, FUND), "victim: a seller whose vault approved too little, told only when a buyer's link is refused");
+        assert_eq!(judge(Ok(Some(held(299, 500)))), short(300, 299, 500, FUND), "the balance short is named the same way");
+        assert_eq!(judge(Ok(None)), short(300, 0, 0, ""), "no deposit vault set: nothing is there");
+        assert_eq!(judged(U256::ZERO, TOKEN.into(), Some(6), Ok(None)), None, "no deposit needed");
+        assert_eq!(judge(Err(("E_CHAIN_TRANSPORT".into(), "节点不答".into()))), Some(Cover::Unread(("E_CHAIN_TRANSPORT".into(), "节点不答".into()))), "victim: a seller told nothing when the vault could not be read, as if it were enough");
+    }
+
+    #[test]
+    fn each_chain_of_a_product_answers_its_own_deposit() {
+        let need = U256::from_u64(300);
+        let on_one = judged(need, TOKEN.into(), Some(6), Ok(Some(held(500, 500))));
+        let on_two = judged(need, TOKEN.into(), Some(6), Ok(Some(held(500, 100))));
+        assert_eq!((on_one, on_two), (None, short(300, 500, 100, FUND)), "victim: a seller of a two-chain product told the other chain's vault is short, or not told this one's");
+    }
 
     #[test]
     fn the_setup_is_the_vaults_own_two_steps() {

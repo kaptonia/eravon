@@ -368,13 +368,27 @@ fn write_rows(sh: &Shell) -> Out {
         .to_string(),
     );
     let unheld = Out::S(if sh.unheld() { "write.unheld" } else { crate::house::vocab::BLANK }.to_string());
-    Out::O(vec![("chain", why(crate::house::shell::Write::Chain)), ("local", why(crate::house::shell::Write::Local)), ("vault", why(crate::house::shell::Write::Vault)), ("unheld", unheld), ("writer", standing)])
+    let lead = sh.desk.sh.on.first().map_or_else(|| crate::house::coin::here(&sh.desk.data, &sh.desk.addr), |o| o.chain);
+    let chains = Out::A(sh.desk.sh.on.iter().map(|o| Out::A(vec![Out::N(o.chain), why(crate::house::shell::Write::Chain(o.chain))])).collect());
+    Out::O(vec![("chain", why(crate::house::shell::Write::Chain(lead))), ("byChain", chains), ("local", why(crate::house::shell::Write::Local)), ("vault", why(crate::house::shell::Write::Vault)), ("unheld", unheld), ("writer", standing)])
 }
 
 pub const MARK_UNREAD: &str = "mark-unread";
 
 pub fn write_word(why: Option<&'static str>) -> &'static str {
     why.unwrap_or(crate::house::vocab::BLANK)
+}
+
+fn settings_asks(m: &mut [(&'static str, Out)], n: u64) {
+    if let Some((_, Out::O(page))) = m.iter_mut().find(|(k, _)| *k == "settings") {
+        page.push(("logAsks", Out::N(n)));
+    }
+}
+
+pub fn page_rows(sh: &Shell) -> Vec<(&'static str, Out)> {
+    let mut m = sh.desk.sh.rows();
+    settings_asks(&mut m, sh.settings.log_asks());
+    m
 }
 
 pub fn settings_rows(sh: &Shell) -> Vec<(&'static str, Out)> {
@@ -422,7 +436,10 @@ pub fn shell_rows(sh: &Shell) -> Vec<(&'static str, Out)> {
 
 pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
     let sh = &d.shell;
-    let mut m = sh.desk.sh.rows();
+    let mut m = page_rows(sh);
+    if let (Some(b), Some(slot)) = (sh.desk.sh.buyer_orders.as_ref(), m.iter_mut().find(|(k, _)| *k == "buyerOrders")) {
+        slot.1 = b.rows_on(sh.desk.bo_sheet);
+    }
     m.push(("queue", sh.desk.sh.queue.as_ref().map_or(Out::O(Vec::new()), |p| p.rows())));
     m.push(("first", d.first.clone()));
     m.push(("gate", d.gate.clone()));
@@ -481,6 +498,35 @@ pub(super) fn said_of(a: &Applied) -> String {
 }
 
 #[cfg(test)]
+mod asks_tests {
+    use eravon_literals::json::Out;
+
+    fn asks(m: &[(&'static str, Out)]) -> Option<u64> {
+        match m.iter().find(|(k, _)| *k == "settings") {
+            Some((_, Out::O(page))) => page.iter().find_map(|(k, v)| match (k, v) {
+                (&"logAsks", Out::N(n)) => Some(*n),
+                _ => None,
+            }),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_settings_page_answers_the_cap_the_window_and_phone_read() {
+        let mut m = vec![("settings", Out::O(vec![("seat", Out::S("seller".into()))])), ("page", Out::S("settings".into()))];
+        super::settings_asks(&mut m, 7);
+        assert_eq!(asks(&m), Some(7), "the cap in force rides on the settings page");
+        let shell = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let mut m = vec![("settings", Out::O(Vec::new()))];
+        super::settings_asks(&mut m, shell.settings.log_asks());
+        assert_eq!(asks(&m), Some(eravon_chain::action::ASKS_DEFAULT), "none saved: the default, as the window shows it");
+        let mut m = vec![("page", Out::S("home".into()))];
+        super::settings_asks(&mut m, 7);
+        assert!(m.len() == 1 && asks(&m).is_none(), "no settings page open, no settings row");
+    }
+}
+
+#[cfg(test)]
 mod write_tests {
     use crate::house::shell::{Table, Write};
     use crate::shell::Shell;
@@ -498,7 +544,8 @@ mod write_tests {
 
     fn door_chain(sh: &Shell) -> String {
         let o = super::write_rows(sh);
-        for (k, w) in [("chain", Write::Chain), ("local", Write::Local), ("vault", Write::Vault)] {
+        let lead = sh.desk.sh.on.first().map_or(1, |o| o.chain);
+        for (k, w) in [("chain", Write::Chain(lead)), ("local", Write::Local), ("vault", Write::Vault)] {
             assert_eq!(row(&o, k), super::write_word(sh.write_cause(w)), "the door's {k} row is the cause the pages and the on-chain entries read");
         }
         assert_eq!(row(&o, "unheld"), if sh.unheld() { "write.unheld" } else { crate::house::vocab::BLANK });
@@ -518,6 +565,20 @@ mod write_tests {
         sh.desk.sh.on_mut(1).sync.table = Table::Ready;
         said.push(door_chain(&sh));
         assert_eq!(said, ["write.locked", "write.unheld", "write.noKey", "write.unread", ""], "victim: a user just unlocked whose chain is not read yet, let through by an entry while an anchor reading the door sees it held");
+    }
+
+    #[test]
+    fn the_door_lists_each_chains_own_cause_and_keeps_the_first_chains_row() {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.vault = crate::shell::Vault::Read(crate::keybox::State::Open);
+        sh.home = Some(crate::home::Home::open(std::env::temp_dir()).expect("the temp dir is a directory"));
+        sh.desk.addr = "0x00000000000000000000000000000000000000a1".to_string();
+        sh.desk.sh.on_mut(1).sync.table = Table::Unread;
+        sh.desk.sh.on_mut(11_155_111).sync.table = Table::Ready;
+        let o = super::write_rows(&sh);
+        assert_eq!(row(&o, "chain"), "write.unread", "the chain row stays the first chain's, as the anchors read it");
+        let text = String::from_utf8(eravon_literals::json::write(&o)).expect("utf8");
+        assert!(text.contains(r#""byChain":[[1,"write.unread"],[11155111,""]]"#), "victim: a two-chain user whose second chain reads while the first is down, told the second is held: {text}");
     }
 }
 

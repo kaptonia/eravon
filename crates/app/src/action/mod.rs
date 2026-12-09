@@ -91,6 +91,7 @@ pub enum Action {
     ChooseChain { cells: Vec<String> },
     CheckChain { cells: Vec<String> },
     RemoveChain { chain: String },
+    ReadChainGas,
     ListChains,
     ReadCliPath,
     SetCliPath { on: bool },
@@ -254,6 +255,7 @@ impl Action {
             | Action::CheckChain { .. }
             | Action::ChooseChain { .. }
             | Action::RemoveChain { .. }
+            | Action::ReadChainGas
             | Action::ListChains
             | Action::SetProxy { .. }
             | Action::SetCliAnchor { .. }
@@ -295,7 +297,7 @@ impl Action {
             Action::OpenHome { .. } | Action::ChangeHome { .. } | Action::TakeWriter => Feature::H3,
             Action::Measure => Feature::H3,
             Action::SetEndpoints { .. } | Action::SetLogAsks { .. } | Action::SetRestMode { .. } | Action::AddRest { .. } | Action::RemoveRest { .. } | Action::SetProxy { .. } => Feature::H2,
-            Action::AddChain { .. } | Action::CheckChain { .. } | Action::ChooseChain { .. } | Action::RemoveChain { .. } | Action::ListChains => Feature::S9,
+            Action::AddChain { .. } | Action::CheckChain { .. } | Action::ChooseChain { .. } | Action::RemoveChain { .. } | Action::ListChains | Action::ReadChainGas => Feature::S9,
             Action::SetRefreshEvery { .. } => Feature::S9,
             Action::SetLang { .. } | Action::SetZone { .. } => Feature::H5,
             Action::ReadCliPath | Action::SetCliPath { .. } | Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => Feature::H5,
@@ -314,6 +316,7 @@ impl Action {
                 | Action::ReadIdentities
                 | Action::Measure
                 | Action::ListChains
+                | Action::ReadChainGas
         )
     }
 
@@ -848,7 +851,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
         Action::ReadCliPath => {
             let s = cli_path_now();
             shell.cli_path = Some(s.clone());
-            shell.ai_config = cli_beside().filter(|_| !matches!(s, eravon_os::cli_path::State::Unsupported(_))).map(|cli| ai_config(&cli));
+            shell.ai_config = cli_beside().filter(|_| !matches!(s, eravon_os::cli_path::State::Unsupported(_))).map(|cli| ai_config(&cli, crate::platform::data_named().as_deref()));
             Applied::CliPathRead(s)
         }
         Action::SetCliPath { on } => match crate::action::cli_beside() {
@@ -930,6 +933,16 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(chain) => Applied::ChainRemoved { chain },
             Err(f) => shell.trouble(f),
         },
+        Action::ReadChainGas => {
+            let Some(who) = shell.anchor else {
+                return shell.trouble(crate::fault::Fault::known(crate::fault::Known::KeychainMissing, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail002).to_string())));
+            };
+            let chains: Vec<(u64, Vec<String>)> = shell.settings.chains.iter().map(|c| (c.chain_id, chain::check_nodes(shell, c))).collect();
+            match shell.tasks.spawn(Kind::ChainGas, move || Ok(crate::chainpages::read_gas(chains, who))) {
+                Spawned::Started => Applied::Started(Kind::ChainGas),
+                Spawned::InFlight => Applied::Refused(Kind::ChainGas),
+            }
+        }
         Action::House(a) => Applied::House(crate::house::act::apply(shell, a)),
     }
 }
@@ -996,10 +1009,14 @@ pub fn cli_beside() -> Option<std::path::PathBuf> {
     eravon_os::cli_path::beside_this_program()
 }
 
-pub fn ai_config(cli: &std::path::Path) -> String {
+pub fn ai_config(cli: &std::path::Path, data: Option<&std::path::Path>) -> String {
     use eravon::json::Value;
     let o = |k: &str, v: Value| Value::Obj(vec![(k.to_string(), v)]);
-    let server = Value::Obj(vec![("command".to_string(), Value::Str(cli.display().to_string())), ("args".to_string(), Value::Arr(vec![Value::Str("mcp".to_string())]))]);
+    let mut server = vec![("command".to_string(), Value::Str(cli.display().to_string())), ("args".to_string(), Value::Arr(vec![Value::Str("mcp".to_string())]))];
+    if let Some(d) = data {
+        server.push(("env".to_string(), o(eravon_os::DATA_VAR, Value::Str(d.display().to_string()))));
+    }
+    let server = Value::Obj(server);
     String::from_utf8_lossy(&eravon::json::canon_bytes(&o("mcpServers", o("eravon", server)))).into_owned()
 }
 
@@ -1009,8 +1026,14 @@ pub fn ai_config_with_pass(config: &str, pass: &str) -> Option<String> {
     let Value::Obj(top) = &mut v else { return None };
     let Value::Obj(servers) = &mut top.iter_mut().find(|(k, _)| k == "mcpServers")?.1 else { return None };
     let Value::Obj(server) = &mut servers.iter_mut().find(|(k, _)| k == "eravon")?.1 else { return None };
+    let mut env = match server.iter().find(|(k, _)| k == "env") {
+        Some((_, Value::Obj(e))) => e.clone(),
+        _ => Vec::new(),
+    };
+    env.retain(|(k, _)| k != eravon_seal::credential::PASS_ENV);
+    env.push((eravon_seal::credential::PASS_ENV.to_string(), Value::Str(pass.to_string())));
     server.retain(|(k, _)| k != "env");
-    server.push(("env".to_string(), Value::Obj(vec![(eravon_seal::credential::PASS_ENV.to_string(), Value::Str(pass.to_string()))])));
+    server.push(("env".to_string(), Value::Obj(env)));
     Some(String::from_utf8_lossy(&eravon::json::canon_bytes(&v)).into_owned())
 }
 
@@ -1104,11 +1127,11 @@ mod ai_config_tests {
     #[test]
     fn the_config_copied_carries_the_key_just_made() {
         use eravon::json::Value;
-        let base = super::ai_config(std::path::Path::new("/opt/eravon/bin/eravon"));
-        let with = super::ai_config_with_pass(&base, "zkp_test").expect("in shape");
+        let base = super::ai_config(std::path::Path::new("/opt/eravon/bin/eravon"), None);
+        let with = super::ai_config_with_pass(&base, "evp_test").expect("in shape");
         let v = eravon::json::parse(with.as_bytes()).expect("json");
         let server = v.member("mcpServers").and_then(|m| m.member("eravon")).expect("the server");
-        assert_eq!(server.member("env").and_then(|e| e.member(eravon_seal::credential::PASS_ENV)), Some(&Value::Str("zkp_test".into())));
+        assert_eq!(server.member("env").and_then(|e| e.member(eravon_seal::credential::PASS_ENV)), Some(&Value::Str("evp_test".into())));
         assert_eq!(server.member("command"), Some(&Value::Str("/opt/eravon/bin/eravon".into())));
         assert_eq!(server.member("args"), Some(&Value::Arr(vec![Value::Str("mcp".into())])));
         let mut back = eravon::json::parse(with.as_bytes()).expect("json");
@@ -1120,7 +1143,32 @@ mod ai_config_tests {
             }
         }
         assert_eq!(String::from_utf8_lossy(&eravon::json::canon_bytes(&back)), base, "nothing else changed");
-        assert!(super::ai_config_with_pass("not json", "zkp_test").is_none());
-        assert!(super::ai_config_with_pass(r#"{"mcpServers":{}}"#, "zkp_test").is_none());
+        assert!(super::ai_config_with_pass("not json", "evp_test").is_none());
+        assert!(super::ai_config_with_pass(r#"{"mcpServers":{}}"#, "evp_test").is_none());
+    }
+
+    #[test]
+    fn the_config_copied_carries_the_data_folder_this_window_was_given() {
+        use eravon::json::Value;
+        let cli = std::path::Path::new("/opt/eravon/bin/eravon");
+        let data = std::env::temp_dir().join("eravon-data-copied");
+        let bare = super::ai_config(cli, None);
+        let v = eravon::json::parse(bare.as_bytes()).expect("json");
+        assert_eq!(v.member("mcpServers").and_then(|m| m.member("eravon")).and_then(|s| s.member("env")), None, "not given: no env, the config as before");
+        let given = super::ai_config(cli, Some(&data));
+        let v = eravon::json::parse(given.as_bytes()).expect("json");
+        let server = v.member("mcpServers").and_then(|m| m.member("eravon")).expect("the server");
+        assert_eq!(server.member("env").and_then(|e| e.member(eravon_os::DATA_VAR)), Some(&Value::Str(data.display().to_string())), "given: the same folder for the AI app's command line");
+        assert_eq!(server.member("command"), Some(&Value::Str(cli.display().to_string())));
+        let keyed = super::ai_config_with_pass(&given, "evp_test").expect("in shape");
+        let v = eravon::json::parse(keyed.as_bytes()).expect("json");
+        let env = v.member("mcpServers").and_then(|m| m.member("eravon")).and_then(|s| s.member("env")).expect("env");
+        assert_eq!(env.member(eravon_os::DATA_VAR), Some(&Value::Str(data.display().to_string())), "a program key added keeps the data folder");
+        assert_eq!(env.member(eravon_seal::credential::PASS_ENV), Some(&Value::Str("evp_test".into())));
+        let again = super::ai_config_with_pass(&keyed, "evp_other").expect("in shape");
+        let v = eravon::json::parse(again.as_bytes()).expect("json");
+        let env = v.member("mcpServers").and_then(|m| m.member("eravon")).and_then(|s| s.member("env")).expect("env");
+        assert_eq!(env.member(eravon_seal::credential::PASS_ENV), Some(&Value::Str("evp_other".into())), "a new key replaces the old one");
+        assert_eq!(env.member(eravon_os::DATA_VAR), Some(&Value::Str(data.display().to_string())));
     }
 }

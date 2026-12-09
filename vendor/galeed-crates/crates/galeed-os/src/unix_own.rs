@@ -1,17 +1,11 @@
-//! This desk's own unix extensions, outside the family component `os-platform` (declared from `unix.rs`): the
-//! writer lock on a directory, a file's identity, the place for applications' data and the documents folder.
-
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-/// Unix keeps a user's documents under the home directory, by this name.
 const DOCUMENTS_DIR_NAME: &str = "Documents";
 
-/// Unix keeps an application's machine data under the home directory itself.
 pub const LAYOUT: crate::Layout = crate::Layout::Itself;
 
-/// Unix keeps applications' data under the home directory itself (dot-named files and directories).
 pub fn app_data_root() -> Option<std::path::PathBuf> {
     crate::user_home()
 }
@@ -40,7 +34,6 @@ pub fn keep_owner_only(dir: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & 0o7700))
 }
 
-/// Device and inode.
 pub type Id = (u64, u64);
 
 pub fn file_id(f: &File) -> std::io::Result<Id> {
@@ -55,7 +48,6 @@ pub fn id_at(path: &Path) -> std::io::Result<Id> {
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
-    /// Creating in a directory this user may not write is refused with the system's kind, named, nothing made.
     #[test]
     fn creating_where_the_user_may_not_write_is_refused() {
         let d = crate::scratch_dir("no-write");
@@ -72,7 +64,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A data directory others may list and enter is narrowed to its owner; one already its owner's alone is left as it is.
     #[test]
     fn a_data_directory_is_kept_its_owners_alone() {
         use std::os::unix::fs::MetadataExt;

@@ -419,6 +419,7 @@ pub struct Moment {
     pub name: String,
     pub block: u64,
     pub log_index: u64,
+    pub tx_index: Option<u64>,
     pub tx: String,
 }
 
@@ -482,6 +483,7 @@ pub fn history<T: Transport>(
             name: decoded.name.to_string(),
             block: l.block,
             log_index: l.log_index,
+            tx_index: l.tx_index,
             tx: l.tx.clone(),
         });
     }
@@ -505,7 +507,7 @@ pub fn history<T: Transport>(
                 if !a1::consent::from_logic(&l.address, &made) {
                     continue;
                 }
-                out.push(Moment { name: "Consented".into(), block: l.block, log_index: l.log_index, tx: l.tx.clone() });
+                out.push(Moment { name: "Consented".into(), block: l.block, log_index: l.log_index, tx_index: l.tx_index, tx: l.tx.clone() });
             }
         }
     }

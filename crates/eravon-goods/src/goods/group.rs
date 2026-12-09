@@ -263,6 +263,7 @@ pub fn own_cands(data: &str, me: &str, pieces: &[Row], lead: &str, lead_cands: &
         .collect()
 }
 
+
 pub fn token_set(data: &str, me: &str, id: &str) -> Option<String> {
     super::view::record(data, me, id).ok()?.field(field::TOKEN_SET).map(str::to_string)
 }

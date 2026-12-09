@@ -68,7 +68,7 @@ pub fn literals_of(doc: &str, family: &str, source: &str) -> Result<Family, &'st
 }
 
 
-pub const FOREIGN_READ_ROLES: [&str; 2] = ["foreign-document", "zikaron-contact"];
+pub const FOREIGN_READ_ROLES: [&str; 3] = ["foreign-document", "zikaron-contact", "venue-standard"];
 
 fn own_entries(v: &json::In) -> Result<Vec<String>, &'static str> {
     let arr = v.get("entries").and_then(|x| x.as_arr()).ok_or("E_FOREIGN_NO_ENTRIES")?;
@@ -149,8 +149,9 @@ mod tests {
         let doc = "```json\n{\"registry\":\"galeed-family-literals\",\"entries\":[\
 {\"literal\":\"galeed/1\",\"role\":\"signing-domain\"},\
 {\"literal\":\"chelek.proposal/1\",\"role\":\"foreign-document\"},\
-{\"literal\":\".zikaron-desk\",\"role\":\"zikaron-contact\"}]}\n```\n";
+{\"literal\":\".zikaron-desk\",\"role\":\"zikaron-contact\"},\
+{\"literal\":\"DrawArmed(uint64,uint64)\",\"role\":\"venue-standard\"}]}\n```\n";
         let f = literals_of(doc, "galeed", "t").expect("读得出");
-        assert_eq!(f.literals, vec!["galeed/1".to_string()]);
+        assert_eq!(f.literals, vec!["galeed/1".to_string()], "victim: whoever reads the K7 checker's answer on family literals, told a literal another family reads from this family's standard is that family's own");
     }
 }

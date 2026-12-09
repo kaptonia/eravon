@@ -50,7 +50,7 @@ fun payKeyOf(ui: Ui): String = payShown(ui).optString("link")
 
 fun payOpenShown(ui: Ui): Boolean {
     val s = payShown(ui)
-    return s.optString("tab", "pay") != "import" && s.obj("opened")?.has("title") == true && ui.payLeft != payKeyOf(ui)
+    return s.optString("tab", "pay") != "import" && s.obj("opened")?.has("title") == true
 }
 
 fun goBack(host: Host) {
@@ -59,6 +59,11 @@ fun goBack(host: Host) {
     val pay = payShown(ui)
     when {
         ui.security -> ui.security = false
+        ui.actsPage && ui.page == "home" -> {
+            ui.actsPage = false
+            host.step("home-acts", "open" to "false")
+        }
+        ui.page == "settings" && ui.wordsPage.isNotEmpty() -> leaveWords(host)
         ui.licences -> ui.licences = false
         ui.proxyPage -> ui.proxyPage = false
         ui.complain.open -> ui.complain.clear()
@@ -67,7 +72,6 @@ fun goBack(host: Host) {
         ui.page == "paylink" && pay.has("inner") && pay.obj("opened") != null -> host.step("inner-back")
         ui.page == "paylink" && resultShown(ui) -> ui.resultFor = paidKey(ui) ?: ""
         ui.page == "paylink" && ui.payPage.isNotEmpty() -> ui.payPage = ""
-        ui.page == "paylink" && payOpenShown(ui) -> ui.payLeft = payKeyOf(ui)
         ui.page == "order" && order?.has("inner") == true -> host.step("inner-back")
         ui.page == "order" -> host.step("order-back")
         else -> host.go(ui.lastTab)
@@ -102,6 +106,10 @@ private fun titleOf(ui: Ui, page: String, shell: JSONObject): String {
             else -> w("NavOrders")
         }
         "settings" -> when {
+            ui.wordsPage == "reveal" -> w("IdWordsTitle")
+            ui.wordsPage == "rotate" -> w("IdRotateWords")
+            ui.wordsPage == "new" -> w("IdNewTitle")
+            ui.wordsPage == "import" -> w("IdImportTitle")
             ui.licences -> w("SetNotices")
             ui.proxyPage -> w("SetProxy")
             settingsAt(ui) == "identity" -> w("SetKeys")
@@ -113,6 +121,7 @@ private fun titleOf(ui: Ui, page: String, shell: JSONObject): String {
         "export" -> w("IdExportGroup")
         "orders" -> w("NavOrders")
         "alerts" -> w("NavAlerts")
+        "acts" -> w("HomeActivity")
         "home" -> w("NavHome")
         else -> shell.optString("title")
     }
@@ -126,17 +135,19 @@ fun MainScreen(host: Host, act: MainActivity) {
         ScanPage(host, act)
         return
     }
-    val page = if (ui.security) "security" else ui.page
+    val page = if (ui.security) "security" else if (ui.actsPage && ui.page == "home") "acts" else ui.page
     val shell = ui.shell?.obj("shown") ?: JSONObject()
-    val sub = page == "settings" && (settingsAt(ui) != "home" || ui.proxyPage || ui.licences)
+    val sub = page == "settings" && (settingsAt(ui) != "home" || ui.proxyPage || ui.licences || ui.wordsPage.isNotEmpty())
     val tab = TABS.any { it.first == page } && !sub
     if (tab) ui.lastTab = page
-    val back = ui.security || sub || (!tab && shell.optBoolean("back", true))
+    val back = ui.security || page == "acts" || sub || (!tab && shell.optBoolean("back", true))
     var more by remember { mutableStateOf(false) }
     val snack = remember { SnackbarHostState() }
     val bar = TopAppBarDefaults.pinnedScrollBehavior()
     LaunchedEffect(Unit) { act.askNotify() }
     LaunchedEffect(page, ui.payPage, payOpenShown(ui)) { bar.state.contentOffset = 0f }
+    LaunchedEffect(page) { if (page != "settings" && ui.wordsPage.isNotEmpty()) dropWords(host) }
+    LaunchedEffect(ui.page) { if (ui.page != "home") ui.actsPage = false }
     BackHandler(enabled = back) { goBack(host) }
     val top = ui.said.lastOrNull()
     LaunchedEffect(top?.id) {
@@ -154,7 +165,7 @@ fun MainScreen(host: Host, act: MainActivity) {
                     navigationIcon = { if (back) IconButton(onClick = { goBack(host) }) { Icon(Sym.arrowBack, contentDescription = w("ModeBack")) } },
                     actions = {
                         if (page == "home") {
-                            val n = listedNotes(ui.home?.obj("shown")).size
+                            val n = ui.home?.obj("shown")?.optInt("badge") ?: 0
                             IconButton(onClick = { host.go("alerts") }) {
                                 BadgedBox(badge = { if (n > 0) Badge { Text("$n") } }) { Icon(Sym.notifications, contentDescription = w("NavAlerts")) }
                             }
@@ -184,7 +195,7 @@ fun MainScreen(host: Host, act: MainActivity) {
         },
         floatingActionButton = {
             if (page == "home" || page == "orders") {
-                ExtendedFloatingActionButton(onClick = { ui.payAfresh(); host.go("paylink") }, icon = { Icon(Sym.addLink, contentDescription = null) }, text = { Text(w("TaskPaylink")) })
+                ExtendedFloatingActionButton(onClick = { host.go("paylink") }, icon = { Icon(Sym.addLink, contentDescription = null) }, text = { Text(w("TaskPaylink")) })
             }
         },
         snackbarHost = { SnackbarHost(snack) },
@@ -196,6 +207,7 @@ fun MainScreen(host: Host, act: MainActivity) {
                 "orders" -> OrdersPage(host)
                 "order" -> OrderPage(host, act)
                 "alerts" -> AlertsPage(host)
+                "acts" -> ActsPage(host)
                 "settings" -> SettingsPage(host, act)
                 "security" -> Security(host, act)
                 "wallet" -> WalletPage(host, act)

@@ -173,8 +173,8 @@ impl Win {
             self.refresh_chain(now);
         }
         if status.line_clicked {
-            if let Some(k) = self.running_task() {
-                self.view_task(k as u64, now);
+            if let Some(a) = self.running_task() {
+                self.view_task(a.kind as u64, now);
             }
         }
         if settings {
@@ -262,7 +262,7 @@ impl Win {
             rail::Sync::Idle
         };
         let mut doing: Vec<Kind> = Kind::ALL.iter().copied().filter(|k| self.shell.house_doing(*k)).collect();
-        let family: Vec<Kind> = self.ux.asked.iter().rev().copied().filter(|k| self.shell.tasks.in_flight(*k) && task_long(*k) && !doing.contains(k)).collect();
+        let family: Vec<Kind> = self.ux.asked.iter().rev().filter(|a| a.rail && self.shell.tasks.in_flight(a.kind) && task_long(a.kind) && !doing.contains(&a.kind)).map(|a| a.kind).collect();
         doing.extend(family);
         let d = &self.shell.desk.sh;
         let _ = d;
@@ -272,7 +272,7 @@ impl Win {
             _ => None,
         };
         let lang = crate::lang::lang();
-        let (words, voice) = crate::house::sync::say_words_by(lang, &say, &|k| self.shell.doing_word(lang, k));
+        let (words, voice) = crate::house::sync::say_words_by(lang, &say, &|k| if self.shell.house_doing(k) { self.shell.doing_word(lang, k) } else { t(self.word_of(k)).to_string() });
         (words, voice, progress, sync)
     }
 
@@ -280,8 +280,8 @@ impl Win {
         task_long(k) && self.rail_shown()
     }
 
-    pub(super) fn running_task(&self) -> Option<crate::task::Kind> {
-        self.ux.asked.iter().rev().find(|k| self.shell.tasks.in_flight(**k) && task_long(**k)).copied()
+    pub(super) fn running_task(&self) -> Option<super::Asked> {
+        self.ux.asked.iter().rev().find(|a| a.rail && self.shell.tasks.in_flight(a.kind) && task_long(a.kind)).copied()
     }
 
     pub(super) fn task_away(&self, k: crate::task::Kind) -> bool {

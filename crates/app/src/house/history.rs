@@ -80,7 +80,7 @@ pub fn ask(sh: &mut Shell, page: Page, me: &str, who: &str) -> Result<String, St
 fn slot_of(sh: &mut Shell, page: Page) -> Option<&mut Hist> {
     match page {
         Page::PayLink => sh.desk.sh.paylink.as_mut().map(|p| &mut p.history),
-        Page::Orders => sh.desk.sh.seller.orders.as_mut().map(|o| &mut o.history),
+        Page::Orders => sh.desk.sh.seller.orders.as_mut().map(|o| &mut o.open.history),
         Page::Bo => sh.desk.sh.buyer_orders.as_mut().and_then(|b| b.open.as_mut()).map(|o| &mut o.history),
     }
 }

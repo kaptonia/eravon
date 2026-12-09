@@ -155,6 +155,45 @@ pub(super) fn order_rows(o: &eravon_watch::order::Order) -> Vec<(&'static str, O
     ]
 }
 
+struct CliTake<'a> {
+    c: &'a Ctx,
+    f: &'a Flags,
+    who: &'a str,
+    rows: Vec<Out>,
+}
+
+impl eravon_watch::limit::Senders for CliTake<'_> {
+    fn ready(&mut self) -> bool {
+        crate::send::asked(self.f) && self.c.key(self.who, None).is_ok()
+    }
+
+    fn route(&self, chain: u64) -> eravon_goods::company::Route {
+        shared::route_on(self.f, self.c, Some(self.who), chain)
+    }
+
+    fn on(&mut self, chain: u64, go: &mut dyn FnMut(&mut dyn eravon_goods::goods::Sender)) {
+        if let Ok(w) = shared::wire_on(self.f, self.c, Some(self.who), chain) {
+            let mut s = super::goods::KeySend { c: self.c, f: self.f, w: &w, who: self.who, rows: Vec::new(), held: None, last: None };
+            go(&mut s);
+            self.rows.extend(s.rows);
+        }
+    }
+}
+
+fn taken_down(c: &Ctx, f: &Flags, who: &str, txs: &mut Vec<Out>) -> Vec<(&'static str, Out)> {
+    let mut s = CliTake { c, f, who, rows: Vec::new() };
+    let taken = eravon_watch::limit::round(&c.data, &c.writer, who, c.now, &mut s);
+    txs.extend(s.rows);
+    taken_rows(&taken)
+}
+
+fn taken_rows(taken: &[eravon_watch::limit::Taken]) -> Vec<(&'static str, Out)> {
+    if taken.is_empty() {
+        return Vec::new();
+    }
+    vec![("takenDown", Out::A(taken.iter().map(|t| Out::O(vec![("chainId", Out::N(t.chain)), ("id", Out::S(t.id.clone())), ("tx", Out::S(t.tx.clone()))])).collect()))]
+}
+
 pub(super) fn watch_order(c: &Ctx, f: &Flags, id: &str) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
@@ -171,9 +210,11 @@ pub(super) fn watch_order(c: &Ctx, f: &Flags, id: &str) -> R<Out> {
         if crate::send::asked(f) { Some(&mut post as &mut dyn eravon_watch::send::Post) } else { None },
     )
     .map_err(s4)?;
+    let mut txs = post.rows;
     let mut rows = order_rows(&t.order);
+    rows.extend(taken_down(c, f, &who, &mut txs));
     rows.push(("sent", Out::S(t.sent.as_ref().map(|s| s.0.to_string()).unwrap_or_default())));
-    rows.push(("txs", Out::A(post.rows)));
+    rows.push(("txs", Out::A(txs)));
     rows.extend(w.rows());
     Ok(ok(rows))
 }
@@ -196,6 +237,8 @@ pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
         if crate::send::asked(f) { Some(&mut post as &mut dyn eravon_watch::send::Post) } else { None },
     )
     .map_err(s4)?;
+    let mut txs = post.rows;
+    let taken = taken_down(c, f, &who, &mut txs);
     let mut rows = vec![
         ("enrolled", strs(&s.enrolled)),
         ("foreign", Out::N(s.foreign)),
@@ -217,8 +260,9 @@ pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
                     .collect(),
             ),
         ),
-        ("txs", Out::A(post.rows)),
+        ("txs", Out::A(txs)),
     ];
+    rows.extend(taken);
     rows.extend(w.rows());
     Ok(ok(rows))
 }
@@ -356,17 +400,17 @@ pub fn deploy(c: &Ctx, f: &Flags) -> R<Out> {
     let h = crate::buyer::new_order_held(c, f, &w, &who)?;
     let p = open_calls(&OpenIn { w: &w, o: &h.o, sig_seller: &h.sig_seller, sig_buyer: &h.sig_buyer, from: &who, guild: h.guild.as_ref().map(|(g, s)| (g.as_str(), *s)), now: c.now })?;
     let mut rows = vec![("caseId", Out::S(hex(&p.case_id))), ("instance", Out::S(p.instance.clone()))];
-    rows.extend(two_calls(c, f, &w, &who, p.deploy.as_ref(), &p.init)?);
+    rows.extend(two_calls(c, f, &w, &who, p.deploy.as_ref(), &p.init, None)?);
     rows.extend(w.rows());
     Ok(ok(rows))
 }
 
-pub(crate) fn two_calls(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str, first: Option<&a1::call::Call>, then: &a1::call::Call) -> R<Vec<(&'static str, Out)>> {
+pub(crate) fn two_calls(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str, first: Option<&a1::call::Call>, then: &a1::call::Call, plan: Option<&crate::send::Plan>) -> R<Vec<(&'static str, Out)>> {
     let mut rows = vec![("initTx", Out::O(vec![("data", Out::S(then.hex())), ("to", Out::S(then.to.clone()))]))];
     match first {
         None => rows.extend(shared::deliver_rows(c, f, w, who, then, "0")?),
         Some(dep) => {
-            let (one, second) = shared::deliver_two(c, f, w, who, dep, then)?;
+            let (one, second) = shared::deliver_two(c, f, w, who, dep, then, plan)?;
             rows.extend(one);
             if let Some(second) = second {
                 rows.push(("init", Out::O(second)));
@@ -404,7 +448,7 @@ pub fn expire(c: &Ctx, f: &Flags) -> R<Out> {
         ("instance", Out::S(d.instance.clone())),
         ("openBy", Out::N(h.o.open_by)),
     ];
-    rows.extend(two_calls(c, f, &w, &who, deploy_call.as_ref(), &init_call)?);
+    rows.extend(two_calls(c, f, &w, &who, deploy_call.as_ref(), &init_call, None)?);
     rows.extend(kept_end(c, f, &h, eravon_watch::order::State::Expired));
     rows.extend(w.rows());
     Ok(ok(rows))
@@ -533,5 +577,16 @@ impl ActPost<'_> {
         let d = got.map_err(|e| (e.name().to_string(), e.detail()))?;
         self.rows = d.rows();
         d.outcome()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_watch_answer_lists_what_it_took_down_and_nothing_when_it_took_none() {
+        assert!(super::taken_rows(&[]).is_empty());
+        let t = [eravon_watch::limit::Taken { chain: 1, id: "p1".into(), tx: "0xaa".into() }, eravon_watch::limit::Taken { chain: 2, id: "p2".into(), tx: "0xbb".into() }];
+        let got = String::from_utf8(eravon_literals::json::write(&eravon_literals::json::Out::O(super::taken_rows(&t)))).unwrap_or_default();
+        assert_eq!(got, r#"{"takenDown":[{"chainId":1,"id":"p1","tx":"0xaa"},{"chainId":2,"id":"p2","tx":"0xbb"}]}"#, "victim: a seller watching from the command line who cannot tell the item filled and was taken down");
     }
 }

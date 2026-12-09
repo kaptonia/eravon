@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-Version 0.1.2
+Version 0.1.3
 
 Eravon lets a seller sell goods through payment links whose funds are held on chain until the order completes, with a
 judge or a guild of judges named in the terms to rule a dispute. The seller publishes products and follows orders in
@@ -20,17 +20,17 @@ recovery phrase is never a parameter, and a program running errands never holds 
 
 ## Download
 
-The 0.1.2 packages ([release page](https://github.com/kaptonia/eravon/releases/tag/v0.1.2)):
+The 0.1.3 packages ([release page](https://github.com/kaptonia/eravon/releases/tag/v0.1.3)):
 
 | Platform | Download |
 |---|---|
-| macOS (Apple silicon, macOS 11 or later) | [`ERAVON-0.1.2-macos-arm64.dmg`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-macos-arm64.pkg) |
-| Windows 10 / 11 (x86_64) | [`ERAVON-0.1.2-windows-x86_64.zip`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-windows-x86_64.zip) |
-| Linux (x86_64, glibc 2.31 or later) | [`eravon-app_0.1.2_amd64.deb`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/eravon-app_0.1.2_amd64.deb) · [`AppImage`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/ERAVON-0.1.2-x86_64.AppImage) |
-| Android 11 or later (arm64) | [`ERAVON-0.1.2-android.2-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.2-android.2/ERAVON-0.1.2-android.2-arm64.apk) |
-| Source | [`eravon-0.1.2-src.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/eravon-0.1.2-src.tar.gz) |
+| macOS (Apple silicon, macOS 11 or later) | [`ERAVON-0.1.3-macos-arm64.dmg`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/ERAVON-0.1.3-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/eravon/releases/download/v0.1.3/ERAVON-0.1.3-macos-arm64.pkg) |
+| Windows 10 / 11 (x86_64) | [`ERAVON-0.1.3-windows-x86_64.zip`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/ERAVON-0.1.3-windows-x86_64.zip) |
+| Linux (x86_64, glibc 2.31 or later) | [`eravon-app_0.1.3_amd64.deb`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/eravon-app_0.1.3_amd64.deb) · [`AppImage`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/ERAVON-0.1.3-x86_64.AppImage) |
+| Android 11 or later (arm64) | [`ERAVON-0.1.3-android-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/ERAVON-0.1.3-android-arm64.apk) |
+| Source | [`eravon-0.1.3-src.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/eravon-0.1.3-src.tar.gz) |
 
-Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2/SHA256SUMS.txt) first (for the Android APK, the [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.2-android.2/SHA256SUMS.txt) on its own release page), then install as described under "Install" below.
+Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/SHA256SUMS.txt) first, then install as described under "Install" below.
 
 ## Platforms
 
@@ -75,8 +75,7 @@ turn on Test mode when you make a home.
 
 ## Install
 
-The desktop packages (macOS and Linux packages and a Windows zip) and the source stay at 0.1.2; the Android APK is now
-build 2 of 0.1.2 (version name "0.1.2 (2)"), on its own [release page](https://github.com/kaptonia/eravon/releases/tag/v0.1.2-android.2). The desktop packages carry the third-party licences
+The 0.1.3 release provides macOS and Linux packages, a Windows zip and an Android APK. The desktop packages carry the third-party licences
 (`THIRD-PARTY-LICENSES.txt`); the Android app carries them inside, under Settings › About › Third-party licences.
 
 **macOS.** Install `Eravon.app` from the `.dmg` (drag it into Applications) or with the `.pkg` installer. The app is
@@ -87,7 +86,7 @@ the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag i
 - With the dmg: before opening the dmg, run the command below, then open the dmg and drag `Eravon.app` to Applications:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.2-macos-arm64.dmg
+  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.3-macos-arm64.dmg
   ```
 
   If you have already dragged the app in, run this instead:
@@ -99,7 +98,7 @@ the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag i
 - With the pkg: run the command below, then double-click the pkg to install:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.2-macos-arm64.pkg
+  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.3-macos-arm64.pkg
   ```
 
 Change the paths to wherever you downloaded the files.
@@ -111,11 +110,11 @@ system may ask for an administrator) to type `eravon` in a terminal. `eravon://`
 and open it when clicked. Machine data lives in `~/Library/Application Support/ERAVON/`.
 
 **Linux.** On x86_64, use the `.deb` or the AppImage. Install the `.deb` with
-`sudo apt install ./eravon-app_0.1.2_amd64.deb`, which puts the window program `eravon-app` and the command line
+`sudo apt install ./eravon-app_0.1.3_amd64.deb`, which puts the window program `eravon-app` and the command line
 `eravon` in `/usr/bin` and Eravon in the applications menu. The AppImage installs nothing: make it executable with
-`chmod +x ERAVON-0.1.2-x86_64.AppImage` and open the window with `./ERAVON-0.1.2-x86_64.AppImage window`; the command
+`chmod +x ERAVON-0.1.3-x86_64.AppImage` and open the window with `./ERAVON-0.1.3-x86_64.AppImage window`; the command
 line is inside but not exposed, and neither "Enable the eravon command" nor "Connect an AI app" is available in it;
-without FUSE, run `./ERAVON-0.1.2-x86_64.AppImage --appimage-extract-and-run window`. Both need glibc 2.31 or later; the
+without FUSE, run `./ERAVON-0.1.3-x86_64.AppImage --appimage-extract-and-run window`. Both need glibc 2.31 or later; the
 packages are not signed, so check them with `sha256sum <file>` first. The system file dialog goes through the desktop
 portal, so `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk` should be installed (the `.deb`
 recommends both). `eravon://` links are registered for the current user each time the app starts. Machine data lives
@@ -123,7 +122,7 @@ in `~/.local/share/ERAVON/`.
 
 **Android.** Only an APK is published, outside any app store. Check its SHA-256 with `sha256sum <file>`, then check with the Android SDK's `apksigner verify --print-certs <file>` that the certificate's SHA-256 is the one the release page gives. Open the APK from the browser or a file manager to install it; the system asks you to allow installs from that source. Google has tightened installs of apps from developers who have not verified their identity: on a managed device the first install asks you to turn on developer mode, wait a day, and confirm with biometrics or the screen lock, once. A debug-signed package and a release-signed one cannot replace each other; uninstall before switching (uninstalling deletes the app's data, so export a whole-machine backup in "Settings > Local data" first). Data lives in the app's private storage and stays out of the system's cloud backup.
 
-**Windows.** On Windows 10 or 11 (x86_64) use `ERAVON-0.1.2-windows-x86_64.zip`: check the SHA-256 first in PowerShell
+**Windows.** On Windows 10 or 11 (x86_64) use `ERAVON-0.1.3-windows-x86_64.zip`: check the SHA-256 first in PowerShell
 with `Get-FileHash <file> -Algorithm SHA256`, unpack it into any folder and double-click `eravon-app.exe`; the command
 line is `eravon-cli.exe` in the same folder (run it in a terminal). Nothing is installed and no runtime is needed. The
 programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway".

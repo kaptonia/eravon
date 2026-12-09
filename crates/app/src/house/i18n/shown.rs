@@ -10,6 +10,7 @@ pub const CONSTS: &[(&str, Key)] = &[
     (eravon_watch::order::GAP_NOTE, Key::OrdersGapNote),
     (eravon_watch::send::NO_KEY_NOTE, Key::OrdersBumpLocked),
     (eravon_watch::send::OPEN_OFF_NOTE, Key::OrdersAwaitOpen),
+    (eravon_watch::limit::LIMIT_FULL_SAYS, Key::OrdersLimitFull),
     (eravon_scan::scan::SAY_UNTRACED, Key::OrdersUntraced),
     (eravon_dispute::seat::RESIGN_HINT, Key::OrdersResignHint),
     (eravon_import::import::SAY_BY_CALL, Key::BoReadOnlyByCall),
@@ -18,10 +19,12 @@ pub const CONSTS: &[(&str, Key)] = &[
     (crate::house::seam::PL_PARTY, Key::PlParty),
     (crate::house::seam::PL_KEY_UNOPENED, Key::PlKeyUnopened),
     (crate::house::seam::PL_KEY_FAILED, Key::PlKeyFailed),
+    (crate::house::seam::PL_KEY_DUE, Key::PlDue),
     (crate::house::seam::PL_KEY_NO_PICK, Key::PlKeyNoPick),
     (crate::house::seam::PL_KEY_NO_PAYOUT, Key::PlKeyNoPayout),
     (crate::house::seam::PL_KEY_PAYOUT_BAD, Key::PlKeyPayoutBad),
     (crate::house::seam::PL_KEY_PAID, Key::PlKeyPaid),
+    (crate::house::seam::PL_KEY_HELD_UNREAD, Key::PlHeldUnread),
     (crate::house::seam::PL_LOCKED_BEFORE, Key::PlLockedBefore),
     (crate::house::seam::PL_LOCKED_BETWEEN, Key::PlLockedBetween),
     (crate::house::seam::PICK_NO_PANEL, Key::PickNoPanel),
@@ -40,12 +43,20 @@ pub fn absent_detail(lang: Lang, a: &eravon_cands::fault::Absent) -> String {
     super::filln_in(lang, key, &[inner])
 }
 
+pub fn seat_key(seat: eravon_orders::status::Seat) -> Key {
+    use eravon_orders::status::Seat;
+    match seat {
+        Seat::Redraw => Key::OrdersFacePendingRedraw,
+        Seat::AwaitAccept => Key::OrdersWordAwaitAccept,
+        Seat::Accepted => Key::OrdersJudgeAccepted,
+        Seat::NotAccepted => Key::OrdersJudgeNotAccepted,
+    }
+}
+
 pub fn judge_state(lang: Lang, state: &str) -> String {
-    match state {
-        "已接单" => get(lang, crate::house::i18n::Key::OrdersJudgeAccepted).0,
-        "待接单" => get(lang, crate::house::i18n::Key::OrdersWordAwaitAccept).0,
-        "未接单" => get(lang, crate::house::i18n::Key::OrdersJudgeNotAccepted).0,
-        other => other.to_string(),
+    match eravon_orders::status::Seat::ALL.into_iter().find(|x| x.say() == state) {
+        Some(x) => get(lang, seat_key(x)).0,
+        None => state.to_string(),
     }
 }
 

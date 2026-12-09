@@ -1,7 +1,3 @@
-//! Shared answer shape of a signature: `{digest, presig, sig, signer}` (the `gl1 sign` output contract of
-//! the conformance harness). The harness door and the product's registered-signing door share one path
-//! and one shape.
-
 use crate::hexform;
 use crate::json::Value;
 use crate::sign::Signed;

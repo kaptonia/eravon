@@ -165,7 +165,31 @@ fn five_rows() -> Vec<table::Row> {
     ["甲", "乙", "丙", "丁", "戊"].iter().enumerate().map(|(i, s)| table::Row { cells: vec![table::Cell::Seq(i as u64 + 1), table::Cell::Text(s.to_string())], click: true, ..Default::default() }).collect()
 }
 
-const COLS: [table::Column<'static>; 2] = [table::SEQ, table::Column { head: "", width: table::Col::Fr(1.0), right: false }];
+const COLS: [table::Column<'static>; 2] = [table::SEQ, table::Column { head: "", width: table::Col::Fr(1.0), align: table::Align::Left }];
+
+#[test]
+fn a_centred_columns_head_and_cells_share_one_middle_line() {
+    let mut f = Frames::new();
+    let auto = |min: f32| table::Col::Auto { min, max: f32::MAX };
+    let cols = [table::col("商品名", table::Col::Fr(1.0)), table::col_c("截止", auto(40.0)), table::col_c("状态", auto(40.0)), table::col_r("金额", auto(40.0))];
+    let rows = vec![table::Row { cells: vec![table::Cell::Text("甲".into()), table::Cell::Mono("12-10 23:32".into()), table::Cell::Pill("待付款".into(), eravon_ui::palette::Tone::Blue), table::Cell::Mono("12.5".into())], click: true, ..Default::default() }];
+    let draw = |ui: &mut egui::Ui| {
+        let _ = table::table(ui, "centred", &cols, true, &rows, "");
+    };
+    f.run(0.0, vec![], draw);
+    let mut out = f.run(0.1, vec![], draw);
+    for _ in 0..30 {
+        out = f.run(1.0 / 60.0, vec![], draw);
+    }
+    let at = |w: &str| texts(&out).into_iter().find(|t| t.0 == w).map(|t| t.1).unwrap_or_else(|| panic!("{w} drawn: {:?}", texts(&out)));
+    let (head, cell) = (at("截止"), at("12-10 23:32"));
+    assert!((head.center().x - cell.center().x).abs() < 0.5, "time under its head: {head:?} {cell:?}");
+    let (head, pill) = (at("状态"), at("待付款"));
+    assert!((head.center().x - pill.center().x).abs() < 0.5, "state under its head: {head:?} {pill:?}");
+    assert!(pill.left() - cell.right() >= eravon_ui::tokens::CELL_GAP + eravon_ui::tokens::S4, "room between the two: {cell:?} {pill:?}");
+    let (head, amount) = (at("金额"), at("12.5"));
+    assert!((head.right() - amount.right()).abs() < 0.5, "the amount stays right: {head:?} {amount:?}");
+}
 
 #[test]
 fn a_list_lights_the_one_row_under_the_pointer() {

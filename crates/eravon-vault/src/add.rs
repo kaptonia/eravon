@@ -23,6 +23,7 @@ pub fn made(s: &Session, seat: Seat, label: &str, named: bool) -> R<String> {
     let address = secret.address().map(|a| a.hex()).ok_or_else(|| Fault::KeyFileBroken(String::new()))?;
     crate::accounts::file(label, false, |reg, checked| crate::identity::add_existing(reg, &secret, role_of(seat), false, checked))?;
     crate::accounts::adopt(s.data(), seat, &address)?;
+    crate::firstseat::mark(s.data(), &address)?;
     Ok(address)
 }
 

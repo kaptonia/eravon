@@ -126,30 +126,31 @@ mod tests {
 
     #[test]
     fn an_orders_read_lands_its_readings_and_leaves_the_list_tab_and_a_row_opened_meanwhile() {
-        let mut slot = Some(crate::house::orders::Orders { me: "0xa".into(), sel: Some("i1".into()), offer: Some((1, 1)), ..Default::default() });
+        let mut slot = Some(crate::house::orders::Orders { me: "0xa".into(), sel: Some("i1".into()), open: crate::house::orders::Open { instance: "i1".into(), offer: Some((1, 1)), ..Default::default() }, ..Default::default() });
         let pass = ran(&slot, |o| {
             o.foreign = 7;
-            o.offer = Some((2, 2));
+            o.open.offer = Some((2, 2));
             o.done_tab = true;
         }, true);
         if let Some(o) = slot.as_mut() {
             o.sel = Some("i2".into());
+            o.open = crate::house::orders::Open { instance: "i2".into(), ..Default::default() };
         }
         land(&mut slot, pass);
         let o = slot.expect("kept");
-        assert_eq!((o.foreign, o.sel.as_deref(), o.offer, o.done_tab), (7, Some("i2"), Some((1, 1)), false));
+        assert_eq!((o.foreign, o.sel.as_deref(), o.open.offer, o.done_tab), (7, Some("i2"), None, false), "victim: a seller whose second order shows the first order's readings");
     }
 
     #[test]
     fn an_orders_read_refreshes_the_open_order_while_it_stays_open() {
-        let mut slot = Some(crate::house::orders::Orders { me: "0xa".into(), sel: Some("i1".into()), offer: Some((1, 1)), ..Default::default() });
-        let pass = ran(&slot, |o| o.offer = Some((2, 2)), true);
+        let mut slot = Some(crate::house::orders::Orders { me: "0xa".into(), sel: Some("i1".into()), open: crate::house::orders::Open { instance: "i1".into(), offer: Some((1, 1)), ..Default::default() }, ..Default::default() });
+        let pass = ran(&slot, |o| o.open.offer = Some((2, 2)), true);
         if let Some(o) = slot.as_mut() {
             o.done_tab = true;
         }
         land(&mut slot, pass);
         let o = slot.expect("kept");
-        assert_eq!((o.offer, o.done_tab), (Some((2, 2)), true));
+        assert_eq!((o.open.offer, o.done_tab), (Some((2, 2)), true));
     }
 
     #[test]
@@ -157,20 +158,36 @@ mod tests {
         let mut slot = Some(crate::house::orders::Orders { me: "0xa".into(), ..Default::default() });
         let pass = ran(&slot, |o| {
             o.sel = Some("i3".into());
-            o.offer = Some((3, 3));
+            o.open = crate::house::orders::Open { instance: "i3".into(), offer: Some((3, 3)), ..Default::default() };
             o.paste_open = true;
         }, false);
         land(&mut slot, pass.clone());
         let o = slot.clone().expect("kept");
-        assert_eq!((o.sel.as_deref(), o.offer, o.paste_open), (Some("i3"), Some((3, 3)), true));
+        assert_eq!((o.sel.as_deref(), o.open.offer, o.paste_open), (Some("i3"), Some((3, 3)), true));
         let mut slot = Some(crate::house::orders::Orders { me: "0xa".into(), ..Default::default() });
         if let Some(o) = slot.as_mut() {
             o.paste = "typed".into();
             o.sel = Some("i9".into());
+            o.open = crate::house::orders::Open { instance: "i9".into(), ..Default::default() };
         }
         land(&mut slot, pass);
         let o = slot.expect("kept");
-        assert_eq!((o.sel.as_deref(), o.offer, o.paste.as_str()), (Some("i9"), None, "typed"));
+        assert_eq!((o.sel.as_deref(), o.open.offer, o.paste.as_str()), (Some("i9"), None, "typed"));
+    }
+
+    #[test]
+    fn a_read_on_the_open_order_lands_its_readings_and_leaves_the_tab_and_sheets_the_seller_is_on() {
+        use crate::house::orders::{Open, Tab};
+        let mut slot = Some(crate::house::orders::Orders { me: "0xa".into(), sel: Some("i1".into()), open: Open { instance: "i1".into(), tab: Tab::Dispute, sig_settle: "0xsig".into(), ..Default::default() }, ..Default::default() });
+        let pass = ran(&slot, |o| {
+            o.open = Open { instance: "i1".into(), offer: Some((5, 5)), ..Default::default() };
+        }, true);
+        land(&mut slot, pass);
+        let o = slot.clone().expect("kept");
+        assert_eq!((o.open.tab, o.open.sig_settle.as_str(), o.open.offer), (Tab::Dispute, "0xsig", Some((5, 5))), "victim: a seller unlocking again and thrown back to the overview, the pasted signature gone");
+        let act = ran(&slot, |o| o.open.tab = Tab::Record, false);
+        land(&mut slot, act);
+        assert_eq!(slot.expect("kept").open.tab, Tab::Record, "an action of the seller's still moves the tab");
     }
 
     #[test]

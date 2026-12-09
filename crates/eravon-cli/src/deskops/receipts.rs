@@ -5,6 +5,7 @@ use eravon_terms::u256::U256;
 use super::said::Said;
 
 pub const CHAIN_ID: &str = "chainId";
+pub const TX_INDEX: &str = "txIndex";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tx {
@@ -23,6 +24,7 @@ pub struct Tx {
     pub fee: String,
     pub at: u64,
     pub chain: u64,
+    pub tx_index: Option<u64>,
 }
 
 impl Tx {
@@ -71,6 +73,7 @@ pub fn list_on(data: &str, owner: &str, on: Option<u64>) -> Result<Vec<Tx>, Said
                 fee: g("fee"),
                 at: r.field("at").and_then(|x| x.parse().ok()).unwrap_or(r.created),
                 chain,
+                tx_index: r.field(TX_INDEX).and_then(|x| x.parse().ok()),
             }
         })
         .collect();

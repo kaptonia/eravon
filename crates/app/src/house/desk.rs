@@ -66,6 +66,7 @@ pub struct Remind {
     pub owner: String,
     pub key: String,
     pub say: String,
+    pub title: Option<String>,
 }
 
 pub struct Desk {
@@ -112,6 +113,7 @@ pub struct Desk {
     pub pending_url: VecDeque<String>,
     pub pay_cancel: Option<Arc<AtomicBool>>,
     pub pay_step: Arc<AtomicU8>,
+    pub pay_seen: Arc<std::sync::Mutex<Option<(u64, String, eravon_cli::deskops::paypage::Opened)>>>,
     pub chain_at: Arc<AtomicUsize>,
     pub remind: Vec<Remind>,
     pub reminding: Vec<Remind>,
@@ -143,13 +145,24 @@ pub struct Desk {
     pub probes: Vec<Arc<eravon_chain::recall::Recall>>,
     pub missed_at: Option<u64>,
     pub refresh_again: Option<(crate::house::refresh::Cause, Option<String>)>,
-    pub reshow_again: bool,
+    pub reshow_owed: Vec<Kind>,
     pub reshow_open: bool,
+    pub trip: Option<crate::house::refresh::Trip>,
+    pub trip_tail: bool,
+    pub sync_asked: bool,
+    pub sync_said_at: Option<u64>,
+    pub catch_up_due: bool,
+    pub quiet: bool,
+    pub lookout: Option<(String, Vec<crate::house::lookout::Entry>)>,
+    pub watch_at: Option<(std::path::PathBuf, [u8; 32])>,
+    pub bo_sweep_due: bool,
     pub act_open: Option<(String, u64, String)>,
+    pub acts: Option<crate::house::home::Find>,
     pub pl_confirm: bool,
     pub pl_seek: bool,
     pub bo_opening: Option<String>,
     pub bo_open_owed: bool,
+    pub bo_receipt_owed: Option<String>,
     pub focused: bool,
     pub watch_read: bool,
     pub cand_names: (u64, String, Vec<(String, String)>),
@@ -216,6 +229,7 @@ impl Default for Desk {
             pending_url: VecDeque::new(),
             pay_cancel: None,
             pay_step: Arc::new(AtomicU8::new(0)),
+            pay_seen: Arc::new(std::sync::Mutex::new(None)),
             chain_at: Arc::new(AtomicUsize::new(0)),
             remind: Vec::new(),
             reminding: Vec::new(),
@@ -247,13 +261,24 @@ impl Default for Desk {
             probes: Vec::new(),
             missed_at: None,
             refresh_again: None,
-            reshow_again: false,
+            reshow_owed: Vec::new(),
             reshow_open: false,
+            trip: None,
+            trip_tail: false,
+            sync_asked: false,
+            sync_said_at: None,
+            catch_up_due: false,
+            quiet: false,
+            lookout: None,
+            watch_at: None,
+            bo_sweep_due: false,
             act_open: None,
+            acts: None,
             pl_confirm: false,
             pl_seek: false,
             bo_opening: None,
             bo_open_owed: false,
+            bo_receipt_owed: None,
             focused: true,
             watch_read: false,
             cand_names: (u64::MAX, String::new(), Vec::new()),
@@ -369,7 +394,16 @@ impl Desk {
         for n in system {
             let out = |r: &Remind| r.owner == owner && r.key == n.key;
             if !self.remind.iter().chain(&self.reminding).any(out) && !self.reminded.iter().any(|(o, k)| o == owner && *k == n.key) {
-                self.remind.push(Remind { owner: owner.to_string(), key: n.key.clone(), say: crate::house::i18n::library(crate::lang::lang(), &n.say) });
+                self.remind.push(Remind { owner: owner.to_string(), key: n.key.clone(), say: crate::house::i18n::library(crate::lang::lang(), &n.say), title: None });
+            }
+        }
+    }
+
+    pub fn queue_told(&mut self, owner: &str, told: &[crate::house::lookout::Notice]) {
+        for n in told {
+            let out = |r: &Remind| r.owner == owner && r.key == n.id;
+            if !self.remind.iter().chain(&self.reminding).any(out) && !self.reminded.iter().any(|(o, k)| o == owner && *k == n.id) {
+                self.remind.push(Remind { owner: owner.to_string(), key: n.id.clone(), say: n.body.clone(), title: Some(n.title.clone()) });
             }
         }
     }
@@ -422,7 +456,7 @@ mod remind_tests {
     use super::Remind;
 
     fn note(key: &str) -> eravon_home::notes::Note {
-        eravon_home::notes::Note { kind: eravon_home::notes::Kind::Deliver, chain: 1, key: key.to_string(), subject: String::new(), instance: String::new(), say: key.to_string(), deadline: 1, items: Vec::new() }
+        eravon_home::notes::Note { kind: eravon_home::notes::Kind::Deliver, chain: 1, key: key.to_string(), subject: String::new(), instance: String::new(), say: key.to_string(), deadline: 1, items: Vec::new(), act: true }
     }
 
     fn keys(v: &[Remind]) -> Vec<String> {

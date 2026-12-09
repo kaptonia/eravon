@@ -36,7 +36,7 @@ fn refused(said: impl Into<String>) -> MobileError {
 pub trait Listener: Send + Sync {
     fn wake(&self);
     fn turned(&self, events: String);
-    fn notify(&self, title: String, body: String) -> Option<String>;
+    fn notify(&self, id: String, title: String, body: String) -> Option<String>;
     fn open_external(&self, url: String) -> Option<String>;
 }
 
@@ -86,7 +86,7 @@ fn json(s: &str) -> Result<In, MobileError> {
 
 fn host_ports(outbox: &str, listener: &Arc<dyn Listener>) -> Result<(), MobileError> {
     let said = listener.clone();
-    app::notifier::set_host_notifier(move |title, body| match said.notify(title.to_string(), body.to_string()) {
+    app::notifier::set_host_notifier(move |id, title, body| match said.notify(id.to_string(), title.to_string(), body.to_string()) {
         None => Ok(()),
         Some(e) => Err(e),
     });
@@ -151,7 +151,7 @@ impl Engine {
 
     pub fn act(&self, step: String, args: String) -> Result<String, MobileError> {
         let args = if args.trim().is_empty() { In::Obj(Vec::new()) } else { json(&args)? };
-        self.call(move |h| text(&h.act_out(&step, &args)))
+        self.call(move |h| h.act_taken(&step, &args).map(|o| text(&o)))?.map_err(refused)
     }
 
     pub fn family(&self, action: String) -> Result<String, MobileError> {
@@ -161,6 +161,10 @@ impl Engine {
 
     pub fn snapshot(&self, page: String) -> Result<String, MobileError> {
         self.call(move |h| h.snapshot(&page).map(|o| text(&o)))?.map_err(refused)
+    }
+
+    pub fn watch(&self, path: String, key: Option<Vec<u8>>) -> Result<(), MobileError> {
+        self.call(move |h| h.watch(&path, key.as_deref()))?.map_err(refused)
     }
 
     pub fn check_pin(&self, pin: String) -> Result<(), MobileError> {
@@ -311,6 +315,29 @@ impl Engine {
     }
 }
 
+#[derive(uniffi::Record)]
+pub struct WatchNote {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct WatchRound {
+    pub notes: Vec<WatchNote>,
+    pub said: Option<String>,
+}
+
+#[uniffi::export]
+pub fn watch_round(path: String, key: Vec<u8>, now_ms: u64) -> Result<WatchRound, MobileError> {
+    let key = <[u8; 32]>::try_from(key.as_slice()).map_err(|_| refused(format!("the watch key is 32 bytes, not {}", key.len())))?;
+    let path = std::path::Path::new(&path);
+    let list = app::house::lookout::read(path, &key).map_err(refused)?;
+    let (told, next, said) = app::house::lookout::round(&list, now_ms / 1000);
+    app::house::lookout::write(path, &key, &next).map_err(refused)?;
+    Ok(WatchRound { notes: told.into_iter().map(|n| WatchNote { id: n.id, title: n.title, body: n.body }).collect(), said: (!said.is_empty()).then(|| said.join("; ")) })
+}
+
 #[uniffi::export]
 pub fn version() -> String {
     app::about::VERSION.to_string()
@@ -412,7 +439,7 @@ mod tests {
     impl super::Listener for Deaf {
         fn wake(&self) {}
         fn turned(&self, _events: String) {}
-        fn notify(&self, _title: String, _body: String) -> Option<String> {
+        fn notify(&self, _id: String, _title: String, _body: String) -> Option<String> {
             None
         }
         fn open_external(&self, _url: String) -> Option<String> {

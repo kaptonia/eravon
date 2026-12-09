@@ -195,9 +195,7 @@ private fun Recover(host: Host, act: MainActivity, locked: Boolean) {
         }
         byWords && !g.byFile -> {
             Secure()
-            var peek by remember { mutableStateOf(false) }
-            WordsHead(w("IdTabWords"), peek) { peek = !peek }
-            WordsGrid(g.words, !busy, hidden = !peek) { g.words = it }
+            ImportBoard(g.words, !busy) { g.words = it }
             Spacer(Modifier.height(16.dp))
             if (g.words.all { it.isNotBlank() }) {
                 newPin { pin, again ->

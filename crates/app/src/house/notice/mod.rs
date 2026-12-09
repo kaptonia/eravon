@@ -101,7 +101,16 @@ pub fn of_toast(lang: crate::lang::Lang, t: &Toast) -> Notice {
 }
 
 pub fn step_fallback(before: &[Toast], now: &[Toast], e: &str) -> Option<Toast> {
-    (now == before && !before.iter().any(|t| t.head == e)).then(|| Toast { tone: Tone::Bad, head: e.to_string(), next: String::new(), detail: None })
+    let split = named_head(e);
+    let head = split.map_or(e, |(_, said)| said);
+    (now == before && !before.iter().any(|t| t.head == e || t.head == head)).then(|| Toast { tone: Tone::Bad, head: head.to_string(), next: String::new(), detail: split.map(|(name, _)| name.to_string()) })
+}
+
+fn named_head(e: &str) -> Option<(&str, &str)> {
+    let (name, said) = e.split_once(['·', ':'])?;
+    let (name, said) = (name.trim(), said.trim());
+    let named = name.len() > 2 && name.starts_with("E_") && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    (named && !said.is_empty()).then_some((name, said))
 }
 
 pub fn moved() -> Option<Notice> {
@@ -121,9 +130,40 @@ mod tests {
     fn a_step_refused_with_nothing_said_gets_its_words_said_once() {
         let was = vec![toast(Tone::Note, "已保存", None)];
         let got = super::step_fallback(&was, &was, "E_V_DOWN · 下层拒了").expect("nothing said: said now");
-        assert_eq!((got.tone, got.head.as_str()), (Tone::Bad, "E_V_DOWN · 下层拒了"));
+        assert_eq!((got.tone, got.head.as_str(), got.detail.as_deref()), (Tone::Bad, "下层拒了", Some("E_V_DOWN")));
+        assert_eq!(super::step_fallback(&[toast(Tone::Bad, "下层拒了", Some("E_V_DOWN"))], &[toast(Tone::Bad, "下层拒了", Some("E_V_DOWN"))], "E_V_DOWN · 下层拒了"), None, "already said, with its name taken out");
+        for (e, head, name) in [("E_GOODS_ORDERS_LEFT:这件商品已下架", "这件商品已下架", "E_GOODS_ORDERS_LEFT"), ("E_GOODS_ORDERS_LEFT: too many orders left", "too many orders left", "E_GOODS_ORDERS_LEFT")] {
+            let got = super::step_fallback(&was, &was, e).expect("a name and its words joined by a colon");
+            assert_eq!((got.head.as_str(), got.detail.as_deref()), (head, Some(name)), "victim: a seller shown a refusal code in the toast head");
+        }
+        assert_eq!(super::step_fallback(&was, &was, "e_low: 下层拒了").map(|t| t.head), Some("e_low: 下层拒了".to_string()), "no name before the colon: said whole");
         assert_eq!(super::step_fallback(&was, &[toast(Tone::Bad, "x", None)], "e"), None, "the step said something itself");
         assert_eq!(super::step_fallback(&[toast(Tone::Bad, "e", None)], &[toast(Tone::Bad, "e", None)], "e"), None, "already said");
+    }
+
+    #[test]
+    fn a_fallback_toast_says_a_refusal_in_peoples_words_and_keeps_the_name_and_raw_words_in_the_detail() {
+        use crate::lang::Lang;
+        let raw = eravon_cli::send::fee_short(1, "0", "2500000000000000").detail();
+        let coin = eravon_literals::constants::native_of(1).expect("chain 1 has its coin");
+        for sep in [" · ", "·", ":", ": "] {
+            let t = super::step_fallback(&[], &[], &format!("E_V_PRECHECK{sep}{raw}")).expect("said");
+            for lang in [Lang::Zh, Lang::En] {
+                let n = super::of_toast(lang, &t);
+                assert!(n.head.contains(coin), "victim: a buyer told of a fee without the coin to send; {lang:?} {}", n.head);
+                assert!(!n.head.contains("E_V_PRECHECK") && !n.head.contains("wei"), "victim: a buyer shown an error code and a wei count; {lang:?} {}", n.head);
+                assert!(n.detail.starts_with(&format!("E_V_PRECHECK · {raw}")), "{lang:?} {}", n.detail);
+            }
+        }
+        let t = super::step_fallback(&[], &[], "节点没答").expect("said");
+        assert_eq!((t.head.as_str(), t.detail), ("节点没答", None), "a head with no refusal name in it stays as it was");
+        let bare = eravon_cli::fault::Fault::Precheck { gate: eravon_cli::fault::GATE_FEE.into(), why: format!("{coin} 余额 读不出") }.detail();
+        for lang in [Lang::Zh, Lang::En] {
+            let line = crate::house::refusal::line(lang, "E_V_PRECHECK", &bare);
+            assert_eq!(line, crate::house::i18n::filln_in(lang, crate::house::i18n::Key::ErrGateFee, &[coin]), "the fee gate with no gap says the chain's coin; {lang:?}");
+            let none = crate::house::refusal::line(lang, "E_V_PRECHECK", &eravon_cli::fault::Fault::Precheck { gate: eravon_cli::fault::GATE_FEE.into(), why: String::new() }.detail());
+            assert_eq!(none, crate::house::i18n::filln_in(lang, crate::house::i18n::Key::ErrGateFee, &[&crate::house::i18n::get(lang, crate::house::i18n::Key::WlNative).0]), "no coin named: the word for the native coin; {lang:?}");
+        }
     }
 
     #[test]

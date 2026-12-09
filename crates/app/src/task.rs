@@ -126,6 +126,8 @@ pub enum Done {
     Vault(Vault),
     Door(eravon_cli::door::Reply),
     House(Box<crate::house::landed::Landed>),
+    ChainGas { who: crate::key::Address, chain: u64, gas: crate::chainpages::Gas },
+    ChainsGas { who: crate::key::Address, each: Vec<(u64, crate::chainpages::Gas)> },
 }
 
 #[derive(Clone, Debug)]

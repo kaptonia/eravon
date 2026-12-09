@@ -1,5 +1,3 @@
-//! `gro`:K4 的夹具二进制,十二命令照 HARNESS-ROSTER.md。stdout 恰一个正典 JSON 值、无尾换行;答出 0,误用 2。
-//! 形闸与答案都在库里(`galeed_roster::harness`),这里只起进程、写出、给退出码。
 #![forbid(unsafe_code)]
 
 use galeed::json;

@@ -177,6 +177,7 @@ pub struct Shell {
     pub keep_inline: bool,
     pub copies: crate::reads::Held,
     pub archive_asked: bool,
+    pub chain_gas: crate::chainpages::GasReads,
 }
 
 fn documents_folder() -> String {
@@ -265,6 +266,7 @@ impl Shell {
             keep_inline: false,
             copies: crate::reads::Held::default(),
             archive_asked: false,
+            chain_gas: Default::default(),
         }
     }
 
@@ -586,6 +588,7 @@ impl Shell {
             keep_inline: _,
             copies: _,
             archive_asked,
+            chain_gas,
             vault_said: _,
             said: _,
             machine: _,
@@ -599,6 +602,7 @@ impl Shell {
         failed.clear();
         *archive = None;
         *archive_asked = false;
+        *chain_gas = Default::default();
         if !home {
             return;
         }
@@ -673,6 +677,7 @@ impl Shell {
             self.faults.push(f);
         }
         self.credential_tick();
+        self.paylink_seen();
         let mut got = self.tasks.drain_at(now);
         let unkept = eravon_chain::settled::unkept();
         if !unkept.is_empty() {
@@ -757,6 +762,12 @@ impl Shell {
                 }
                 Ok(Done::BackupSeen { path, summary }) => self.backup_peek = Some((path.clone(), summary.clone())),
                 Ok(Done::Door(_)) => {}
+                Ok(Done::ChainGas { who, chain, gas }) => self.chain_gas.landed(*who, *chain, gas.clone()),
+                Ok(Done::ChainsGas { who, each }) => {
+                    for (chain, gas) in each {
+                        self.chain_gas.landed(*who, *chain, gas.clone());
+                    }
+                }
                 Err(f) => self.faults.push(f.clone()),
             }
         }

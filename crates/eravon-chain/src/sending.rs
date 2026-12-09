@@ -24,6 +24,7 @@ pub struct Receipt {
     pub status: u64,
     pub gas_used: u64,
     pub contract: String,
+    pub index: Option<u64>,
 }
 
 pub fn endpoint_for_send(table: &Table) -> R<NodeAt> {
@@ -189,6 +190,7 @@ fn read_receipt(v: &In, tx_hash: &str) -> R<Option<Receipt>> {
             .and_then(|x| x.as_str())
             .unwrap_or_default()
             .to_string(),
+        index: v.get("transactionIndex").and_then(|x| x.as_str()).and_then(|x| seam::read_quantity(x).ok()),
     }))
 }
 
@@ -323,6 +325,14 @@ mod tests {
         fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
             crate::ask::each_question(body, |b| self.answer_one(url, b))
         }
+    }
+
+    #[test]
+    fn a_receipt_carries_its_place_in_the_block_when_the_node_gives_it_and_is_read_without_it() {
+        let read = |t: &str| read_receipt(&eravon_literals::json::read(t.as_bytes()).unwrap(), "0xab").unwrap().unwrap();
+        assert_eq!(read(r#"{"blockNumber":"0x5","gasUsed":"0x1","status":"0x1","transactionIndex":"0x3"}"#).index, Some(3), "victim: a buyer whose two transactions of one block are shown upside down");
+        assert_eq!(read(r#"{"blockNumber":"0x5","gasUsed":"0x1","status":"0x1"}"#).index, None, "a node that leaves it out does not cost the whole receipt");
+        assert_eq!(read(r#"{"blockNumber":"0x5","gasUsed":"0x1","status":"0x1","transactionIndex":"three"}"#).index, None);
     }
 
     #[test]

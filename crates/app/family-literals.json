@@ -35,6 +35,7 @@
   {"role": "derivation-path", "literal": "m/44'/60'/2'/0/0", "at": "app::family::path_text(Author)", "says": "the recorder's key in the family table (project 0)"},
   {"role": "derivation-path", "literal": "m/44'/60'/2'/1/0", "at": "app::family::path_text(Grantee)", "says": "the user's key in the family table (project 0)"},
   {"role": "environment", "literal": "ERAVON_DESK_HOME", "at": "app::home::HOME_ENV", "says": "where the home is, given by the environment"},
+  {"role": "environment", "literal": "ERAVON_DATA", "at": "eravon_os::DATA_VAR", "says": "the folder all of this machine's data is kept in, given by the environment to the window and the command line alike; unset or empty, the system's own place"},
   {"role": "environment", "literal": "ERAVON_TRACE", "at": "app::trace::SINK_ENV", "says": "where the trace goes, given by the environment"},
   {"role": "environment", "literal": "ERAVON_REST_KEYS", "at": "app::chainx::REST_KEYS_ENV", "says": "the desktop's REST keys file, given by the environment when the window starts"},
   {"role": "name", "literal": "eravon-door-", "at": "eravon_os::door::NAME_HEAD", "says": "the head of the desktop door's name, for the command line through the desktop"},

@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,8 +22,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
@@ -40,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
@@ -179,7 +183,9 @@ fun OrderPage(host: Host, act: MainActivity) {
                 }
             }
         }
-        if (list.isNotEmpty()) {
+        if (budget?.optString("form") == "pay") {
+            PayBar(host, act, o, budget, list)
+        } else if (list.isNotEmpty()) {
             val why = list.firstOrNull { !it.optBoolean("enabled") && it.optString("why").isNotEmpty() }?.optString("why")
             BotBar(why) {
                 list.forEachIndexed { i, k ->
@@ -191,6 +197,35 @@ fun OrderPage(host: Host, act: MainActivity) {
         }
     }
     OrderSheets(host, act, o)
+}
+
+@Composable
+private fun PayBar(host: Host, act: MainActivity, o: JSONObject, b: JSONObject, keys: List<JSONObject>) {
+    val ui = host.ui
+    val go = { k: JSONObject ->
+        when (k.optString("act")) {
+            "wallet" -> host.openWallet(b.optString("uri"))
+            "copy" -> act.copy(o.optString("instance"))
+            else -> hit(host, k.optString("act"), OVERVIEW)
+        }
+    }
+    val main = keys.firstOrNull { it.optString("act") == "pay" }
+    val rest = keys.filter { it !== main }
+    val why = keys.firstOrNull { !it.optBoolean("enabled") && it.optString("why").isNotEmpty() }?.optString("why")
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (!why.isNullOrEmpty()) Text(why, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 8.dp))
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            main?.let { k -> Row { MainKey(k.optString("label"), { go(k) }, enabled = k.optBoolean("enabled"), busy = keyBusy(ui, "pay")) } }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (k in rest) {
+                    OutlinedButton(onClick = { go(k) }, enabled = k.optBoolean("enabled") && !keyBusy(ui, k.optString("act")), contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.weight(1f).height(48.dp)) {
+                        Text(k.optString("label"), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -280,10 +315,9 @@ private fun BudgetPart(host: Host, act: MainActivity, o: JSONObject, b: JSONObje
     val cancel = b.obj("cancel")
     if (b.optString("form") == "pay") {
         Qr(b.optString("uri"), 184)
-        val wallet = b.obj("wallet") ?: JSONObject()
-        Item(wallet.optString("label"), sub = if (wallet.optBoolean("enabled")) "" else wallet.optString("why"), enabled = wallet.optBoolean("enabled"), onClick = { host.openWallet(b.optString("uri")) }, trailing = { Icon(Sym.openInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) })
         Kv(w("BoPayAddr"), short(o.optString("instance")), mono = true, copy = o.optString("instance"), act = act)
         Kv(w("BoArrived"), b.optString("waiting"))
+        return
     } else {
         for (f in b.arr("facts").objects()) {
             val v = f.opt("v")
@@ -347,12 +381,14 @@ private fun DisputeTab(host: Host, act: MainActivity, o: JSONObject) {
         SaidNote(s.obj("said"))
         s.text("line")?.let { line ->
             Banner(line, Sym.checkCircle, "ok")
-            val files = s.arr("files").let { a -> (0 until a.length()).map { java.io.File(s.optString("dir"), a.optString(it)) } }
+            val files = sealedFiles(s.arr("files").let { a -> (0 until a.length()).map { a.optString(it) } })
             Item(w("PhonePickFolder"), lead = Sym.folderOpen, onClick = { act.storeFolder(files) { ok -> if (ok == false) ui.say(w("LandIoSay"), bad = true) } }, trailing = { Chev() })
             Item(w("PhoneShare"), lead = Sym.share, onClick = { act.share(files) }, trailing = { Chev() })
         }
     }
 }
+
+fun sealedFiles(paths: List<String>): List<java.io.File> = paths.map { java.io.File(it) }
 
 @Composable
 fun SmallKey(label: String, busy: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
@@ -429,7 +465,9 @@ private fun OrderSheets(host: Host, act: MainActivity, o: JSONObject) {
     o.obj("timeout")?.let { t ->
         Sheet(t.optString("title"), { close("timeout") }) {
             SheetKvList(t.arr("rows"))
-            SheetKeys(t.optString("send"), { hit(host, t.optString("tag")) }, busy = ui.flying(SEND_KIND[t.optString("tag")] ?: ""), back = w("CfBack"), onBack = { close("timeout") })
+            val short = t.optBoolean("short")
+            t.text("line")?.let { Banner(it, if (short) Sym.error else Sym.info, if (short) "bad" else "info", modifier = Modifier.padding(top = 12.dp)) }
+            SheetKeys(t.optString("send"), { hit(host, t.optString("tag")) }, enabled = !short, busy = ui.flying(SEND_KIND[t.optString("tag")] ?: ""), back = w("CfBack"), onBack = { close("timeout") })
         }
     }
     o.obj("handed")?.let { h ->
@@ -442,26 +480,23 @@ private fun OrderSheets(host: Host, act: MainActivity, o: JSONObject) {
     if (sheet == "receipt") {
         val rc = o.obj("basics")?.text("receipt")
         if (rc != null) Sheet(w("BoReceiptQr"), { close("timeout") }) {
+            Text(w("BoReceiptSend"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Qr(rc)
-            SheetKeys(w("PlCopyReceipt"), { act.copy(rc) })
+            SheetKeys(w("PlCopyReceipt"), { act.copy(rc) }, back = w("CfBack"), onBack = { close("timeout") })
         }
     }
     o.obj("sweep")?.let { sw ->
         Sheet(w("BoActSweep"), { close("owed") }) {
-            Text(w("BoToken"), fontSize = 14.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-            val toks = sw.arr("tokens")
-            for (i in 0 until toks.length()) {
-                val p = toks.optJSONArray(i)
-                Item(p.optString(1), onClick = { ui.sweepToken = p.optString(0) }, leading = { RadioButton(selected = ui.sweepToken == p.optString(0), onClick = null) })
-            }
+            sw.text("reading")?.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             SaidNote(sw.obj("said"))
-            val owed = sw.optJSONArray("owed")
-            if (owed != null && sw.optString("token") == ui.sweepToken) {
-                SheetKvList(owed)
-                val zero = sw.optBoolean("empty")
-                SheetKeys(w("BoActSweep"), { hit(host, "sweepSend") }, enabled = !zero, busy = keyBusy(ui, "sweepSend"))
-            } else {
-                SheetKeys(w("BoOwedRead"), { hit(host, "sweep") }, enabled = ui.sweepToken.isNotEmpty(), busy = keyBusy(ui, "sweep"))
+            sw.text("unread")?.let { Banner(it, Sym.warning) }
+            sw.text("nothing")?.let { Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (sw.optBoolean("rereads")) OutlinedButton(onClick = { host.step("bo-sheet", "v" to "sweep") }, enabled = !keyBusy(ui, "sweepSend")) { Text(sw.optString("reread")) }
+            for (r in sw.arr("rows").objects()) {
+                val token = r.optString("token")
+                Item(r.optString("amount"), trailing = {
+                    TextButton(onClick = { ui.sweepToken = token; hit(host, "sweepSend") }, enabled = !keyBusy(ui, "sweepSend")) { Text(w("BoActSweep")) }
+                })
             }
         }
     }
@@ -473,7 +508,7 @@ fun DetailFold(rows: JSONArray?) {
     var open by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 8.dp)) {
         Text(w("ToastDetail"), fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
-        Icon(if (open) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Icon(if (open) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
     if (open) SheetKvList(rows, mono = true)
 }

@@ -159,7 +159,7 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
     let (let_expire, revoke) = (f.many("--let-expire"), f.many("--revoke"));
     let reach = rotate::Reach::of(f, c.chain)?;
     let leave = flag_on(f, "--leave-coins")?;
-    let i = rotate::In { data: &c.data, s: &s, reach: &reach, seat: c.seat, old: &who, now: c.now, let_expire: &let_expire, revoke: &revoke, coins: None };
+    let i = rotate::In { data: &c.data, s: &s, reach: &reach, seat: c.seat, old: &who, now: c.now, let_expire: &let_expire, revoke: &revoke, coins: None, sends: &rotate::BOTH_SEATS };
     rotate::on_home(&i)?;
     let listing = if told && !keep { None } else { Some(rotate::listed(&i)?) };
     let part = match &listing {

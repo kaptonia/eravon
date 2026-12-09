@@ -229,7 +229,7 @@ fn dispute_send(c: &Ctx, f: &Flags) -> R<Out> {
         rows.extend(shared::deliver_rows(c, f, &w, &who, &dispute, "0")?);
     } else {
         let pay = a1::call::erc20_transfer(&fee.token, &instance, &need.to_be())?;
-        let (first, second) = shared::deliver_two(c, f, &w, &who, &pay, &dispute)?;
+        let (first, second) = shared::deliver_two(c, f, &w, &who, &pay, &dispute, None)?;
         rows.push(("feeTx", Out::O(first)));
         if let Some(second) = second {
             rows.push(("dispute", Out::O(second)));

@@ -19,25 +19,58 @@ pub fn fit_width(widest_words: f32, min: f32, max: f32) -> f32 {
     (widest_words + tokens::TAG_PAD).clamp(min, max.max(min))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+impl Align {
+    pub fn at(self, x: f32, w: f32, inner: f32) -> f32 {
+        match self {
+            Align::Left => x,
+            Align::Center => x + (w - inner) / 2.0,
+            Align::Right => x + w - inner,
+        }
+    }
+
+    fn anchor(self, x: f32, w: f32) -> (f32, egui::Align2) {
+        match self {
+            Align::Left => (x, egui::Align2::LEFT_CENTER),
+            Align::Center => (x + w / 2.0, egui::Align2::CENTER_CENTER),
+            Align::Right => (x + w, egui::Align2::RIGHT_CENTER),
+        }
+    }
+
+    fn room(self) -> f32 {
+        if self == Align::Center { tokens::S4 } else { 0.0 }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Column<'a> {
     pub head: &'a str,
     pub width: Col,
-    pub right: bool,
+    pub align: Align,
 }
 
 pub const fn col(head: &str, width: Col) -> Column<'_> {
-    Column { head, width, right: false }
+    Column { head, width, align: Align::Left }
 }
 
 pub const fn col_r(head: &str, width: Col) -> Column<'_> {
-    Column { head, width, right: true }
+    Column { head, width, align: Align::Right }
 }
 
-pub const SEQ: Column<'static> = Column { head: "", width: Col::Px(tokens::SEQ_W), right: true };
-pub const TYPE: Column<'static> = Column { head: "", width: Col::Fit { min: tokens::TYPE_W, max: tokens::TYPE_MAX_W }, right: false };
-pub const MARK: Column<'static> = Column { head: "", width: Col::Px(20.0), right: false };
-pub const CHEV: Column<'static> = Column { head: "", width: Col::Px(16.0), right: true };
+pub const fn col_c(head: &str, width: Col) -> Column<'_> {
+    Column { head, width, align: Align::Center }
+}
+
+pub const SEQ: Column<'static> = Column { head: "", width: Col::Px(tokens::SEQ_W), align: Align::Right };
+pub const TYPE: Column<'static> = Column { head: "", width: Col::Fit { min: tokens::TYPE_W, max: tokens::TYPE_MAX_W }, align: Align::Left };
+pub const MARK: Column<'static> = Column { head: "", width: Col::Px(20.0), align: Align::Left };
+pub const CHEV: Column<'static> = Column { head: "", width: Col::Px(16.0), align: Align::Right };
 
 pub const AUTO_MIN: f32 = 56.0;
 pub const ROW_TWO_H: f32 = 60.0;
@@ -291,7 +324,7 @@ fn measure(ui: &egui::Ui, cols: &[Column], n: usize, row: &mut dyn FnMut(usize) 
         .map(|(j, col)| match col.width {
             Col::Fit { min, max } => Col::Px(fit_width(tag[j], min, max)),
             Col::Auto { .. } if main == Some(j) => Col::Fr(1.0),
-            Col::Auto { min, max } => Col::Px(widest[j].clamp(min, max.max(min))),
+            Col::Auto { min, max } => Col::Px((widest[j] + col.align.room()).clamp(min, max.max(min))),
             w => w,
         })
         .collect();
@@ -303,7 +336,7 @@ fn measure_key(ctx: &egui::Context, spec: &Spec, n: usize) -> u64 {
     (spec.generation, n, crate::flow::words_epoch(ctx), ctx.pixels_per_point().to_bits()).hash(&mut h);
     for col in spec.cols {
         col.head.hash(&mut h);
-        col.right.hash(&mut h);
+        col.align.hash(&mut h);
         std::mem::discriminant(&col.width).hash(&mut h);
         match col.width {
             Col::Px(w) | Col::Fr(w) => w.to_bits().hash(&mut h),
@@ -372,7 +405,7 @@ fn table_body(ui: &mut egui::Ui, id: egui::Id, spec: &Spec, cols: &[Column], m: 
             let sorts = spec.sortable.contains(&ci);
             let ink = if sorts && spec.sorted == Some(ci) { c(C::Ink) } else { c(C::Ink2) };
             if !col.head.is_empty() {
-                let (ax, al) = if col.right { (x + cw, egui::Align2::RIGHT_CENTER) } else { (x, egui::Align2::LEFT_CENTER) };
+                let (ax, al) = col.align.anchor(x, *cw);
                 paint::at(&p, ui, pos2(ax, hr.center().y), al, col.head, Type::Small, ink, *cw);
             }
             if sorts {
@@ -457,7 +490,7 @@ fn table_body(ui: &mut egui::Ui, id: egui::Id, spec: &Spec, cols: &[Column], m: 
             for (ci, ((cell, cw), col)) in this.cells.iter().zip(&ws).zip(cols).enumerate() {
                 if let Cell::Key(words) = cell {
                     let kw = (paint::galley(ui, words, Type::Body, c(C::Ink)).size().x + KEY_PAD).min(*cw);
-                    let kx = if col.right { x + cw - kw } else { x };
+                    let kx = col.align.at(x, *cw, kw);
                     let kr = Rect::from_min_size(pos2(kx, cy - KEY_H / 2.0), vec2(kw, KEY_H));
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(kr).id_salt(rid.with(("key", ci))));
                     if crate::button::key(&mut child, words, crate::button::Role::Secondary, true).clicked() {
@@ -465,7 +498,7 @@ fn table_body(ui: &mut egui::Ui, id: egui::Id, spec: &Spec, cols: &[Column], m: 
                         keyed = true;
                     }
                 } else {
-                    paint_cell(ui, &p, rid, cell, (x, cy), *cw, col.right, (this.gone, hot, this.click));
+                    paint_cell(ui, &p, rid, cell, (x, cy), *cw, col.align, (this.gone, hot, this.click));
                 }
                 x += cw + tokens::CELL_GAP;
             }
@@ -488,10 +521,10 @@ fn table_body(ui: &mut egui::Ui, id: egui::Id, spec: &Spec, cols: &[Column], m: 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_cell(ui: &mut egui::Ui, p: &egui::Painter, id: egui::Id, cell: &Cell, at: (f32, f32), w: f32, right: bool, row: (bool, f32, bool)) {
+fn paint_cell(ui: &mut egui::Ui, p: &egui::Painter, id: egui::Id, cell: &Cell, at: (f32, f32), w: f32, align: Align, row: (bool, f32, bool)) {
     let (x, cy) = at;
     let (gone, hot, click) = row;
-    let (ax, al) = if right { (x + w, egui::Align2::RIGHT_CENTER) } else { (x, egui::Align2::LEFT_CENTER) };
+    let (ax, al) = align.anchor(x, w);
     match cell {
         Cell::Seq(n) => {
             p.text(pos2(x + w, cy), egui::Align2::RIGHT_CENTER, format!("#{n}"), Type::MonoSmall.font(), c(C::Ink3));
@@ -529,7 +562,7 @@ fn paint_cell(ui: &mut egui::Ui, p: &egui::Painter, id: egui::Id, cell: &Cell, a
         Cell::Pill(s, tone) | Cell::PillLive(s, tone) => {
             let live = matches!(cell, Cell::PillLive(..));
             let pw = mark::pill_w(ui, s, live).min(w);
-            let x0 = if right { x + w - pw } else { x };
+            let x0 = align.at(x, w, pw);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(x0, cy - tokens::PILL_H / 2.0), vec2(pw, tokens::PILL_H))));
             if live {
                 mark::pill_live(&mut child, s, *tone);
@@ -550,7 +583,7 @@ fn paint_cell(ui: &mut egui::Ui, p: &egui::Painter, id: egui::Id, cell: &Cell, a
         }
         Cell::Lamp(m, s) => {
             let room = (w - tokens::MARK - tokens::S2).max(0.0);
-            if right {
+            if align == Align::Right {
                 mark::paint_mark(ui.ctx(), p, pos2(x + w - tokens::MARK / 2.0, cy), *m, tokens::MARK);
                 paint::at(p, ui, pos2(x + room, cy), egui::Align2::RIGHT_CENTER, s, Type::Body, c(C::Ink), room);
             } else {

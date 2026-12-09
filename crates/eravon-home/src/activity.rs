@@ -7,16 +7,22 @@ use crate::{Why, Wire};
 pub struct Act {
     pub at: u64,
     pub block: u64,
+    pub tx_index: Option<u64>,
     pub pos: u64,
     pub order: String,
+    pub product: String,
     pub say: String,
     pub tx: String,
     pub unread: Option<Why>,
 }
 
+fn at_block(x: &Act) -> (bool, Option<u64>, u64, &str) {
+    (x.tx_index.is_some(), x.tx_index, x.pos, &x.tx)
+}
+
 impl Act {
     pub fn order_of(a: &Act, b: &Act) -> std::cmp::Ordering {
-        b.unread.is_some().cmp(&a.unread.is_some()).then(b.at.cmp(&a.at)).then(b.block.cmp(&a.block)).then(b.pos.cmp(&a.pos)).then(b.tx.cmp(&a.tx))
+        b.unread.is_some().cmp(&a.unread.is_some()).then(b.at.cmp(&a.at)).then(b.block.cmp(&a.block)).then(at_block(b).cmp(&at_block(a)))
     }
 }
 
@@ -25,7 +31,7 @@ fn rows_of(w: &Wire<'_>, data: &str, me: &str, r: &table::Row) -> Result<Vec<Act
     let mut out: Vec<Act> = detail::record(w, r, o.as_ref())?
         .into_iter()
         .filter(|m| !m.tx.is_empty())
-        .map(|m| Act { at: m.at, block: m.block, pos: m.log_index, order: table::name(r), say: m.say, tx: m.tx, unread: None })
+        .map(|m| Act { at: m.at, block: m.block, tx_index: m.tx_index, pos: m.log_index, order: table::name(r), product: r.product.clone(), say: m.say, tx: m.tx, unread: None })
         .collect();
     let mine: Vec<Act> = local(w, r, o.as_ref())?.into_iter().filter(|x| !out.iter().any(|y| y.tx.eq_ignore_ascii_case(&x.tx))).collect();
     out.extend(mine);
@@ -41,7 +47,7 @@ fn local(w: &Wire<'_>, r: &table::Row, o: Option<&eravon_watch::order::Order>) -
             continue;
         }
         let Some(rc) = eravon_chain::sending::receipt(w.t, w.table, tx).map_err(|e| crate::why(e.name(), e.detail()))? else { continue };
-        out.push(Act { at: detail::chain_time(w, rc.block)?, block: rc.block, pos: 0, order: table::name(r), say: say.to_string(), tx: tx.clone(), unread: None });
+        out.push(Act { at: detail::chain_time(w, rc.block)?, block: rc.block, tx_index: rc.index, pos: 0, order: table::name(r), product: r.product.clone(), say: say.to_string(), tx: tx.clone(), unread: None });
     }
     Ok(out)
 }
@@ -69,7 +75,7 @@ pub fn recent(w: &Wire<'_>, data: &str, me: &str, t: &Result<Table, Why>, n: usi
     for r in &t.rows {
         match rows_of(w, data, me, r) {
             Ok(v) => all.extend(v),
-            Err(e) => unread.push(Act { at: 0, block: 0, pos: 0, order: table::name(r), say: String::new(), tx: String::new(), unread: Some(e) }),
+            Err(e) => unread.push(Act { at: 0, block: 0, tx_index: None, pos: 0, order: table::name(r), product: r.product.clone(), say: String::new(), tx: String::new(), unread: Some(e) }),
         }
     }
     all.sort_by(Act::order_of);

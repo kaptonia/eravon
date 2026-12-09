@@ -1,12 +1,8 @@
 package com.kaptonia.eravon.app
 
-import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Handler
@@ -60,12 +56,15 @@ class Host(private val app: Context) : Listener {
     private val main = Handler(Looper.getMainLooper())
     private var next: ScheduledFuture<*>? = null
     private var engine: Engine? = null
-    private val channel = "reminders"
     var picking: ((Picked?) -> Unit)? = null
     var activity: MainActivity? = null
     var storing: Pair<File, (Boolean?) -> Unit>? = null
 
+    private var started = false
+
     fun start() {
+        if (started) return
+        started = true
         Touch.hit = { touch() }
         exec.execute {
             try {
@@ -73,6 +72,7 @@ class Host(private val app: Context) : Listener {
                 proxy()
                 val e = Engine.start(dirs.home.path, dirs.outbox.path, null, null, now(), this)
                 engine = e
+                runCatching { Watch.resume(app, e) }.onFailure { x -> main.post { ui.say(w("PhoneWatchFailed"), x.message ?: "", bad = true) } }
                 turnHere(e)
             } catch (e: MobileException) {
                 main.post { ui.fatal = said(e) }
@@ -80,8 +80,22 @@ class Host(private val app: Context) : Listener {
                 main.post { ui.fatal = e.toString() }
             }
         }
-        val nm = app.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(channel, "Eravon", NotificationManager.IMPORTANCE_DEFAULT))
+    }
+
+    fun awake(): Boolean = engine != null && ui.vault?.optBoolean("unlocked") == true
+
+    fun watchOn(done: (Boolean) -> Unit) = exec.execute {
+        val e = engine
+        val err = if (e == null) "the engine has not started" else Watch.turnOn(app, e)
+        main.post {
+            if (err != null) ui.say(w("PhoneWatchFailed"), err, bad = true)
+            done(err == null)
+        }
+    }
+
+    fun watchOff(done: () -> Unit) = exec.execute {
+        Watch.turnOff(app, engine)
+        main.post { done() }
     }
 
     private fun now(): ULong = System.currentTimeMillis().toULong()
@@ -160,12 +174,12 @@ class Host(private val app: Context) : Listener {
     }
 
     fun pushUrl(url: String) {
-        if (uniffi.eravon_mobile.isPayLink(url)) ui.payAfresh()
+        if (uniffi.eravon_mobile.isPayLink(url)) ui.payPage = ""
         run { e -> e.pushUrl(url) }
     }
 
     fun openLink(link: String) {
-        ui.payAfresh()
+        ui.payPage = ""
         step("pl-open", "link" to link, face = "paylink")
     }
 
@@ -217,8 +231,8 @@ class Host(private val app: Context) : Listener {
                 "export" -> ui.exports = page
                 "settings" -> ui.settings = page
             }
-            val said = ui.settings?.optJSONObject("settings")?.optJSONObject("said")
-            ui.strip = Strips.seen(ui.strip, unlocked, snap == "settings" && ui.stripLanded == ui.stripAsked && !ui.reading("settings"), said?.optString("detail"), said?.optString("tone"), System.currentTimeMillis())
+            val said = ui.settings?.optJSONObject("shown")?.optJSONObject("said")
+            ui.strip = Strips.seen(ui.strip, unlocked, snap == "settings" && ui.stripLanded == ui.stripAsked && !ui.reading("settings"), said?.optString("text"), said?.optString("tone"), System.currentTimeMillis())
             if (keyWaiting != null && ui.key.waiting) {
                 ui.key.waiting = false
                 ui.key.storing = File(keyWaiting)
@@ -237,7 +251,10 @@ class Host(private val app: Context) : Listener {
         main.post { ui.wiz.shown = words }
     }
 
-    fun go(page: String) = act("page", JSONObject().put("to", page))
+    fun go(page: String) {
+        if (page == "paylink" && ui.page != "paylink") ui.payPage = ""
+        act("page", JSONObject().put("to", page))
+    }
 
     fun step(step: String, vararg args: Pair<String, String>, face: String = "", done: (JSONObject) -> Unit = {}) {
         val j = JSONObject()
@@ -283,6 +300,8 @@ class Host(private val app: Context) : Listener {
     fun backupStored(stored: Boolean) = run { e -> e.backupStored(stored) }
 
     fun keyStored(stored: Boolean) = run { e -> e.keyStored(stored) }
+
+    fun closeCard() = run { e -> e.closeCard() }
 
     fun section(s: String) = act("set-section", JSONObject().put("s", s))
 
@@ -361,17 +380,7 @@ class Host(private val app: Context) : Listener {
         }
     }
 
-    override fun notify(title: String, body: String): String? {
-        val nm = app.getSystemService(NotificationManager::class.java)
-        val asked = android.os.Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        if (asked || !nm.areNotificationsEnabled()) {
-            return "E_APP_NOTIFY · notifications are not allowed"
-        }
-        val n = android.app.Notification.Builder(app, channel).setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle(title).setContentText(body).setAutoCancel(true)
-            .setContentIntent(android.app.PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)).build()
-        nm.notify((title + body).hashCode(), n)
-        return null
-    }
+    override fun notify(id: String, title: String, body: String): String? = Watch.post(app, id, title, body)
 
     override fun openExternal(url: String): String? {
         return try {

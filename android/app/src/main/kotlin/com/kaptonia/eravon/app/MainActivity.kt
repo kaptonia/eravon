@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +36,8 @@ import java.io.File
 import kotlinx.coroutines.delay
 
 data class Picked(val name: String, val file: File)
+
+private const val OCTETS = "application/octet-stream"
 
 class MainActivity : ComponentActivity() {
     private val host: Host get() = (application as EravonApp).host
@@ -82,6 +86,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        host.start()
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) take(intent)
         host.activity = this
         setContent { EravonTheme(host.ui.vault?.optString("look") ?: "") { Root(host, this) } }
@@ -133,12 +138,17 @@ class MainActivity : ComponentActivity() {
         openTree.launch(null)
     }
 
-    fun storeFolder(files: List<File>, done: (Boolean?) -> Unit) {
-        folderDone = { uri -> done(if (uri == null) null else runCatching { files.all { writeInto(uri, it) } }.getOrDefault(false)) }
+    fun storeFolder(files: List<File>, done: (Boolean?) -> Unit) = storeTyped(files.map { it to OCTETS }, done)
+
+    fun storeTyped(files: List<Pair<File, String>>, done: (Boolean?) -> Unit) {
+        folderDone = { uri -> done(if (uri == null) null else runCatching { files.all { (f, mime) -> writeInto(uri, f, mime) } }.getOrDefault(false)) }
         openTree.launch(null)
     }
 
-    fun share(files: List<File>) {
+    fun share(files: List<File>) = shareTyped(files.map { it to OCTETS })
+
+    fun shareTyped(typed: List<Pair<File, String>>) {
+        val files = typed.map { it.first }
         val dir = host.dirs.fresh(File(cacheDir, "share"))
         val uris = ArrayList(files.map { f ->
             val to = File(dir, f.name)
@@ -150,14 +160,14 @@ class MainActivity : ComponentActivity() {
         } else {
             Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
         }
-        send.type = "application/octet-stream"
+        send.type = typed.map { it.second }.distinct().singleOrNull() ?: "*/*"
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, null))
     }
 
-    private fun writeInto(tree: Uri, f: File): Boolean {
+    private fun writeInto(tree: Uri, f: File, mime: String): Boolean {
         val doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val made = DocumentsContract.createDocument(contentResolver, doc, "application/octet-stream", f.name) ?: return false
+        val made = DocumentsContract.createDocument(contentResolver, doc, mime, f.name) ?: return false
         return contentResolver.openOutputStream(made)?.use { out -> f.inputStream().use { it.copyTo(out) }; true } ?: false
     }
 
@@ -264,6 +274,7 @@ class MainActivity : ComponentActivity() {
 fun Root(host: Host, act: MainActivity) {
     val ui = host.ui
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
         val fatal = ui.fatal
         val step = wizardStep(ui)
         LaunchedEffect(step) {
@@ -275,6 +286,7 @@ fun Root(host: Host, act: MainActivity) {
                 ui.enabling = false
                 ui.changing = false
                 ui.security = false
+                closeWords(ui)
             } else {
                 ui.gate.bioAsked = false
             }
@@ -308,6 +320,7 @@ fun Root(host: Host, act: MainActivity) {
             else -> MainScreen(host, act)
         }
         if (!(fatal == null && ui.fresh && ui.vault != null && ui.card == "none" && step == null)) Said(ui, Modifier.align(Alignment.BottomCenter))
+        }
     }
 }
 

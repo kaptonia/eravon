@@ -68,3 +68,77 @@ fn the_count_online_takes_only_chains_read_and_up() {
     assert!(!cp::Online::of(&[], read).all(), "no chain is not all online");
     assert_eq!(cp::order(vec![(7, 2u8), (5, 0), (6, 1), (8, 2)], |c| c.1), vec![(5, 0), (6, 1), (7, 2), (8, 2)], "ranked, and kept in their order within a rank");
 }
+
+fn r39_author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
+    let at = std::env::temp_dir().join(format!("eravon-r39-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&at);
+    std::fs::create_dir_all(&at).expect("a scratch folder");
+    super::vault_open();
+    let ctx = eravon_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(eravon_ui::skin::dress(&ctx));
+    super::seated(&mut shell, &at.join("author"));
+    assert!(matches!(app::action::apply(&mut shell, app::action::Action::OpenHome { root: at.join("author").display().to_string() }), app::action::Applied::Homed { .. }));
+    (shell, at)
+}
+
+#[test]
+fn each_chain_shows_its_own_gas_and_the_writing_chain_the_reading_the_sync_shows() {
+    if super::alone_in(module_path!(), "each_chain_shows_its_own_gas_and_the_writing_chain_the_reading_the_sync_shows") {
+        return;
+    }
+    use eravon_seal::ground::{Chain, Standing};
+    let (mut s, _) = r39_author("gas");
+    s.settings.put_chain(Chain::new(10, Standing::Watch, [0x11; 20], 0));
+    s.settings.put_chain(Chain::new(777_777, Standing::Watch, [0x22; 20], 0));
+    s.settings.put_chain(Chain::new(8453, Standing::Watch, [0x33; 20], 0));
+    let who = s.anchor.expect("a signing key");
+    s.chain_gas.landed(app::key::Address([0x99; 20]), 8453, app::chainpages::Gas::Held(7));
+    s.chain_gas.landed(who, 10, app::chainpages::Gas::Held(0));
+    s.chain_gas.landed(who, 777_777, app::chainpages::Gas::Held(1_500_000_000_000_000_000));
+    let chains = s.settings.chains.len();
+    let ctx = eravon_ui::egui::Context::default();
+    let _ = eravon_ui::skin::dress(&ctx);
+    let place = app::nav::Place::Settings(app::nav::Section::Network);
+    let (s, g) = app::window::probe_face(&ctx, s, place, 1180.0, 4000.0);
+    let texts: Vec<&str> = g.texts.iter().map(String::as_str).collect();
+    assert_eq!(texts.iter().filter(|x| **x == app::lang::t(app::lang::Key::IdGas)).count(), chains, "one gas row on each chain: {texts:?}");
+    assert!(texts.iter().any(|x| x.starts_with('0') && x.ends_with(" ETH")), "a preset chain with none says 0 in ETH: {texts:?}");
+    assert!(texts.iter().any(|x| x.starts_with("1.5") && !x.contains("ETH")), "a chain added by hand: the bare number: {texts:?}");
+    assert!(texts.contains(&app::lang::t(app::lang::Key::SetNotRead)), "a reading for another key is not this key's");
+    let mut s = s;
+    s.chain_gas.landed(who, 8453, app::chainpages::Gas::Failed("refused".into()));
+    let (s, g) = app::window::probe_face(&ctx, s, place, 1180.0, 4000.0);
+    assert!(g.texts.iter().any(|x| *x == app::lang::fill1(app::lang::Key::SetReadFailedNow, "refused")), "a read that failed says why");
+    let mut s = s;
+    s.anchor = None;
+    let (_, g) = app::window::probe_face(&ctx, s, place, 1180.0, 4000.0);
+    assert!(!g.texts.iter().any(|x| x == app::lang::t(app::lang::Key::IdGas)), "no key to pay gas: no gas row");
+}
+
+#[test]
+fn a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_are_read_through() {
+    if super::alone_in(module_path!(), "a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_are_read_through") {
+        return;
+    }
+    use eravon_seal::ground::{Chain, Standing};
+    eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+    let (mut s, _) = r39_author("rest-gas");
+    s.settings.put_chain(Chain::new(777_777, Standing::Watch, [0x22; 20], 0));
+    let added = app::action::apply(&mut s, app::action::Action::AddRest { chain: "777777".into(), base: "https://127.0.0.1:1/v2/api".into(), key: app::secret::Secret::of("r39-rest-gas") });
+    assert!(matches!(added, app::action::Applied::RestAdded { .. }), "{added:?}");
+    let no_nodes = app::lang::t(app::lang::Key::FaultWhatNoEndpoint).to_string();
+    for on in [true, false] {
+        s.commit_settings(|x| x.rest_on = on).expect("the REST switch");
+        let _ = s.drain();
+        assert!(matches!(app::action::apply(&mut s, app::action::Action::ReadChainGas), app::action::Applied::Started(app::task::Kind::ChainGas)));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while s.tasks.in_flight(app::task::Kind::ChainGas) && std::time::Instant::now() < deadline {
+            let _ = s.drain();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let _ = s.drain();
+        let got = s.chain_gas.each.iter().find(|(c, _)| *c == 777_777).map(|(_, g)| g.clone());
+        let Some(app::chainpages::Gas::Failed(why)) = got else { panic!("REST {on}: the row says it was not read: {got:?}") };
+        assert_eq!(why == no_nodes, !on, "REST {on}: nodes unset is said only when the chain has no node in the table its contracts are read through: {why}");
+    }
+}

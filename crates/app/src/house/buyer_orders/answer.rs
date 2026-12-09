@@ -237,6 +237,10 @@ pub(super) fn due_word(d: &eravon_watch::pool::Due) -> &'static str {
 
 impl BOrders {
     pub fn rows(&self) -> Out {
+        self.rows_on(None)
+    }
+
+    pub fn rows_on(&self, sheet: Option<&str>) -> Out {
         let mut m: Vec<(&'static str, Out)> = vec![("doneTab", Out::B(self.done_tab))];
         let mut sr = vec![("from", Out::S(self.from.clone())), ("q", Out::S(self.q.clone())), ("to", Out::S(self.to.clone()))];
         if let Some(e) = self.search_said() {
@@ -250,6 +254,9 @@ impl BOrders {
         }
         if let Some(o) = &self.open {
             let mut v: Vec<(&'static str, Out)> = vec![("instance", Out::S(o.instance.clone())), ("tab", Out::S(o.tab.word().into()))];
+            if let Some(w) = sheet {
+                v.push(("sheet", Out::S(w.into())));
+            }
             if let Some(r) = self.find(&o.instance) {
                 v.push(("acts", Out::A(acts(r).iter().map(|a| Out::S((*a).into())).collect())));
                 v.push(("pastLacks", Out::A(past_lacks(r).iter().map(|a| Out::S((*a).into())).collect())));

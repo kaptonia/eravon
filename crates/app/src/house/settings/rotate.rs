@@ -34,6 +34,33 @@ pub struct RotView {
     pub unfinished: bool,
     pub backup_again: bool,
     pub left_on: Vec<String>,
+    pub local: Vec<eravon_store::vault::Seat>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cell {
+    Text(String),
+    Figure(String),
+    Mono(String),
+}
+
+impl Cell {
+    pub fn text(&self) -> &str {
+        match self {
+            Cell::Text(s) | Cell::Figure(s) | Cell::Mono(s) => s,
+        }
+    }
+}
+
+pub fn unread_why(lang: crate::house::i18n::Lang, state: &str, detail: &str) -> Option<String> {
+    if state != "unread" || detail.is_empty() {
+        return None;
+    }
+    match detail.split_once(':') {
+        Some((name, rest)) if name.starts_with("E_") => Some(crate::house::refusal::line(lang, name, rest)),
+        _ if lang == crate::house::i18n::Lang::Zh => Some(detail.to_string()),
+        _ => None,
+    }
 }
 
 impl RotView {
@@ -56,6 +83,77 @@ impl RotView {
 
     pub fn awaiting(&self) -> bool {
         self.unfinished || self.chains.iter().any(|c| c.2 == "awaitingAccession") || !self.unswept.is_empty() || !self.owed.is_empty() || self.owed_other > 0
+    }
+
+    pub fn blocked(&self) -> bool {
+        self.refused.iter().any(|(_, n, _)| n == eravon_cli::vaultverbs::rotate::E_ROTATE_DESKTOP)
+    }
+
+    pub fn seat_groups(&self, lang: crate::house::i18n::Lang, keep: bool) -> Vec<(u64, String, Vec<(String, Cell)>)> {
+        if !keep {
+            return Vec::new();
+        }
+        self.groups(lang, self.new.is_empty())
+    }
+
+    pub fn groups(&self, lang: crate::house::i18n::Lang, listing: bool) -> Vec<(u64, String, Vec<(String, Cell)>)> {
+        use crate::house::i18n::Key;
+        let t = |k: Key| crate::house::i18n::get(lang, k).0;
+        let st = |w: &str| crate::house::i18n::get_named(lang, &format!("id.rotSt.{w}")).0;
+        let mut order: Vec<(u64, String)> = Vec::new();
+        for (n, c, ..) in &self.chains {
+            if !order.iter().any(|(x, _)| x == c) {
+                order.push((*c, crate::house::coin::chain_name_in(lang, *c, Some(n))));
+            }
+        }
+        for (c, _) in &self.former_on {
+            if !order.iter().any(|(x, _)| x == c) {
+                order.push((*c, crate::house::coin::chain_name_in(lang, *c, None)));
+            }
+        }
+        order
+            .into_iter()
+            .map(|(chain, name)| {
+                let mut rows: Vec<(String, Cell)> = Vec::new();
+                for (_, _, w, d, seat) in self.chains.iter().filter(|x| x.1 == chain) {
+                    let mut said = st(w);
+                    if let Some(why) = unread_why(lang, w, d) {
+                        said = format!("{said} \u{b7} {why}");
+                    }
+                    if let Some((_, _, step, why)) = self.stops_on.iter().find(|x| x.0 == chain && x.1 == *seat) {
+                        let at = match step.as_str() {
+                            eravon_cli::vaultverbs::rotate::STEP_READ => t(Key::IdRotateStepRead),
+                            eravon_cli::vaultverbs::rotate::STEP_DECLARE => t(Key::IdRotateStepDeclare),
+                            _ => t(Key::IdRotateStepAccede),
+                        };
+                        said = format!("{said} \u{b7} {}", crate::house::i18n::filln_in(lang, Key::IdRotateStopAt, &[&at]));
+                        if let Some((n, rest)) = why.split_once(':') {
+                            said = format!("{said} \u{b7} {}", crate::house::refusal::line(lang, n, rest));
+                        }
+                    }
+                    rows.push((seat_word(lang, *seat), Cell::Text(said)));
+                }
+                if listing {
+                    if let Some(n) = self.counts.iter().find(|x| x.chain == chain) {
+                        rows.push((t(Key::IdRotateOrders), Cell::Figure(n.orders.to_string())));
+                        rows.push((t(Key::IdRotateOffers), Cell::Figure(n.offers.to_string())));
+                        rows.push((t(Key::IdRotateDeposits), Cell::Figure(n.deposits.to_string())));
+                        rows.push((t(Key::IdRotateCases), Cell::Figure(n.cases.to_string())));
+                        if n.handed > 0 {
+                            rows.push((t(Key::IdRotateHanded), Cell::Figure(n.handed.to_string())));
+                        }
+                    }
+                }
+                if let Some((_, k)) = self.former_on.iter().find(|x| x.0 == chain) {
+                    rows.push((t(Key::IdRotateFormerOn), Cell::Mono(k.clone())));
+                }
+                (chain, name, rows)
+            })
+            .collect()
+    }
+
+    pub fn refused_lines(&self, lang: crate::house::i18n::Lang) -> Vec<String> {
+        self.refused.iter().map(|(seat, name, why)| format!("{} \u{b7} {}", seat_word(lang, *seat), refused_line(lang, name, why))).collect()
     }
 
     pub fn opens_on_resume(&self) -> bool {
@@ -104,6 +202,18 @@ impl RotView {
     }
 }
 
+pub fn refused_line(lang: crate::house::i18n::Lang, name: &str, why: &str) -> String {
+    let line = crate::house::refusal::line(lang, name, why);
+    match crate::house::refusal::next(lang, name).filter(|_| name == eravon_cli::vaultverbs::rotate::E_ROTATE_DESKTOP) {
+        Some(next) => format!("{line} \u{b7} {next}"),
+        None => line,
+    }
+}
+
+pub fn seat_word(lang: crate::house::i18n::Lang, seat: eravon_store::vault::Seat) -> String {
+    crate::house::i18n::get(lang, if seat == eravon_store::vault::Seat::Seller { crate::house::i18n::Key::IdSeatAuthor } else { crate::house::i18n::Key::IdSeatGrantee }).0
+}
+
 fn ids<'a>(it: impl Iterator<Item = &'a String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for x in it {
@@ -112,6 +222,10 @@ fn ids<'a>(it: impl Iterator<Item = &'a String>) -> Vec<String> {
         }
     }
     out
+}
+
+pub fn sends() -> &'static [eravon_store::vault::Seat] {
+    if crate::house::i18n::is_phone() { &[eravon_store::vault::Seat::Buyer] } else { &eravon_cli::vaultverbs::rotate::BOTH_SEATS }
 }
 
 fn said(f: eravon_cli::fault::Fault) -> Said {
@@ -123,7 +237,7 @@ fn said(f: eravon_cli::fault::Fault) -> Said {
 
 impl Settings {
     pub fn rotate_list(&mut self, data: &str, s: &eravon_vault::session::Session, now: u64) {
-        let i = eravon_cli::vaultverbs::rotate::In { data, s, reach: &eravon_cli::vaultverbs::rotate::Reach::default(), seat: self.seat.store(), old: &self.me, now, let_expire: &[], revoke: &[], coins: Some(&[]) };
+        let i = eravon_cli::vaultverbs::rotate::In { data, s, reach: &eravon_cli::vaultverbs::rotate::Reach::default(), seat: self.seat.store(), old: &self.me, now, let_expire: &[], revoke: &[], coins: Some(&[]), sends: sends() };
         let me = self.me.clone();
         self.rotate = Some(eravon_cli::vaultverbs::rotate::listed(&i).and_then(|(from, n, l)| eravon_cli::vaultverbs::rotate::part_way(data, &me, &from, &l).map(|part| ((from, n, l), part))).map_err(said).map(|((_, _, l), part)| RotView {
             unfinished: part,
@@ -149,6 +263,7 @@ impl Settings {
             unswept: l.unswept.clone(),
             stranded: l.stranded.iter().map(|(k, c, _)| (k.clone(), *c)).collect(),
             refused: l.refused.clone(),
+            local: l.local.clone(),
             ..RotView::default()
         }));
     }
@@ -156,7 +271,7 @@ impl Settings {
     #[allow(clippy::too_many_arguments)]
     pub fn rotate_go(&mut self, data: &str, s: &eravon_vault::session::Session, keep: bool, let_expire: &[String], revoke: &[String], leave: bool, now: u64) {
         let reach = eravon_cli::vaultverbs::rotate::Reach::default();
-        let i = eravon_cli::vaultverbs::rotate::In { data, s, reach: &reach, seat: self.seat.store(), old: &self.me, now, let_expire, revoke, coins: None };
+        let i = eravon_cli::vaultverbs::rotate::In { data, s, reach: &reach, seat: self.seat.store(), old: &self.me, now, let_expire, revoke, coins: None, sends: sends() };
         let left_on = if leave && keep { eravon_cli::vaultverbs::rotate::held_on(&i) } else { Vec::new() };
         let none: [String; 0] = [];
         let i = if leave { eravon_cli::vaultverbs::rotate::In { coins: Some(&none), ..i } } else { i };
@@ -195,6 +310,21 @@ mod tests {
     }
 
     #[test]
+    fn with_keeping_off_no_seat_row_is_listed_on_either_face() {
+        use crate::house::i18n::Lang;
+        let v = one_chain_took_the_other_did_not(false);
+        for lang in [Lang::Zh, Lang::En] {
+            assert!(v.seat_groups(lang, false).is_empty(), "victim: a desktop user making a fresh identity told a mainnet seat is still to do");
+            assert_eq!(v.seat_groups(lang, true).len(), 1);
+            assert_eq!(v.seat_groups(lang, true), v.groups(lang, true));
+        }
+        for (face, src) in [("desktop", include_str!("../../window/house/settings.rs")), ("phone", include_str!("../shown/settings.rs"))] {
+            assert!(src.contains(".seat_groups(lang,"), "the {face} card asks the house whether to list seat rows");
+            assert!(!src.contains(".groups(lang,"), "the {face} card lists seat rows by its own rule");
+        }
+    }
+
+    #[test]
     fn a_change_left_part_way_opens_on_going_on_with_it() {
         let left = one_chain_took_the_other_did_not(true);
         assert!(left.awaiting() && left.opens_on_resume());
@@ -204,5 +334,45 @@ mod tests {
         assert!(done.awaiting() && !done.opens_on_resume(), "after a run the card shows the run");
         let out = String::from_utf8(eravon_literals::json::write(&left.out())).expect("text");
         assert!(out.contains("\"unfinished\":true"), "{out}");
+    }
+
+    #[test]
+    fn an_unread_network_says_why_and_a_read_one_says_its_state() {
+        use crate::house::i18n::Lang;
+        assert_eq!(super::unread_why(Lang::Zh, "unread", "没有这条链的节点").as_deref(), Some("没有这条链的节点"));
+        assert_eq!(super::unread_why(Lang::En, "unread", "没有这条链的节点"), None);
+        let named = super::unread_why(Lang::En, "unread", "E_CHAIN_WRONG:节点在链 1,所选的网在链 11155111").expect("named");
+        assert!(!named.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{named}");
+        assert_eq!(super::unread_why(Lang::Zh, "attempt", ""), None);
+    }
+
+    #[test]
+    fn each_chain_row_says_its_state_in_words_on_every_face() {
+        use crate::house::i18n::Lang;
+        let v = one_chain_took_the_other_did_not(false);
+        for lang in [Lang::Zh, Lang::En] {
+            let groups = v.groups(lang, true);
+            assert_eq!(groups.len(), 1);
+            for (k, c) in &groups[0].2 {
+                assert!(!c.text().contains("attempt") && !k.is_empty(), "victim: a phone user reading an inner word on the rotation sheet: {k} {c:?}");
+                assert_eq!(c.text(), crate::house::i18n::get_named(lang, "id.rotSt.attempt").0);
+            }
+        }
+        assert_eq!(crate::house::i18n::get_named(Lang::Zh, "id.rotSt.attempt").0, "待办");
+    }
+
+    #[test]
+    fn a_seat_this_end_does_not_send_for_blocks_the_run_and_is_said_by_seat() {
+        use crate::house::i18n::Lang;
+        let free = one_chain_took_the_other_did_not(false);
+        assert!(!free.blocked());
+        let held = RotView { refused: vec![(Seat::Seller, eravon_cli::vaultverbs::rotate::E_ROTATE_DESKTOP.to_string(), "seller 席用过(商品)".into())], ..one_chain_took_the_other_did_not(false) };
+        assert!(held.blocked(), "victim: a phone buyer pressing a rotation that can only fail");
+        for lang in [Lang::Zh, Lang::En] {
+            let lines = held.refused_lines(lang);
+            assert_eq!(lines.len(), 1);
+            assert!(lines[0].starts_with(&super::seat_word(lang, Seat::Seller)), "{lines:?}");
+            assert!(!lines[0].contains("E_V_"), "{lines:?}");
+        }
     }
 }

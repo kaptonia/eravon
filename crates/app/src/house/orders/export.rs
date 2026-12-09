@@ -60,8 +60,8 @@ impl Orders {
             Err(w) => {
                 let s = said(w);
                 self.said = Some(s.clone());
-                self.exported = Some(Err(s));
-                self.seal_next = None;
+                self.open.exported = Some(Err(s));
+                self.open.seal_next = None;
                 false
             }
         }
@@ -69,10 +69,10 @@ impl Orders {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn export_now(&mut self, data: &str, addr: &str, now: u64, id: &str, dir: &str, plan: eravon_standard::proposal::Plan, post: crate::house::ask::Post, confirmed: bool) -> bool {
-        if let (true, Some(w)) = (dir.is_empty(), &self.export_why) {
+        if let (true, Some(w)) = (dir.is_empty(), &self.open.export_why) {
             self.said = Some(w.clone());
-            self.exported = Some(Err(w.clone()));
-            self.seal_next = None;
+            self.open.exported = Some(Err(w.clone()));
+            self.open.seal_next = None;
             return false;
         }
         let unopened = match &post {
@@ -81,13 +81,13 @@ impl Orders {
         };
         match export_plan(data, addr, self.wire_sel(data, addr).map(|w| w.chain_id).unwrap_or_else(|_| crate::house::coin::here(data, addr)), dir, now, id, &plan, unopened.as_deref(), confirmed, &self.ticket) {
             Ok((p, face)) => {
-                self.ask = None;
+                self.open.ask = None;
                 self.said = Some(Said::ok(exported_say(&p, &face)));
-                self.exported = Some(Ok(p));
-                self.originals = plan.originals.iter().map(|o| o.name.clone()).collect();
-                if let (true, Some(s)) = (matches!(plan.verb, "commit" | "claimDelivery"), self.seal_next.take()) {
-                    self.sealable = Some(s);
-                    self.sealed = None;
+                self.open.exported = Some(Ok(p));
+                self.open.originals = plan.originals.iter().map(|o| o.name.clone()).collect();
+                if let (true, Some(s)) = (matches!(plan.verb, "commit" | "claimDelivery"), self.open.seal_next.take()) {
+                    self.open.sealable = Some(s);
+                    self.open.sealed = None;
                 }
                 if let crate::house::ask::Post::Settle(of) = post {
                     self.settled(data, addr, now, of);
@@ -95,14 +95,14 @@ impl Orders {
                 true
             }
             Err(e) if e.name == eravon_cli::company::TIME_ASK => {
-                self.ask = Some(crate::house::ask::TimeAsk { say: e.detail.clone(), replay: crate::house::ask::Replay::Plan { id: id.to_string(), dir: dir.to_string(), plan, post } });
+                self.open.ask = Some(crate::house::ask::TimeAsk { say: e.detail.clone(), replay: crate::house::ask::Replay::Plan { id: id.to_string(), dir: dir.to_string(), plan, post } });
                 self.said = Some(e);
                 false
             }
             Err(e) => {
                 self.said = Some(e.clone());
-                self.exported = Some(Err(e));
-                self.seal_next = None;
+                self.open.exported = Some(Err(e));
+                self.open.seal_next = None;
                 false
             }
         }
@@ -115,23 +115,23 @@ impl Orders {
             return;
         }
         let view = OfferView { preview: Err(Said::bad("E_DISPUTE_UNPOSTED", crate::house::i18n::t(crate::house::i18n::Key::OrdersOfferInProposal))), digest: eravon_standard::order::hex_of(&of.digest) };
-        if let Some(m) = self.settle.as_mut() {
+        if let Some(m) = self.open.settle.as_mut() {
             m.offer = Some(Ok(view));
         }
     }
 
     pub fn ask_answer(&mut self, data: &str, addr: &str, now: u64, go: bool) {
-        let Some(a) = self.ask.take() else { return };
+        let Some(a) = self.open.ask.take() else { return };
         if !go {
-            self.seal_next = None;
+            self.open.seal_next = None;
             self.said = Some(Said::ok(crate::house::i18n::t(crate::house::i18n::Key::SaidCanceled)));
             return;
         }
         if let crate::house::ask::Replay::Plan { id, dir, plan, post } = a.replay {
             if self.export_now(data, addr, now, &id, &dir, plan, post, true) {
-                self.deliver = None;
-                self.card = None;
-                self.evidence = None;
+                self.open.deliver = None;
+                self.open.card = None;
+                self.open.evidence = None;
             }
         }
     }

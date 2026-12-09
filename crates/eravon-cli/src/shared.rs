@@ -498,7 +498,7 @@ pub fn deliver_rows(
 }
 
 #[allow(clippy::type_complexity)]
-pub fn deliver_two(c: &Ctx, f: &Flags, w: &Wire, who: &str, first: &Call, second: &Call) -> R<(Vec<(&'static str, Out)>, Option<Vec<(&'static str, Out)>>)> {
+pub fn deliver_two(c: &Ctx, f: &Flags, w: &Wire, who: &str, first: &Call, second: &Call, plan: Option<&crate::send::Plan>) -> R<(Vec<(&'static str, Out)>, Option<Vec<(&'static str, Out)>>)> {
     if !crate::send::asked(f) {
         return Ok((deliver_rows(c, f, w, who, first, "0")?, None));
     }
@@ -507,7 +507,10 @@ pub fn deliver_two(c: &Ctx, f: &Flags, w: &Wire, who: &str, first: &Call, second
     }
     let mut each: Vec<Vec<(&'static str, Out)>> = Vec::new();
     let txs = crate::send::series([first, second], |call| {
-        let d = crate::send::deliver(c, f, w, who, call, "0")?;
+        let d = match plan {
+            Some(p) => crate::send::deliver_pinned(c, f, w, who, call, "0", &p.leg(each.len()))?,
+            None => crate::send::deliver(c, f, w, who, call, "0")?,
+        };
         let mut r = tx_rows(call, "0");
         r.extend(d.rows());
         each.push(r);
@@ -647,6 +650,10 @@ pub fn units_names(x: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
+pub fn orders_left(l: eravon_watch::limit::Left) -> Out {
+    Out::O(vec![("n", Out::N(l.n())), ("state", Out::S(l.word().into()))])
+}
+
 #[cfg(test)]
 mod open_by_tests {
     use super::*;
@@ -705,5 +712,22 @@ mod launch_chain {
         let call = format!("{}{e}{}{}", eravon_literals::literals::PREFIX_LAUNCH, eravon_literals::literals::LAUNCH_BACK, eravon_terms::form::b64url_encode(b"https://shop.example/"));
         assert_eq!(super::link_chain(&plain).ok(), Some(11_155_111));
         assert_eq!(super::link_chain(&call).ok(), Some(11_155_111), "victim: a home with several chains given a call form without --chain, which would stand on its first chain");
+    }
+}
+
+#[cfg(test)]
+mod manifest_file_tests {
+    #[test]
+    fn a_manifest_file_in_either_spec_literal_is_read_and_hashed() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../base/galeed-conformance");
+        for (corpus, literal) in [("evidence-corpus", "courtevidence/1"), ("evidence-corpus2", "courtevidence/2")] {
+            let file = base.join(corpus).join("manifests/m001_ok_full.json");
+            let bytes = std::fs::read(&file).expect("读");
+            assert!(String::from_utf8_lossy(&bytes).contains(&format!("\"spec\":\"{literal}\"")));
+            let f = super::Flags::read(&["--manifest-file".to_string(), file.to_string_lossy().to_string()]).expect("旗");
+            let (at, given) = super::evidence_arg(&f).unwrap_or_else(|e| panic!("victim: a party passing a {literal} manifest another tool wrote: {e:?}"));
+            assert_eq!(given.as_deref(), Some(&bytes[..]));
+            assert_eq!(at, eravon_evidence::sheet::manifest(&bytes).expect("摘要"));
+        }
     }
 }

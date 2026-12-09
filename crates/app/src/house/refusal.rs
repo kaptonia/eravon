@@ -1,6 +1,6 @@
 use crate::house::i18n::{self, Lang};
 
-pub const NAMES: [&str; 256] = [
+pub const NAMES: [&str; 259] = [
     "E_EVIDENCE_SEATS",
     "E_EVIDENCE_NO_RECIPIENT",
     "E_EVIDENCE_CHANGED",
@@ -91,6 +91,7 @@ pub const NAMES: [&str; 256] = [
     "E_V_ROTATE_ENTERED",
     "E_V_ROTATE_NOT_LANDED",
     "E_V_ROTATE_HELD",
+    "E_V_ROTATE_DESKTOP",
     "E_P7_AGAIN",
     "E_A1_PRECHECK",
     "E_STORE_ROOT",
@@ -147,6 +148,7 @@ pub const NAMES: [&str; 256] = [
     "E_P6_BY_CALL_KEY",
     "E_P6_FORM",
     "E_P6_NOTHING",
+    "E_DELIVER_EMPTY",
     "E_P6_NOT_COMPANY",
     "E_P6_NOT_OPEN",
     "E_P6_NO_PACK",
@@ -257,6 +259,7 @@ pub const NAMES: [&str; 256] = [
     "E_V_ROTATE_WORDS_GONE",
     "E_GOODS_COMPANY",
     "E_GOODS_EXPORT",
+    "E_S7_TRANSCRIPT",
 ];
 
 const TOKENS: [(&str, &str); 2] = [("eravon-terms", include_str!("../../../eravon-terms/src/token.rs")), ("eravon-link", include_str!("../../../eravon-link/src/token.rs"))];
@@ -355,16 +358,31 @@ pub fn line(lang: Lang, name: &str, detail: &str) -> String {
 fn first(lang: Lang, name: &str, detail: &str) -> Option<String> {
     let by_cause = match name {
         "E_V_DOWN" => eravon_cli::fault::down_of(detail).and_then(|(_, token, why)| first(lang, token, why)),
-        "E_V_PRECHECK" => eravon_cli::fault::precheck_of(detail).and_then(|(g, _)| gate(lang, g)),
+        "E_V_PRECHECK" => fee_line(lang, detail).or_else(|| eravon_cli::send::fee_native(detail).map(|n| fee_gate(lang, n))).or_else(|| eravon_cli::fault::precheck_of(detail).and_then(|(g, _)| gate(lang, g))),
         "E_A1_PRECHECK" => detail.split_once(':').and_then(|(g, _)| gate(lang, g)),
         _ => None,
     };
     by_cause.or_else(|| own(name).map(|k| i18n::get(lang, k).0)).or_else(|| what(lang, name))
 }
 
+pub fn fee_line(lang: Lang, detail: &str) -> Option<String> {
+    let gap = eravon_cli::send::fee_gap(detail)?;
+    let coin = gap.native.unwrap_or_else(|| i18n::get(lang, i18n::Key::WlNative).0);
+    let short = eravon_literals::units::pair(&gap.wei, Some(eravon_literals::constants::NATIVE_DECIMALS), Some(&coin), crate::house::coin::words(lang)).0;
+    Some(i18n::filln_in(lang, i18n::Key::WlFeeShort, &[&coin, &short]))
+}
+
+pub fn fee_gate(lang: Lang, native: Option<String>) -> String {
+    let coin = native.unwrap_or_else(|| i18n::get(lang, i18n::Key::WlNative).0);
+    i18n::filln_in(lang, i18n::Key::ErrGateFee, &[&coin])
+}
+
 fn gate(lang: Lang, g: &str) -> Option<String> {
     use eravon_standard::precheck as p;
     use i18n::Key as K;
+    if g == eravon_cli::fault::GATE_FEE {
+        return Some(fee_gate(lang, None));
+    }
     let k = match g {
         p::GATE_SIG => K::ErrGateSig,
         p::GATE_CALLER => K::ErrGateCaller,
@@ -378,7 +396,6 @@ fn gate(lang: Lang, g: &str) -> Option<String> {
         p::GATE_REVOKED => K::ErrGateRevoked,
         p::GATE_CURRENT => K::ErrGateCurrent,
         p::GATE_STAGE => K::ErrGateStage,
-        eravon_cli::fault::GATE_FEE => K::ErrGateFee,
         eravon_cli::fault::GATE_ROUTE => K::ErrEA1CODEHASH,
         eravon_cli::fault::GATE_COMPANY => K::ErrGateCompany,
         eravon_cli::fault::GATE_TIME | eravon_cli::company::TIME_ASK => K::ErrGateTime,
@@ -392,6 +409,7 @@ fn own(name: &str) -> Option<i18n::Key> {
     match name {
         eravon_goods::link::E_GOODS_LINK_UNPOSTED => Some(i18n::Key::GoodsPostPending),
         eravon_goods::goods::E_GOODS_FEES_CHANGED => Some(i18n::Key::GoodsFeesNewTitle),
+        eravon_watch::limit::LIMIT_FULL => Some(i18n::Key::OrdersLimitFull),
         _ => None,
     }
 }
@@ -654,6 +672,10 @@ mod tests {
         }
         assert_eq!(eravon_cli::fault::precheck_of(&F::Precheck { gate: "funds".into(), why: "不够".into() }.detail()), Some(("funds", "不够")));
         assert_eq!(eravon_cli::fault::precheck_of("别的句子"), None);
+        let fee = eravon_cli::send::fee_short(1, "1", "3").detail();
+        let wrapped = format!("已转账到 0x01(0x02),开案那一笔没发:{fee}");
+        assert_eq!(eravon_cli::send::fee_gap(&wrapped), eravon_cli::send::fee_gap(&fee), "victim: a buyer whose transfer went and whose case could not open, told nothing of the fee");
+        assert!(eravon_cli::send::fee_gap(&fee).is_some());
     }
 
     #[test]
@@ -677,5 +699,19 @@ mod tests {
         let e = eravon_dispute::evidence::items(d.to_str().unwrap_or_default(), None, None, d.to_str()).expect_err("中文名该拒");
         let _ = std::fs::remove_dir_all(&d);
         e.1
+    }
+
+    #[test]
+    fn a_short_fee_names_the_coin_and_the_gap_in_one_sentence() {
+        let need = 25u128 * 10u128.pow(14);
+        let f = eravon_cli::fault::Fault::Precheck { gate: eravon_cli::fault::GATE_FEE.into(), why: format!("ETH 余额 0 wei 付不起这一笔最多要花的 {need} wei(费率上限 × gas 上限 + 随附金额)") };
+        let detail = f.detail();
+        for lang in [Lang::Zh, Lang::En] {
+            let l = line(lang, "E_V_PRECHECK", &detail);
+            assert!(l.contains("ETH") && l.contains("0.0025"), "victim: a buyer told only that the fee cannot be paid: {l}");
+            assert_eq!(l, fee_line(lang, &format!("{detail};前面 1 笔已上链:0xab")).unwrap(), "the deposit approval says the same sentence");
+        }
+        let other = eravon_cli::fault::Fault::Precheck { gate: "funds".into(), why: "x".into() };
+        assert_eq!(fee_line(Lang::Zh, &other.detail()), None);
     }
 }

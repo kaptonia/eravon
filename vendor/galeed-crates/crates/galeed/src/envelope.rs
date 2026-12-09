@@ -1,6 +1,3 @@
-//! §4 envelope and the thirteen acceptance steps of §4.3: a verifier decides in this order and reports
-//! the token of the first failure; only bytes that pass all thirteen are an entry.
-
 #[cfg(not(feature = "ablate-k1-accept-thirteen"))]
 use crate::body;
 use crate::cryptox;
@@ -11,19 +8,12 @@ use crate::json::{self, Value};
 use crate::sign;
 use crate::token::Token;
 
-/// The seven members of §4.1, a closed set.
 pub const KEYS: [&str; 7] = ["spec", "entryType", "judge", "seq", "prev", "body", "sig"];
 pub const KEY_ENTRY_TYPE: &str = KEYS[1];
 pub const KEY_JUDGE: &str = KEYS[2];
 pub const KEY_SEQ: &str = KEYS[3];
 pub const KEY_BODY: &str = KEYS[5];
 
-/// **The one assembly of an entry's bytes** (§4.1, §5; B029: the command line's mint and the desk's seal both build
-/// through here, never each its own seven members): `spec` the law, `entryType`, `judge` the author, `seq`, `prev`
-/// (`null` at the genesis position), `body`; their canonical bytes are handed to `sign` (which returns the signature as
-/// `galeed/1` §5.4 spells it, `0x` and 130 hex digits) and the signature joins them as `sig`. A value the canonical
-/// writer refuses is that token (`Ok(Err)`); a signer that refuses is its own error. Whether the bytes are an entry is
-/// §4.3's question, asked by the caller ([`accept`]) where it lands them.
 pub fn assemble<E>(author: &str, entry_type: &str, seq: u64, prev: Option<&str>, body: Value, sign: impl FnOnce(&[u8]) -> Result<String, E>) -> Result<Result<Vec<u8>, Token>, E> {
     let [k_spec, k_type, k_judge, k_seq, k_prev, k_body, k_sig] = KEYS;
     let mut members = vec![
@@ -48,8 +38,6 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The `body` when this entry's `entryType` equals `entry_type` byte for byte (step 12 already checked it
-    /// against that type's table), else `None`. Callers compare types here so the comparison stays in the core.
     pub fn body_of_type(&self, entry_type: &str) -> Option<&Value> {
         (self.value.get(KEYS[1]).and_then(Value::as_str) == Some(entry_type)).then(|| self.value.get(KEYS[5])).flatten()
     }
@@ -57,31 +45,23 @@ impl Entry {
 
 #[cfg(not(feature = "ablate-k1-accept-thirteen"))]
 pub fn accept(b: &[u8]) -> Result<Entry, Token> {
-    // 1. §3.5.
     let value = json::accept(b)?;
-    // 2. The root is an object.
     let obj = value.as_obj().ok_or(Token::Envelope)?;
-    // 3. Exactly the seven keys: missing first, then extra.
     if KEYS.iter().any(|k| value.get(k).is_none()) {
         return Err(Token::EnvelopeMissing);
     }
     if obj.iter().any(|(k, _)| !KEYS.contains(&k.as_str())) {
         return Err(Token::EnvelopeClosed);
     }
-    // 4. spec is a string equal to galeed/1 byte for byte.
     if value.get("spec").and_then(Value::as_str) != Some(crate::LAW) {
         return Err(Token::Spec);
     }
-    // 5. entryType is a token.
     let entry_type = value.get("entryType").filter(|v| body::is_token(v)).and_then(Value::as_str).ok_or(Token::EntryType)?;
-    // 6. judge is hex20.
     let judge = value.get("judge").and_then(Value::as_str).filter(|s| hexform::is_hex20(s)).ok_or(Token::Judge)?;
-    // 7. seq is an int.
     let seq = match value.get("seq") {
         Some(Value::Int(n)) => *n,
         _ => return Err(Token::Seq),
     };
-    // 8. prev is null or hex32, and null iff seq is 0.
     let prev_null = match value.get("prev") {
         Some(Value::Null) => true,
         Some(Value::Str(s)) if hexform::is_hex32(s) => false,
@@ -90,24 +70,18 @@ pub fn accept(b: &[u8]) -> Result<Entry, Token> {
     if prev_null != (seq == 0) {
         return Err(Token::PrevSeq);
     }
-    // 9. body is an object.
     let body_v = value.get("body").filter(|v| v.as_obj().is_some()).ok_or(Token::Body)?;
-    // 10. sig is hex65.
     let sig = value.get("sig").and_then(Value::as_str).filter(|s| hexform::is_hex65(s)).ok_or(Token::SigForm)?;
-    // 11. §4.2: entryType is genesis iff seq is 0.
     if (entry_type == body::GENESIS) != (seq == 0) {
         return Err(Token::GenesisPlace);
     }
-    // 12. The §6 body table for the type.
     if !body::check(entry_type, body_v) {
         return Err(Token::BodyField);
     }
-    // 13. §5 signature.
     sign::verify(obj, judge, sig)?;
     Ok(Entry { entry_id: cryptox::sha256(b), value })
 }
 
-/// Fault-injection variant for the conformance gauges: only the first two steps run.
 #[cfg(feature = "ablate-k1-accept-thirteen")]
 pub fn accept(b: &[u8]) -> Result<Entry, Token> {
     let value = json::accept(b)?;
@@ -159,7 +133,6 @@ mod tests {
         assert_eq!(tok(&entry_bytes("", 0, "null", "genesis", "{}", 128)), Token::SigForm);
         assert_eq!(tok(&entry_bytes("", 0, "null", "amanah", "{}", 130)), Token::GenesisPlace);
         assert_eq!(tok(&entry_bytes("", 0, "null", "genesis", "{}", 130)), Token::BodyField);
-        // An all-zero sig has v = 0: E_SIG_V, the first check of step 13.
         assert_eq!(tok(&entry_bytes("", 0, "null", "genesis", "{\"statement_md\":\"\"}", 130)), Token::SigV);
     }
 }

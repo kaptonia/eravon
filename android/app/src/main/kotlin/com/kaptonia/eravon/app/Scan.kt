@@ -61,7 +61,7 @@ private const val FINDER_DP = 264
 private const val FINDER_TOP_DP = 136
 
 fun startScan(host: Host, act: MainActivity) {
-    host.ui.scanBad = false
+    host.ui.scanBad = ""
     host.ui.torch = false
     act.askCamera { ok -> host.ui.scan = if (ok) "live" else "denied" }
 }
@@ -88,16 +88,18 @@ private fun frame(img: ImageProxy, view: android.view.View): String? {
     return Qr.read(f, box)
 }
 
+internal fun scanSaid(bad: String): String = if (bad == "unread") "PhoneScanUnread" else "PhoneScanNotLink"
+
 private fun found(host: Host, text: String) {
     val ui = host.ui
     if (uniffi.eravon_mobile.isPayLink(text)) {
         ui.scan = ""
-        ui.scanBad = false
+        ui.scanBad = ""
         ui.torch = false
         host.step("pl-tab", "v" to "pay")
         host.openLink(text.trim())
     } else {
-        ui.scanBad = true
+        ui.scanBad = "notLink"
     }
 }
 
@@ -111,7 +113,7 @@ private fun fromPhoto(host: Host, act: MainActivity) {
             bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
             Qr.read(px, bmp.width, bmp.height, Area(0, 0, bmp.width, bmp.height))
         }.getOrNull()
-        if (text == null) host.ui.scanBad = true else found(host, text)
+        if (text == null) host.ui.scanBad = "unread" else found(host, text)
     }
 }
 
@@ -138,18 +140,19 @@ fun ScanPage(host: Host, act: MainActivity) {
             if (ui.scan == "live") {
                 Spacer(Modifier.height(72.dp + FINDER_DP.dp + 28.dp))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    if (ui.scanBad) {
+                    val bad = ui.scanBad.isNotEmpty()
+                    if (bad) {
                         Icon(Sym.error, contentDescription = null, tint = Color(0xFFFFB4AB), modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(w(if (ui.scanBad) "PhoneScanNotLink" else "PhoneScanHint"), color = if (ui.scanBad) Color(0xFFFFB4AB) else Color.White, textAlign = TextAlign.Center)
+                    Text(w(if (bad) scanSaid(ui.scanBad) else "PhoneScanHint"), color = if (bad) Color(0xFFFFB4AB) else Color.White, textAlign = TextAlign.Center)
                 }
             } else {
                 Column(Modifier.fillMaxWidth().padding(top = 150.dp, start = 40.dp, end = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Sym.noPhotography, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(56.dp))
                     Spacer(Modifier.height(12.dp))
                     Text(w("PhoneScanNoCamera"), color = Color.White, style = androidx.compose.material3.MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-                    if (ui.scanBad) Text(w("PhoneScanNotLink"), color = Color(0xFFFFB4AB), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
+                    if (ui.scanBad.isNotEmpty()) Text(w(scanSaid(ui.scanBad)), color = Color(0xFFFFB4AB), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
                 }
             }
             Spacer(Modifier.weight(1f))

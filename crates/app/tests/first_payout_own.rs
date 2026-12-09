@@ -70,9 +70,11 @@ fn the_first_run_payout_step_takes_the_seller_key_by_its_switch_and_lays_no_addr
 }
 
 #[test]
-fn the_first_run_model_lets_the_step_on_with_the_switch_or_both_cells_filled() {
+fn the_first_run_model_starts_with_the_switch_on_and_lets_the_step_on_with_it_or_both_cells_filled() {
     let mut f = app::house::first::First::new("");
-    assert!(!f.ready(), "nothing given");
+    assert!(f.own && f.ready(), "victim: a new seller whose payout is not the seller key unless turned on: the switch starts on");
+    f.set_own(false);
+    assert!(!f.ready(), "turned off with nothing given");
     f.set_payout("0x00000000000000000000000000000000000000b2");
     assert!(!f.ready(), "the address typed once");
     f.set_own(true);
@@ -80,4 +82,28 @@ fn the_first_run_model_lets_the_step_on_with_the_switch_or_both_cells_filled() {
     f.set_own(false);
     f.set_again("0x00000000000000000000000000000000000000b2");
     assert!(f.ready(), "both cells filled");
+}
+
+#[test]
+fn a_new_identity_takes_the_seller_key_as_payout_and_an_old_one_is_left_as_it_was() {
+    let b = Bench::new("new-id");
+    let data = b.data.to_str().expect("utf-8");
+    let old_words = "test test test test test test test test test test test junk";
+    let new_words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    let (code, made) = b.cli(&["seller-vault-init", "--data", data, "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", old_words]);
+    assert_eq!(code, 0, "{made}");
+    let old = member(&made, "address");
+    let shown = |who: &str| {
+        let (code, out) = b.cli(&["seller-payout-show", "--data", data, "--writer", "t", "--now", NOW, "--passcode", PIN, "--who", who]);
+        assert_eq!(code, 0, "{out}");
+        member(&out, "payoutOwn")
+    };
+    assert_eq!(shown(&old), "false", "an identity laid before keeps its payout as it was");
+    b.drive("import", &format!(r#"{{"do":"pin","d":"{PIN}"}},{{"do":"unlock"}},{{"do":"page","to":"settings"}},{{"do":"set-import","words":"{new_words}","label":"新"}}"#));
+    let (code, acc) = b.cli(&["seller-vault-accounts", "--data", data, "--writer", "t", "--now", NOW, "--passcode", PIN]);
+    assert_eq!(code, 0, "{acc}");
+    let fresh: Vec<String> = acc.split('"').filter(|x| x.starts_with("0x") && x.len() == 42 && !x.eq_ignore_ascii_case(&old)).map(str::to_string).collect();
+    assert!(!fresh.is_empty(), "the imported identity's seller key is listed: {acc}");
+    assert_eq!(shown(&fresh[0]), "true", "victim: a seller who made a new identity and finds its payout unset");
+    assert_eq!(shown(&old), "false", "the identity laid before is not changed");
 }

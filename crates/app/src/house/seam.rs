@@ -197,6 +197,7 @@ pub const STEP_PD_QR_COPY: &str = "pd-qr-copy";
 pub const STEP_PD_QR_CLOSE: &str = "pd-qr-close";
 pub const STEP_PD_LIST: &str = "pd-list";
 pub const STEP_PD_EDIT: &str = "pd-edit";
+pub const STEP_PD_LEFT: &str = "pd-left";
 pub const STEP_PD_DELETE: &str = "pd-delete";
 pub fn company_order_file(dir: &str) -> String {
     std::path::Path::new(dir).join("eravon-order.json").display().to_string()
@@ -299,6 +300,7 @@ pub const STEP_SET_REST_REMOVE: &str = "set-rest-remove";
 pub const STEP_SET_COMPANY: &str = "set-company";
 pub const STEP_SET_TIME_CHECK: &str = "set-time-check";
 pub const STEP_SET_PAST_CASES: &str = "set-past-cases";
+pub const STEP_SET_NOTIFY_ALL: &str = "set-notify-all";
 pub const STEP_SET_ROTATE: &str = "set-rotate";
 pub const STEP_SET_ROTATE_GO: &str = "set-rotate-go";
 pub const STEP_SET_COMPANY_CHECK: &str = "set-company-check";
@@ -361,9 +363,10 @@ pub const STEP_EVIDENCE_OWN: &str = "evidence-own";
 pub const STEP_NOTE_HANDLE: &str = "note-handle";
 pub const STEP_NOTE_COPY: &str = "note-copy";
 pub const STEP_HOME_REFRESH: &str = "home-refresh";
+pub const STEP_HOME_ACTS: &str = "home-acts";
 
 pub fn s8_step(what: &str) -> bool {
-    matches!(what, STEP_NOTE_HANDLE | STEP_NOTE_COPY | STEP_HOME_REFRESH | STEP_HOME_ORDER | STEP_HOME_CAND)
+    matches!(what, STEP_NOTE_HANDLE | STEP_NOTE_COPY | STEP_HOME_REFRESH | STEP_HOME_ACTS | STEP_HOME_ORDER | STEP_HOME_CAND)
 }
 
 pub fn s2_step(what: &str) -> bool {
@@ -492,11 +495,13 @@ pub use eravon_cli::deskops::paypage::{
 pub use eravon_cli::deskops::paypage::{PL_OVER_CAP, PL_PARTY};
 pub const PL_KEY_UNOPENED: &str = "请先打开付款链接";
 pub const PL_KEY_FAILED: &str = "链接未通过验证";
+pub const PL_KEY_DUE: &str = "核验中";
 pub const PICK_NO_PANEL: &str = "无法打开文件面板,可将文件拖入";
 pub const PL_KEY_NO_PICK: &str = "先择一位候选";
 pub const PL_KEY_NO_PAYOUT: &str = "请填写退款地址";
 pub const PL_KEY_PAYOUT_BAD: &str = "退款地址不合规";
 pub const PL_KEY_PAID: &str = "该订单已付款";
+pub const PL_KEY_HELD_UNREAD: &str = "这条链接已有的订单读不成";
 
 pub const PL_LOCKED_BEFORE: &str = "锁定了:这一单已签并归档,转账与开案一笔也没发";
 pub const PL_LOCKED_BETWEEN: &str = "锁定了:钱已转到预算地址,开案那一笔没发(解锁之后到订单页按「我来开案」,或过期退款)";
@@ -551,6 +556,7 @@ pub const STEP_PL_PICK: &str = "pl-pick";
 pub const STEP_PL_FILE: &str = "pl-file";
 pub const STEP_PL_IMPORT: &str = "pl-import";
 pub const STEP_PL_BUMP: &str = "pl-bump";
+pub const STEP_PL_FRESH: &str = "pl-fresh";
 pub const STEP_PL_HISTORY: &str = "pl-history";
 pub const STEP_PL_PAYOUT: &str = "pl-payout";
 pub const STEP_PL_PAY: &str = "pl-pay";

@@ -111,6 +111,9 @@ impl Win {
         if !why.is_empty() {
             states::banner(ui, states::Banner::Warn, &format!("{}{}", t(crate::house::i18n::Key::GoodsPendingNote), why.join(&t(crate::house::i18n::Key::ListJoin))), |_| ());
         }
+        if let Some(left) = s.left {
+            self.orders_left_card(ui, left, s.left_open.clone());
+        }
         let names: Vec<(u64, String)> = self.shell.settings.chains.iter().map(|c| (c.chain_id, crate::house::coin::chain_name(c.chain_id, c.name.as_deref()))).collect();
         let chain_said = |c: u64| names.iter().find(|(x, _)| *x == c).map_or_else(|| crate::house::coin::chain_name(c, None), |(_, n)| n.clone());
         let mut chain_act: Option<(&'static str, u64)> = None;
@@ -542,6 +545,7 @@ impl Win {
         let mut chain_token_pick: Option<(u64, String)> = None;
         let mut every_pick: Option<bool> = None;
         let mut auto_pick: Option<bool> = None;
+        let mut limit_pick: Option<String> = None;
         let data_now = self.shell.desk.data.clone();
         let Some(gd) = self.shell.desk.sh.seller.goods.as_mut() else { return };
         let Some(e) = gd.edit.as_mut() else { return };
@@ -700,15 +704,27 @@ impl Win {
                     }
                 });
                 let home = e.home;
-                let (auto, buyer) = (e.draft.auto_open.unwrap_or(home.auto_open), e.draft.buyer_may_open.unwrap_or(home.buyer_may_open));
+                let later = eravon_goods::series::cells(&e.draft).ok().flatten().is_some_and(|x| x.stage > 1);
+                let limited = e.draft.limit_orders && !later;
+                let (auto, buyer) = (e.draft.auto_open.unwrap_or(home.auto_open), e.draft.buyer_may_open.unwrap_or(home.buyer_may_open) && !limited);
                 card::form(ui, |ui, f| {
                     if f.switch(ui, &t(crate::house::i18n::Key::SetOpenAuto), "", auto, true) {
                         auto_pick = Some(!auto);
                     }
-                    if f.switch(ui, &t(crate::house::i18n::Key::SetOpenBuyer), "", buyer, true) {
+                    if f.switch(ui, &t(crate::house::i18n::Key::SetOpenBuyer), "", buyer, !limited) {
                         e.draft.buyer_may_open = Some(!buyer);
                     }
                     f.with(ui, &t(crate::house::i18n::Key::SetOpenWindow), "", |ui| open_cells(ui, e, &bad));
+                    if !later && f.switch(ui, &t(crate::house::i18n::Key::GoodsLimitOrders), "", limited, true) {
+                        limit_pick = Some(if limited { "false" } else { "true" }.to_string());
+                    }
+                    if limited {
+                        f.with(ui, &t(crate::house::i18n::Key::GoodsMaxOrders), "", |ui| {
+                            if let Some(v) = orders_cell(ui, &mut e.left_cell, e.orders_left.map_or(e.draft.cap(), |l| l.n())) {
+                                limit_pick = Some(v);
+                            }
+                        });
+                    }
                 });
             }
             1 => {
@@ -834,6 +850,10 @@ impl Win {
         }
         if let Some(on) = auto_pick {
             self.step(Step::PeSet, &[("k", eravon_goods::draft::AUTO_OPEN), ("v", if on { "true" } else { "false" })]);
+        }
+        if let Some(v) = limit_pick {
+            let k = if v == "true" || v == "false" { eravon_goods::draft::LIMIT_ORDERS } else { eravon_goods::draft::MAX_ORDERS };
+            self.step(Step::PeSet, &[("k", k), ("v", &v)]);
         }
         if let Some((ch, v)) = chain_token_pick {
             self.step(Step::PeChainToken, &[("chain", &ch.to_string()), ("v", &v)]);
@@ -999,6 +1019,49 @@ fn window_cells(ui: &mut egui::Ui, e: &mut crate::house::seller::GoodsEdit, k: &
     }
 }
 
+impl Win {
+    fn orders_left_card(&mut self, ui: &mut egui::Ui, left: eravon_watch::limit::Left, open: Option<String>) {
+        let lang = crate::lang::lang();
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let gone = left == eravon_watch::limit::Left::Revoked;
+        let (mut change, mut typed, mut save) = (false, open.clone(), None);
+        card::form(ui, |ui, f| {
+            let sub = if gone { t(crate::house::i18n::Key::GoodsLinkOff) } else { String::new() };
+            f.with(ui, &format!("{} {}", t(crate::house::i18n::Key::GoodsOrdersLeft), left.n()), &sub, |ui| {
+                change = key::key(ui, &t(crate::house::i18n::Key::GoodsChange), Role::Secondary, !gone).clicked();
+            });
+            if let Some(v) = typed.as_mut() {
+                f.with(ui, &t(crate::house::i18n::Key::GoodsOrdersLeftNew), "", |ui| {
+                    let ok = eravon_goods::draft::orders_count(v).is_some();
+                    if key::key(ui, &t(crate::house::i18n::Key::ReadNetSave), Role::Primary, ok).clicked() {
+                        save = Some(v.clone());
+                    }
+                    if input::field(ui, v, "1", eravon_ui::house::GOODS_TERM_MIN_W, input::Look { mono: true, bad: !ok, ..input::Look::default() }).changed() {
+                        *v = v.chars().filter(char::is_ascii_digit).collect();
+                    }
+                });
+            }
+        });
+        if let Some(sh) = self.shell.desk.sh.seller.goods.as_mut().and_then(|g| g.shown.as_mut()) {
+            sh.left_open = if change { Some(left.n().to_string()) } else { typed };
+        }
+        if let Some(v) = save {
+            self.step(Step::PdLeft, &[("v", &v)]);
+        }
+    }
+}
+
+pub(super) fn orders_cell(ui: &mut egui::Ui, cell: &mut Option<String>, shown: u64) -> Option<String> {
+    let mut v = cell.clone().unwrap_or_else(|| shown.to_string());
+    let bad = eravon_goods::draft::orders_count(&v).is_none();
+    if !input::field(ui, &mut v, "1", eravon_ui::house::GOODS_TERM_MIN_W, input::Look { mono: true, bad, ..input::Look::default() }).changed() {
+        return None;
+    }
+    let digits: String = v.chars().filter(char::is_ascii_digit).collect();
+    *cell = Some(digits.clone());
+    eravon_goods::draft::orders_count(&digits).map(|_| digits)
+}
+
 fn open_cells(ui: &mut egui::Ui, e: &mut crate::house::seller::GoodsEdit, bad: &[String]) {
     let shown = e.draft.open_window.unwrap_or(e.home.open_window);
     let mut cells = e.open_cells.clone().unwrap_or_else(|| {
@@ -1008,7 +1071,7 @@ fn open_cells(ui: &mut egui::Ui, e: &mut crate::house::seller::GoodsEdit, bad: &
     let before = cells.clone();
     let marked = bad.iter().any(|c| c == eravon_goods::draft::OPEN_WINDOW);
     let [d, h, m] = &mut cells;
-    period_cells(ui, [d, h, m], [marked; 3]);
+    period_row(ui, [d, h, m], [marked; 3], true);
     if cells != before {
         let n = |x: &str| x.trim().parse::<u64>().unwrap_or(0);
         let secs = n(&cells[0]).saturating_mul(86_400).saturating_add(n(&cells[1]) * 3_600).saturating_add(n(&cells[2]) * 60);
@@ -1018,6 +1081,10 @@ fn open_cells(ui: &mut egui::Ui, e: &mut crate::house::seller::GoodsEdit, bad: &
 }
 
 pub(super) fn period_cells(ui: &mut egui::Ui, cells: [&mut String; 3], bad: [bool; 3]) {
+    period_row(ui, cells, bad, false);
+}
+
+fn period_row(ui: &mut egui::Ui, cells: [&mut String; 3], bad: [bool; 3], end: bool) {
     let lang = crate::lang::lang();
     let t = |x| crate::house::i18n::get(lang, x).0;
     let units = [
@@ -1025,9 +1092,16 @@ pub(super) fn period_cells(ui: &mut egui::Ui, cells: [&mut String; 3], bad: [boo
         (crate::house::i18n::Key::CliLastsHours, eravon_goods::goods::HOURS_MAX),
         (crate::house::i18n::Key::CliLastsMinutes, eravon_goods::goods::MINUTES_MAX),
     ];
-    input_row(ui, |ui| {
+    let mut row: Vec<_> = cells.into_iter().zip(units).zip(bad).collect();
+    if end {
+        row.reverse();
+    }
+    input_row(ui, end, |ui| {
         let w = (ui.available_width() / 3.0 - eravon_ui::metrics::BUTTON_GAP * 3.0).max(eravon_ui::house::GOODS_TERM_MIN_W);
-        for ((cell, (unit, max)), marked) in cells.into_iter().zip(units).zip(bad) {
+        for ((cell, (unit, max)), marked) in row {
+            if end {
+                paint::text(ui, &t(unit), Type::Note, c(C::Ink2));
+            }
             let mut v = cell.clone();
             if input::field(ui, &mut v, "0", w * 0.6, input::Look { mono: true, bad: marked, ..input::Look::default() }).changed() {
                 let digits: String = v.chars().filter(char::is_ascii_digit).collect();
@@ -1036,7 +1110,9 @@ pub(super) fn period_cells(ui: &mut egui::Ui, cells: [&mut String; 3], bad: [boo
                     _ => digits,
                 };
             }
-            paint::text(ui, &t(unit), Type::Note, c(C::Ink2));
+            if !end {
+                paint::text(ui, &t(unit), Type::Note, c(C::Ink2));
+            }
         }
     });
 }

@@ -147,6 +147,7 @@ fn every() -> Vec<Action> {
         Action::ChooseChain { cells: Vec::new() },
         Action::CheckChain { cells: Vec::new() },
         Action::RemoveChain { chain: s() },
+        Action::ReadChainGas,
         Action::ListChains,
         Action::ReadCliPath,
         Action::SetCliPath { on: false },

@@ -20,6 +20,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         | Step::PdQrClose
         | Step::PdList
         | Step::PdEdit
+        | Step::PdLeft
         | Step::PdDelete
         | Step::PdExportProposal
         | Step::PdCompanyCheck => shown(sh, a),
@@ -132,20 +133,24 @@ fn fees_confirm(sh: &mut Shell) -> Said {
 
 fn chain(sh: &mut Shell, a: &Act) -> Said {
     let id = goods(sh)?.shown.as_ref().map(|s| s.id.clone()).ok_or_else(|| "先打开一件商品".to_string())?;
-    if let Some(w) = sh.write_why(crate::house::shell::Write::Chain) {
-        return Err(w);
+    let post = a.step == Step::PdPost;
+    let asked = if post { chain_arg(a)? } else { None };
+    let lands = goods(sh)?.shown.as_ref().map(|s| crate::house::seller::goods::lands_on(s, post, a.opt("ask") == Some("true"), asked)).unwrap_or_default();
+    let blocked: Vec<(u64, String)> = lands.iter().filter_map(|c| sh.write_why(crate::house::shell::Write::Chain(*c)).map(|w| (*c, w))).collect();
+    if let Some((c, w)) = blocked.first().filter(|_| post || blocked.len() == lands.len()) {
+        return Err(if lands.len() > 1 { format!("{} · {w}", crate::house::coin::chain_name(*c, sh.settings.chain(*c).and_then(|x| x.name.as_deref()))) } else { w.clone() });
     }
     let now = sh.desk.now();
     let key = crate::house::orders::Key::of(&sh.desk.session, &sh.goods_key());
     if a.step == Step::PdPost && a.opt("ask") == Some("true") {
-        let chain = chain_arg(a)?;
+        let chain = asked;
         sh.spawn_goods_at(Site::Page, move |gd, data, addr, field, signer| gd.post_ask(data, addr, field, now, signer, chain));
         sh.desk.tr.push(Step::PdPost, eravon_goods::mark::FEATURE, id.clone());
         return Ok(format!("上板单 {id}"));
     }
     if a.step == Step::PdPost {
         let ok = word(crate::house::i18n::Key::GoodsPostedSaid);
-        let chain = chain_arg(a)?;
+        let chain = asked;
         sh.spawn_goods_at(Site::Page, move |gd, data, addr, field, signer| gd.post(data, addr, field, now, signer, &key, chain, &ok));
         sh.desk.tr.push(Step::PdPost, eravon_goods::mark::FEATURE, id.clone());
         return Ok(format!("上板 {id}"));
@@ -160,7 +165,7 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
             Some(d) => Ok(d),
             None => crate::house::seam::downloads(&home, data),
         };
-        gd.revoke(data, addr, now, &key, &live, &done, d, &at)
+        gd.revoke(data, addr, now, &key, &live, &done, d, &at, &blocked)
     });
     sh.desk.tr.push(Step::PdRevoke, eravon_goods::mark::FEATURE, id.clone());
     Ok(format!("链上下架 {id}"))
@@ -252,11 +257,33 @@ fn edit(sh: &mut Shell, a: &Act) -> Said {
             need_edit(gd)?;
             let (k, v) = (a.arg("k")?, a.arg("v")?);
             let e = gd.edit.as_mut().expect("asked above");
+            if k == eravon_goods::draft::MAX_ORDERS {
+                let cap = eravon_watch::limit::set(&data, crate::house::seam::WRITER, &addr, now, e.id.as_deref(), &v).map_err(|(n, d)| format!("{n}:{d}"))?;
+                e.draft.max_orders = Some(cap);
+                if let Some(st) = e.stored.as_mut() {
+                    st.max_orders = Some(cap);
+                }
+                e.orders_left = eravon_watch::limit::editing(&data, &addr, e.id.as_deref(), &e.draft);
+                e.left_cell = None;
+                return Ok(format!("{k} · {}", e.orders_left.map_or(cap, |l| l.n())));
+            }
             if !e.draft.set(&k, &v) {
                 return Err(format!("编辑页没有这一格:{k}"));
             }
             if k == eravon_goods::draft::OPEN_WINDOW {
                 e.open_cells = None;
+            }
+            if k == eravon_goods::draft::LIMIT_ORDERS {
+                if e.draft.limit_orders {
+                    if let Some(cap) = eravon_watch::limit::turned_on(&data, crate::house::seam::WRITER, &addr, now, e.id.as_deref()).map_err(|(n, d)| format!("{n}:{d}"))? {
+                        e.draft.max_orders = Some(cap);
+                        if let Some(st) = e.stored.as_mut() {
+                            st.max_orders = Some(cap);
+                        }
+                    }
+                }
+                e.orders_left = eravon_watch::limit::editing(&data, &addr, e.id.as_deref(), &e.draft);
+                e.left_cell = None;
             }
             if let (eravon_goods::draft::AUTO_OPEN, Some(id)) = (k.as_str(), e.id.clone()) {
                 let on = e.draft.auto_open;
@@ -517,6 +544,11 @@ fn shown(sh: &mut Shell, a: &Act) -> Said {
             let id = gd.shown.as_ref().map(|s| s.id.clone()).unwrap_or_default();
             gd.open_one(&data, &addr, &id);
             format!("编辑 {id}")
+        }
+        Step::PdLeft => {
+            let v = a.arg("v")?;
+            gd.set_left(&data, &addr, now, &v);
+            format!("剩余下单次数 · {}", said_of(&gd.said))
         }
         Step::PdExportProposal => {
             let dir = match a.opt("dir") {

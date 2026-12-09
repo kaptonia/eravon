@@ -65,3 +65,63 @@ pub fn order<C>(mut chains: Vec<C>, rank: impl Fn(&C) -> u8) -> Vec<C> {
     chains.sort_by_key(|c| rank(c));
     chains
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gas {
+    Held(u128),
+    Failed(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GasReads {
+    pub who: Option<crate::key::Address>,
+    pub each: Vec<(u64, Gas)>,
+}
+
+impl GasReads {
+    pub fn of(&self, chain: u64, who: &crate::key::Address) -> Option<&Gas> {
+        if self.who.as_ref() != Some(who) {
+            return None;
+        }
+        self.each.iter().find(|(c, _)| *c == chain).map(|(_, g)| g)
+    }
+
+    pub fn landed(&mut self, who: crate::key::Address, chain: u64, gas: Gas) {
+        if self.who != Some(who) {
+            self.each.clear();
+            self.who = Some(who);
+        }
+        self.each.retain(|(c, _)| *c != chain);
+        self.each.push((chain, gas));
+        self.each.sort_by_key(|(c, _)| *c);
+    }
+
+    pub fn forget(&mut self, chains: &[u64]) {
+        self.each.retain(|(c, _)| !chains.contains(c));
+    }
+}
+
+pub fn read_gas(chains: Vec<(u64, Vec<String>)>, who: crate::key::Address) -> crate::task::Done {
+    use crate::task::{Done, Kind};
+    crate::task::stage_at(Kind::ChainGas, 0);
+    let total = chains.len() as u64;
+    let mut done = 0u64;
+    let each: Vec<eravon_chain::endpoints::Each<Vec<crate::chainx::Endpoint>>> = chains
+        .into_iter()
+        .map(|(c, nodes)| eravon_chain::endpoints::Each::new(c, nodes.iter().filter_map(|u| crate::chainx::typed(&format!("{c}={u}")).ok()).collect(), Some(eravon_chain::patience::within(6))))
+        .collect();
+    let got = eravon_chain::endpoints::each_chain(each, move |chain, eps: Vec<crate::chainx::Endpoint>| crate::chainx::balance(&eps, chain, &who).map(|(wei, _)| wei).map_err(|f| f.human().to_string()), |chain, got| {
+        done += 1;
+        crate::task::count(Kind::ChainGas, done, total);
+        crate::task::land_part(Done::ChainGas { who, chain, gas: gas_of(got) });
+    });
+    Done::ChainsGas { who, each: got.iter().map(|(c, g)| (*c, gas_of(g))).collect() }
+}
+
+fn gas_of(got: &eravon_chain::endpoints::Got<u128, String>) -> Gas {
+    match got {
+        eravon_chain::endpoints::Got::Read(w) => Gas::Held(*w),
+        eravon_chain::endpoints::Got::Failed(why) => Gas::Failed(why.clone()),
+        eravon_chain::endpoints::Got::Late | eravon_chain::endpoints::Got::Lost => Gas::Failed(crate::lang::t(crate::lang::Key::TokScanUnanswered).to_string()),
+    }
+}

@@ -2,6 +2,72 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.3
+
+This release follows the evidence law `courtevidence/2`: a judge's recipient key is now a post-quantum hybrid key, and a key of the old form is no longer taken. A seller can limit how many orders a product takes, and the timed refresh opens cases on payment too; exporting a dossier or a statement also writes a PDF transcript; the phone gains a background watch with notifications, and key rotation is back on the phone.
+
+### Evidence and judges
+
+- **The new recipient key**: evidence exported to a judge is encrypted only to a post-quantum hybrid recipient key starting `age1pq1` (ML-KEM-768 with X25519). Where the judge's current key is not of that form, its encapsulation key lies outside the modulus, or its X25519 half is a small-order point, nothing is exported and nothing goes in the clear, and the judge card says which.
+- **Both manifests read**: an evidence manifest written by another tool as `courtevidence/2` reads and exports as one written here as `courtevidence/1` does; this app still writes `courtevidence/1`.
+
+### Seller
+
+- **Limit orders for this item**: under **Basics** in the product editor, "Limit orders for this item" brings a "Maximum orders" row, 1 by default. The product opens that many orders across all its chains and versions; any other paid order stays unopened, marked "This item has taken all its orders"; once that many have opened and none is still in flight, the app takes the product off sale on every chain. The product page shows "Orders left", changed in place with no new publish; at 0 it cannot be published. While it is on, "Let the buyer open, paying the gas" is off and cannot be switched.
+- **The timed refresh opens too**: a product with "Open on payment" on has its orders read at the timed refresh as well, a paid one opened and a full product taken off sale; the seller seat must be unlocked.
+- **Seller wallet**: the foot of the page gathers "Deposit and payout", with "Use the seller key as the deposit vault" and "Use the seller key as the payout address"; the top shows "Available total" and "Deposit in flight" by those switches, nothing when both are off; the send key is judged chain by chain.
+- **A new identity's payout**: an identity added, or made new by a rotation that does not keep the old one, takes the seller key as its payout address by default.
+
+### Buyer and paying
+
+- **An unpaid order for the same link**: opening the link again, the payment page says "You already have an unpaid order for this link: …" with "Pay this order" and "Place a new order", and **Pay** stays grey until one is chosen. It counts only an order with the same terms, chain, seller and buyer, its opening deadline not passed, no case open on chain and less than the price at its address; paying it pays that same order.
+- **Fees counted before signing**: before a new order is signed, the fees of the transfer, the deployment and the opening are counted together; short of ETH, it stops before signing and says how much is missing. The fee caps worked out are pinned and the sends that follow use them.
+- **The receipt after paying**: when a paid order waits for the seller to open, the order detail opens the "Receipt QR code", saying "Send this receipt to the seller so the case can open". A payment another app called with a return address does not open it; the receipt goes back with the return.
+- **Cancelling shows the fee**: the cancel confirmation shows the ETH it costs; short, it shows the gap and the confirm key is grey. An order whose contract is not deployed yet takes two sends, deployment and cancel, judged together. A balance not read does not block.
+- **Withdraw, token by token**: "Withdraw" lists what can be withdrawn in each token, one key each; a token that does not read is named and can be read again; with truly nothing to take, the order shows no "Withdraw".
+- **An unpaid order**: "Open in wallet" is now "Open in external wallet"; an order signed with this device's key also has "Pay with this device's buyer wallet".
+
+### Export
+
+- **Transcripts of dossiers and statements**: exporting a dossier also writes a PDF transcript and the originals' package (zip) beside it, each page's footer printing the SHA-256 of the package's `dossier.json`; exporting a statement also writes a PDF and a CSV. The PDFs embed their fonts, in the interface language at the time of export. The result card lists each file with "Show in folder"; a transcript not written leaves the originals exported.
+- **Amounts on a statement's transaction rows**: in this order's settlement token only (withdrawals and the deposit an opening pulled in).
+
+### Desktop
+
+- **Each chain judged for writing**: a chain not read well blocks sends on that chain only; paying, publishing and sending on the other chains go on, and a block names its cause per chain.
+- **Home**: the count to handle and the bell count only what is yours to do, not what waits on the other side or a judge; the activity shows the first 10 rows, with "More activity" past them, searchable by order number, product or event and by date; the buyer home's order table has lost its "Whose turn" column; the "Due" and "Status" columns of the order tables are centred.
+- **Rotation**: not keeping the identity, the rotation card says "Makes a new identity and switches to it, nothing sent on chain".
+- **Networks**: each chain under Settings › Networks shows this identity's gas balance on it; the identity card has three cells, the middle one the gas balance.
+- **Delivery**: with no file dropped and no note written, it is refused before sending: "Nothing to deliver: drop in a file or write a note".
+
+### Android
+
+- **Background watch**: Settings › Notifications › "Background watch" reads the chain on a timer (about every 15 minutes, as the system schedules it) while the phone is locked or the app is closed, and posts a system notification when an order of the current identity moves; "Notify about" is "Only what needs me" or "All activity". Your own sends are not notified; the watch list is sealed in a folder kept out of backups and deleted when the watch is turned off.
+- **Rotation back on the phone**: Settings › Identity key has rotation again. By default it does not keep the identity, making a new one and switching to it; keeping it rotates the buyer seat's key on chain, and a seller seat never used is rotated here directly, while one used or not read clearly is rotated on the desktop.
+- **Paying and orders**: with an unpaid order for the same link, pay that one or place a new one; the payment page refreshes by pulling down and reads the balances again, and a check still running says "Verifying"; an unpaid order has a bar at its foot with "Pay with this device's buyer wallet" first; the receipt after paying, the cancel fee and withdrawing token by token are as on the desktop.
+- **Home activity**: each row starts with the product name; "More activity" lists the last 7 days by default, searchable and filtered by date.
+- **Saving and sharing evidence**: the sealed evidence exported under an order's "Dispute" tab now saves to a folder and shares every file; the export page lists each file with its own type.
+- **Recovery words**: making an identity goes in two steps, seeing the words and checking them; showing and importing use a 12-cell word board.
+- **Other**: a picture from the gallery with no code says "No QR code could be read from this picture"; Settings › Networks refreshes by pulling down; a step the phone does not take says "The phone does not take this step; nothing happened".
+
+### Command line and AI apps
+
+- **Order limits**: `seller-product-new`, `seller-product-edit`, `seller-product-save` and `seller-product-publish` take `--limit-orders` and `--max-orders`; the new verb `seller-product-left --orders-left` sets the orders left at once, with no edit draft; with the limit on, `seller-product-show` answers `ordersLeft`. MCP gains the same one tool.
+- **`seller-watch`**: `--send true` opens a limit product's orders only up to the limit and takes a full product whose openings have landed off sale on every chain, version by version, answering `takenDown`. With no window open, a timer or an AI app can keep watch by calling `seller-watch --scan --send true` every few minutes.
+- **`<seat>-seal`**: the judge cell gains `usable` (`ok`, `recipient-form`, `modulus`, `small-order`); anything but `ok` is refused as `E_V_DOWN` (`downToken` `E_EVIDENCE_NO_RECIPIENT`), writing nothing. `--manifest-file` takes `courtevidence/1` and `courtevidence/2` manifests.
+- **`buyer-cancel`**: where it must deploy before cancelling, the two sends' fees are checked together first; short, it refuses and sends neither. A fee refusal names the chain's native coin first.
+- **`ERAVON_DATA`**: names the folder holding this machine's data, as a full path; anything else is refused as `E_ARGS` (exit 2) before any verb. A window started with it puts it into the AI app configuration that "Copy config" gives.
+- **Shops take the receipt themselves**: a web shop taking payment through a call link with a return address (`eravon://launch?e=…&back=…`) gets `eravon_receipt` (the receipt text) on its return address once the money lands, and gives it as is to `seller-receipt-paste --receipt`; the buyer need not send the receipt.
+- **`<seat>-vault-rotate --continue false`**: the new identity it makes takes the seller key as its payout address by default.
+- **`eravon-app drive`**: four steps `pd-left`, `set-notify-all`, `home-acts`, `pl-fresh`; the write block adds `byChain`; the settings page answers `logAsks`; the buyer's open order carries `sheet`; a payment-page check answers `due` until read.
+
+### Upgrading from 0.1.2
+
+- Install over the old one; the data carries on, with no step by hand. Without `ERAVON_DATA` the data stays where it was.
+- **Judges**: publish a new recipient key binding in the ledger, its key of the new form starting `age1pq1`; ciphertexts made before are not redone, and the old key still opens the old packages. Until a judge publishes the new key, evidence exported to that judge is refused and nothing goes in the clear. **Parties**: nothing to do; once the judge has published, export as usual.
+- Once upgraded, do not open the same data with the old version again: 0.1.2 does not know a product's order limit, drops it when it saves that product, and would open orders past the limit.
+- Android: install over 0.1.2 (2) (version code 10301, above 10202; the package must be signed with the same key); the data carries on. The background watch starts off; turn it on in Settings › Notifications.
+
 ## 0.1.2 (2) · Android
 
 An Android package only; the desktop packages stay at 0.1.2. Install it straight over 0.1.2; your data stays as it is.

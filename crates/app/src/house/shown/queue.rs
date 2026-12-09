@@ -54,12 +54,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
         rows.push(("nonce".to_string(), d.at.nonce.to_string()));
         rows.push((w(lang, Key::SendTx), tx.clone()));
         let said = v.said.as_ref().map_or(Out::Null, |x| {
-            let tone = match x.tone {
-                crate::house::seller::Tone::Bad => "bad",
-                crate::house::seller::Tone::Note => "wait",
-                _ => "ok",
-            };
-            let text = if x.tone == crate::house::seller::Tone::Bad { crate::house::refusal::line(lang, &x.name, &x.detail) } else { x.detail.clone() };
+            let (text, tone) = super::said::strip(lang, x);
             obj(vec![("text", s(text)), ("tone", s(tone)), ("raw", s(super::said::raw_of(&x.name, &x.detail)))])
         });
         m.push((

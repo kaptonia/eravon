@@ -11,6 +11,7 @@ pub fn state_shade(r: &eravon_orders::table::Row) -> Shade {
             Some(L::Blocked) => Shade::Bad,
             Some(L::PriceStale | L::DepositShort | L::PendingConsent | L::AwaitPrev) => Shade::Warn,
             Some(L::Ready) if r.note == eravon_watch::send::OPEN_OFF_NOTE => Shade::Blue,
+            Some(L::Ready) if r.note == eravon_watch::limit::LIMIT_FULL_SAYS => Shade::Warn,
             _ => Shade::Ok,
         },
         Ok(_) => Shade::Ok,
@@ -81,6 +82,7 @@ pub fn state_why(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> Opti
             (None, _) => named_in(&r.note).and_then(|n| crate::house::refusal::what(lang, n)).unwrap_or_else(|| t(K::OrdersStateBlocked)),
         },
         L::Ready if r.note == eravon_watch::send::OPEN_OFF_NOTE => t(K::OrdersAwaitOpen),
+        L::Ready if r.note == eravon_watch::limit::LIMIT_FULL_SAYS => t(K::OrdersLimitFull),
         _ => return None,
     })
 }
@@ -400,6 +402,7 @@ mod why_tests {
             (row(Some(L::DepositShort), "卖家押金不足,开不了案:E_ACT_BOND:差 3", None), crate::house::i18n::Key::OrdersWhyDeposit),
             (row(Some(L::PendingConsent), "等待买家同意:unread", None), crate::house::i18n::Key::OrdersWhyConsent),
             (row(Some(L::Ready), eravon_watch::send::OPEN_OFF_NOTE, None), crate::house::i18n::Key::OrdersAwaitOpen),
+            (row(Some(L::Ready), eravon_watch::limit::LIMIT_FULL_SAYS, None), crate::house::i18n::Key::OrdersLimitFull),
             (row(Some(L::AwaitPrev), &prev_note, None), crate::house::i18n::Key::OrdersWhyPrevAny),
             (row(Some(L::Blocked), &half_note, None), crate::house::i18n::Key::OrdersWhyStageOff),
         ];
@@ -426,6 +429,7 @@ mod why_tests {
             assert_eq!(state_shade(&row(Some(l), "x", None)), Shade::Warn, "{l:?}");
         }
         assert_eq!(state_shade(&row(Some(L::Ready), eravon_watch::send::OPEN_OFF_NOTE, None)), Shade::Blue);
+        assert_eq!(state_shade(&row(Some(L::Ready), eravon_watch::limit::LIMIT_FULL_SAYS, None)), Shade::Warn, "victim: a buyer whose order the cap shut out, shown green as if about to open");
         assert_eq!(state_shade(&row(Some(L::Ready), "", None)), Shade::Ok);
     }
 

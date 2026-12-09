@@ -526,12 +526,26 @@ pub fn revoke(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<String, 
     let sent_before = rec.field(field::SENT).filter(|x| !x.is_empty() && tried).map(str::to_string);
     drop(r);
     company_proposes(&eravon_vault::store::keys_of(c.data, c.me)?, id, &t.seller_key)?;
+    let (got, tx_out) = revoke_sent(c, &t, tried, sender);
+    let tx = match got {
+        Ok(Some(tx)) => tx,
+        Ok(None) => sent_before.clone().unwrap_or_else(|| "chain".into()),
+        Err(e) => {
+            fault_kept(c, id, super::view::Sent::Revoke, &e, tx_out.as_deref().or(sent_before.as_deref()))?;
+            return Err(e);
+        }
+    };
+    revoked_recorded(c.data, c.me, c.writer, c.now, id, &tx)?;
+    Ok(tx)
+}
+
+fn revoke_sent(c: &Ctx<'_>, t: &eravon_terms::doc::Terms, ask_first: bool, sender: &mut dyn Sender) -> (Result<Option<String>, Fault>, Option<String>) {
     let mut tx_out: Option<String> = None;
-    let got = (|| -> Result<String, Fault> {
+    let got = (|| -> Result<Option<String>, Fault> {
         let (tr, table) = c.route.clone().map_err(chain_fault)?;
         let read = || eravon_standard::chain::revoked(&tr, &table, &t.logic, &t.seller_key, &t.terms_hash).map_err(|f| Fault::Chain { name: f.name(), detail: f.detail() });
-        if tried && read()?.value {
-            return Ok(sent_before.clone().unwrap_or_else(|| "chain".into()));
+        if ask_first && read()?.value {
+            return Ok(None);
         }
         let call = eravon_standard::call::revoke(&t.logic, &t.seller_key, &t.terms_hash).map_err(|f| Fault::Chain { name: f.name(), detail: f.detail() })?;
         let tx = match sender.send(&call) {
@@ -545,17 +559,38 @@ pub fn revoke(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<String, 
         if !read()?.value {
             return Err(Fault::Chain { name: E_GOODS_REVOKE_UNSEEN.into(), detail: format!("交易 {tx} 已上链,逻辑合约读 revoked 仍为否") });
         }
-        Ok(tx)
+        Ok(Some(tx))
     })();
-    let tx = match got {
-        Ok(tx) => tx,
-        Err(e) => {
-            fault_kept(c, id, super::view::Sent::Revoke, &e, tx_out.as_deref().or(sent_before.as_deref()))?;
-            return Err(e);
-        }
-    };
-    revoked_recorded(c.data, c.me, c.writer, c.now, id, &tx)?;
+    (got, tx_out)
+}
+
+pub fn revoke_version(c: &Ctx<'_>, id: &str, tid: &str, sender: &mut dyn Sender) -> Result<Option<String>, Fault> {
+    crate::mark::mark(crate::mark::FEATURE);
+    let r = eravon_vault::store::open_read(c.data)?;
+    let owner = super::view::owner_in(&r, c.data, c.me, id)?;
+    if r.get(&owner, Box_::Products, tid)?.field(field::REVOKED).is_some() {
+        return Ok(None);
+    }
+    let terms = r.part(&owner, Box_::Products, tid, PART_TERMS)?;
+    let t = eravon_terms::doc::terms(&terms).map_err(|f| Fault::Form(format!("{tid}:{}", f.token.name())))?;
+    drop(r);
+    company_proposes(&eravon_vault::store::keys_of(c.data, c.me)?, id, &t.seller_key)?;
+    let tx = revoke_sent(c, &t, true, sender).0?;
+    version_revoked(c.data, c.me, c.writer, c.now, tid, tx.as_deref().unwrap_or("chain"))?;
     Ok(tx)
+}
+
+pub(super) fn version_revoked(data: &str, me: &str, writer: &str, now: u64, tid: &str, tx: &str) -> Result<(), Fault> {
+    let s = eravon_vault::store::open_write(data, writer, now)?;
+    let owner = super::view::owner_in(&s, data, me, tid)?;
+    let rec = s.get(&owner, Box_::Products, tid)?;
+    if rec.field(field::REVOKED).is_some() {
+        return Ok(());
+    }
+    let mut fields = rec.fields.clone();
+    fields.push((field::REVOKED.to_string(), tx.to_string()));
+    s.put(&owner, Kind::TermsDocument, tid, &fields, &[], now)?;
+    Ok(())
 }
 
 pub fn revoked_recorded(data: &str, me: &str, writer: &str, now: u64, id: &str, tx: &str) -> Result<(), Fault> {
@@ -566,6 +601,10 @@ pub fn revoked_recorded(data: &str, me: &str, writer: &str, now: u64, id: &str, 
     fields.push((field::LISTED.to_string(), "false".into()));
     fields.push((field::REVOKED.to_string(), tx.to_string()));
     s.put(&owner, Kind::Product, id, &fields, &[], now)?;
+    drop(s);
+    if let Some(tid) = rec.field(field::TERMS_ID) {
+        version_revoked(data, me, writer, now, tid, tx)?;
+    }
     Ok(())
 }
 

@@ -49,6 +49,8 @@ private fun KRows(rows: JSONArray) {
 
 private fun written(done: JSONObject): List<File> = done.arr("files").let { a -> (0 until a.length()).map { File(a.optString(it)) } }
 
+private fun handed(done: JSONObject): List<Pair<File, String>> = done.arr("hand").objects().map { File(it.optString("path")) to it.optString("mime") }
+
 @Composable
 fun ExportPage(host: Host, act: MainActivity) {
     val ui = host.ui
@@ -92,8 +94,9 @@ fun ExportPage(host: Host, act: MainActivity) {
                             }
                             for (x in b.arr("items").objects()) Item(x.optString("title"), sub = x.optString("detail"), wrap = true, trailing = { Pill(x.optString("say"), x.optString("shade")) })
                             b.text("selfcheck")?.let { Kv(w("TaskSelfCheck"), it) }
+                            for (x in (0 until d.arr("faults").length()).map { d.arr("faults").optString(it) }) Note(x, Sym.warning, bad = true)
                             Gap(16)
-                            Fold(d.optString("wroteWord")) { for (f in written(d)) Kv("", f.name, mono = true) }
+                            Fold(d.optString("wroteWord")) { for (p in d.arr("pieces").objects()) Kv(p.optString("k"), p.optString("v"), mono = true) }
                         }
                     }
                 }
@@ -105,7 +108,7 @@ fun ExportPage(host: Host, act: MainActivity) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (done != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     SubKey(w("PhonePickFolder"), { storeDone(host, act, done) })
-                    SubKey(w("PhoneShare"), { act.share(flat(written(done))) }, icon = Sym.share)
+                    SubKey(w("PhoneShare"), { handed(done).ifEmpty { flat(written(done)).map { it to "application/octet-stream" } }.let { act.shareTyped(it) } }, icon = Sym.share)
                 }
                 Row { MainKey(w("IdExportGroup"), {
                     val dir = host.dirs.fresh(host.dirs.outbox)
@@ -120,9 +123,14 @@ fun ExportPage(host: Host, act: MainActivity) {
 private fun flat(files: List<File>): List<File> = files.flatMap { f -> if (f.isDirectory) f.walkTopDown().filter { it.isFile }.sortedBy { it.path }.toList() else listOf(f) }
 
 private fun storeDone(host: Host, act: MainActivity, done: JSONObject) {
+    val after = { ok: Boolean? -> if (ok == false) host.ui.say(w("LandIoSay"), bad = true) }
+    val hand = handed(done)
+    if (hand.isNotEmpty()) {
+        act.storeTyped(hand, after)
+        return
+    }
     val files = written(done)
     val dir = files.singleOrNull()?.takeIf { it.isDirectory }
-    val after = { ok: Boolean? -> if (ok == false) host.ui.say(w("LandIoSay"), bad = true) }
     if (dir != null) act.storeTree(dir, after) else act.storeFolder(files, after)
 }
 

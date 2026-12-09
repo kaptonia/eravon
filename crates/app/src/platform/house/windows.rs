@@ -24,6 +24,14 @@ const SW_SHOWNORMAL: i32 = 1;
 const REG_SZ: u32 = 1;
 const MB_ICONERROR: u32 = 0x0000_0010;
 
+const ASSOCF_IS_PROTOCOL: u32 = 0x0000_1000;
+const ASSOCSTR_COMMAND: u32 = 1;
+
+#[link(name = "shlwapi")]
+unsafe extern "system" {
+    fn AssocQueryStringW(flags: u32, what: u32, assoc: *const u16, extra: *const u16, out: *mut u16, out_len: *mut u32) -> i32;
+}
+
 #[link(name = "shell32")]
 unsafe extern "system" {
     fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: *mut c_void, out: *mut *mut u16) -> i32;
@@ -112,6 +120,22 @@ pub fn open_url(url: &str) -> Result<(), String> {
     let (op, u) = (wide("open"), wide(url));
     // SAFETY: two NUL-terminated strings; no window, parameters or directory.
     let r = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), u.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) } as isize;
+    if r > 32 { Ok(()) } else { Err(format!("ShellExecuteW 答 {r}")) }
+}
+
+pub fn opens(url: &str) -> Result<bool, String> {
+    let scheme = super::scheme_of(url).ok_or_else(|| format!("{url}:不是带协议名的链接"))?;
+    let (assoc, verb) = (wide(scheme), wide("open"));
+    let mut len: u32 = 0;
+    // SAFETY: two NUL-terminated strings; a null output buffer with a valid length slot asks only for the length.
+    let r = unsafe { AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_COMMAND, assoc.as_ptr(), verb.as_ptr(), std::ptr::null_mut(), &mut len) };
+    Ok(r >= 0 && len > 1)
+}
+
+pub fn reveal(path: &str) -> Result<(), String> {
+    let (op, exe, args) = (wide("open"), wide("explorer.exe"), wide(&format!("/select,\"{path}\"")));
+    // SAFETY: three NUL-terminated strings; no window and no directory.
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), exe.as_ptr(), args.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) } as isize;
     if r > 32 { Ok(()) } else { Err(format!("ShellExecuteW 答 {r}")) }
 }
 

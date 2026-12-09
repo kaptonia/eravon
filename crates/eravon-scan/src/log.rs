@@ -9,6 +9,7 @@ pub struct Log {
     pub data: Vec<u8>,
     pub block: u64,
     pub log_index: u64,
+    pub tx_index: Option<u64>,
     pub tx: String,
 }
 
@@ -59,6 +60,7 @@ impl Log {
             data: hex_bytes("data", &field(v, "data")?)?,
             block: quantity("blockNumber", &field(v, "blockNumber")?)?,
             log_index: quantity("logIndex", &field(v, "logIndex")?)?,
+            tx_index: v.get("transactionIndex").and_then(|x| x.as_str()).and_then(|x| quantity("transactionIndex", x).ok()),
             tx: field(v, "transactionHash")?,
         })
     }
@@ -89,4 +91,21 @@ pub fn address_topic(addr: &str) -> R<String> {
         return Err(Fault::Form(format!("地址要 0x 加四十位十六进制:{addr:?}")));
     }
     Ok(format!("0x{}{}", "0".repeat(24), a.to_ascii_lowercase()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Log;
+
+    fn log(extra: &str) -> Log {
+        let t = format!(r#"{{"address":"0xAA","topics":[],"data":"0x","blockNumber":"0x5","logIndex":"0x2","transactionHash":"0x01"{extra}}}"#);
+        Log::read(&eravon_literals::json::read(t.as_bytes()).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_log_carries_its_transactions_place_in_the_block_when_the_node_gives_it() {
+        assert_eq!(log(r#","transactionIndex":"0x4""#).tx_index, Some(4), "victim: a buyer whose events of one block are ordered by hash, not by the chain");
+        assert_eq!(log("").tx_index, None, "a log without it is still read");
+        assert_eq!(log(r#","transactionIndex":"4""#).tx_index, None);
+    }
 }

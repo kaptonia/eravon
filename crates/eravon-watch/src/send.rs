@@ -158,6 +158,10 @@ fn own_opens(data: &str, me: &str, terms_hash: &str) -> Opens {
 }
 
 
+pub fn opens_for(data: &str, me: &str, d: &Deal) -> Opens {
+    own_opens(data, me, &a1::order::hex_of(&d.o.offer.terms_hash))
+}
+
 pub fn draw(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &mut Order, post: Option<&mut dyn Post>) -> Result<Option<(&'static str, String)>, Why> {
     let mut sent = None;
     if let Ok(d) = poll::deal(data, me, o, w)
@@ -166,11 +170,12 @@ pub fn draw(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &mut 
     {
         match post {
             None => o.note = NO_KEY_NOTE.to_string(),
-            Some(p) => match p.post(&call) {
-                Ok(tx) => {
+            Some(p) => match crate::pool::drawn_elsewhere(p.post(&call), || crate::pool::still_due(w, &o.instance)) {
+                Ok(Some(tx)) => {
                     o.note = format!("已抽签:{tx}");
                     sent = Some(("redraw", tx));
                 }
+                Ok(None) => {}
                 Err((n, detail)) => o.note = format!("抽签未发:{n}:{detail}"),
             },
         }
@@ -495,8 +500,9 @@ pub fn tick(
         }
     }
     let d = poll::deal(data, me, &o, w)?;
+    let asked = opens;
     let opens = match opens {
-        Opens::Own => own_opens(data, me, &a1::order::hex_of(&d.o.offer.terms_hash)),
+        Opens::Own => opens_for(data, me, &d),
         o => o,
     };
     let r = poll::read(w, &o, &d, now)?;
@@ -511,10 +517,17 @@ pub fn tick(
     o.note = note;
     let mut sent = None;
     let mut refused: Option<(String, String)> = None;
+    let full = state == State::Ready && !d.past && opens != Opens::Read && crate::limit::full(data, me, &a1::order::hex_of(&d.o.offer.terms_hash));
     match state {
         State::Ready if d.past => {
             o.note = format!("未发送:{}", a1::fault::PAST_LISTING_SAYS);
             refused = Some((a1::fault::PAST_LISTING.to_string(), a1::fault::PAST_LISTING_SAYS.to_string()));
+        }
+        State::Ready if full => {
+            o.note = crate::limit::LIMIT_FULL_SAYS.to_string();
+            if asked == Opens::Yes {
+                refused = Some((crate::limit::LIMIT_FULL.to_string(), crate::limit::LIMIT_FULL_SAYS.to_string()));
+            }
         }
         State::Ready if opens == Opens::Off => o.note = OPEN_OFF_NOTE.to_string(),
         State::Ready if opens == Opens::Read => {}

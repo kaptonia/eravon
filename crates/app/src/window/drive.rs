@@ -119,10 +119,15 @@ pub fn run_hooked(start: Start, hooks: Option<Hooks>) -> i32 {
             win.reads_behind = true;
             {
                 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+                use crate::platform::drops::Window as W;
                 let at = match (cc.display_handle().map(|h| h.as_raw()), cc.window_handle().map(|h| h.as_raw())) {
-                    (Ok(RawDisplayHandle::Wayland(d)), Ok(RawWindowHandle::Wayland(w))) => crate::platform::drops::Window::Wayland { display: d.display.as_ptr(), surface: w.surface.as_ptr() },
-                    _ => crate::platform::drops::Window::Other,
+                    (Ok(RawDisplayHandle::Wayland(d)), Ok(RawWindowHandle::Wayland(w))) => W::Wayland { display: d.display.as_ptr(), surface: w.surface.as_ptr() },
+                    (_, Ok(RawWindowHandle::AppKit(h))) => W::AppKit { view: h.ns_view.as_ptr() },
+                    (_, Ok(RawWindowHandle::Win32(h))) => W::Win32 { hwnd: h.hwnd.get() },
+                    (Ok(RawDisplayHandle::Xlib(d)), Ok(RawWindowHandle::Xlib(w))) => d.display.map_or(W::Other, |p| W::Xlib { display: p.as_ptr(), window: u64::from(w.window) }),
+                    _ => W::Other,
                 };
+                win.drop_window = at;
                 let wake = cc.egui_ctx.clone();
                 win.drops = crate::platform::drops::watch(at, std::sync::Arc::new(move || wake.request_repaint()));
             }

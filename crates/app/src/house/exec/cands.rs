@@ -90,7 +90,7 @@ fn asking(sh: &Shell, who: &str) -> Option<(crate::chainx::audit::Key, crate::ho
         }
     }
     let cards = [
-        sh.desk.sh.seller.orders.as_ref().and_then(|o| o.judge.as_ref()),
+        sh.desk.sh.seller.orders.as_ref().and_then(|o| o.open.judge.as_ref()),
         sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).and_then(|o| o.judge.as_ref()),
     ];
     for c in cards.into_iter().flatten().filter_map(|c| c.as_ref().ok()) {
@@ -98,7 +98,7 @@ fn asking(sh: &Shell, who: &str) -> Option<(crate::chainx::audit::Key, crate::ho
             return Some((c.key, c.ask.ask()));
         }
     }
-    let seated = sh.desk.sh.seller.orders.as_ref().and_then(|o| o.entries.as_ref()).and_then(|e| e.as_ref().ok()).map(|e| e.seated.clone()).unwrap_or_default();
+    let seated = sh.desk.sh.seller.orders.as_ref().and_then(|o| o.open.entries.as_ref()).and_then(|e| e.as_ref().ok()).map(|e| e.seated.clone()).unwrap_or_default();
     seated.iter().find(|s| same(&s.judge)).map(|s| ask(&s.root, &s.basis, &me, &settled))
 }
 

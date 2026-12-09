@@ -1,6 +1,6 @@
 use super::*;
 use crate::house::action::Action as Step;
-use crate::house::judge_card::{Card, Pick};
+use crate::house::judge_card::Card;
 
 impl Win {
     #[allow(clippy::too_many_arguments)]
@@ -17,7 +17,7 @@ impl Win {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let (mut ask_read, mut ask_dir) = (false, false);
         let mut audit_go: Option<String> = None;
-        let one = matches!(judge, Some(Ok(c)) if matches!(c.pick(), Some(Pick::One(_))));
+        let one = matches!(judge, Some(Ok(c)) if crate::house::judge_card::may_seal(c));
         let who = match judge {
             Some(Ok(c)) => c.name.clone().unwrap_or_else(|| eravon_orders::table::short(&c.address)),
             _ => t(crate::house::i18n::Key::PlCands),

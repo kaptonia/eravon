@@ -214,12 +214,47 @@ pub fn refund_open(handed: bool) -> Result<(), (String, String)> {
 
 pub const E_HANDED: &str = "E_P6_HANDED";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seat {
+    Redraw,
+    AwaitAccept,
+    Accepted,
+    NotAccepted,
+}
+
+impl Seat {
+    pub const ALL: [Seat; 4] = [Seat::Redraw, Seat::AwaitAccept, Seat::Accepted, Seat::NotAccepted];
+
+    pub fn say(self) -> &'static str {
+        match self {
+            Seat::Redraw => Word::AwaitRedraw.say(),
+            Seat::AwaitAccept => Word::AwaitAccept.say(),
+            Seat::Accepted => "已接单",
+            Seat::NotAccepted => "未接单",
+        }
+    }
+}
+
+pub fn seat(v: &CaseView) -> Seat {
+    if v.pending_redraw {
+        Seat::Redraw
+    } else if v.accepted != 0 {
+        Seat::Accepted
+    } else if v.phase == 1 {
+        Seat::AwaitAccept
+    } else {
+        Seat::NotAccepted
+    }
+}
+
 pub fn judge_noted(local: Option<State>, chain: Option<&CaseView>, handed: bool, note: &str) -> Result<Status, Why> {
     if let Some(v) = chain.filter(|v| v.phase != 0) {
         return match v.phase {
-            1 if v.pending_redraw => Ok(plain(Word::AwaitRedraw)),
-            1 if v.accepted == 0 => Ok(plain(Word::AwaitAccept)),
-            1 => Ok(plain(Word::AwaitDelivery)),
+            1 => Ok(plain(match seat(v) {
+                Seat::Redraw => Word::AwaitRedraw,
+                Seat::AwaitAccept | Seat::NotAccepted => Word::AwaitAccept,
+                Seat::Accepted => Word::AwaitDelivery,
+            })),
             2 if holds_hand(handed) => Ok(plain(Word::ConfirmHanded)),
             2 => Ok(plain(Word::AwaitConfirm)),
             3 => Ok(plain(Word::Disputed)),
@@ -307,6 +342,30 @@ mod ended_tests {
         assert_eq!(ended(&view(9, vec![("Disputed", vec![]), ("Lapsed", vec!["0"])])), Some(Ended::JudgeLate));
         assert_eq!(ended(&view(5, vec![])), None);
         assert_eq!(ended(&view(2, vec![])), None);
+    }
+
+    #[test]
+    fn a_seat_is_worded_from_its_view_whatever_the_phase() {
+        let at = |phase: u64, pending: bool, accepted: u64, events: Vec<(&str, Vec<&str>)>| {
+            let mut v = view(phase, events);
+            v.pending_redraw = pending;
+            v.accepted = accepted;
+            seat(&v)
+        };
+        assert_eq!(at(1, true, 0, vec![]), Seat::Redraw, "victim: a buyer told the judge has not taken the case while a new judge is being drawn");
+        assert_eq!(at(2, true, 7, vec![]), Seat::Redraw, "victim: a buyer told the judge accepted while the seat that accepted has resigned and a new one is being drawn");
+        assert_eq!(at(1, false, 0, vec![]), Seat::AwaitAccept, "victim: a seller delivering before the judge has taken the case");
+        assert_eq!(at(1, false, 7, vec![]), Seat::Accepted, "victim: a seller held back by a judge card saying the case is still on offer");
+        assert_eq!(at(4, false, 0, vec![("Refunded", vec!["1"])]), Seat::NotAccepted, "victim: a buyer refunded on the offer clock told the judge accepted");
+        assert_eq!(at(8, false, 0, vec![("Resigned", vec!["0x00", "0"])]), Seat::NotAccepted, "victim: a buyer refunded when the guild declined told the judge accepted");
+        assert_eq!(at(8, false, 7, vec![("Resigned", vec!["0x00", "1"])]), Seat::Accepted, "victim: a seller told a judge who took the case and then resigned never took it");
+        let phase_one = |pending: bool, accepted: u64| {
+            let mut v = view(1, vec![]);
+            v.pending_redraw = pending;
+            v.accepted = accepted;
+            judge(None, Some(&v)).expect("phase 1 reads").word
+        };
+        assert_eq!([phase_one(true, 0), phase_one(false, 0), phase_one(false, 7)], [Word::AwaitRedraw, Word::AwaitAccept, Word::AwaitDelivery], "the order word asks the same seat");
     }
 
     #[test]

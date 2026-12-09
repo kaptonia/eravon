@@ -157,47 +157,6 @@ fun wordsTyped(words: List<String>, at: Int, typed: String): Pair<List<String>, 
 }
 
 @Composable
-fun WordsGrid(words: List<String>, enabled: Boolean, hidden: Boolean = false, onChange: (List<String>) -> Unit) {
-    val marked = remember(words) { uniffi.eravon_mobile.strangers(words) }
-    val focus = remember { List(12) { FocusRequester() } }
-    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    var moveTo by remember { mutableStateOf<Int?>(null) }
-    var left by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(moveTo) {
-        moveTo?.let { runCatching { focus[it].requestFocus() } }
-        moveTo = null
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (row in 0 until 6) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (col in 0 until 2) {
-                    val i = row * 2 + col
-                    OutlinedTextField(
-                        value = words[i],
-                        onValueChange = { typed ->
-                            Touch.hit()
-                            val late = left == i && i < 11 && words[i].isNotEmpty() && typed.length > words[i].length && typed.startsWith(words[i]) && !typed.contains(' ')
-                            val (next, go) = if (late) wordsTyped(words, i + 1, words[i + 1] + typed.substring(words[i].length)).let { (n, g) -> n.toMutableList().also { it[i] = words[i] } to (g ?: (i + 1)) } else wordsTyped(words, i, typed)
-                            onChange(next)
-                            left = if (go != null && go != i) i else null
-                            if (go != null && go != i) moveTo = go
-                        },
-                        label = { Text("${i + 1}") },
-                        singleLine = true,
-                        enabled = enabled,
-                        isError = marked.getOrElse(i) { false },
-                        visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = if (i < 11) androidx.compose.ui.text.input.ImeAction.Next else androidx.compose.ui.text.input.ImeAction.Done),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onNext = { left = i; moveTo = i + 1 }, onDone = { keyboard?.hide() }),
-                        modifier = Modifier.weight(1f).focusRequester(focus[i]).onFocusChanged { f -> if (f.isFocused && moveTo == null && left == i) left = null },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun EyeIcon(shown: Boolean, tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Icon(if (shown) Sym.visibility else Sym.visibilityOff, contentDescription = null, tint = tint)
 }
@@ -217,38 +176,6 @@ fun Secure() {
                 secureHeld = 0
                 win?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             }
-        }
-    }
-}
-
-@Composable
-fun WordField(label: String, value: String, onChange: (String) -> Unit, hidden: Boolean, enabled: Boolean = true) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { Touch.hit(); onChange(it.filter { c -> !c.isWhitespace() }) },
-        label = { Text(label) },
-        singleLine = true,
-        enabled = enabled,
-        visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-        modifier = Modifier.fillMaxWidth(),
-    )
-}
-
-@Composable
-fun CoveredWords(words: List<String>, open: Boolean, onShow: () -> Unit, onHide: () -> Unit) {
-    if (!open || words.isEmpty()) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 120.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).clickable(onClick = onShow).padding(horizontal = 24.dp, vertical = 32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(w("IdShowNewWords"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
-        return
-    }
-    Text(words.mapIndexed { i, x -> "${i + 1}. $x" }.joinToString("\n"), fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(vertical = 8.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = onHide) {
-            EyeIcon(true, MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(8.dp))
-            Text(w("IdHideNewWords"))
         }
     }
 }

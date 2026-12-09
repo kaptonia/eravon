@@ -3,6 +3,10 @@ use crate::house::action::Action as Step;
 
 pub(super) use crate::house::shown::home::{note_go, note_line, NoteGo};
 
+pub(super) fn more_row(lang: crate::house::i18n::Lang) -> table::Row {
+    table::Row { cells: vec![table::Cell::Empty, table::Cell::Text(crate::house::i18n::get(lang, crate::house::i18n::Key::HomeActsMore).0), table::Cell::Chev], click: true, gone: false, on: false }
+}
+
 pub(super) fn notes_list(ui: &mut egui::Ui, notes: &[eravon_home::notes::Note], marks: &[(String, bool, bool)], item_words: &str) -> (Option<String>, Option<NoteGo>) {
     let lang = crate::lang::lang();
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
@@ -129,8 +133,8 @@ impl Win {
                         table::col(&heads[0], auto(eravon_ui::house::COL_HOME_NO)),
                         table::col(&heads[1], auto(eravon_ui::house::COL_NARROW)),
                         table::col(&heads[2], eravon_ui::house::REST),
-                        table::col(&heads[3], auto(eravon_ui::house::COL_HOME_DEADLINE)),
-                        table::col(&heads[4], STATE_COL),
+                        table::col_c(&heads[3], auto(eravon_ui::house::COL_HOME_DEADLINE)),
+                        table::col_c(&heads[4], STATE_COL),
                     ];
                     let generation = self.shell.desk.rows_gen;
                     let make = |i: usize| {
@@ -189,24 +193,68 @@ impl Win {
         let cols = [table::col("", table::Col::Px(eravon_ui::house::COL_MARK)), table::col("", eravon_ui::house::REST), table::col_r("", table::Col::Px(eravon_ui::house::COL_TIME))];
         let generation = self.shell.desk.rows_gen;
         card::section(ui, &t(crate::house::i18n::Key::HomeActivity), "", |ui| match &h.activity {
-            Ok(v) => {
+            Ok(all) => {
+                let v = crate::house::home::top(all);
+                let more = crate::house::home::more(all);
                 let make = |i: usize| {
-                    let a = &v[i];
+                    let Some(a) = v.get(i) else { return more_row(lang) };
                     match &a.unread {
-                        Some((n, d)) => table::Row { cells: vec![table::Cell::Mark(mark::Mark::Bad), table::Cell::Text(format!("{} {}{}", crate::house::orders::order_label(&a.order), t(crate::house::i18n::Key::HomeActUnread), crate::house::refusal::line(lang, n, d))), table::Cell::Empty], ..Default::default() },
-                        None => table::Row { cells: vec![table::Cell::Mark(mark::Mark::Ok), table::Cell::Text(format!("{} {}", crate::house::orders::order_label(&a.order), crate::house::i18n::library(lang, &a.say))), table::Cell::Mono(short_at(a.at))], click: !a.tx.is_empty(), gone: false, on: false },
+                        Some(_) => table::Row { cells: vec![table::Cell::Mark(mark::Mark::Bad), table::Cell::Text(crate::house::shown::home::act_line(lang, a)), table::Cell::Empty], ..Default::default() },
+                        None => table::Row { cells: vec![table::Cell::Mark(mark::Mark::Ok), table::Cell::Text(crate::house::shown::home::act_line(lang, a)), table::Cell::Mono(short_at(a.at))], click: !a.tx.is_empty(), gone: false, on: false },
                     }
                 };
                 let none = t(crate::house::i18n::Key::HomeNone);
-                if let Some(i) = table::table_with(ui, "home-activity", table::Spec::new(&cols, generation).empty(&none), v.len(), make).clicked {
-                    let a = &v[i];
-                    self.shell.desk.act_open = Some((format!("{} {}", crate::house::orders::order_label(&a.order), crate::house::i18n::library(lang, &a.say)), a.at, a.tx.clone()));
+                if let Some(i) = table::table_with(ui, "home-activity", table::Spec::new(&cols, generation).empty(&none), v.len() + usize::from(more), make).clicked {
+                    match v.get(i) {
+                        Some(a) => self.shell.desk.act_open = Some((crate::house::shown::home::act_line(lang, a), a.at, a.tx.clone())),
+                        None => self.step(Step::HomeActs, &[("open", "true")]),
+                    }
                 }
             }
             Err(e) if super::unread(&e.name) => super::unread_block(ui, syncing, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
             Err(e) => states::err_box(ui, "home-activity", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
         });
+        if let Ok(all) = &h.activity {
+            self.acts_sheet(ui.ctx(), all);
+        }
         self.activity_sheet(ui.ctx());
+    }
+
+    pub(crate) fn acts_sheet(&mut self, ctx: &egui::Context, all: &[eravon_home::activity::Act]) {
+        let Some(f) = self.shell.desk.acts.clone() else { return };
+        let lang = crate::lang::lang();
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let (mut q, mut range) = (f.q.clone(), (f.from.clone(), f.to.clone()));
+        let found = crate::house::home::found(lang, all, &f);
+        let cols = [table::col("", table::Col::Px(eravon_ui::house::COL_MARK)), table::col("", eravon_ui::house::REST), table::col_r("", table::Col::Px(eravon_ui::house::COL_TIME))];
+        let generation = self.shell.desk.rows_gen;
+        let mut open: Option<(String, u64, String)> = None;
+        let out = eravon_ui::sheet::show(ctx, eravon_ui::sheet::Spec::new("home-acts", PICK_WIDE_W), &mut (), |ui, _| {
+            eravon_ui::sheet::title(ui, &t(crate::house::i18n::Key::HomeActsMore), "");
+            search_row(ui, "home-acts-search", &mut q, &t(crate::house::i18n::Key::HomeActsHint), &mut range, crate::house::desk::wall_now());
+            match &found {
+                Ok(v) => {
+                    let make = |i: usize| {
+                        let a = v[i];
+                        table::Row { cells: vec![table::Cell::Mark(mark::Mark::Ok), table::Cell::Text(crate::house::shown::home::act_line(lang, a)), table::Cell::Mono(short_at(a.at))], click: !a.tx.is_empty(), gone: false, on: false }
+                    };
+                    let none = t(crate::house::i18n::Key::HomeActsNone);
+                    if let Some(i) = table::table_with(ui, "home-acts-rows", table::Spec::new(&cols, generation).empty(&none), v.len(), make).clicked {
+                        let a = v[i];
+                        open = Some((crate::house::shown::home::act_line(lang, a), a.at, a.tx.clone()));
+                    }
+                }
+                Err(e) => states::err_box(ui, "home-acts-said", &crate::house::refusal::line(lang, &e.name, &e.detail), "", &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
+            }
+        }, |ui, _| key::key(ui, &t(crate::house::i18n::Key::ToastClose), Role::Primary, true).clicked());
+        if open.is_some() {
+            self.shell.desk.act_open = open;
+        }
+        if out.foot || out.esc {
+            self.step(Step::HomeActs, &[("open", "false")]);
+        } else if (q.as_str(), range.0.as_str(), range.1.as_str()) != (f.q.as_str(), f.from.as_str(), f.to.as_str()) {
+            self.step(Step::HomeActs, &[("q", &q), ("from", &range.0), ("to", &range.1)]);
+        }
     }
 
     pub(crate) fn activity_sheet(&mut self, ctx: &egui::Context) {
@@ -215,15 +263,13 @@ impl Win {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let out = eravon_ui::sheet::show(ctx, eravon_ui::sheet::Spec::new("home-act", eravon_ui::metrics::MODAL_W), &mut (), |ui, _| {
             eravon_ui::sheet::title(ui, &t(crate::house::i18n::Key::HomeActivity), "");
-            let (event, time) = (t(crate::house::i18n::Key::BoEvent), t(crate::house::i18n::Key::WlColTime));
+            let (event, time, hash) = (t(crate::house::i18n::Key::BoEvent), t(crate::house::i18n::Key::WlColTime), t(crate::house::i18n::Key::WlHash));
             let mut rows: Vec<(&str, kv::Val)> = vec![(&event, kv::Val::Text(say.clone()))];
             if at > 0 {
                 rows.push((&time, kv::Val::Mono(eravon_orders::when::minute(at))));
             }
+            rows.push((&hash, kv::Val::Mono(tx.clone())));
             kv::kv(ui, &rows);
-            eravon_ui::fold::fold(ui, "home-act-detail", &t(crate::house::i18n::Key::ToastDetail), |ui| {
-                kv::kv(ui, &[(&t(crate::house::i18n::Key::WlHash), kv::Val::Mono(tx.clone()))]);
-            });
         }, |ui, _| {
             let close = key::key(ui, &t(crate::house::i18n::Key::ToastClose), Role::Primary, true).clicked();
             if key::key(ui, &t(crate::house::i18n::Key::WlCopyHash), Role::Secondary, true).clicked() {

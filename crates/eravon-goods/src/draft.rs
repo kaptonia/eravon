@@ -31,6 +31,8 @@ pub struct Draft {
     pub auto_open: Option<bool>,
     pub buyer_may_open: Option<bool>,
     pub open_window: Option<u64>,
+    pub limit_orders: bool,
+    pub max_orders: Option<u64>,
 }
 
 impl Default for Draft {
@@ -66,6 +68,8 @@ impl Default for Draft {
             auto_open: None,
             buyer_may_open: None,
             open_window: None,
+            limit_orders: false,
+            max_orders: None,
         }
     }
 }
@@ -80,6 +84,18 @@ pub const PAGE: &str = "goodsPage";
 pub const AUTO_OPEN: &str = "autoOpen";
 pub const BUYER_MAY_OPEN: &str = "buyerMayOpen";
 pub const OPEN_WINDOW: &str = "openWindow";
+pub const LIMIT_ORDERS: &str = "limitOrders";
+pub const MAX_ORDERS: &str = "maxOrders";
+pub const MAX_ORDERS_DEFAULT: u64 = 1;
+pub const MAX_ORDERS_TOP: u64 = i64::MAX as u64;
+
+pub fn orders_count(v: &str) -> Option<u64> {
+    let v = v.trim();
+    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    v.parse::<u64>().ok().filter(|n| (1..=MAX_ORDERS_TOP).contains(n))
+}
 
 pub const FIELDS: [&str; 16] = [
     "name", "description", "price", "token", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "deliveryNote", "goodsPrivate", "deliveryPrivate", "seriesId", "stage",
@@ -100,6 +116,23 @@ impl Draft {
                 _ => return false,
             };
             return true;
+        }
+        if k == LIMIT_ORDERS {
+            self.limit_orders = match v {
+                "true" => true,
+                "false" => false,
+                _ => return false,
+            };
+            return true;
+        }
+        if k == MAX_ORDERS {
+            return match orders_count(v) {
+                Some(n) => {
+                    self.max_orders = Some(n);
+                    true
+                }
+                None => false,
+            };
         }
         if k == OPEN_WINDOW {
             let v = v.trim();
@@ -160,6 +193,7 @@ impl Draft {
         Some(match k {
             AUTO_OPEN => opt(self.auto_open),
             BUYER_MAY_OPEN => opt(self.buyer_may_open),
+            LIMIT_ORDERS => word(self.limit_orders),
             "name" => &self.name,
             "description" => &self.description,
             "price" => &self.price,
@@ -178,6 +212,10 @@ impl Draft {
             "deliveryPrivate" => word(self.delivery_private),
             _ => return None,
         })
+    }
+
+    pub fn cap(&self) -> u64 {
+        self.max_orders.unwrap_or(MAX_ORDERS_DEFAULT)
     }
 
     pub fn refs(&self) -> crate::refs::Read {
@@ -272,6 +310,12 @@ impl Draft {
         if let Some(n) = self.open_window {
             own.push((OPEN_WINDOW, Out::N(n)));
         }
+        if self.limit_orders {
+            own.push((LIMIT_ORDERS, Out::B(true)));
+        }
+        if let Some(n) = self.max_orders {
+            own.push((MAX_ORDERS, Out::N(n)));
+        }
         let mut all = vec![
             ("cands", Out::A(self.cands.iter().map(|c| s(c)).collect())),
             ("deliveryNote", s(&self.delivery_note)),
@@ -319,6 +363,12 @@ impl Draft {
             Some(In::Int(n)) if *n >= 0 => Some(*n as u64),
             Some(_) => return None,
         };
+        let limit_orders = own(LIMIT_ORDERS)?.unwrap_or(false);
+        let max_orders = match v.get(MAX_ORDERS) {
+            None => None,
+            Some(In::Int(n)) if *n >= 1 => Some(*n as u64),
+            Some(_) => return None,
+        };
         let ladder = match v.get("ladder") {
             Some(In::Arr(a)) => a
                 .iter()
@@ -352,6 +402,8 @@ impl Draft {
             auto_open: own(AUTO_OPEN)?,
             buyer_may_open: own(BUYER_MAY_OPEN)?,
             open_window,
+            limit_orders,
+            max_orders,
         })
     }
 }

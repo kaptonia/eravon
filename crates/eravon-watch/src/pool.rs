@@ -61,6 +61,18 @@ pub fn draw_due(w: &Wire<'_>, instance: &str) -> Result<Option<eravon_standard::
     Ok(Some(eravon_standard::call::Action::Redraw { members, amanah_hashes }.call(instance).map_err(a1w)?))
 }
 
+pub fn drawn_elsewhere<E>(sent: Result<String, E>, still_due: impl FnOnce() -> bool) -> Result<Option<String>, E> {
+    match sent {
+        Ok(tx) => Ok(Some(tx)),
+        Err(_) if !still_due() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn still_due(w: &Wire<'_>, instance: &str) -> bool {
+    !matches!(draw_lists(w, instance), Ok(None))
+}
+
 pub fn draw_lists(w: &Wire<'_>, instance: &str) -> Result<Option<(Vec<String>, Vec<[u8; 32]>)>, Why> {
     use eravon_standard::chain::status_col as col;
     let a1w = |f: eravon_standard::fault::Fault| why(&f.name(), f.detail());
@@ -178,6 +190,14 @@ fn draw_lapsed(block: u64, now: u64, draw_block: u64, deadline: u64) -> bool {
 #[cfg(test)]
 mod due_tests {
     use super::*;
+
+    #[test]
+    fn a_draw_refused_because_the_other_side_drew_first_is_no_fault() {
+        let refused: Result<String, &str> = Err("reverted");
+        assert_eq!(drawn_elsewhere(refused.clone(), || false), Ok(None), "victim: a party told its draw failed when the other side's draw had already landed");
+        assert_eq!(drawn_elsewhere(refused, || true), Err("reverted"), "still pending: the refusal is said");
+        assert_eq!(drawn_elsewhere(Ok::<_, &str>("0xtx".to_string()), || panic!("a sent draw asks nothing more")), Ok(Some("0xtx".to_string())));
+    }
 
     #[test]
     fn t2_after_a_resignation_is_due_as_the_contract_has_it() {

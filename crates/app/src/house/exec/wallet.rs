@@ -140,7 +140,7 @@ fn vault_setup(sh: &mut Shell, a: &Act) -> Said {
     let now = sh.desk.now();
     let own = crate::house::wallet::own_vault(&sh.desk.data, &sh.desk.addr);
     if own {
-        if let Some(w) = sh.write_why(crate::house::shell::Write::Chain) {
+        if let Some(w) = sh.write_why(crate::house::shell::Write::Chain(chain)) {
             let e = crate::house::seller::Said::bad("E_APP_WRITE", w);
             let line = format!("{} · {}", e.name, e.detail);
             sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e.detail.clone(), next: String::new(), detail: Some(e.name.clone()) });
@@ -227,7 +227,7 @@ fn former_move(sh: &mut Shell, a: &Act) -> Said {
     }
     let from = a.arg("a")?.trim().to_ascii_lowercase();
     let chain = chain_asked(sh, a)?;
-    if let Some(w) = sh.write_why(crate::house::shell::Write::Chain) {
+    if let Some(w) = sh.write_why(crate::house::shell::Write::Chain(chain)) {
         let e = crate::house::seller::Said::bad("E_APP_WRITE", w);
         let line = format!("{} · {}", e.name, e.detail);
         sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e.detail.clone(), next: String::new(), detail: Some(e.name.clone()) });
@@ -257,7 +257,7 @@ fn send(sh: &mut Shell, a: &Act) -> Said {
     let seat = sh.desk.seat();
     let again = (seat == Seat::Seller).then(|| a.opt("again").unwrap_or_default().trim().to_string());
     let me = crate::house::shell::current_key(&sh.desk.data, seat).unwrap_or_default();
-    let why = sh.write_why(crate::house::shell::Write::Chain).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
+    let why = sh.write_why(crate::house::shell::Write::Chain(chain)).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
     let asked = sh.desk.sh.wallet.as_ref().map_or(Ok(()), |w| crate::house::asked(w.send_plan(&me, token.as_deref(), &amount, &to, again.as_deref()))).and_then(|()| why.map_or(Ok(()), Err));
     if let Err(e) = asked {
         let line = format!("{} · {}", e.name, e.detail);

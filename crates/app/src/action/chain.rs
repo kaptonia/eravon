@@ -71,7 +71,7 @@ pub fn cell_of(r: &Refused) -> Option<usize> {
     }
 }
 
-fn check_nodes(shell: &Shell, c: &eravon_seal::ground::Chain) -> Vec<String> {
+pub(super) fn check_nodes(shell: &Shell, c: &eravon_seal::ground::Chain) -> Vec<String> {
     eravon_cli::deskops::chain::nodes_for(&shell.settings, c)
 }
 

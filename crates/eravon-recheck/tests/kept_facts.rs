@@ -146,7 +146,7 @@ fn a_second_re_check_on_this_machine_asks_less_and_answers_the_same() {
     let asked: Asked = Default::default();
     let url = node(asked.clone());
     let home = scratch("home");
-    let machine = eravon_os::machine::of(&home).expect("机器目录的位置").0;
+    let machine = eravon_os::machine::of(&eravon_os::machine::pointer_dir(&home)).expect("机器目录的位置").0;
     std::fs::create_dir_all(&machine).expect("机器目录");
     let first = erk(&home, &url);
     let l1 = std::mem::take(&mut *asked.lock().unwrap());

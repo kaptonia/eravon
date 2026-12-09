@@ -1,14 +1,3 @@
-//! The `courtevidence/1` core.
-//!
-//! The law's predicates: §2 manifest judgment (decision order, index-carrying file-item tokens, the optional
-//! `zikaron` member) and `manifest(b)`; the §3.2 recipient form; §4 recipient selection from an audit input the
-//! producer scanned (`unread` where the input is no audit input; the bindings are the `keybinding` ledger entries the
-//! report's anchored rows name; `one` / `none` / `candidates`, reasons `fork`, `gap`, `broken` in that order, the
-//! gap naming the holes the producer can still fetch). The producer's obligations of §3 are kept here in one place
-//! each: a file is listed by its plaintext bytes ([`FileItem::listed`], [`seal`]), its name spelled in the skeleton
-//! charset or refused ([`file_name`]); evidence is encrypted to a binding the pick answered and to nothing else
-//! ([`seal`]); a recipient outside §3.2 or of small order is refused loudly and nothing is encrypted, never sent in
-//! the clear ([`usable`]). The harness commands live in [`harness`] and [`answer`].
 #![forbid(unsafe_code)]
 
 pub mod answer;
@@ -24,8 +13,9 @@ use galeed::token::Token;
 use std::collections::BTreeSet;
 
 pub const SPEC: &str = "courtevidence/1";
+pub const SPEC_V2: &str = "courtevidence/2";
+pub const SPECS_READ: [&str; 2] = [SPEC_V2, SPEC];
 
-/// Manifest member names (§2.1, §2.2) and keybinding body member names (`galeed/1` §6.7).
 pub mod key {
     pub const SPEC: &str = "spec";
     pub const SUBJECT: &str = "subjectRef";
@@ -62,9 +52,6 @@ const REQUIRED: [&str; 4] = [key::SPEC, key::SUBJECT, key::PARTY, key::FILES];
 const FILE_MEMBERS: [&str; 4] = [key::NAME, key::SHA256, key::BYTES, key::MEDIA_TYPE];
 const ZIKARON_MEMBERS: [&str; 4] = [key::ROOT, key::CHAIN_ID, key::TX, key::ENTRY];
 
-/// §2.2 `zikaron`: where a file's bytes are recorded in a ZIKARON author's ledger: the root that ledger is read
-/// under, the chain and the transaction that anchored the recording entry, and that entry's bytes (lowercase `0x`
-/// hex). This law tests the four forms and nothing of their meaning.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Zikaron {
     pub root: String,
@@ -73,9 +60,6 @@ pub struct Zikaron {
     pub entry: String,
 }
 
-/// One §2.2 file item. **Its digest and length are computed from the bytes it lists, in one place**
-/// ([`FileItem::listed`], and [`seal`] for an encrypted file, which lists the plaintext): no caller writes a digest of
-/// its own, so a manifest never lists a ciphertext's digest or a length that is not its bytes'.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileItem {
     name: String,
@@ -86,8 +70,6 @@ pub struct FileItem {
 }
 
 impl FileItem {
-    /// The item that lists `bytes` (the file's plaintext) under `name` and `media_type`: the name passes
-    /// [`file_name`] or the file is not listed.
     pub fn listed(name: &str, bytes: &[u8], media_type: &str) -> Result<FileItem, Unlisted> {
         file_name(name)?;
         if media_type.is_empty() || !json::is_skeleton(media_type) {
@@ -96,7 +78,6 @@ impl FileItem {
         Ok(FileItem { name: name.to_string(), sha256: hexform::encode(&cryptox::sha256(bytes)), bytes: bytes.len() as u64, media_type: media_type.to_string(), zikaron: None })
     }
 
-    /// The same item, pointing at a ZIKARON recording of the same bytes (§2.2).
     pub fn with_zikaron(mut self, z: Zikaron) -> FileItem {
         self.zikaron = Some(z);
         self
@@ -127,19 +108,12 @@ pub struct Manifest {
     pub note_md: Option<String>,
 }
 
-/// Why a file is not listed (§2.4: a tool spells a name in the skeleton charset or refuses to list the file). Named
-/// at the moment the file is added, never as a whole manifest's failure at the last step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unlisted {
-    /// The name is empty.
     NameEmpty,
-    /// The name carries a scalar value outside U+0020 to U+007E (a Chinese file name among them).
     NameCharset,
-    /// The name is no package-relative path: a `\` or `:` in it, an empty, `.` or `..` segment, or a leading `/`.
     NamePath,
-    /// A segment is a desktop's own bookkeeping file (`.DS_Store`), which no recipient's tool reads as evidence.
     NameJunk,
-    /// The media type is empty or outside the skeleton charset.
     MediaType,
 }
 
@@ -155,13 +129,8 @@ impl Unlisted {
     }
 }
 
-/// The segment names a desk writes beside a folder's files for itself and never as evidence.
 pub const JUNK_SEGMENTS: [&str; 1] = [".DS_Store"];
 
-/// §2.4 and §2.2: the name a producer lists a file under: a non-empty skeleton string (U+0020 to U+007E), a
-/// package-relative path whose segments, split at `/`, are each non-empty and neither `.` nor `..`, carrying no `\`
-/// and no `:` (a recipient unpacks the files by these names on any system), and no segment a desk keeps for itself.
-/// **The one test**, run the moment a file is added.
 #[cfg(not(feature = "ablate-k3-file-name"))]
 pub fn file_name(name: &str) -> Result<(), Unlisted> {
     if name.is_empty() {
@@ -179,8 +148,6 @@ pub fn file_name(name: &str) -> Result<(), Unlisted> {
     Ok(())
 }
 
-/// Fault-injection variant for the conformance gauges: only emptiness is tested, so a Chinese file name is listed
-/// and the whole manifest fails `E_VALUE_CHARSET` at the last step.
 #[cfg(feature = "ablate-k3-file-name")]
 pub fn file_name(name: &str) -> Result<(), Unlisted> {
     if name.is_empty() {
@@ -189,10 +156,8 @@ pub fn file_name(name: &str) -> Result<(), Unlisted> {
     Ok(())
 }
 
-/// The §5 manifest tokens. The eight file-item tokens carry an index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
-    /// The eight of `canonical(b)` (`galeed/1` §3.5).
     Canonical(Token),
     Manifest,
     Missing,
@@ -213,7 +178,6 @@ pub enum Fault {
 }
 
 impl Fault {
-    /// The spelling in §5, verbatim.
     pub const fn name(&self) -> &'static str {
         match self {
             Fault::Canonical(t) => t.name(),
@@ -252,8 +216,6 @@ fn zikaron_value(z: &Zikaron) -> Value {
     Value::Obj(vec![(key::CHAIN_ID.into(), Value::Int(z.chain_id)), (key::ENTRY.into(), s(&z.entry)), (key::ROOT.into(), s(&z.root)), (key::TX.into(), s(&z.tx))])
 }
 
-/// Construction: the canonical bytes of a manifest. Whether they pass [`check`] depends on the members' own forms; a
-/// file size outside the galeed/1 integer universe has no canonical bytes and is refused (`E_NUMBER`).
 pub fn build(m: &Manifest) -> Result<Vec<u8>, galeed::token::Token> {
     let files: Vec<Value> = m
         .files
@@ -273,12 +235,10 @@ pub fn build(m: &Manifest) -> Result<Vec<u8>, galeed::token::Token> {
     json::canonical(&Value::Obj(members))
 }
 
-/// §2.2 `entry`: `0x` followed by an even number of lowercase hexadecimal digits, `0x` alone the empty byte string.
 fn lower_hex_bytes(v: &Value) -> bool {
     v.as_str().and_then(|t| t.strip_prefix("0x")).is_some_and(|d| d.len() % 2 == 0 && d.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
-/// §2.2 `zikaron`: an object with exactly the four members, each in its form.
 #[cfg(not(feature = "ablate-k3-zikaron"))]
 fn zikaron_form(v: &Value) -> Option<Zikaron> {
     let m = v.as_obj()?;
@@ -292,8 +252,6 @@ fn zikaron_form(v: &Value) -> Option<Zikaron> {
     Some(Zikaron { root, chain_id: *chain_id, tx, entry })
 }
 
-/// Fault-injection variant for the conformance gauges: any object is taken, so a pointer missing its transaction
-/// or carrying an extra member is listed as a ZIKARON recording no tool can open.
 #[cfg(feature = "ablate-k3-zikaron")]
 fn zikaron_form(v: &Value) -> Option<Zikaron> {
     v.as_obj()?;
@@ -306,9 +264,6 @@ fn zikaron_form(v: &Value) -> Option<Zikaron> {
     Some(Zikaron { root: text(key::ROOT), chain_id, tx: text(key::TX), entry: text(key::ENTRY) })
 }
 
-/// One §2.2 file item, in order: an object, the four members present, no members beyond the five, `name`,
-/// `sha256`, `bytes`, `mediaType`, then `zikaron` where present. The character set was settled by `canonical(b)`, so
-/// a skeleton row only adds non-empty.
 fn file_item(i: usize, v: &Value) -> Result<FileItem, Fault> {
     let m = v.as_obj().ok_or(Fault::File(i))?;
     if FILE_MEMBERS.iter().any(|k| v.get(k).is_none()) {
@@ -328,7 +283,6 @@ fn file_item(i: usize, v: &Value) -> Result<FileItem, Fault> {
     Ok(FileItem { name: name.to_string(), sha256: sha256.to_string(), bytes: *bytes, media_type: media_type.to_string(), zikaron })
 }
 
-/// The §2.3 decision order; the first fault answers.
 #[cfg(not(feature = "ablate-k3-manifest"))]
 pub fn check(b: &[u8]) -> Result<Manifest, Fault> {
     let (v, items) = manifest_root(b)?;
@@ -336,7 +290,6 @@ pub fn check(b: &[u8]) -> Result<Manifest, Fault> {
     manifest_rest(&v, files)
 }
 
-/// Fault-injection variant for the conformance gauges: file-item tokens are all reported at index 0.
 #[cfg(feature = "ablate-k3-manifest")]
 pub fn check(b: &[u8]) -> Result<Manifest, Fault> {
     let (v, items) = manifest_root(b)?;
@@ -344,7 +297,6 @@ pub fn check(b: &[u8]) -> Result<Manifest, Fault> {
     manifest_rest(&v, files)
 }
 
-/// §2.3 up to and including `files` an array: the value and the file-item values.
 fn manifest_root(b: &[u8]) -> Result<(Value, Vec<Value>), Fault> {
     let v = json::accept(b).map_err(Fault::Canonical)?;
     let m = v.as_obj().ok_or(Fault::Manifest)?;
@@ -354,7 +306,7 @@ fn manifest_root(b: &[u8]) -> Result<(Value, Vec<Value>), Fault> {
     if m.len() != REQUIRED.len() + usize::from(v.get(key::NOTE).is_some()) {
         return Err(Fault::Closed);
     }
-    if v.get(key::SPEC).and_then(Value::as_str) != Some(SPEC) {
+    if !spec_read(v.get(key::SPEC).and_then(Value::as_str)) {
         return Err(Fault::Spec);
     }
     if !v.get(key::SUBJECT).is_some_and(body::subject_ref) {
@@ -368,7 +320,16 @@ fn manifest_root(b: &[u8]) -> Result<(Value, Vec<Value>), Fault> {
     Ok((v, items))
 }
 
-/// §2.3 after the file items: `note_md` where present.
+#[cfg(not(feature = "ablate-k3-spec"))]
+fn spec_read(spec: Option<&str>) -> bool {
+    spec.is_some_and(|s| SPECS_READ.contains(&s))
+}
+
+#[cfg(feature = "ablate-k3-spec")]
+fn spec_read(spec: Option<&str>) -> bool {
+    spec == Some(SPEC)
+}
+
 fn manifest_rest(v: &Value, files: Vec<FileItem>) -> Result<Manifest, Fault> {
     let note_md = match v.get(key::NOTE) {
         None => None,
@@ -380,7 +341,6 @@ fn manifest_rest(v: &Value, files: Vec<FileItem>) -> Result<Manifest, Fault> {
     Ok(Manifest { subject_ref, party, files, note_md })
 }
 
-/// §1 `manifest(b)`: the sha256 of bytes §2 accepts; no digest otherwise.
 pub fn digest(b: &[u8]) -> Result<[u8; 32], Fault> {
     check(b)?;
     Ok(cryptox::sha256(b))
@@ -390,10 +350,15 @@ pub fn file_view(b: &[u8]) -> (u64, [u8; 32]) {
     (b.len() as u64, cryptox::sha256(b))
 }
 
-const HRP: &str = "age";
+const HRP: &str = "age1pq";
+const PREFIX: &str = "age1pq1";
 const BECH32_ALPHABET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-/// §3.2: a recipient is sixty-two characters.
-pub const RECIPIENT_LEN: usize = 62;
+pub const RECIPIENT_CHARS: usize = 1959;
+pub const KEY_BYTES: usize = 1216;
+const KEY_GROUPS: usize = 1946;
+const ENCAPSULATION_BYTES: usize = 1184;
+const MODULUS_BYTES: usize = 1152;
+const MODULUS: u16 = 3329;
 
 fn polymod(values: impl Iterator<Item = u8>) -> u32 {
     const GEN: [u32; 5] = [0x3b6a_57b2, 0x2650_8e6d, 0x1ea1_19fa, 0x3d42_33dd, 0x2a14_62b3];
@@ -410,41 +375,39 @@ fn polymod(values: impl Iterator<Item = u8>) -> u32 {
     chk
 }
 
-/// The thirty-two key bytes when the §3.2 recipient form holds: sixty-two characters, all below U+007E,
-/// `age` `1` plus fifty-eight Bech32 characters, the BIP-173 checksum (constant 1), the first fifty-two
-/// 5-bit groups forming exactly thirty-two bytes with the last four padding bits zero, all lowercase.
+fn hrp_expanded() -> impl Iterator<Item = u8> {
+    HRP.bytes().map(|c| c >> 5).chain(std::iter::once(0)).chain(HRP.bytes().map(|c| c & 31))
+}
+
+fn data_groups(r: &str) -> Option<Vec<u8>> {
+    let b = r.as_bytes();
+    if b.len() != RECIPIENT_CHARS || !b.iter().all(|c| *c <= 0x7e) || !r.starts_with(PREFIX) {
+        return None;
+    }
+    b[PREFIX.len()..].iter().map(|c| BECH32_ALPHABET.iter().position(|a| a == c).map(|p| p as u8)).collect()
+}
+
 #[cfg(not(feature = "ablate-k3-recipient-form"))]
-pub fn recipient_key(r: &str) -> Option<[u8; 32]> {
-    let b = r.as_bytes();
-    if b.len() != RECIPIENT_LEN || !b.iter().all(|c| *c <= 0x7e) || !r.starts_with("age1") {
-        return None;
-    }
-    let groups: Vec<u8> = b[HRP.len() + 1..].iter().map(|c| BECH32_ALPHABET.iter().position(|a| a == c).map(|p| p as u8)).collect::<Option<_>>()?;
-    let expand = HRP.bytes().map(|c| c >> 5).chain(std::iter::once(0)).chain(HRP.bytes().map(|c| c & 31));
-    if polymod(expand.chain(groups.iter().copied())) != 1 {
+pub fn recipient_key(r: &str) -> Option<[u8; KEY_BYTES]> {
+    let groups = data_groups(r)?;
+    if polymod(hrp_expanded().chain(groups.iter().copied())) != 1 {
         return None;
     }
     key_bytes(&groups)
 }
 
-/// Fault-injection variant for the conformance gauges: the checksum is not verified.
 #[cfg(feature = "ablate-k3-recipient-form")]
-pub fn recipient_key(r: &str) -> Option<[u8; 32]> {
-    let b = r.as_bytes();
-    if b.len() != RECIPIENT_LEN || !b.iter().all(|c| *c <= 0x7e) || !r.starts_with("age1") {
-        return None;
-    }
-    let groups: Vec<u8> = b[HRP.len() + 1..].iter().map(|c| BECH32_ALPHABET.iter().position(|a| a == c).map(|p| p as u8)).collect::<Option<_>>()?;
-    let _ = polymod(std::iter::empty());
+pub fn recipient_key(r: &str) -> Option<[u8; KEY_BYTES]> {
+    let groups = data_groups(r)?;
+    let _ = polymod(hrp_expanded());
     key_bytes(&groups)
 }
 
-/// The first fifty-two 5-bit groups, most significant first, make 260 bits: 256 bits of key and four zero bits.
-fn key_bytes(groups: &[u8]) -> Option<[u8; 32]> {
+fn key_bytes(groups: &[u8]) -> Option<[u8; KEY_BYTES]> {
     let mut acc: u32 = 0;
     let mut bits = 0;
-    let mut out = Vec::with_capacity(32);
-    for g in &groups[..52] {
+    let mut out = Vec::with_capacity(KEY_BYTES);
+    for g in &groups[..KEY_GROUPS] {
         acc = (acc << 5) | u32::from(*g);
         bits += 5;
         if bits >= 8 {
@@ -453,23 +416,18 @@ fn key_bytes(groups: &[u8]) -> Option<[u8; 32]> {
             acc &= (1 << bits) - 1;
         }
     }
-    (bits == 4 && acc == 0).then(|| out.try_into().ok()).flatten()
+    (bits == 2 && acc == 0).then(|| out.try_into().ok()).flatten()
 }
 
-/// The §3.2 predicate.
 pub fn recipient_form(r: &str) -> bool {
     recipient_key(r).is_some()
 }
 
-/// One §4.1 binding: `(seq, entry_id, body.recipient, body.effective, recipientForm)`. **Only the pick makes one**
-/// ([`pick`]): a binding is a judge's published recipient read from a ledger the producer scanned, and [`seal`]
-/// encrypts to a binding and to nothing else (§3.3: a producer encrypts to the recipient §4 picks and to no other).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
     seq: u64,
     entry_id: String,
     recipient: String,
-    /// Carried out; no predicate reads it (§4.2).
     effective: u64,
     recipient_form: bool,
 }
@@ -509,29 +467,18 @@ impl Reason {
     }
 }
 
-/// One hole of §4.2 rule 3, what the producer can still fetch (§4.2: "the gap names the fetch the producer can still
-/// make"): a run of positions the scan found no entry at, or a commitment whose bytes the scan did not read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hole {
-    /// A `SEQ_GAP`: the walk expected `expected` and met `actual`, so positions `expected` to `actual − 1` are
-    /// unfilled.
     Positions { expected: u64, actual: u64 },
-    /// A `missing` row's hash that no ledger entry, `MALFORMED` row or `EXCLUDED` row names: a counted anchor whose
-    /// bytes were never read.
     Missing(String),
-    /// An `unproven` row's hash that no ledger entry, `MALFORMED` row or `EXCLUDED` row names: a record whose
-    /// codeless test the reader's node could not answer.
     Unproven(String),
 }
 
-/// The answers of §4. **One form** every face renders: the reason a pick is withheld travels with it, the holes with
-/// a `gap`, and every binding carries its `recipientForm`, so that a tool can say why it refused (§4.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
     One(Binding),
     Candidates { reason: Reason, list: Vec<Binding>, holes: Vec<Hole> },
     None,
-    /// The input is no `galeed/1` audit input (§4.1).
     Unread,
 }
 
@@ -569,9 +516,6 @@ fn column(report: &Value, list: &str, k: &str) -> BTreeSet<String> {
     rows(report, list).iter().filter_map(|r| r.get(k).and_then(Value::as_str)).map(str::to_string).collect()
 }
 
-/// §4.1: the bindings: the ledger entries of `I` (the carried byte strings `galeed/1` §8.1 admits, those whose
-/// `entry_id` the report's anchored rows name) whose `entryType` is `keybinding`, members read from the entry's own
-/// bytes, ordered by `seq` descending and, at equal `seq`, by `entry_id` ascending.
 fn bindings(input: &Input, report: &Value) -> Vec<Binding> {
     let anchored = column(report, key::ANCHORED, key::ENTRY_ID);
     let mut out = Vec::new();
@@ -595,9 +539,6 @@ fn bindings(input: &Input, report: &Value) -> Vec<Binding> {
     out
 }
 
-/// §4.2 rule 3, the holes: every `SEQ_GAP`, and every hash of a `missing` or `unproven` row that is the `entry_id`
-/// of no ledger entry, no `MALFORMED` row and no `EXCLUDED` row. Bytes the scan read and found to be no entry of this
-/// ledger leave no hole; a binding only a `VOID` record carries is nobody's act and adds none.
 #[cfg(not(feature = "ablate-k3-hole"))]
 pub fn holes(report: &Value) -> Vec<Hole> {
     let mut read = column(report, key::ANCHORED, key::ENTRY_ID);
@@ -613,8 +554,6 @@ pub fn holes(report: &Value) -> Vec<Hole> {
     out
 }
 
-/// Fault-injection variant for the conformance gauges: only a `SEQ_GAP` is a hole, so a counted anchor whose bytes
-/// the scan never read lets the pick answer `one` from a ledger that may hold a later binding.
 #[cfg(feature = "ablate-k3-hole")]
 pub fn holes(report: &Value) -> Vec<Hole> {
     rows(report, key::FINDINGS)
@@ -624,8 +563,6 @@ pub fn holes(report: &Value) -> Vec<Hole> {
         .collect()
 }
 
-/// §4: the pick over an audit input as handed over (the value a file read to): `unread` where it is no `galeed/1`
-/// audit input, else [`pick_of`].
 pub fn pick(input: &Value) -> Pick {
     match audit::read_input(input) {
         Some(i) => pick_of(&i),
@@ -633,7 +570,6 @@ pub fn pick(input: &Value) -> Pick {
     }
 }
 
-/// §4.2 over a well-formed audit input: five rules in order; the first that holds answers.
 #[cfg(not(feature = "ablate-k3-pick"))]
 pub fn pick_of(input: &Input) -> Pick {
     let report = audit::audit(input);
@@ -654,7 +590,6 @@ pub fn pick_of(input: &Input) -> Pick {
     Pick::One(list.remove(0))
 }
 
-/// Fault-injection variant for the conformance gauges: a gap is checked only after a break.
 #[cfg(feature = "ablate-k3-pick")]
 pub fn pick_of(input: &Input) -> Pick {
     let report = audit::audit(input);
@@ -675,26 +610,27 @@ pub fn pick_of(input: &Input) -> Pick {
     Pick::One(list.remove(0))
 }
 
-/// The two reasons a recipient is refused for use; both answered loudly, nothing encrypted (§3.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
     RecipientForm,
-    /// The recipient is a small-order point: the shared secret with any ephemeral key is all zeros.
+    Modulus,
     SmallOrder,
+    AgeRecipient,
+    AgeEncrypt,
 }
 
 impl Refused {
     pub const fn name(self) -> &'static str {
         match self {
             Refused::RecipientForm => "recipient-form",
+            Refused::Modulus => "modulus",
             Refused::SmallOrder => "small-order",
+            Refused::AgeRecipient => "age-recipient-refused",
+            Refused::AgeEncrypt => "age-encrypt-failed",
         }
     }
 }
 
-/// Every spelling of an X25519 small-order point (top bit cleared): 0, 1, the two order-8 points, p − 1,
-/// p and p + 1. Key decoding ignores the top bit and reduces mod p, so these seven are exactly the keys
-/// whose shared secret is all zeros.
 const SMALL_ORDER: [[u8; 32]; 7] = [
     [0; 32],
     [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -711,45 +647,52 @@ fn small_order(key: &[u8; 32]) -> bool {
     SMALL_ORDER.contains(&k)
 }
 
-/// §3.2 and §3.3: whether a recipient can be encrypted to: its form, then not a point of small order. **The one
-/// gate**: [`seal`] runs it at the moment of use, and a judge's tool runs it before it publishes a `keybinding`
-/// (`galeed/1` §6.7; §3.2: the narrow form is the only spelling a seat publishes), so an unusable recipient is refused
-/// where it is written and never blocks the evidence after it.
+fn below_modulus(encapsulation: &[u8]) -> bool {
+    encapsulation[..MODULUS_BYTES].chunks_exact(3).all(|c| {
+        let (b0, b1, b2) = (u16::from(c[0]), u16::from(c[1]), u16::from(c[2]));
+        (b0 | ((b1 & 0x0f) << 8)) < MODULUS && ((b1 >> 4) | (b2 << 4)) < MODULUS
+    })
+}
+
+fn x25519_half(key: &[u8; KEY_BYTES]) -> [u8; 32] {
+    let mut x = [0u8; 32];
+    x.copy_from_slice(&key[ENCAPSULATION_BYTES..]);
+    x
+}
+
 #[cfg(not(feature = "ablate-k3-usable"))]
-pub fn usable(recipient: &str) -> Result<[u8; 32], Refused> {
+pub fn usable(recipient: &str) -> Result<[u8; KEY_BYTES], Refused> {
     let key = recipient_key(recipient).ok_or(Refused::RecipientForm)?;
-    if small_order(&key) {
+    if !below_modulus(&key[..ENCAPSULATION_BYTES]) {
+        return Err(Refused::Modulus);
+    }
+    if small_order(&x25519_half(&key)) {
         return Err(Refused::SmallOrder);
     }
     Ok(key)
 }
 
-/// Fault-injection variant for the conformance gauges: a point of small order passes, so a judge publishes a
-/// binding no producer can encrypt to.
 #[cfg(feature = "ablate-k3-usable")]
-pub fn usable(recipient: &str) -> Result<[u8; 32], Refused> {
-    let _ = small_order as fn(&[u8; 32]) -> bool;
+pub fn usable(recipient: &str) -> Result<[u8; KEY_BYTES], Refused> {
+    let _ = (small_order as fn(&[u8; 32]) -> bool, below_modulus as fn(&[u8]) -> bool, x25519_half as fn(&[u8; KEY_BYTES]) -> [u8; 32]);
     recipient_key(recipient).ok_or(Refused::RecipientForm)
 }
 
-/// age encryption to one recipient (binary format, one X25519 stanza), behind [`usable`]. Crate-private: a producer
-/// reaches it only through [`seal`], to a binding the pick answered; the harness's own age self-checks call it with
-/// the recipient their command names.
 #[cfg(not(feature = "ablate-k3-age"))]
 pub(crate) fn encrypt_to(recipient: &str, plaintext: &[u8]) -> Result<Vec<u8>, Refused> {
     usable(recipient)?;
-    cryptox::age_encrypt(recipient, plaintext).ok_or(Refused::RecipientForm)
+    cryptox::age_encrypt(recipient, plaintext).map_err(|r| match r {
+        cryptox::AgeRefusal::Recipient => Refused::AgeRecipient,
+        cryptox::AgeRefusal::Encrypt => Refused::AgeEncrypt,
+    })
 }
 
-/// Fault-injection variant for the conformance gauges: the plaintext is returned as the ciphertext.
 #[cfg(feature = "ablate-k3-age")]
 pub(crate) fn encrypt_to(recipient: &str, plaintext: &[u8]) -> Result<Vec<u8>, Refused> {
     usable(recipient)?;
     Ok(plaintext.to_vec())
 }
 
-/// Why a file is not sealed: the recipient is refused (§3.3), or the file is not listed (§2.4). Either way nothing is
-/// encrypted, nothing is listed, and no plaintext leaves: there is no fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsealed {
     Recipient(Refused),
@@ -765,17 +708,12 @@ impl Unsealed {
     }
 }
 
-/// One file sealed for a seat: the manifest item, which lists the **plaintext** (§2.2, §2.4: one manifest stands for
-/// every recipient), and the ciphertext that carries it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sealed {
     pub item: FileItem,
     pub ciphertext: Vec<u8>,
 }
 
-/// §3 for one file: list it by its plaintext and encrypt it to the binding the pick answered (`one`, or one a
-/// person chose from `candidates`). The answer is the sealed file or why it was refused; no path returns the
-/// plaintext as a ciphertext or lists the ciphertext.
 pub fn seal(to: &Binding, name: &str, media_type: &str, plaintext: &[u8]) -> Result<Sealed, Unsealed> {
     let item = FileItem::listed(name, plaintext, media_type).map_err(Unsealed::Listing)?;
     let ciphertext = encrypt_to(&to.recipient, plaintext).map_err(Unsealed::Recipient)?;
@@ -812,6 +750,13 @@ mod tests {
         let extra = String::from_utf8(b).unwrap().replacen(r#""entry":"0x","#, r#""entry":"0x","note_md":"x","#, 1);
         let f = check(extra.as_bytes()).unwrap_err();
         assert_eq!((f.name(), f.index()), ("E_FILE_ZIKARON", Some(1)), "_md 键在封闭表里照该表拒,不报字符集");
+        let as_text = String::from_utf8(build(&m).unwrap()).unwrap();
+        assert!(as_text.contains(r#""spec":"courtevidence/1""#), "写仍写 courtevidence/1");
+        let v2 = as_text.replacen(r#""spec":"courtevidence/1""#, r#""spec":"courtevidence/2""#, 1);
+        assert_eq!(check(v2.as_bytes()), Ok(m.clone()), "两种字面同一套文法");
+        assert_ne!(digest(v2.as_bytes()).unwrap(), digest(as_text.as_bytes()).unwrap(), "只换字面,两串字节两枚摘要");
+        let v3 = as_text.replacen(r#""spec":"courtevidence/1""#, r#""spec":"courtevidence/3""#, 1);
+        assert_eq!(check(v3.as_bytes()).unwrap_err().name(), "E_MANIFEST_SPEC");
         assert_eq!(check(b"{\"spec\":\"courtevidence/1\"}").unwrap_err().name(), "E_MANIFEST_MISSING");
         assert_eq!(check(b" {}").unwrap_err().name(), "E_NOT_CANONICAL");
     }
@@ -834,20 +779,45 @@ mod tests {
     fn recipient_form_and_age() {
         let id = cryptox::AgeIdentity::generate();
         let r = id.recipient();
+        assert_eq!(r.len(), RECIPIENT_CHARS);
         assert!(recipient_form(&r));
         assert!(!recipient_form(&r.to_ascii_uppercase()), "大写不收");
         let mut flipped = r.clone().into_bytes();
         flipped[10] = if flipped[10] == b'q' { b'p' } else { b'q' };
         assert!(!recipient_form(std::str::from_utf8(&flipped).unwrap()), "校验和");
         let ct = encrypt_to(&r, b"findings").unwrap();
+        assert!(ct.starts_with(b"age-encryption.org/v1\n-> mlkem768x25519 "), "二进制形,裹文件钥的段是混合一型");
         assert_eq!(decrypt(&id, &ct), Some(b"findings".to_vec()));
         assert_eq!(decrypt(&cryptox::AgeIdentity::generate(), &ct), None);
         assert_eq!(encrypt_to("not-a-recipient", b"x"), Err(Refused::RecipientForm));
-        let data = "q".repeat(52);
-        let zero = format!("age1{data}{}", checksum_for(&data));
-        assert!(recipient_form(&zero), "全零钥成形");
-        assert_eq!(usable(&zero), Err(Refused::SmallOrder), "小阶点响亮地拒,不中止");
-        assert_eq!(encrypt_to(&zero, b"x"), Err(Refused::SmallOrder));
+        let v1 = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p";
+        assert!(!recipient_form(v1), "courtevidence/1 的六十二字符收件钥在形外");
+        assert_eq!(encrypt_to(v1, b"x"), Err(Refused::RecipientForm));
+        let key = recipient_key(&r).unwrap();
+        assert_eq!(encode_for(&key), r, "1,216 字节编回原串");
+        let mut zero_x = key;
+        zero_x[ENCAPSULATION_BYTES..].fill(0);
+        let small = encode_for(&zero_x);
+        assert!(recipient_form(&small), "小阶点那一把形内");
+        assert_eq!(usable(&small), Err(Refused::SmallOrder), "小阶点响亮地拒,不中止");
+        assert_eq!(encrypt_to(&small, b"x"), Err(Refused::SmallOrder));
+        let mut over = key;
+        over[0] = 0xff;
+        over[1] |= 0x0f;
+        let wide = encode_for(&over);
+        assert!(recipient_form(&wide), "模数不过的那一把形内");
+        assert_eq!(usable(&wide), Err(Refused::Modulus), "首个十二位整数 4095,不小于 3,329");
+        assert_eq!(encrypt_to(&wide, b"x"), Err(Refused::Modulus));
+        let mut edge = key;
+        edge[0] = 0x00;
+        edge[1] = (edge[1] & 0xf0) | 0x0d;
+        assert!(usable(&encode_for(&edge)).is_ok(), "首个整数恰 3,328,在界内");
+        edge[0] = 0x01;
+        assert_eq!(usable(&encode_for(&edge)), Err(Refused::Modulus), "首个整数恰 3,329,出界");
+        let mut last = key;
+        last[MODULUS_BYTES - 1] = 0xd0;
+        last[MODULUS_BYTES - 2] = (last[MODULUS_BYTES - 2] & 0x0f) | 0x10;
+        assert_eq!(usable(&encode_for(&last)), Err(Refused::Modulus), "第 768 个整数恰 3,329,照样量到");
     }
 
     mod fixtures {
@@ -906,16 +876,12 @@ mod tests {
         let one = pick(&input(&j, &[counted(1, &g), counted(2, &b1)], &[j.clone()]));
         assert!(matches!(&one, Pick::One(b) if b.recipient() == first && b.seq() == 1));
         assert_eq!(pick(&input(&j, &[counted(1, &g)], &[j.clone()])), Pick::None);
-        // A counted anchor whose bytes no record carried is a hole: the producer can still fetch it.
         let lost = record(3, &j, "counted", &format!("0x{}", "9".repeat(64)), None);
         let gap = pick(&input(&j, &[counted(1, &g), counted(2, &b1), lost], &[j.clone()]));
         assert!(matches!(&gap, Pick::Candidates { reason: Reason::Gap, holes, .. } if holes == &vec![Hole::Missing(format!("0x{}", "9".repeat(64)))]));
-        // A later binding only a VOID record carries is nobody's act: no hole, the pick stays on the counted one.
         let b2 = entry(&k, 2, Some(&id(&b1)), "keybinding", &format!(r#"{{"effective":2,"recipient":"{first}"}}"#));
         let void = record(4, &j, "VOID", &id(&b2), Some(&b2));
         assert!(matches!(pick(&input(&j, &[counted(1, &g), counted(2, &b1), void], &[j.clone()])), Pick::One(b) if b.seq() == 1), "只由 VOID 携带的后续绑定不造洞");
-        // Naming the current key as root: the genesis is outside that lineage, so a binding the new key wrote sits
-        // above a hole.
         let s = entry(&k, 2, Some(&id(&b1)), "succession", &format!(r#"{{"effective":1,"kind":"keyrotation","statement_md":"","to":"{jn}"}}"#));
         let b3 = entry(&n, 3, Some(&id(&s)), "keybinding", &format!(r#"{{"effective":3,"recipient":"{first}"}}"#));
         let recs = vec![counted(1, &g), counted(2, &b1), counted(3, &s), record(5, &jn, "counted", &id(&b3), Some(&b3))];
@@ -938,9 +904,9 @@ mod tests {
         assert_eq!(sealed.item.sha256(), hexform::encode(&cryptox::sha256(b"plain findings")), "清单登明文摘要");
         assert_eq!(decrypt(&id_age, &sealed.ciphertext), Some(b"plain findings".to_vec()));
         assert_eq!(seal(&to, "报告.txt", "text/plain", b"x"), Err(Unsealed::Listing(Unlisted::NameCharset)));
-        // A small-order binding: refused loudly, nothing sealed, no plaintext returned.
-        let data = "q".repeat(52);
-        let zero = format!("age1{data}{}", checksum_for(&data));
+        let mut key = recipient_key(&id_age.recipient()).unwrap();
+        key[ENCAPSULATION_BYTES..].fill(0);
+        let zero = encode_for(&key);
         let bz = entry(&k, 2, Some(&id(&b1)), "keybinding", &format!(r#"{{"effective":2,"recipient":"{zero}"}}"#));
         let recs = vec![record(1, &j, "counted", &id(&g), Some(&g)), record(2, &j, "counted", &id(&b1), Some(&b1)), record(3, &j, "counted", &id(&bz), Some(&bz))];
         let Pick::One(to) = pick(&input(&j, &recs, &[j.clone()])) else { panic!("应挑出顶上那一枚") };
@@ -948,10 +914,20 @@ mod tests {
         assert_eq!(seal(&to, "report.txt", "text/plain", b"x"), Err(Unsealed::Recipient(Refused::SmallOrder)));
     }
 
-    fn checksum_for(data: &str) -> String {
-        let groups: Vec<u8> = data.bytes().map(|c| BECH32_ALPHABET.iter().position(|a| *a == c).unwrap() as u8).collect();
-        let expand: Vec<u8> = HRP.bytes().map(|c| c >> 5).chain(std::iter::once(0)).chain(HRP.bytes().map(|c| c & 31)).collect();
-        let pm = polymod(expand.into_iter().chain(groups).chain([0u8; 6])) ^ 1;
-        (0..6).map(|i| char::from(BECH32_ALPHABET[((pm >> (5 * (5 - i))) & 31) as usize])).collect()
+    fn encode_for(key: &[u8; KEY_BYTES]) -> String {
+        let mut groups = Vec::new();
+        let (mut acc, mut bits) = (0u32, 0u32);
+        for b in key {
+            acc = (acc << 8) | u32::from(*b);
+            bits += 8;
+            while bits >= 5 {
+                bits -= 5;
+                groups.push(((acc >> bits) & 31) as u8);
+            }
+        }
+        groups.push(((acc << (5 - bits)) & 31) as u8);
+        let pm = polymod(hrp_expanded().chain(groups.iter().copied()).chain([0u8; 6])) ^ 1;
+        groups.extend((0..6).map(|i| ((pm >> (5 * (5 - i))) & 31) as u8));
+        format!("{PREFIX}{}", groups.iter().map(|g| char::from(BECH32_ALPHABET[*g as usize])).collect::<String>())
     }
 }

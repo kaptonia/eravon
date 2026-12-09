@@ -1,12 +1,4 @@
-//! This desk's own Windows extensions, outside the family component `os-platform` (declared from `windows.rs`, whose
-//! private declarations it uses): the writer lock on a directory, a file's identity, the local application data
-//! and documents folders.
-//!
-
 use super::*;
-
-// The writer lock takes one of two ways, each with its own name ([`LOCK_BY_DIR`], [`LOCK_BY_STREAM`]), and a
-// failure says each way's words: which one holds is for a real machine to settle (the hand checklist names it).
 
 use std::fs::File;
 use std::os::windows::io::AsRawHandle;
@@ -19,19 +11,12 @@ const ERROR_ACCESS_DENIED: i32 = 5;
 const ERROR_LOCK_VIOLATION: i32 = 33;
 const ERROR_NOT_SUPPORTED: i32 = 50;
 const ERROR_INVALID_PARAMETER: i32 = 87;
-/// What the system answers when it will not do a thing to a directory (or a volume does not keep a thing at all).
 const REFUSED_FOR_KIND: [i32; 4] = [ERROR_INVALID_FUNCTION, ERROR_ACCESS_DENIED, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER];
 
-/// The writer lock taken on a handle on the directory itself.
 pub const LOCK_BY_DIR: &str = "dir-handle";
-/// The writer lock taken on a named stream of the directory (never listed among its files), where the system will not
-/// lock a directory's handle.
 pub const LOCK_BY_STREAM: &str = "dir-stream";
-/// The directory's named stream the second way locks on.
 const LOCK_STREAM: &str = ":galeed-desk-lock";
-/// The writer lock covers bytes beyond any data: a reader of a file never meets it.
 const LOCK_AT: u64 = 0xFFFF_FFFF_0000_0000;
-/// `FOLDERID_Documents`.
 const FOLDER_DOCUMENTS: Guid = Guid { data1: 0xFDD3_9AD0, data2: 0x238F, data3: 0x46AF, data4: [0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7] };
 
 #[repr(C)]
@@ -71,7 +56,6 @@ unsafe extern "system" {
     fn GetFileInformationByHandle(file: Handle, info: *mut ByHandleInformation) -> i32;
 }
 
-/// Open `path` with the given access, disposition and flags, as a handle the standard library owns from here on.
 fn open_raw(path: &Path, access: u32, disposition: u32, flags: u32) -> std::io::Result<File> {
     let name = wide(path);
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
@@ -88,7 +72,6 @@ fn refused_for_kind(e: &std::io::Error) -> bool {
     e.raw_os_error().is_some_and(|c| REFUSED_FOR_KIND.contains(&c))
 }
 
-/// Both ways' words in one failure.
 fn both(first: (&str, std::io::Error), second: (&str, std::io::Error)) -> std::io::Error {
     std::io::Error::new(second.1.kind(), format!("{}: {}; {}: {}", first.0, first.1, second.0, second.1))
 }
@@ -97,10 +80,8 @@ fn only(way: &str, e: std::io::Error) -> std::io::Error {
     std::io::Error::new(e.kind(), format!("{way}: {e}"))
 }
 
-/// The held writer lock: a handle whose lock goes with it.
 pub type Held = File;
 
-/// Lock the bytes beyond any data on `f`, without waiting: `Ok(false)` when another holder has them.
 fn lock_beyond_data(f: &File) -> std::io::Result<bool> {
     let mut at = Overlapped { internal: 0, internal_high: 0, offset: LOCK_AT as u32, offset_high: (LOCK_AT >> 32) as u32, event: std::ptr::null_mut() };
     // SAFETY: a handle the file owns; the overlapped record lives across this synchronous call.
@@ -131,7 +112,6 @@ pub fn keep_owner_only(dir: &Path) -> std::io::Result<()> {
     std::fs::metadata(dir).map(|_| ())
 }
 
-/// The volume's serial number and the file's index on it.
 pub type Id = (u64, u64);
 
 pub fn file_id(f: &File) -> std::io::Result<Id> {
@@ -147,8 +127,6 @@ pub fn id_at(path: &Path) -> std::io::Result<Id> {
     file_id(&open_raw(path, FILE_READ_ATTRIBUTES, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS)?)
 }
 
-/// The system's local application data folder (never the roaming one: a key store and a ledger of this machine do
-/// not travel to the user's other machines).
 pub fn app_data_root() -> Option<std::path::PathBuf> {
     known_folder(&FOLDER_LOCAL_APP_DATA)
 }
@@ -157,8 +135,6 @@ pub fn documents_dir() -> Option<std::path::PathBuf> {
     known_folder(&FOLDER_DOCUMENTS)
 }
 
-/// What only a real machine can settle, printed for the hand checklist (`cargo test -p galeed-os -- --nocapture`):
-/// which way the writer lock takes, and whether a directory can be renamed while its writer lock is held.
 #[cfg(test)]
 mod own_tests {
     use super::*;
@@ -178,5 +154,4 @@ mod own_tests {
     }
 }
 
-/// Windows keeps an application's machine data in a folder of its name in the local application data folder.
 pub const LAYOUT: crate::Layout = crate::Layout::AppFolder;

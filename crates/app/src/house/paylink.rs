@@ -150,7 +150,10 @@ pub struct PayLink {
     pub back_sent: Option<BackSent>,
     pub landed_for: String,
     pub taken: Option<(String, eravon_pay::pay::Taken)>,
+    pub again: Option<String>,
+    pub held_said: Option<Said>,
     pub paid_gen: u64,
+    pub page: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -345,6 +348,12 @@ pub struct CoView {
     pub time_short: bool,
 }
 
+fn held_of(o: &Opened, c: &eravon_pay::check::Chain) -> Result<Option<eravon_pay::pay::Taken>, Said> {
+    let Ok(p) = k3::listing::listing(&o.listing) else { return Ok(None) };
+    let held = eravon_pay::pay::held(c, &p).map_err(|f| Said::bad(f.name(), f.detail()))?;
+    Ok(held.filter(|t| o.cands.iter().any(|x| x.n == t.candidate && x.choosable)))
+}
+
 pub fn link_chain(text: &str) -> Option<u64> {
     let (b, _) = k3::transport::decode_link(text.trim().as_bytes()).ok()?;
     k3::link::link(&b).ok().map(|l| l.chain_id)
@@ -361,14 +370,28 @@ pub fn link_open(data: &str, buyer: &str, chain: u64) -> Result<(), Said> {
 
 static PAID_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+static PAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 impl PayLink {
     pub fn open(home: &str, data: &str, owner: &str) -> PayLink {
-        let mut p = PayLink { owner: owner.to_string(), ..PayLink::default() };
+        let mut p = PayLink { owner: owner.to_string(), page: PAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed), ..PayLink::default() };
         match crate::house::seam::downloads(home, data) {
             Ok(d) => p.import.at = d,
             Err(s) => p.export_why = Some(s),
         }
         p
+    }
+
+    pub fn again(&self) -> Option<&eravon_pay::pay::Taken> {
+        let i = self.again.as_ref()?;
+        let (l, t) = self.taken.as_ref()?;
+        (self.paid.is_none() && *l == self.opened_for && t.signed.instance == *i && self.pick == Some(t.candidate) && t.payout.eq_ignore_ascii_case(&self.payout)).then_some(t)
+    }
+
+    pub fn fresh(&mut self) {
+        self.again = None;
+        self.taken = None;
+        self.held_said = None;
     }
 
     pub fn verified(&self) -> &Option<Result<Opened, Said>> {
@@ -377,6 +400,10 @@ impl PayLink {
     }
 
     pub fn open_link(&mut self, text: &str, buyer: &str, data: &str, registries: &[String], now: u64) {
+        self.open_landing(text, buyer, data, registries, now, &|_| {});
+    }
+
+    pub fn open_landing(&mut self, text: &str, buyer: &str, data: &str, registries: &[String], now: u64, land: &dyn Fn(&Opened)) {
         let s = eravon_cli::deskops::launch::split(text.trim());
         let kept = self.back.take().filter(|b| s.back.is_none() && b.link == s.link);
         self.back = match s.back {
@@ -386,6 +413,8 @@ impl PayLink {
         self.back_sent = None;
         self.landed_for.clear();
         self.taken = None;
+        self.again = None;
+        self.held_said = None;
         self.history = None;
         self.link = s.link;
         self.wants_open = false;
@@ -401,16 +430,21 @@ impl PayLink {
         self.payout_said = None;
         self.payout_tried.clear();
         self.chain = link_chain(&self.link);
-        let chain = match (buyer.is_empty(), self.chain) {
-            (true, _) => Err(eravon_pay::fault::Fault::new("E_P3_NO_KEY", crate::house::i18n::t(crate::house::i18n::Key::PlNoKey))),
-            (false, Some(on)) => match link_open(data, buyer, on) {
-                Ok(()) => eravon_pay::check::Chain::of(data, buyer, on, registries, now),
-                Err(s) => Err(eravon_pay::fault::Fault::new(s.name, s.detail)),
-            },
-            (false, None) => Err(eravon_pay::fault::Fault::new("E_P3_NOT_LINK", crate::house::i18n::t(crate::house::i18n::Key::PlNotPayLink))),
-        };
-        self.opened = Some(verify(&self.link, buyer, chain.as_ref()));
+        let chain = self.chain_for(buyer, data, registries, now);
+        self.opened = Some(verify(&self.link, buyer, chain.as_ref(), land));
         self.opened_for = self.link.clone();
+        if let (Some(Ok(o)), Ok(c)) = (&self.opened, chain.as_ref()) {
+            match held_of(o, c) {
+                Ok(Some(t)) => {
+                    self.pick = Some(t.candidate);
+                    self.payout = t.payout.clone();
+                    self.again = Some(t.signed.instance.clone());
+                    self.taken = Some((self.opened_for.clone(), t));
+                }
+                Ok(None) => {}
+                Err(s) => self.held_said = Some(s),
+            }
+        }
         if matches!(&self.opened, Some(Err(e)) if e.name == NOT_LISTING) {
             self.back = None;
         }
@@ -419,6 +453,27 @@ impl PayLink {
             _ => Vec::new(),
         };
         self.held.retain(|(s, t)| segs.iter().any(|(x, h)| x == s && same_hash(h, &eravon_goods::terms::segment_hash(t))));
+    }
+
+    fn chain_for(&self, buyer: &str, data: &str, registries: &[String], now: u64) -> Result<eravon_pay::check::Chain, eravon_pay::fault::Fault> {
+        match (buyer.is_empty(), self.chain) {
+            (true, _) => Err(eravon_pay::fault::Fault::new("E_P3_NO_KEY", crate::house::i18n::t(crate::house::i18n::Key::PlNoKey))),
+            (false, Some(on)) => match link_open(data, buyer, on) {
+                Ok(()) => eravon_pay::check::Chain::of(data, buyer, on, registries, now),
+                Err(s) => Err(eravon_pay::fault::Fault::new(s.name, s.detail)),
+            },
+            (false, None) => Err(eravon_pay::fault::Fault::new("E_P3_NOT_LINK", crate::house::i18n::t(crate::house::i18n::Key::PlNotPayLink))),
+        }
+    }
+
+    pub fn reread(&mut self, buyer: &str, data: &str, registries: &[String], now: u64) {
+        if !matches!(self.verified(), Some(Ok(_))) {
+            return;
+        }
+        let chain = self.chain_for(buyer, data, registries, now);
+        if let Some(Ok(o)) = self.opened.as_mut() {
+            reread_balance(o, chain.as_ref());
+        }
     }
 
     pub fn attach(&mut self, path: &str) -> Result<&'static str, Said> {
@@ -465,8 +520,10 @@ impl PayLink {
 
     pub fn pay_key(&self) -> Result<(), &'static str> {
         let Some(Ok(o)) = &self.verified() else { return Err(crate::house::seam::PL_KEY_UNOPENED) };
-        if o.steps.iter().any(|(_, s)| matches!(s, State::Fail(..))) {
-            return Err(crate::house::seam::PL_KEY_FAILED);
+        match checks_of(&o.steps) {
+            Checks::Pass => {}
+            Checks::Fail => return Err(crate::house::seam::PL_KEY_FAILED),
+            Checks::Due => return Err(crate::house::seam::PL_KEY_DUE),
         }
         let Some(n) = self.pick else { return Err(crate::house::seam::PL_KEY_NO_PICK) };
         if !o.cands.iter().any(|c| c.n == n && c.choosable) {
@@ -477,6 +534,9 @@ impl PayLink {
         }
         if !self.landed_for.is_empty() && self.landed_for == self.link.trim() {
             return Err(crate::house::seam::PL_KEY_PAID);
+        }
+        if self.held_said.is_some() {
+            return Err(crate::house::seam::PL_KEY_HELD_UNREAD);
         }
         Ok(())
     }
@@ -619,6 +679,9 @@ impl PayLink {
             )),
             Some(Err(s)) => m.push(("keyFor", s.out())),
             None => {}
+        }
+        if let Some(t) = self.again() {
+            m.push(("again", Out::O(vec![("instance", Out::S(t.signed.instance.clone())), ("openBy", Out::N(t.open_by))])));
         }
         let key = self.pay_key();
         m.push(("payKey", Out::O(vec![("enabled", Out::B(key.is_ok())), ("why", Out::S(key.err().unwrap_or_default().into()))])));
@@ -789,6 +852,38 @@ pub fn after_pay(pl: &PayLink) -> Option<(String, crate::house::i18n::Key)> {
     }
 }
 
+pub fn receipt_pops(v: &PaidView, called: bool) -> bool {
+    !called && !v.receipt.is_empty() && matches!(v.stop, "awaitSeller" | "openMissed")
+}
+
+
+pub fn receipt_land(desk: &mut crate::house::desk::Desk) {
+    let Some(i) = desk.bo_receipt_owed.clone() else { return };
+    let open = desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).is_some_and(|o| o.instance.eq_ignore_ascii_case(&i));
+    if open {
+        desk.bo_sheet = Some("receipt");
+        desk.bo_receipt_owed = None;
+    } else if desk.bo_opening.is_none() {
+        desk.bo_receipt_owed = None;
+    }
+}
+
+pub fn stays(was: Option<crate::house::seller::Page>, live: Option<&PayLink>, owner: &str) -> bool {
+    was == Some(crate::house::seller::Page::PayLink) && live.is_some_and(|p| p.owner.eq_ignore_ascii_case(owner))
+}
+
+pub fn away(from: Option<&PayLink>, live: Option<&PayLink>) -> bool {
+    gone(from.map(|f| f.page), live)
+}
+
+pub fn gone(page: Option<u64>, live: Option<&PayLink>) -> bool {
+    match (page, live) {
+        (Some(f), Some(l)) => f != l.page,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
 pub fn back_land(sh: &mut crate::house::shell::Shell) {
     if let Some(u) = sh.paylink.as_mut().and_then(PayLink::back_due) {
         sh.back_out = Some(u);
@@ -806,8 +901,35 @@ pub fn back_hold(sh: &mut crate::house::shell::Shell, got: &PayLink) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Checks {
+    Pass,
+    Due,
+    Fail,
+}
+
+impl Checks {
+    pub fn word(self) -> &'static str {
+        match self {
+            Checks::Pass => "pass",
+            Checks::Due => "due",
+            Checks::Fail => "fail",
+        }
+    }
+}
+
+pub fn checks_of(steps: &[(&'static str, State)]) -> Checks {
+    if steps.iter().any(|(_, s)| matches!(s, State::Fail(..))) {
+        Checks::Fail
+    } else if steps.is_empty() || steps.iter().any(|(_, s)| matches!(s, State::Due)) {
+        Checks::Due
+    } else {
+        Checks::Pass
+    }
+}
+
 pub fn checks_pass(steps: &[(&'static str, State)]) -> bool {
-    steps.iter().all(|(_, s)| matches!(s, State::Pass))
+    checks_of(steps) == Checks::Pass
 }
 
 #[cfg(test)]
@@ -818,7 +940,8 @@ mod checks_tests {
     fn the_checks_read_as_all_passed_or_not_passed() {
         assert!(checks_pass(&[("a", State::Pass), ("b", State::Pass)]));
         assert!(!checks_pass(&[("a", State::Pass), ("b", State::Fail("E_X".into(), "x".into()))]));
-        assert!(checks_pass(&[]));
+        assert!(!checks_pass(&[]), "victim: a buyer shown the pay key before a single check has landed");
+        assert!(!checks_pass(&[("a", State::Pass), ("b", State::Due)]), "victim: a buyer paying while a check is still on its way");
     }
 }
 
@@ -858,8 +981,8 @@ mod refused_refund {
 }
 
 crate::house::merge::lands!(PayLink {
-    whole: [owner],
-    data: [ticket, opened, opened_for, key_for, paid, form, company, company_on, co_open, ask, export_why, held, checked, payout_said, import, chain, back, taken, paid_gen],
+    whole: [owner, page],
+    data: [ticket, opened, opened_for, key_for, paid, form, company, company_on, co_open, ask, export_why, held, checked, payout_said, import, chain, back, taken, again, held_said, paid_gen],
     page: [tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for],
     keyed(|_: &PayLink| ()): [],
     nested: [],
@@ -877,6 +1000,72 @@ mod verified_tests {
         assert_eq!(p.pay_key(), Err(crate::house::seam::PL_KEY_UNOPENED), "and nothing to pay");
         p.link = " eravon://a ".into();
         assert!(p.verified().is_some(), "the same link typed with spaces");
+    }
+}
+
+#[cfg(test)]
+mod reread_tests {
+    use super::*;
+
+    fn opened() -> Opened {
+        Opened {
+            steps: vec![(eravon_cli::deskops::paypage::PL_STEP_PAYLOAD, State::Pass)],
+            title: "t".into(),
+            amount: "1".into(),
+            token: String::new(),
+            seller_key: String::new(),
+            t1: 0,
+            t2: 0,
+            rungs: Vec::new(),
+            terms_text: None,
+            expiry: 0,
+            cands: Vec::new(),
+            quotes: Vec::new(),
+            chain_id: 1,
+            logic: String::new(),
+            open_window: 0,
+            link: Vec::new(),
+            listing: Vec::new(),
+            source: String::new(),
+            balance: Some("5".into()),
+            decimals: Some(6),
+            gap: Some("3".into()),
+            segments: Vec::new(),
+            deposit_short: Vec::new(),
+            stage_waits: false,
+            series_held: None,
+        }
+    }
+
+    #[test]
+    fn a_reread_touches_only_the_balance_and_says_when_it_could_not_read() {
+        let mut p = PayLink { link: "eravon://a".into(), opened_for: "eravon://a".into(), opened: Some(Ok(opened())), pick: Some(1), payout: "0x00000000000000000000000000000000000000aa".into(), chain: Some(1), ..PayLink::default() };
+        p.reread("", "", &[], 0);
+        let Some(Ok(o)) = &p.opened else { panic!("the order stays opened") };
+        assert_eq!((o.balance.as_deref(), o.gap.as_deref()), (None, None), "victim: a buyer shown an old balance as if it were read now");
+        assert!(o.steps.iter().any(|(s, st)| *s == eravon_cli::deskops::paypage::PL_STEP_BALANCE && matches!(st, State::Fail(..))), "the balance that could not be read is named");
+        assert_eq!((p.pick, p.payout.as_str()), (Some(1), "0x00000000000000000000000000000000000000aa"), "victim: a buyer whose chosen judge and refund address are wiped by pulling down");
+        p.reread("", "", &[], 0);
+        let Some(Ok(o)) = &p.opened else { panic!() };
+        assert_eq!(o.steps.iter().filter(|(s, _)| *s == eravon_cli::deskops::paypage::PL_STEP_BALANCE).count(), 1, "a second pull leaves one balance line");
+    }
+
+    #[test]
+    fn the_pay_key_waits_for_every_check_and_a_landing_for_another_page_is_dropped() {
+        let cand = eravon_cli::deskops::paypage::Cand { n: 1, kind: "judge", address: String::new(), amanah: String::new(), ruling_window: 0, premium: "1".into(), lf: String::new(), deposit: String::new(), priced_at_open: false, priced_why: (String::new(), String::new()), by_call: false, choosable: true, refusal: String::new(), note: String::new(), joined: false, covenant: None, name: String::new(), unadded: Vec::new() };
+        let with = |st: State| Opened { steps: vec![(eravon_cli::deskops::paypage::PL_STEP_PAYLOAD, State::Pass), (eravon_cli::deskops::paypage::PL_STEP_BOOK, st)], cands: vec![cand.clone()], gap: None, ..opened() };
+        let page = |o: Opened| PayLink { link: "eravon://a".into(), opened_for: "eravon://a".into(), opened: Some(Ok(o)), pick: Some(1), payout: "0x00000000000000000000000000000000000000aa".into(), chain: Some(1), page: 7, ..PayLink::default() };
+        assert_eq!(page(with(State::Due)).pay_key(), Err(crate::house::seam::PL_KEY_DUE), "victim: a buyer paying while the seller's standing is still being read, or told to open a link already open");
+        assert_eq!(page(with(State::Fail("E_X".into(), "x".into()))).pay_key(), Err(crate::house::seam::PL_KEY_FAILED));
+        assert_eq!(page(with(State::Pass)).pay_key(), Ok(()));
+        let mut unread = page(with(State::Pass));
+        unread.held_said = Some(Said::bad("E_STORE_READ", "0xab · pack.json"));
+        assert_eq!(unread.pay_key(), Err(crate::house::seam::PL_KEY_HELD_UNREAD), "victim: a buyer whose partly paid order for this link could not be read and is led to sign another");
+        assert!(super::super::shown::pay::pay_why(&unread, crate::lang::Lang::Zh).starts_with(&crate::house::i18n::get(crate::lang::Lang::Zh, crate::house::i18n::Key::PlHeldUnread).0));
+        unread.fresh();
+        assert_eq!(unread.pay_key(), Ok(()), "placing a new order clears it");
+        let live = page(with(State::Due));
+        assert!(!gone(Some(7), Some(&live)) && gone(Some(6), Some(&live)) && gone(Some(7), None), "victim: a buyer shown checks read for the link opened before this one");
     }
 }
 
@@ -1035,7 +1224,7 @@ mod back_tests {
 
 #[cfg(test)]
 mod taken_tests {
-    fn taken() -> eravon_pay::pay::Taken {
+    pub(super) fn taken() -> eravon_pay::pay::Taken {
         let signed = eravon_cli::buyer::Signed { instance: "0x00000000000000000000000000000000000000b1".into(), case_id: format!("0x{}", "ab".repeat(32)), order_digest: String::new(), sig: String::new(), receipt: Vec::new(), pack: Vec::new() };
         eravon_pay::pay::Taken { candidate: 0, payout: String::new(), buyer_key: String::new(), bumped: false, open_by: 10, prev: String::new(), signed, sent: String::new() }
     }
@@ -1062,6 +1251,27 @@ mod taken_tests {
 }
 
 #[cfg(test)]
+mod again_tests {
+    #[test]
+    fn an_unpaid_order_found_on_opening_is_offered_only_while_the_page_still_points_at_it() {
+        let mut t = super::taken_tests::taken();
+        t.payout = "0x00000000000000000000000000000000000000c1".into();
+        let i = t.signed.instance.clone();
+        let mut pl = super::PayLink { link: "eravon://a".into(), opened_for: "eravon://a".into(), pick: Some(0), payout: t.payout.to_ascii_uppercase().replace("0X", "0x"), again: Some(i.clone()), taken: Some(("eravon://a".into(), t)), ..Default::default() };
+        assert_eq!(pl.again().map(|x| x.signed.instance.clone()), Some(i.clone()), "victim: a buyer who comes back to the link to pay the order already signed and is led to sign a second one");
+        assert!(String::from_utf8_lossy(&eravon_literals::json::write(&pl.rows())).contains(&format!("\"again\":{{\"instance\":\"{i}\"")));
+        pl.pick = Some(1);
+        assert!(pl.again().is_none(), "another judge is a new order");
+        pl.pick = Some(0);
+        pl.payout = "0x00000000000000000000000000000000000000c2".into();
+        assert!(pl.again().is_none(), "another refund address is a new order");
+        pl.payout = "0x00000000000000000000000000000000000000c1".into();
+        pl.fresh();
+        assert!(pl.again().is_none() && pl.taken.is_none(), "victim: a buyer who chose to place a new order and pays the old one instead");
+    }
+}
+
+#[cfg(test)]
 mod onward_tests {
     use super::{after_pay, BackSlot, PaidView, PayLink};
     use crate::house::i18n::Key;
@@ -1083,5 +1293,23 @@ mod onward_tests {
         let mut called = paid("opened");
         called.back = Some(BackSlot { link: String::new(), to: Err(crate::house::seller::Said::bad("E_BACK_SCHEME", "x")) });
         assert_eq!(after_pay(&called), None, "a call from another app stays on its result card");
+    }
+
+    fn view(stop: &'static str, receipt: &str) -> PaidView {
+        let Some(Ok(mut v)) = paid(stop).paid else { unreachable!() };
+        v.receipt = receipt.into();
+        v
+    }
+
+    #[test]
+    fn a_payment_stopped_short_of_its_case_with_a_receipt_pops_the_receipt_and_nothing_else_does() {
+        for stop in ["awaitSeller", "openMissed"] {
+            assert!(super::receipt_pops(&view(stop, "eravon-receipt:AA"), false), "victim: a buyer who paid and never learnt the seller needs the receipt to open the case ({stop})");
+            assert!(!super::receipt_pops(&view(stop, ""), false), "no receipt kept: no sheet to pop ({stop})");
+            assert!(!super::receipt_pops(&view(stop, "eravon-receipt:AA"), true), "a call from another app goes back to it ({stop})");
+        }
+        for stop in ["opened", "awaitStage", "short", "locked", "stale"] {
+            assert!(!super::receipt_pops(&view(stop, "eravon-receipt:AA"), false), "the case opened or nothing was paid ({stop})");
+        }
     }
 }

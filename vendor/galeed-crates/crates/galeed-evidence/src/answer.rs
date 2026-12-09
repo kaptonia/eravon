@@ -1,5 +1,3 @@
-//! Answer shapes of the four harness commands and the product's two self-check commands.
-
 use crate::{Binding, Fault, Pick};
 use galeed::hexform;
 use galeed::json::Value;
@@ -17,7 +15,6 @@ pub const PLAINTEXT: &str = "plaintext";
 pub const REFUSED: &str = galeed::answer::REFUSED;
 pub const R_UNDECRYPTABLE: &str = "age-undecryptable";
 pub const R_ROUNDTRIP: &str = "age-roundtrip-differs";
-/// The §3.2 token.
 pub const E_RECIPIENT: &str = "E_RECIPIENT";
 
 fn obj(m: Vec<(&str, Value)>) -> Value {
@@ -27,7 +24,6 @@ fn s(x: &str) -> Value {
     Value::Str(x.to_string())
 }
 
-/// `gev check`: the digest when accepted, the token when refused; the eight file-item tokens add `index`.
 pub fn check(r: &Result<[u8; 32], Fault>) -> Value {
     match r {
         Ok(d) => obj(vec![(MANIFEST, s(&hexform::encode(d))), (OK, Value::Bool(true))]),
@@ -68,14 +64,10 @@ pub fn pick(p: &Pick) -> Value {
         Pick::None => obj(vec![(PICK, s(Pick::NONE))]),
         Pick::Unread => obj(vec![(PICK, s(Pick::UNREAD))]),
         Pick::One(b) => obj(vec![(BINDING, binding(b)), (PICK, s(Pick::ONE))]),
-        // The harness spells the list and the reason; the holes a gap names are the product's face (§4.2), not the
-        // contract's.
         Pick::Candidates { reason, list, .. } => obj(vec![(LIST, Value::Arr(list.iter().map(binding).collect())), (PICK, s(Pick::CANDIDATES)), (REASON, s(reason.name()))]),
     }
 }
 
-/// `gev age-roundtrip`: encrypt to the identity's recipient and decrypt again; true when the plaintext
-/// comes back unchanged. Carries the recipient and the plaintext digest (deterministic).
 pub fn roundtrip(ok: bool, recipient: &str, sha256: &[u8; 32]) -> Value {
     let mut m = vec![(OK, Value::Bool(ok)), (crate::key::RECIPIENT, s(recipient)), (crate::key::SHA256, s(&hexform::encode(sha256)))];
     if !ok {
@@ -91,7 +83,6 @@ pub fn decrypted(p: &Option<Vec<u8>>) -> Value {
     }
 }
 
-/// `gev age-encrypt`: the ciphertext length when written; the reason when refused, with nothing written.
 pub fn encrypted(r: &Result<Vec<u8>, crate::Refused>) -> Value {
     match r {
         Ok(ct) => obj(vec![(crate::key::BYTES, Value::Int(ct.len() as u64)), (OK, Value::Bool(true))]),

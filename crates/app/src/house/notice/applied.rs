@@ -9,6 +9,7 @@ pub struct Typed<'a> {
 }
 
 pub fn of_applied(sh: &crate::shell::Shell, a: &Applied, typed: Typed<'_>) -> Option<Notice> {
+    first_seat_landed(sh, a);
     let id_name = |id: &str| sh.identities.as_ref().and_then(|reg| reg.find(id)).map(id_name).unwrap_or_else(|| t(Key::Unnamed).to_string());
     let note = |s: String| Some(Notice::note(s));
     match a {
@@ -129,7 +130,53 @@ pub fn cli_expiry_said(expires: Option<u64>) -> String {
 }
 
 pub fn id_name(r: &crate::identity::Row) -> String {
-    id_name_of(&r.label, crate::roles::Role::ALL.iter().find_map(|s| r.current(*s)))
+    id_name_of(&r.label, name_order(crate::house::i18n::is_phone(), first_seat(&r.id)).iter().find_map(|s| r.current(*s)))
+}
+
+pub fn name_order(phone: bool, first: Option<crate::roles::Role>) -> [crate::roles::Role; 2] {
+    match first {
+        Some(s) if !phone => [s, s.other()],
+        _ => name_seats(phone),
+    }
+}
+
+type Firsts = Vec<((String, String), Option<crate::roles::Role>)>;
+
+static FIRSTS: std::sync::Mutex<Firsts> = std::sync::Mutex::new(Vec::new());
+
+fn first_seat(id: &str) -> Option<crate::roles::Role> {
+    let data = crate::house::data().ok()?;
+    let key = (data, id.to_ascii_lowercase());
+    let mut known = FIRSTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, got)) = known.iter().find(|(k, _)| *k == key) {
+        return *got;
+    }
+    let got = eravon_vault::firstseat::of(&key.0, &key.1).ok()?;
+    known.push((key, got));
+    got
+}
+
+fn first_seat_landed(sh: &crate::shell::Shell, a: &Applied) {
+    let (id, seat) = match a {
+        Applied::IdentityMade { id, .. } => match sh.identities.as_ref().and_then(|r| r.now()).filter(|(row, _)| row.id == *id) {
+            Some((_, seat)) => (id, Some(seat)),
+            None => return,
+        },
+        Applied::IdentityDeleted { id } => (id, None),
+        _ => return,
+    };
+    let landed = crate::house::write_global(|g| match seat {
+        Some(s) => eravon_vault::firstseat::put(g, id, s),
+        None => eravon_vault::firstseat::drop_from(g, id),
+    });
+    if landed.is_ok() {
+        let mut known = FIRSTS.lock().unwrap_or_else(|e| e.into_inner());
+        known.retain(|((_, i), _)| !i.eq_ignore_ascii_case(id));
+    }
+}
+
+pub fn name_seats(phone: bool) -> [crate::roles::Role; 2] {
+    if phone { [crate::roles::Role::Grantee, crate::roles::Role::Author] } else { crate::roles::Role::ALL }
 }
 
 pub fn id_name_of(label: &str, addr: Option<crate::key::Address>) -> String {
@@ -141,6 +188,15 @@ pub fn id_name_of(label: &str, addr: Option<crate::key::Address>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_desktop_name_follows_the_first_seat_opened_and_the_phone_and_an_old_identity_keep_theirs() {
+        use crate::roles::Role;
+        assert_eq!(super::name_order(false, Some(Role::Grantee)), [Role::Grantee, Role::Author], "victim: a buyer-first identity named after its seller key on the desktop");
+        assert_eq!(super::name_order(false, Some(Role::Author)), [Role::Author, Role::Grantee]);
+        assert_eq!(super::name_order(false, None), Role::ALL, "an identity from before the record keeps its name");
+        assert_eq!(super::name_order(true, Some(Role::Author)), super::name_seats(true), "the phone names the buyer seat as before");
+    }
+
     #[test]
     fn a_home_writable_again_and_a_new_home_are_said_apart() {
         let mut seen = "/data/a".to_string();

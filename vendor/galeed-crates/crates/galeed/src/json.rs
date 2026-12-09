@@ -1,12 +1,3 @@
-//! §3 canonical form: an own RFC 8259 reader with the law's limits, §3.4 canonical bytes, the six
-//! acceptance checks of §3.5. This is the one canonical-bytes implementation: papers, payloads, judge
-//! documents and rosters take their bytes from here. No third-party JSON library.
-//!
-//! The value universe (§3.1) is null, true, false, integers in [0, 2^53 − 1], strings, arrays and
-//! objects. Object members are kept in order of appearance (duplicates are settled by §3.5 check 3)
-//! and written canonically in byte order of the decoded keys.
-
-/// File extension of a canonical JSON file. Ledger entry files and fixture file selection share it.
 pub const FILE_EXT: &str = ".json";
 
 use crate::token::Token;
@@ -21,9 +12,7 @@ pub enum Value {
     Obj(Vec<(String, Value)>),
 }
 
-/// §3.2: the integer bound 2^53 − 1.
 pub const INT_MAX: u64 = (1u64 << 53) - 1;
-/// §3.5 check 2: a container opened at depth 129 is `E_DEPTH`; the root container is depth 1; 128 passes.
 pub const DEPTH_MAX: usize = 128;
 
 impl Value {
@@ -42,18 +31,15 @@ impl Value {
     pub fn get(&self, k: &str) -> Option<&Value> {
         self.as_obj()?.iter().find(|(key, _)| key == k).map(|(_, v)| v)
     }
-    /// [`Value::get`] by the name the family's shared code calls it (`galeed_glue::door`).
     pub fn member(&self, k: &str) -> Option<&Value> {
         self.get(k)
     }
-    /// The whole number this is, if it is one (the family's shared chain code reads it so).
     pub fn as_int(&self) -> Option<u64> {
         match self {
             Value::Int(i) => Some(*i),
             _ => None,
         }
     }
-    /// Whether this is an object (the family's shared desk code asks it so).
     pub fn is_obj(&self) -> bool {
         matches!(self, Value::Obj(_))
     }
@@ -65,7 +51,6 @@ impl Value {
     }
 }
 
-/// All six checks of §3.5: the bytes accepted as canonical, answered as their value.
 pub fn accept(b: &[u8]) -> Result<Value, Token> {
     let v = read(b)?;
     if canonical(&v).as_deref() != Ok(b) {
@@ -74,16 +59,11 @@ pub fn accept(b: &[u8]) -> Result<Value, Token> {
     Ok(v)
 }
 
-/// §3.5 checks 1 to 5 (the reading of `gl1 canon` and `gl1 sign`): the value, without check 6.
 pub fn read(b: &[u8]) -> Result<Value, Token> {
-    // Check 1: the whole string is RFC 3629 UTF-8 (std's check is exactly that: shortest form, no
-    // surrogates, nothing above U+10FFFF).
     if std::str::from_utf8(b).is_err() {
         return Err(Token::Utf8);
     }
-    // Check 2: one left-to-right pass that stops at the first error.
     let v = Parser { b, i: 0, pairs: false }.text()?;
-    // Checks 3, 4 and 5 each settle over the whole value before the next one runs.
     if has_dup_key(&v) {
         return Err(Token::DupKey);
     }
@@ -96,8 +76,6 @@ pub fn read(b: &[u8]) -> Result<Value, Token> {
     Ok(v)
 }
 
-/// §3.5 checks 1 and 2 only (valid UTF-8, one JSON text): how the family's shared desk code reads its own
-/// files. Law bytes are read by [`accept`].
 pub fn parse(b: &[u8]) -> Result<Value, Token> {
     if std::str::from_utf8(b).is_err() {
         return Err(Token::Utf8);
@@ -105,8 +83,6 @@ pub fn parse(b: &[u8]) -> Result<Value, Token> {
     Parser { b, i: 0, pairs: false }.text()
 }
 
-/// §3.5 checks 1 to 3 (valid UTF-8, one JSON text, no member given twice): how a message from outside the law is
-/// read (the command line's `mcp` lines). Law bytes are read by [`accept`].
 pub fn parse_tests_1_3(b: &[u8]) -> Result<Value, Token> {
     let v = parse(b)?;
     if has_dup_key(&v) {
@@ -115,18 +91,12 @@ pub fn parse_tests_1_3(b: &[u8]) -> Result<Value, Token> {
     Ok(v)
 }
 
-/// §3.4 canonical bytes as the family's shared desk code writes its own files. The values it builds hold
-/// integers within the universe; law bytes leave through [`canonical`], the write exit that refuses one outside.
 pub fn canon_bytes(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
     write(v, &mut out);
     out
 }
 
-/// The harness reader of audit input: RFC 8259 plus five limits (UTF-8; integer form and the 2^53
-/// bound; no duplicate decoded names; strings decoded to scalar values, lone surrogates refused and
-/// pairs read as one scalar; depth 129 unreadable), nothing else: the §3.3 character set and §3.5
-/// check 6 do not apply. Unreadable is None (the caller answers NO_LABEL). A different rule from [`read`].
 pub fn read_open(b: &[u8]) -> Option<Value> {
     if std::str::from_utf8(b).is_err() {
         return None;
@@ -141,8 +111,6 @@ pub fn read_open(b: &[u8]) -> Option<Value> {
 struct Parser<'a> {
     b: &'a [u8],
     i: usize,
-    /// Surrogate escapes: the entry reader (§3.3) refuses any surrogate with `E_JSON`; the audit-input
-    /// reader reads a pair as one scalar and refuses a lone one. Two readers, one machine.
     pairs: bool,
 }
 
@@ -161,7 +129,6 @@ impl Parser<'_> {
         }
     }
 
-    /// `JSON-text = ws value ws`; trailing bytes are a grammar error.
     fn text(&mut self) -> Result<Value, Token> {
         self.ws();
         let v = self.value(0)?;
@@ -196,8 +163,6 @@ impl Parser<'_> {
             Some(b't') => self.literal(b"true", Value::Bool(true)),
             Some(b'f') => self.literal(b"false", Value::Bool(false)),
             Some(b'n') => self.literal(b"null", Value::Null),
-            // §3.1 numeric value position: the first byte is - + . or a digit, and the token is the longest run
-            // of 0-9 + - . e E.
             Some(c) if c == b'-' || c == b'+' || c == b'.' || c.is_ascii_digit() => self.number(),
             Some(_) => Err(Token::Json),
         }
@@ -212,7 +177,6 @@ impl Parser<'_> {
         }
     }
 
-    /// §3.2: unsigned, no leading zero (zero is `0`), within [0, 2^53 − 1]; otherwise `E_NUMBER`.
     fn number(&mut self) -> Result<Value, Token> {
         let start = self.i;
         while self
@@ -239,8 +203,6 @@ impl Parser<'_> {
         Ok(Value::Int(n))
     }
 
-    /// The opening quote is consumed. Raw 0x00 to 0x1F is a grammar error; a `\u` surrogate code point is
-    /// `E_JSON` (§3.3), paired or not.
     fn string(&mut self) -> Result<String, Token> {
         let mut s = String::new();
         loop {
@@ -267,7 +229,6 @@ impl Parser<'_> {
                             let cp = self.hex4()?;
                             let scalar = match cp {
                                 0xD800..=0xDBFF if self.pairs => {
-                                    // A high surrogate is one scalar only when followed by a `\u` low surrogate; otherwise it is lone.
                                     if self.b.get(self.i..self.i + 2) != Some(b"\\u") {
                                         return Err(Token::Json);
                                     }
@@ -292,7 +253,6 @@ impl Parser<'_> {
                     self.i += 1;
                 }
                 _ => {
-                    // Check 1 already guaranteed UTF-8; this only slices out the bytes of one scalar.
                     let len = match c {
                         0xC0..=0xDF => 2,
                         0xE0..=0xEF => 3,
@@ -331,7 +291,6 @@ impl Parser<'_> {
             return Ok(Value::Obj(members));
         }
         loop {
-            // A member-name position is never numeric: anything but a quote is a grammar error.
             if self.peek() != Some(b'"') {
                 return Err(Token::Json);
             }
@@ -385,7 +344,6 @@ impl Parser<'_> {
     }
 }
 
-/// Check 3: in every object at every depth, decoded keys are unique.
 fn has_dup_key(v: &Value) -> bool {
     match v {
         Value::Obj(m) => {
@@ -397,12 +355,10 @@ fn has_dup_key(v: &Value) -> bool {
     }
 }
 
-/// Skeleton string: every scalar value is in U+0020 to U+007E.
 pub fn is_skeleton(s: &str) -> bool {
     s.chars().all(|c| ('\u{20}'..='\u{7e}').contains(&c))
 }
 
-/// Check 4: keys are non-empty skeleton strings.
 fn keys_ok(v: &Value) -> bool {
     match v {
         Value::Obj(m) => m
@@ -413,9 +369,6 @@ fn keys_ok(v: &Value) -> bool {
     }
 }
 
-/// Check 5: string values outside prose subtrees are skeleton strings. A member whose key ends in `_md`
-/// (or is `_md`) opens a prose subtree: its value and every string value inside it at any depth are
-/// prose; keys inside it still fall under check 4.
 fn values_ok(v: &Value, prose: bool) -> bool {
     match v {
         Value::Str(s) => prose || is_skeleton(s),
@@ -427,10 +380,6 @@ fn values_ok(v: &Value, prose: bool) -> bool {
     }
 }
 
-/// §3.4 canonical bytes, and **the one write exit of the §3.1 value universe**: a value holding an integer outside
-/// [0, 2^53 − 1] is refused with the token the reader answers for that same integer (`E_NUMBER`, §3.2), so whatever
-/// is written here reads back. Every galeed/1 byte the product writes (documents, books, bases, papers, signatures,
-/// hashes, answers) comes from here; a new field lands behind this one check instead of carrying its own bound.
 pub fn canonical(v: &Value) -> Result<Vec<u8>, Token> {
     if !in_universe(v) {
         return Err(Token::Number);
@@ -440,8 +389,6 @@ pub fn canonical(v: &Value) -> Result<Vec<u8>, Token> {
     Ok(out)
 }
 
-/// A value as canonical text, for showing to a person only: a value the write exit refuses shows that refusal's
-/// token, never a number the reader would refuse.
 pub fn canonical_text(v: &Value) -> String {
     match canonical(v) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
@@ -449,9 +396,6 @@ pub fn canonical_text(v: &Value) -> String {
     }
 }
 
-/// Typed text read as a §3.2 integer, **by the reader itself**: digits only, no leading zero, within [0, 2^53 − 1];
-/// anything else is `None`. Every place that takes an integer from a person or a command line reads it here, so a
-/// number the write exit would refuse is refused at the door that took it.
 pub fn int_text(t: &str) -> Option<u64> {
     match read(t.as_bytes()) {
         Ok(Value::Int(n)) => Some(n),
@@ -459,7 +403,6 @@ pub fn int_text(t: &str) -> Option<u64> {
     }
 }
 
-/// §3.1: every integer in the value is within [0, 2^53 − 1].
 fn in_universe(v: &Value) -> bool {
     match v {
         Value::Int(n) => *n <= INT_MAX,
@@ -501,7 +444,6 @@ fn write(v: &Value, out: &mut Vec<u8>) {
     }
 }
 
-/// §3.4 item 5: members sorted by the UTF-8 bytes of their decoded keys.
 #[cfg(not(feature = "ablate-k1-json-canon"))]
 fn member_order(m: &[(String, Value)]) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..m.len()).collect();
@@ -509,14 +451,11 @@ fn member_order(m: &[(String, Value)]) -> Vec<usize> {
     idx
 }
 
-/// Fault-injection variant for the conformance gauges: members are written in order of appearance.
 #[cfg(feature = "ablate-k1-json-canon")]
 fn member_order(m: &[(String, Value)]) -> Vec<usize> {
     (0..m.len()).collect()
 }
 
-/// §3.4 item 3: `"`, `\` and the five short escapes; other U+0000–U+001F as lowercase `\u00xx`;
-/// everything else as its raw bytes.
 fn write_str(s: &str, out: &mut Vec<u8>) {
     out.push(b'"');
     for c in s.chars() {
@@ -577,12 +516,6 @@ mod tests {
         assert_eq!(tok(b"{\"a\":1,\"a\":\xc3\xa9}"), Err(Token::Json));
     }
 
-    /// §3.1, §3.2 and §3.5 test 2 on numbers, the law's own examples and the shapes around them: a value position of
-    /// numeric shape opens at `-`, `+`, `.` or a digit (also right after `[`), its bytes are the maximal run of
-    /// digits, `+`, `-`, `.`, `e`, `E`, and a run that is not an integer in [0, 2^53 − 1] is `E_NUMBER`, named at its
-    /// first byte; a byte after a whole integer that the grammar refuses is `E_JSON`. A judge's tooling that wrote a
-    /// float, a signed or an overflowing number is refused at the right name, and a reader of another tool's bytes
-    /// names the fault the core of the law names.
     #[test]
     fn number_faults_named_at_the_position() {
         for spelled in [
@@ -597,10 +530,8 @@ mod tests {
         for (spelled, canon) in [("0", "0"), ("[]", "[]"), ("[0]", "[0]"), ("[0,1]", "[0,1]"), ("9007199254740991", "9007199254740991")] {
             assert_eq!(tok(spelled.as_bytes()), Ok(canon.as_bytes().to_vec()), "{spelled}");
         }
-        // The earliest triggering byte is named: a number fault before a later grammar fault, and the reverse.
         assert_eq!(tok(b"[01,x]"), Err(Token::Number));
         assert_eq!(tok(b"[x,01]"), Err(Token::Json));
-        // A number fault before a repeated key: test 2 is decided before test 3.
         assert_eq!(tok(b"{\"a\":1,\"a\":-1}"), Err(Token::Number));
     }
 
@@ -625,7 +556,6 @@ mod tests {
         assert!(accept(ok.as_bytes()).is_ok());
         let bad = format!("{}{}", "[".repeat(129), "]".repeat(129));
         assert_eq!(accept(bad.as_bytes()), Err(Token::Depth));
-        // The `[` at depth 129 is read before any later error.
         let bad2 = format!("{}\x01", "[".repeat(129));
         assert_eq!(accept(bad2.as_bytes()), Err(Token::Depth));
     }

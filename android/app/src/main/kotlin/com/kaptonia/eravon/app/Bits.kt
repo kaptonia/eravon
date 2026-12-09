@@ -150,7 +150,7 @@ fun Banner(text: String, icon: ImageVector = Sym.info, tone: String = "note", he
     }
     var open by remember { mutableStateOf(false) }
     Row(modifier.fillMaxWidth().background(bg, RoundedCornerShape(12.dp)).padding(16.dp), verticalAlignment = Alignment.Top) {
-        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             if (!head.isNullOrEmpty()) Text(head, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = fg)
@@ -158,7 +158,7 @@ fun Banner(text: String, icon: ImageVector = Sym.info, tone: String = "note", he
             if (raw.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp).clickable { open = !open }) {
                     Text(rawTitle.ifEmpty { w("ToastDetail") }, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = fg)
-                    Icon(if (open) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+                    Icon(if (open) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
                 if (open) Selectable(Modifier.padding(top = 2.dp)) { Text(raw, fontSize = 12.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, color = fg.copy(alpha = 0.85f)) }
             }
@@ -202,18 +202,18 @@ fun Fold(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-fun Item(text: String, sub: String = "", lead: ImageVector? = null, leadTint: Color? = null, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null, enabled: Boolean = true, maxLines: Int = Int.MAX_VALUE, tv: String = "", danger: Boolean = false, wrap: Boolean = false, leading: (@Composable () -> Unit)? = null, subTint: Color? = null) {
+fun Item(text: String, sub: String = "", lead: ImageVector? = null, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null, enabled: Boolean = true, maxLines: Int = Int.MAX_VALUE, tv: String = "", danger: Boolean = false, wrap: Boolean = false, leading: (@Composable () -> Unit)? = null, subTint: Color? = null, dense: Boolean = false) {
     val c = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().heightIn(min = if (sub.isNotEmpty()) 72.dp else 56.dp).let { m -> if (onClick != null && enabled) m.clickable(onClick = onClick) else m }.then(ROW_PAD),
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (sub.isNotEmpty()) 72.dp else if (dense) 48.dp else 56.dp).let { m -> if (onClick != null && enabled) m.clickable(onClick = onClick) else m }.then(ROW_PAD),
     ) {
         val dim = if (enabled) 1f else 0.45f
         if (leading != null) {
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { leading() }
             Spacer(Modifier.width(16.dp))
         } else if (lead != null) {
-            Icon(lead, contentDescription = null, tint = (leadTint ?: if (danger) c.error else c.onSurfaceVariant).copy(alpha = dim), modifier = Modifier.size(24.dp))
+            Icon(lead, contentDescription = null, tint = c.onSurfaceVariant.copy(alpha = dim), modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(16.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -232,7 +232,7 @@ fun Item(text: String, sub: String = "", lead: ImageVector? = null, leadTint: Co
 fun Chev() = Icon(Sym.chevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-fun AddRow(text: String, enabled: Boolean = true, onClick: () -> Unit) = Item(text, lead = Sym.add, leadTint = MaterialTheme.colorScheme.primary, enabled = enabled, onClick = onClick)
+fun AddRow(text: String, enabled: Boolean = true, onClick: () -> Unit) = Item(text, lead = Sym.add, enabled = enabled, onClick = onClick)
 
 @Composable
 fun Divided(n: Int, item: @Composable (Int) -> Unit) {

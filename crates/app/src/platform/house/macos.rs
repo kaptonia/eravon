@@ -4,6 +4,31 @@ pub fn open_url(url: &str) -> Result<(), String> {
     super::unix::run("open", &[url])
 }
 
+pub fn opens(url: &str) -> Result<bool, String> {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    super::scheme_of(url).ok_or_else(|| format!("{url}:不是带协议名的链接"))?;
+    let (Some(ws), Some(cls)) = (AnyClass::get(c"NSWorkspace"), AnyClass::get(c"NSURL")) else { return Err("NSWorkspace 不在".to_string()) };
+    let text = objc2_foundation::NSString::from_str(url);
+    // SAFETY: NSURL and NSWorkspace are the AppKit classes looked up above; each object is checked for null before it is messaged, and nothing is kept past the call.
+    unsafe {
+        let u: *mut AnyObject = msg_send![cls, URLWithString: &*text];
+        if u.is_null() {
+            return Ok(false);
+        }
+        let shared: *mut AnyObject = msg_send![ws, sharedWorkspace];
+        if shared.is_null() {
+            return Err("NSWorkspace 不在".to_string());
+        }
+        let app: *mut AnyObject = msg_send![&*shared, URLForApplicationToOpenURL: u];
+        Ok(!app.is_null())
+    }
+}
+
+pub fn reveal(path: &str) -> Result<(), String> {
+    super::unix::run("open", &["-R", path])
+}
+
 pub(super) fn panel_in(panel: *mut std::ffi::c_void, dir: &str) {
     use objc2::runtime::{AnyClass, AnyObject};
     use objc2::msg_send;

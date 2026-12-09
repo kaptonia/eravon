@@ -1,16 +1,16 @@
 {
  "schema": 1,
  "product": "ERAVON",
- "release": "0.1.2",
+ "release": "0.1.3",
  "components": [
   {
    "id": "transport",
-   "familyVersion": 15,
+   "familyVersion": 16,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 13
+     "familyVersion": 15
     }
    },
    "home": [
@@ -1474,12 +1474,12 @@
   },
   {
    "id": "tx-send",
-   "familyVersion": 29,
+   "familyVersion": 30,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 28
+     "familyVersion": 29
     }
    },
    "home": [
@@ -1517,6 +1517,10 @@
     "crates/eravon-vault/src/key.rs"
    ],
    "tests": [
+    {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
+    },
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
@@ -1835,6 +1839,22 @@
     },
     {
      "path": "crates/app/tests/rerun.rs",
+     "name": "a_data_folder_named_as_a_file_is_refused_where_it_is_read"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_data_folder_named_holds_what_is_sent_and_the_home_is_left_alone"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_data_folder_not_named_in_full_is_refused_by_name_and_nothing_is_written"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "a_data_folder_without_write_permission_is_refused_where_it_is_written"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
      "name": "a_hash_that_cannot_be_landed_sends_nothing"
     },
     {
@@ -1880,6 +1900,10 @@
     {
      "path": "crates/app/tests/rerun.rs",
      "name": "no_home_sends_nothing"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "no_home_with_a_data_folder_named_sends_and_keeps_its_record_there"
     },
     {
      "path": "crates/app/tests/rerun.rs",
@@ -2174,12 +2198,12 @@
   },
   {
    "id": "node-agreement",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 23
+     "familyVersion": 24
     }
    },
    "home": [
@@ -2771,12 +2795,12 @@
   },
   {
    "id": "os-platform",
-   "familyVersion": 10,
+   "familyVersion": 11,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 9
+     "familyVersion": 10
     }
    },
    "home": [
@@ -2945,6 +2969,10 @@
     },
     {
      "path": "crates/eravon-os/src/lib.rs",
+     "name": "the_data_folder_named_by_the_variable_is_taken_only_whole"
+    },
+    {
+     "path": "crates/eravon-os/src/lib.rs",
      "name": "the_home_is_the_systems_own_variable_first"
     },
     {
@@ -3068,12 +3096,12 @@
   },
   {
    "id": "durable-write",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 18
+     "familyVersion": 19
     }
    },
    "home": [
@@ -3523,6 +3551,10 @@
     },
     {
      "path": "crates/eravon-os/src/lib.rs",
+     "name": "the_data_folder_named_by_the_variable_is_taken_only_whole"
+    },
+    {
+     "path": "crates/eravon-os/src/lib.rs",
      "name": "the_home_is_the_systems_own_variable_first"
     },
     {
@@ -3642,12 +3674,12 @@
   },
   {
    "id": "single-writer",
-   "familyVersion": 21,
+   "familyVersion": 22,
    "origin": {
     "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 20
+     "familyVersion": 21
     }
    },
    "home": [
@@ -3672,6 +3704,10 @@
     "crates/eravon-vault/src/lang.rs"
    ],
    "tests": [
+    {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
+    },
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
@@ -3870,6 +3906,10 @@
     },
     {
      "path": "crates/eravon-os/src/lib.rs",
+     "name": "the_data_folder_named_by_the_variable_is_taken_only_whole"
+    },
+    {
+     "path": "crates/eravon-os/src/lib.rs",
      "name": "the_home_is_the_systems_own_variable_first"
     },
     {
@@ -3961,12 +4001,12 @@
   },
   {
    "id": "local-seal",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 10
+     "familyVersion": 11
     }
    },
    "home": [
@@ -4154,12 +4194,12 @@
   },
   {
    "id": "passcode-gate",
-   "familyVersion": 15,
+   "familyVersion": 16,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 14
+     "familyVersion": 15
     }
    },
    "home": [
@@ -4176,6 +4216,10 @@
     "crates/eravon-vault/src/keybox.rs"
    ],
    "tests": [
+    {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
+    },
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
@@ -4381,12 +4425,12 @@
   },
   {
    "id": "key-file",
-   "familyVersion": 9,
+   "familyVersion": 10,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 8
+     "familyVersion": 9
     }
    },
    "home": [
@@ -4560,12 +4604,12 @@
   },
   {
    "id": "machine-backup",
-   "familyVersion": 16,
+   "familyVersion": 17,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 15
+     "familyVersion": 16
     }
    },
    "home": [
@@ -4583,6 +4627,10 @@
     "crates/eravon-vault/src/rekey.rs"
    ],
    "tests": [
+    {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
+    },
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
@@ -4844,12 +4892,12 @@
   },
   {
    "id": "ui-kit",
-   "familyVersion": 28,
+   "familyVersion": 29,
    "origin": {
     "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 27
+     "familyVersion": 28
     }
    },
    "home": [
@@ -4880,6 +4928,7 @@
     "crates/app/tests/checks_more/wizard_layout.rs",
     "crates/app/tests/checks_more/window_habits.rs",
     "crates/app/tests/checks_more/wiring_points.rs",
+    "crates/app/tests/data_folder.rs",
     "crates/app/tests/sync_clock.rs",
     "crates/app/tests/zone_years.rs",
     "crates/eravon-ui/Cargo.toml",
@@ -4973,6 +5022,10 @@
    "tests": [
     {
      "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
+    },
+    {
+     "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
     },
     {
@@ -5026,6 +5079,10 @@
     {
      "path": "crates/app/src/window/common.rs",
      "name": "zero_is_zero"
+    },
+    {
+     "path": "crates/app/src/window/mod.rs",
+     "name": "a_place_the_system_gives_is_turned_into_the_frames_points"
     },
     {
      "path": "crates/app/src/window/mod.rs",
@@ -5184,6 +5241,10 @@
      "name": "every_registration_point_is_called_by_its_component_and_answered_by_the_product"
     },
     {
+     "path": "crates/app/tests/data_folder.rs",
+     "name": "the_window_given_a_data_folder_not_named_in_full_stops_before_any_window_and_says_why"
+    },
+    {
      "path": "crates/app/tests/sync_clock.rs",
      "name": "the_same_day_says_the_clock_and_another_day_the_date_too"
     },
@@ -5314,6 +5375,10 @@
     {
      "path": "crates/eravon-ui/tests/controls.rs",
      "name": "a_centred_field_draws_its_number_and_its_hint_in_the_middle"
+    },
+    {
+     "path": "crates/eravon-ui/tests/controls.rs",
+     "name": "a_drop_lands_on_the_zone_under_the_pointer_and_else_on_the_first"
     },
     {
      "path": "crates/eravon-ui/tests/controls.rs",
@@ -5701,6 +5766,10 @@
     },
     {
      "path": "crates/eravon-ui/tests/motion_frames.rs",
+     "name": "a_centred_columns_head_and_cells_share_one_middle_line"
+    },
+    {
+     "path": "crates/eravon-ui/tests/motion_frames.rs",
      "name": "a_floating_card_stays_with_its_anchor_while_the_page_scrolls"
     },
     {
@@ -6008,12 +6077,12 @@
   },
   {
    "id": "bilingual-table",
-   "familyVersion": 21,
+   "familyVersion": 22,
    "origin": {
     "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 20
+     "familyVersion": 21
     }
    },
    "home": [
@@ -6087,12 +6156,12 @@
   },
   {
    "id": "app-skeleton",
-   "familyVersion": 23,
+   "familyVersion": 24,
    "origin": {
     "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 22
+     "familyVersion": 23
     }
    },
    "home": [
@@ -6122,6 +6191,10 @@
     "crates/eravon/src/trace.rs"
    ],
    "tests": [
+    {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
+    },
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
@@ -6399,12 +6472,12 @@
   },
   {
    "id": "cli-skeleton",
-   "familyVersion": 23,
+   "familyVersion": 24,
    "origin": {
     "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 22
+     "familyVersion": 23
     }
    },
    "home": [
@@ -6685,12 +6758,12 @@
   },
   {
    "id": "packaging-release",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "ERAVON",
     "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 5
+     "by": "ERAVON",
+     "familyVersion": 6
     }
    },
    "home": [
@@ -6840,12 +6913,12 @@
   },
   {
    "id": "family-literals",
-   "familyVersion": 8,
+   "familyVersion": 9,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 7
+     "familyVersion": 8
     }
    },
    "home": [
@@ -6871,12 +6944,12 @@
   },
   {
    "id": "structure-pins",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 16
+     "familyVersion": 18
     }
    },
    "home": [
@@ -7157,7 +7230,7 @@
     },
     {
      "path": "crates/app/tests/checks.rs",
-     "name": "the_shipped_binary_cannot_move_where_the_anchor_key_lives"
+     "name": "the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_variable"
     },
     {
      "path": "crates/app/tests/checks.rs",
@@ -7244,12 +7317,12 @@
   },
   {
    "id": "cli-desktop",
-   "familyVersion": 28,
+   "familyVersion": 29,
    "origin": {
     "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 27
+     "familyVersion": 28
     }
    },
    "home": [
@@ -7295,7 +7368,15 @@
    "tests": [
     {
      "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
+    },
+    {
+     "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
+    },
+    {
+     "path": "crates/app/src/window/mod.rs",
+     "name": "a_place_the_system_gives_is_turned_into_the_frames_points"
     },
     {
      "path": "crates/app/src/window/mod.rs",
@@ -7687,6 +7768,10 @@
     },
     {
      "path": "crates/eravon-os/src/lib.rs",
+     "name": "the_data_folder_named_by_the_variable_is_taken_only_whole"
+    },
+    {
+     "path": "crates/eravon-os/src/lib.rs",
      "name": "the_home_is_the_systems_own_variable_first"
     },
     {
@@ -7921,12 +8006,12 @@
   },
   {
    "id": "sealed-layer",
-   "familyVersion": 13,
+   "familyVersion": 14,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 11
+     "familyVersion": 13
     }
    },
    "home": [
@@ -8408,12 +8493,12 @@
   },
   {
    "id": "identity-page",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ERAVON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 1
+     "familyVersion": 2
     }
    },
    "home": [
@@ -8436,18 +8521,22 @@
     {
      "path": "crates/app/tests/checks_more/identity_page.rs",
      "name": "an_identity_is_named_in_one_place_everywhere"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_page.rs",
+     "name": "the_identity_card_names_the_writing_chain_in_its_middle_cell"
     }
    ],
    "nameZh": "身份页"
   },
   {
    "id": "first-run",
-   "familyVersion": 3,
+   "familyVersion": 4,
    "origin": {
     "by": "ZIKARON",
     "previous": {
      "by": "ZIKARON",
-     "familyVersion": 2
+     "familyVersion": 3
     }
    },
    "home": [
@@ -8502,10 +8591,13 @@
   },
   {
    "id": "chain-pages",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": {
+     "by": "ZIKARON",
+     "familyVersion": 1
+    }
    },
    "home": [
     "crates/app/src/chainpages.rs",
@@ -8516,7 +8608,15 @@
    "tests": [
     {
      "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_are_read_through"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
      "name": "a_judgement_stands_only_over_the_very_cells_it_judged"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "each_chain_shows_its_own_gas_and_the_writing_chain_the_reading_the_sync_shows"
     },
     {
      "path": "crates/app/tests/checks_more/chain_pages.rs",

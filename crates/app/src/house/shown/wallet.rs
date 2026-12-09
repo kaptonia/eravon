@@ -94,8 +94,9 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     let Some(wl) = sh.desk.sh.wallet.as_ref().filter(|x| x.me.eq_ignore_ascii_case(&me)) else { return vec![("state", s("loading"))] };
     let syncing = sh.house_in_flight(crate::task::Kind::Sync);
     let busy = |step| sh.key_busy(crate::task::Kind::Wallet, step);
-    let can = sh.write_cause(crate::house::shell::Write::Chain).map(|c| super::said::write_why(lang, c));
-    let mut m: Vec<(&'static str, Out)> = vec![("state", s("ok")), ("write", opt(can.clone()))];
+    let open: Vec<u64> = sh.chains_open(&wl.chains());
+    let can = sh.write_said_each(&sh.chains_to_write(&wl.chains()));
+    let mut m: Vec<(&'static str, Out)> = vec![("state", s("ok")), ("write", opt(can))];
     let key_name = sh.identities.as_ref().and_then(|r| r.now().map(|(x, _)| x.label.clone())).filter(|l| !l.trim().is_empty()).unwrap_or_else(|| eravon_orders::table::short(&wl.me));
     let sums = wl.sums();
     let facts: Vec<(String, String)> = sums.top.iter().filter_map(|c| sums.chains.iter().find(|x| x.0 == *c).and_then(|x| x.1.as_ref()).map(|u| (chain_said(sh, *c), crate::house::coin::usd(u)))).collect();
@@ -113,7 +114,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     if wl.purses.is_empty() {
         m.push(("purses", super::face::section(lang, &wl.balances.as_ref().map(|r| r.as_ref().map(|_| ()).map_err(Clone::clone)), syncing)));
     }
-    let pressable = can.is_none() && !busy(crate::house::action::Action::WlSend);
+    let idle = !busy(crate::house::action::Action::WlSend);
     let factory = eravon_vault::tokens::factory();
     let chains: Vec<Out> = sums
         .chains
@@ -138,7 +139,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
                         .collect();
                     let failed: Vec<String> = b.coins.iter().filter(|c| c.have.is_err()).map(|c| if c.symbol.is_empty() { eravon_orders::table::short(&c.token) } else { c.symbol.clone() }).collect();
                     let native = match &b.native {
-                        Ok(wei) => obj(vec![("have", s(crate::house::coin::figure(lang, wei, Some(u64::from(eravon_literals::constants::NATIVE_DECIMALS)), Form::Full))), ("sendable", Out::B(pressable && wei != "0"))]),
+                        Ok(wei) => obj(vec![("have", s(crate::house::coin::figure(lang, wei, Some(u64::from(eravon_literals::constants::NATIVE_DECIMALS)), Form::Full))), ("sendable", Out::B(idle && open.contains(&p.chain) && wei != "0"))]),
                         Err(e) => obj(vec![("unread", s(crate::house::refusal::line(lang, &e.token, &e.detail)))]),
                     };
                     obj(vec![
@@ -147,6 +148,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
                         ("name", s(name)),
                         ("native", native),
                         ("nativeName", s(crate::house::coin::native_name(p.chain, lang))),
+                        ("sendable", Out::B(idle && open.contains(&p.chain))),
                         ("unread", if failed.is_empty() { Out::Null } else { s(format!("{} {}", w(lang, Key::WlUnread), failed.join(&w(lang, Key::ListJoin)))) }),
                     ])
                 }
@@ -155,7 +157,6 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
         })
         .collect();
     m.push(("chains", Out::A(chains)));
-    m.push(("sendable", Out::B(pressable)));
     let many = wl.purses.len() > 1;
     let formers: Vec<Out> = wl
         .purses
@@ -164,7 +165,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
         .map(|(chain, b)| {
             let (held, whole) = former_held(chain, b, lang);
             let head = if many { format!("{} · {}", eravon_orders::table::short(&b.address), chain_said(sh, chain)) } else { eravon_orders::table::short(&b.address) };
-            obj(vec![("address", s(b.address.clone())), ("chainId", Out::N(chain)), ("head", s(head)), ("held", s(held)), ("whole", s(whole))])
+            obj(vec![("address", s(b.address.clone())), ("chainId", Out::N(chain)), ("head", s(head)), ("held", s(held)), ("sendable", Out::B(idle && open.contains(&chain))), ("whole", s(whole))])
         })
         .collect();
     m.push(("formers", Out::A(formers)));
@@ -190,8 +191,9 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
                 ("at", s(eravon_orders::when::minute(x.at))),
                 ("chain", s(chain_said(sh, x.chain))),
                 ("hash", s(x.hash.clone())),
+                ("mono", pairs(&[(w(lang, Key::WlHash), x.hash.clone()), (w(lang, Key::WlFrom), x.from.clone())])),
                 ("rows", pairs(&[(w(lang, Key::OrdersAmount), tx_amount(wl, x, lang)), (w(lang, Key::WlFee), tx_fee(x, lang)), (w(lang, Key::SetZkState), status_word(lang, &x.status))])),
-                ("detail", pairs(&std::iter::once((w(lang, Key::WlHash), x.hash.clone())).chain(std::iter::once((w(lang, Key::WlFrom), x.from.clone()))).chain(crate::house::gasusd::raw_when_folded(x.chain, lang, &x.fee).map(|raw| (w(lang, Key::WlFee), raw))).collect::<Vec<_>>())),
+                ("detail", pairs(&crate::house::gasusd::raw_when_folded(x.chain, lang, &x.fee).map(|raw| (w(lang, Key::WlFee), raw)).into_iter().collect::<Vec<_>>())),
                 ("shade", s(status_shade(&x.status).word())),
                 ("title", s(tx_title(x, lang))),
             ]),

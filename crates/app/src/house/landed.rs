@@ -64,7 +64,7 @@ fn toast_of(s: &Said) -> Toast {
 
 pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Flying, failed: Option<eravon_chain::fault::Fault>) {
     sh.desk.rows_gen += 1;
-    let Flying { site, act, .. } = fl;
+    let Flying { site, act, shown, .. } = fl;
     let wrote = act || matches!(&got, Landed::Orders(o) if o.got.scan.is_some()) || matches!(&got, Landed::FirstSeat(..) | Landed::FirstPayout(_) | Landed::Direct(..));
     if wrote && !stale {
         crate::house::remeasure(sh);
@@ -141,6 +141,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                 sh.desk.queue_remind(&anchor, &p.got.system);
                 sh.desk.sh.home_asked = p.got.stopped;
                 merge_in(&mut sh.desk.sh.buyer_home, p);
+                sh.lookout_landed();
             }
             sh.desk.flush();
         }
@@ -174,7 +175,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                 return;
             }
             let mut c = *o;
-            let acted = Some(&c.got).filter(|_| act).and_then(|c| c.order.as_ref()).map(|o| o.instance.clone()).filter(|i| !i.is_empty());
+            let acted = Some(&c.got).filter(|_| act && shown).and_then(|c| c.order.as_ref()).map(|o| o.instance.clone()).filter(|i| !i.is_empty());
             if let Some(i) = acted {
                 sh.refresh_for(crate::house::refresh::Cause::Landed, Some(i));
             }
@@ -255,6 +256,9 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
             let read = b.read;
             let acted = Some(&b.got).filter(|_| act).and_then(|b| b.open.as_ref()).map(|o| o.instance.clone());
             let drew = b.got.drew.take();
+            if let Some(i) = b.got.pop_receipt.take() {
+                sh.desk.bo_receipt_owed = Some(i);
+            }
             if let Some(i) = acted.or(drew) {
                 sh.refresh_for(crate::house::refresh::Cause::Landed, Some(i));
             }
@@ -281,6 +285,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                 sh.desk.bo_tab_wish = None;
             }
             sh.site_done(site, ok);
+            crate::house::paylink::receipt_land(&mut sh.desk);
             if let Some(e) = failed {
                 sh.desk.slot_toast("bo", read, crate::house::sync::fault_toast(&e));
                 let mut b = sh.desk.sh.buyer_orders.clone().unwrap_or_default();
@@ -404,11 +409,19 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
 
 fn land_sync(sh: &mut Shell, stale: bool, got: Option<Box<crate::house::sync::Tick>>, failed: Option<eravon_chain::fault::Fault>) {
     let _ = (got, failed);
+    let trip = sh.desk.trip.take();
     sh.desk.refresh_cause = None;
     if stale {
         sh.refresh_for(crate::house::refresh::Cause::Key, None);
         return;
     }
+    if trip.is_some_and(|t| t.ends_shown()) {
+        sh.reshow();
+    }
+    if std::mem::take(&mut sh.desk.catch_up_due) {
+        sh.orders_catch_up();
+    }
+    sh.desk.trip_tail = true;
     if let Some((cause, only)) = sh.desk.refresh_again.take() {
         sh.refresh_for(cause, only);
     }
@@ -431,7 +444,10 @@ fn land_sync_on(sh: &mut Shell, chain: u64, name: &str, got: Option<Box<crate::h
         sh.desk.sync_done_at = sync_done(ok, sh.desk.pace_now());
     }
     if fresh_book {
-        sh.reshow();
+        match sh.desk.trip.as_mut() {
+            Some(t) => t.landed(true),
+            None => sh.reshow(),
+        }
     }
 }
 
@@ -468,19 +484,59 @@ fn land_remind(sh: &mut Shell, sent: Vec<(Remind, Option<String>)>, failed: Opti
     }
 }
 
-fn land_paylink(sh: &mut Shell, kind: Kind, pass: Pass<crate::house::paylink::PayLink>, stale: bool, site: Site, act: bool, failed: Option<eravon_chain::fault::Fault>) {
+type Pl = crate::house::paylink::PayLink;
+
+fn pl_said(pl: &Pl) -> Option<Said> {
+    fn ok_of<T>(r: &Result<T, Said>) -> Said {
+        match r {
+            Ok(_) => Said::ok("ok"),
+            Err(e) => e.clone(),
+        }
+    }
+    [pl.paid.as_ref().map(ok_of), pl.company.as_ref().map(ok_of), pl.co_open.as_ref().map(ok_of), pl.import.said.clone()]
+        .into_iter()
+        .flatten()
+        .find(|s| s.tone != Tone::Ok || s.name == "ok")
+}
+
+fn pl_wrote(p: &Pl) -> bool {
+    matches!(p.paid, Some(Ok(_))) || matches!(p.co_open, Some(Ok(_)))
+}
+
+fn pl_moved(before: Option<&Pl>, got: &Pl) -> bool {
+    let was = |p: &Pl| (p.paid.clone(), p.co_open.clone());
+    before.is_none_or(|x| !crate::house::merge::same(&was(x), &was(got)))
+}
+
+fn pl_errs(x: Option<&Pl>) -> [Option<Said>; 3] {
+    match x {
+        Some(p) => [p.paid.as_ref().and_then(|r| r.as_ref().err().cloned()), p.company.as_ref().and_then(|r| r.as_ref().err().cloned()), p.co_open.as_ref().and_then(|r| r.as_ref().err().cloned())],
+        None => [None, None, None],
+    }
+}
+
+fn pl_toast_new(sh: &mut Shell, before: Option<&Pl>, got: &Pl) -> bool {
+    let (old, new) = (pl_errs(before), pl_errs(Some(got)));
+    for (o, n) in old.iter().zip(new.iter()) {
+        if let Some(s) = n.as_ref().filter(|s| o.as_ref() != Some(*s)) {
+            sh.desk.sh.toast(Toast { tone: s.tone, head: s.detail.clone(), next: crate::house::sync::next_of(s), detail: Some(s.name.clone()) });
+        }
+    }
+    new.iter().all(Option::is_none)
+}
+
+fn pl_imported(before: Option<&Pl>, got: &Pl) -> bool {
+    got.import.done.is_some() && before.is_some_and(|x| !crate::house::merge::same(&x.import.done, &got.import.done))
+}
+
+fn land_paylink(sh: &mut Shell, kind: Kind, pass: Pass<Pl>, stale: bool, site: Site, act: bool, failed: Option<eravon_chain::fault::Fault>) {
+    if crate::house::paylink::away(pass.from.as_ref(), sh.desk.sh.paylink.as_ref()) {
+        land_paylink_away(sh, kind, pass, stale, site, act, failed);
+        return;
+    }
     let pl = &pass.got;
     if stale {
-        fn ok_of<T>(r: &Result<T, Said>) -> Said {
-            match r {
-                Ok(_) => Said::ok("ok"),
-                Err(e) => e.clone(),
-            }
-        }
-        let said = [pl.paid.as_ref().map(ok_of), pl.company.as_ref().map(ok_of), pl.co_open.as_ref().map(ok_of), pl.import.said.clone()]
-            .into_iter()
-            .flatten()
-            .find(|s| s.tone != Tone::Ok || s.name == "ok");
+        let said = pl_said(pl);
         if said.as_ref().is_some_and(|s| s.tone == Tone::Ok) && sh.unlocked() {
             merge_in(&mut sh.desk.sh.paylink, pass);
             crate::house::paylink::back_land(&mut sh.desk.sh);
@@ -490,37 +546,28 @@ fn land_paylink(sh: &mut Shell, kind: Kind, pass: Pass<crate::house::paylink::Pa
         sh.land_stale(kind, act, said);
         return;
     }
-    let wrote = |p: &crate::house::paylink::PayLink| matches!(p.paid, Some(Ok(_))) || matches!(p.co_open, Some(Ok(_)));
-    let was = |p: &crate::house::paylink::PayLink| (p.paid.clone(), p.co_open.clone());
-    if act && wrote(pl) && sh.desk.sh.paylink.as_ref().is_none_or(|x| !crate::house::merge::same(&was(x), &was(pl))) {
+    if act && pl_wrote(pl) && pl_moved(sh.desk.sh.paylink.as_ref(), pl) {
         sh.refresh_for(crate::house::refresh::Cause::Landed, None);
     }
-    let errs = |x: Option<&crate::house::paylink::PayLink>| -> [Option<Said>; 3] {
-        match x {
-            Some(p) => [p.paid.as_ref().and_then(|r| r.as_ref().err().cloned()), p.company.as_ref().and_then(|r| r.as_ref().err().cloned()), p.co_open.as_ref().and_then(|r| r.as_ref().err().cloned())],
-            None => [None, None, None],
-        }
-    };
-    let (old, new) = (errs(sh.desk.sh.paylink.as_ref()), errs(Some(pl)));
-    for (o, n) in old.iter().zip(new.iter()) {
-        if let Some(s) = n.as_ref().filter(|s| o.as_ref() != Some(*s)) {
-            sh.desk.sh.toast(Toast { tone: s.tone, head: s.detail.clone(), next: crate::house::sync::next_of(s), detail: Some(s.name.clone()) });
-        }
-    }
-    let fresh = pl.import.done.is_some() && sh.desk.sh.paylink.as_ref().is_some_and(|x| !crate::house::merge::same(&x.import.done, &pl.import.done));
+    let live = sh.desk.sh.paylink.clone();
+    let ok = pl_toast_new(sh, live.as_ref(), pl);
+    let fresh = pl_imported(live.as_ref(), pl);
     if fresh {
         sh.desk.sh.toast(Toast { tone: Tone::Ok, head: crate::house::i18n::t(crate::house::i18n::Key::PlImportedSaid), next: String::new(), detail: None });
     }
     let settle = matches!(&pl.opened, Some(Err(e)) if e.name == crate::house::paylink::NOT_LISTING) && sh.desk.seat() == Seat::Buyer;
     let link = pl.link.clone();
-    let landed_new = sh.desk.sh.paylink.as_ref().is_none_or(|x| x.paid_gen != pl.paid_gen);
+    let landed_new = live.as_ref().is_none_or(|x| x.paid_gen != pl.paid_gen);
     let onward = crate::house::paylink::after_pay(pl).filter(|_| act && landed_new && sh.desk.seat() == Seat::Buyer);
+    let pops = matches!(&pl.paid, Some(Ok(v)) if crate::house::paylink::receipt_pops(v, pl.back.is_some() || pl.back_sent.is_some()));
     merge_in(&mut sh.desk.sh.paylink, pass);
     crate::house::paylink::back_land(&mut sh.desk.sh);
     if let Some((instance, said)) = onward {
         sh.desk.sh.toast(Toast { tone: Tone::Ok, head: crate::house::i18n::t(said), next: String::new(), detail: None });
-        if let Err(e) = crate::house::exec::core::buyer_order(sh, &instance) {
-            sh.desk.sh.toast(Toast { tone: Tone::Bad, head: e, next: String::new(), detail: None });
+        match crate::house::exec::core::buyer_order(sh, &instance) {
+            Ok(()) if pops => sh.desk.bo_receipt_owed = Some(instance),
+            Ok(()) => {}
+            Err(e) => sh.desk.sh.toast(Toast { tone: Tone::Bad, head: e, next: String::new(), detail: None }),
         }
     }
     if settle {
@@ -530,11 +577,42 @@ fn land_paylink(sh: &mut Shell, kind: Kind, pass: Pass<crate::house::paylink::Pa
         sh.go_page_now(Some(Page::Orders));
         sh.settle_from_link(link);
     }
-    let ok = new.iter().all(Option::is_none);
     sh.site_done(site, ok);
     if fresh && sh.desk.seat() == Seat::Buyer && !sh.covered() {
         sh.go_page_now(Some(Page::Orders));
     }
+    if let Some(e) = failed {
+        sh.desk.sh.toast(crate::house::sync::fault_toast(&e));
+    }
+}
+
+fn land_paylink_away(sh: &mut Shell, kind: Kind, pass: Pass<Pl>, stale: bool, site: Site, act: bool, failed: Option<eravon_chain::fault::Fault>) {
+    let Pass { from, mut got, .. } = pass;
+    if stale {
+        let said = pl_said(&got);
+        if said.as_ref().is_some_and(|s| s.tone == Tone::Ok) && sh.unlocked() {
+            if let Some(u) = got.back_due() {
+                sh.desk.sh.back_out = Some(u);
+            }
+        }
+        sh.land_stale(kind, act, said);
+        return;
+    }
+    if act && pl_wrote(&got) && pl_moved(from.as_ref(), &got) {
+        sh.refresh_for(crate::house::refresh::Cause::Landed, None);
+    }
+    let ok = pl_toast_new(sh, from.as_ref(), &got);
+    if pl_imported(from.as_ref(), &got) {
+        sh.desk.sh.toast(Toast { tone: Tone::Ok, head: crate::house::i18n::t(crate::house::i18n::Key::PlImportedSaid), next: String::new(), detail: None });
+    }
+    let landed_new = from.as_ref().is_none_or(|x| x.paid_gen != got.paid_gen);
+    if let Some((_, said)) = crate::house::paylink::after_pay(&got).filter(|_| act && landed_new && sh.desk.seat() == Seat::Buyer) {
+        sh.desk.sh.toast(Toast { tone: Tone::Ok, head: crate::house::i18n::t(said), next: String::new(), detail: None });
+    }
+    if let Some(u) = got.back_due() {
+        sh.desk.sh.back_out = Some(u);
+    }
+    sh.site_done(site, ok);
     if let Some(e) = failed {
         sh.desk.sh.toast(crate::house::sync::fault_toast(&e));
     }
@@ -563,5 +641,158 @@ mod late_tests {
         land_sync_on(&mut sh, 10, "OP Mainnet", Some(tick(other)), None, false);
         assert_eq!(sh.desk.sh.on(10).and_then(|o| o.book.as_ref()).and_then(|b| b.cursor), Some(70), "the chain read on time lands its book");
         assert_eq!(sh.desk.sh.on(1).and_then(|o| o.book.as_ref()).and_then(|b| b.cursor), Some(500), "and leaves the other chain's book as it was");
+    }
+}
+
+#[cfg(test)]
+mod paylink_left_tests {
+    use super::*;
+    use crate::house::paylink::{PaidView, PayLink};
+
+    fn paid() -> PaidView {
+        PaidView {
+            buyer_key: "0xb0".into(),
+            bumped: false,
+            instance: "0x00000000000000000000000000000000000000a1".into(),
+            case_id: "0xc0".into(),
+            id: "c0".into(),
+            stop: "opened",
+            pay_tx: "0xp1".into(),
+            open_tx: "0xo1".into(),
+            short_address: String::new(),
+            gap: String::new(),
+            decimals: None,
+            stale: None,
+            chain: 31337,
+            receipt: "eravon-receipt:AAAA".into(),
+            funded: true,
+        }
+    }
+
+    fn shell_on_new_page() -> Shell {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        assert!(sh.desk.sh.go(crate::house::seller::Leave::Seat(Seat::Buyer)) && sh.desk.sh.go(crate::house::seller::Leave::Page(Some(Page::PayLink))));
+        sh.desk.sh.paylink = Some(PayLink { page: 2, link: "eravon://new".into(), ..PayLink::default() });
+        sh
+    }
+
+    #[test]
+    fn a_page_entered_from_elsewhere_is_new_and_one_drawn_again_is_kept() {
+        let live = PayLink { owner: "0xAa".into(), ..PayLink::default() };
+        assert!(crate::house::paylink::stays(Some(Page::PayLink), Some(&live), "0xaa"), "a redraw of the same page keeps what is on it");
+        assert!(!crate::house::paylink::stays(Some(Page::Orders), Some(&live), "0xaa"), "victim: a buyer coming back to the pay page and finding the last order, even one paid");
+        assert!(!crate::house::paylink::stays(Some(Page::PayLink), Some(&live), "0xbb"), "another key: a new page");
+        assert!(!crate::house::paylink::stays(None, None, "0xaa"));
+    }
+
+    #[test]
+    fn a_trip_that_lands_after_its_page_was_left_says_its_outcome_and_stays_off_the_new_page() {
+        let mut sh = shell_on_new_page();
+        let from = PayLink { page: 1, link: "eravon://old".into(), opened_for: "eravon://old".into(), ..PayLink::default() };
+        let got = PayLink { paid: Some(Ok(paid())), paid_gen: 7, ..from.clone() };
+        land_paylink(&mut sh, Kind::PayLink, Pass::new(Some(from), got, false), false, Site::Sheet("pl-pay"), true, None);
+        let pl = sh.desk.sh.paylink.as_ref().expect("the new page");
+        assert_eq!((pl.page, pl.link.as_str(), pl.paid.is_none()), (2, "eravon://new", true), "victim: a buyer on a fresh pay page that the earlier payment's result is written into");
+        assert_eq!(sh.desk.sh.seller.page(), Some(Page::PayLink), "victim: a buyer pasting the next link who is pulled off to the earlier order");
+        let said = crate::house::i18n::t(crate::house::i18n::Key::PlPaidToast);
+        assert!(sh.desk.sh.toasts.iter().any(|t| t.head == said), "the earlier trip still says it was paid: {:?}", sh.desk.sh.toasts.iter().map(|t| &t.head).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn leaving_the_pay_page_and_coming_back_opens_an_empty_page_and_a_redraw_keeps_it() {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        assert!(sh.go_page_now(Some(Page::PayLink)));
+        if let Some(p) = sh.desk.sh.paylink.as_mut() {
+            p.link = "eravon://paid-before".into();
+        }
+        assert!(sh.go_page_now(Some(Page::PayLink)), "drawn again on the same page");
+        assert_eq!(sh.desk.sh.paylink.as_ref().map(|p| p.link.as_str()), Some("eravon://paid-before"), "a redraw (unlock, new key of the same owner) keeps the page");
+        assert!(sh.go_page_now(Some(Page::Settings)));
+        assert!(sh.go_page_now(Some(Page::PayLink)));
+        assert_eq!(sh.desk.sh.paylink.as_ref().map(|p| p.link.as_str()), Some(""), "victim: a buyer coming back to the pay page and finding the order paid before");
+    }
+
+    #[test]
+    fn a_trip_that_lands_on_its_own_page_still_merges() {
+        let mut sh = shell_on_new_page();
+        let from = sh.desk.sh.paylink.clone().expect("the page");
+        let got = PayLink { checked: Some(Ok("ok".into())), ..from.clone() };
+        land_paylink(&mut sh, Kind::PayLink, Pass::new(Some(from), got, false), false, Site::Page, false, None);
+        assert!(sh.desk.sh.paylink.as_ref().is_some_and(|p| p.checked.is_some()), "a trip of this very page lands on it");
+    }
+}
+
+#[cfg(test)]
+mod receipt_pop_tests {
+    use super::*;
+    use crate::house::buyer_orders::{BOrders, Open};
+    use crate::house::paylink::{PaidView, PayLink};
+
+    const I: &str = "0x00000000000000000000000000000000000000a1";
+
+    fn paid(stop: &'static str, receipt: &str) -> PaidView {
+        PaidView { buyer_key: "0xb0".into(), bumped: false, instance: I.into(), case_id: String::new(), id: "c0".into(), stop, pay_tx: "0xp1".into(), open_tx: String::new(), short_address: String::new(), gap: String::new(), decimals: None, stale: None, chain: 31337, receipt: receipt.into(), funded: true }
+    }
+
+    fn buyer_on_pay_page() -> Shell {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        assert!(sh.desk.sh.go(crate::house::seller::Leave::Seat(Seat::Buyer)) && sh.desk.sh.go(crate::house::seller::Leave::Page(Some(Page::PayLink))));
+        sh.desk.sh.paylink = Some(PayLink { page: 1, link: "eravon://pay".into(), ..PayLink::default() });
+        sh
+    }
+
+    fn pay(sh: &mut Shell, v: PaidView) {
+        let from = sh.desk.sh.paylink.clone().expect("the page");
+        let got = PayLink { paid: Some(Ok(v)), paid_gen: from.paid_gen + 1, ..from.clone() };
+        land_paylink(sh, Kind::PayLink, Pass::new(Some(from), got, false), false, Site::Sheet("pl-pay"), true, None);
+    }
+
+    fn orders_land(sh: &mut Shell, kind: Kind, open: &str, pop: Option<&str>) {
+        orders_land_at(sh, kind, open, pop, Site::Page);
+    }
+
+    fn orders_land_at(sh: &mut Shell, kind: Kind, open: &str, pop: Option<&str>, site: Site) {
+        let from = sh.desk.sh.buyer_orders.clone();
+        let got = BOrders { open: Some(Open { instance: open.into(), ..Open::default() }), pop_receipt: pop.map(str::to_string), ..from.clone().unwrap_or_default() };
+        land(sh, kind, Landed::Bo(Box::new(Pass::new(from, got, kind == Kind::BoRead))), false, Flying { site, act: kind != Kind::BoRead, shown: false, word: crate::house::i18n::Key::PlPaidToast }, None);
+    }
+
+    #[test]
+    fn a_link_paid_short_of_its_case_opens_its_order_on_the_receipt_once() {
+        let mut sh = buyer_on_pay_page();
+        pay(&mut sh, paid("awaitSeller", "eravon-receipt:AA"));
+        assert_eq!(sh.desk.bo_opening.as_deref(), Some(I), "the order page is on its way");
+        assert_eq!(sh.desk.bo_sheet, None, "nothing pops before the order is on the page");
+        orders_land(&mut sh, Kind::Bo, I, None);
+        assert_eq!(sh.desk.bo_sheet, Some("receipt"), "victim: a buyer who paid and never learnt the seller needs this receipt to open the case");
+        let door = sh.desk.sh.buyer_orders.as_ref().map(|b| String::from_utf8_lossy(&eravon_literals::json::write(&b.rows_on(sh.desk.bo_sheet))).into_owned()).unwrap_or_default();
+        assert!(door.contains("\"sheet\":\"receipt\""), "the drive door answers the sheet the window and the phone show: {door}");
+        sh.desk.bo_sheet = None;
+        orders_land(&mut sh, Kind::BoRead, I, None);
+        orders_land(&mut sh, Kind::Bo, I, None);
+        assert_eq!(sh.desk.bo_sheet, None, "victim: a buyer who closed the receipt and has it pop again on every read");
+    }
+
+    #[test]
+    fn a_link_paid_with_its_case_opened_or_without_a_receipt_pops_nothing() {
+        for v in [paid("opened", "eravon-receipt:AA"), paid("awaitSeller", "")] {
+            let mut sh = buyer_on_pay_page();
+            pay(&mut sh, v);
+            orders_land(&mut sh, Kind::Bo, I, None);
+            assert_eq!((sh.desk.bo_sheet, sh.desk.bo_receipt_owed.as_deref()), (None, None));
+        }
+    }
+
+    #[test]
+    fn an_order_paid_on_its_own_page_pops_its_receipt_and_not_on_another_order() {
+        for site in [Site::Page, Site::Sheet("bo-act")] {
+            let mut sh = buyer_on_pay_page();
+            sh.desk.bo_sheet = Some("pay");
+            orders_land_at(&mut sh, Kind::Bo, I, Some(I), site);
+            assert_eq!((sh.desk.bo_sheet, sh.desk.bo_receipt_owed.as_deref()), (Some("receipt"), None), "victim: a buyer who paid on the order page, from its action sheet or not, and never learnt the seller needs the receipt");
+        }
+        let mut sh = buyer_on_pay_page();
+        orders_land(&mut sh, Kind::Bo, "0x00000000000000000000000000000000000000b2", Some(I));
+        assert_eq!((sh.desk.bo_sheet, sh.desk.bo_receipt_owed.as_deref()), (None, None), "another order is open: its receipt is not this one");
     }
 }

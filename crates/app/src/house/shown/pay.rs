@@ -18,6 +18,7 @@ pub struct StepRow {
     pub title: String,
     pub word: String,
     pub pass: bool,
+    pub due: bool,
     pub code: String,
     pub why: String,
 }
@@ -28,15 +29,20 @@ pub fn step_rows(o: &Opened, lang: Lang) -> Vec<StepRow> {
         .map(|(name, st)| {
             let title = get_named(lang, &format!("pl.step.{name}")).0;
             match st {
-                State::Pass => StepRow { name, title, word: w(lang, Key::PlPass), pass: true, code: String::new(), why: String::new() },
-                State::Fail(n, d) => StepRow { name, title, word: w(lang, Key::PlFail), pass: false, code: super::said::raw_of(n, d), why: super::case::step_why(lang, name, n, d, o.series_held.as_deref()) },
+                State::Pass => StepRow { name, title, word: w(lang, Key::PlPass), pass: true, due: false, code: String::new(), why: String::new() },
+                State::Due => StepRow { name, title, word: w(lang, Key::PlDue), pass: false, due: true, code: String::new(), why: String::new() },
+                State::Fail(n, d) => StepRow { name, title, word: w(lang, Key::PlFail), pass: false, due: false, code: super::said::raw_of(n, d), why: super::case::step_why(lang, name, n, d, o.series_held.as_deref()) },
             }
         })
         .collect()
 }
 
 pub fn steps_summary(o: &Opened, lang: Lang) -> String {
-    w(lang, if crate::house::paylink::checks_pass(&o.steps) { Key::PlAllPass } else { Key::PlNotPass })
+    w(lang, match crate::house::paylink::checks_of(&o.steps) {
+        crate::house::paylink::Checks::Pass => Key::PlAllPass,
+        crate::house::paylink::Checks::Due => Key::PlDue,
+        crate::house::paylink::Checks::Fail => Key::PlNotPass,
+    })
 }
 
 pub fn gap_line(o: &Opened, lang: Lang, gap: &str, chain: u64, source: &str) -> String {
@@ -126,6 +132,7 @@ pub fn payout_why(pl: &PayLink, lang: Lang) -> Option<String> {
 pub fn pay_why(pl: &PayLink, lang: Lang) -> String {
     match pl.pay_key() {
         Err(why) => library(lang, why),
+        Ok(()) if pl.again().is_some() => w(lang, Key::PlAgainWhy),
         Ok(()) => String::new(),
     }
 }
@@ -192,8 +199,18 @@ pub fn paid_line(p: &crate::house::paylink::PaidView, o: &Opened, lang: Lang) ->
             Paid::GoOrder(crate::house::i18n::joined(&head, &why_of(&p.stale)), p.instance.clone())
         }
         "revoked" => Paid::Hint(w(lang, Key::PlRevoked), true),
-        "depositShort" => Paid::Hint(crate::house::i18n::joined(&w(lang, Key::PlDepositShort), &why_of(&p.stale)), true),
-        "short" => Paid::Hint(gap_line(o, lang, &p.gap, o.chain_id, &p.short_address), true),
+        "short" | "feeShort" | "depositShort" => {
+            let line = match p.stop {
+                "short" => gap_line(o, lang, &p.gap, o.chain_id, &p.short_address),
+                "depositShort" => crate::house::i18n::joined(&w(lang, Key::PlDepositShort), &why_of(&p.stale)),
+                _ => why_of(&p.stale),
+            };
+            if p.id.is_empty() {
+                Paid::Hint(line, true)
+            } else {
+                Paid::GoOrder(crate::house::i18n::joined(&w(lang, Key::PlSignedUnpaid), &line), p.instance.clone())
+            }
+        }
         "locked" => match &p.stale {
             Some(x) => Paid::Said(x.clone()),
             None => Paid::Quiet,
@@ -274,7 +291,7 @@ fn amount_pair(o: &Opened, lang: Lang, v: &str) -> Out {
 pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang) -> Out {
     let steps: Vec<Out> = step_rows(o, lang)
         .into_iter()
-        .map(|r| obj(vec![("code", s(r.code)), ("name", s(r.name)), ("pass", Out::B(r.pass)), ("title", s(r.title)), ("why", s(r.why)), ("word", s(r.word))]))
+        .map(|r| obj(vec![("code", s(r.code)), ("name", s(r.name)), ("due", Out::B(r.due)), ("pass", Out::B(r.pass)), ("title", s(r.title)), ("why", s(r.why)), ("word", s(r.word))]))
         .collect();
     let goods = pl.segment(true);
     let delivery = pl.segment(false);
@@ -330,7 +347,7 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         .collect();
     let payout_value = sh.desk.pl_payout.clone().unwrap_or_else(|| pl.payout.clone());
     let key = pl.pay_key();
-    let write = sh.write_cause(crate::house::shell::Write::Chain).map(|c| super::said::write_why(lang, c));
+    let write = sh.write_cause(sh.pay_write()).map(|c| super::said::write_why(lang, c));
     let paid = match &pl.paid {
         Some(Ok(p)) => {
             let mut m = vec![("instance", s(p.instance.clone())), ("stop", s(p.stop)), ("openTx", s(p.open_tx.clone())), ("gen", Out::N(pl.paid_gen)), ("toOrder", Out::B(crate::house::paylink::after_pay(pl).is_some()))];
@@ -385,6 +402,7 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ])
     });
     obj(vec![
+        ("again", pl.again().map_or(Out::Null, |t| obj(vec![("enabled", Out::B(key.is_ok() && write.is_none())), ("head", s(filln_in(lang, Key::PlAgainHead, &[&eravon_orders::table::short(&t.signed.instance)]))), ("instance", s(t.signed.instance.clone()))]))),
         ("amount", amount_pair(o, lang, &o.amount)),
         ("amountFull", s(money(o, lang, &o.amount))),
         ("back", back),
@@ -401,12 +419,13 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ("confirm", confirm),
         ("covenant", covenant),
         ("described", described),
+        ("heldUnread", pl.held_said.as_ref().map_or(Out::Null, |e| obj(vec![("detail", s(crate::house::refusal::line(lang, &e.name, &e.detail))), ("head", s(w(lang, Key::PlHeldUnread)))]))),
         ("gap", opt(o.gap.as_deref().map(|g| gap_line(o, lang, g, o.chain_id, &eravon_orders::table::short(&o.source))))),
         ("histories", Out::A(o.cands.iter().map(|c| obj(vec![("address", s(c.address.clone())), ("label", s(c.label()))])).collect())),
         ("lapses", Out::A(lapses)),
         ("paid", paid),
         ("passed", Out::B(crate::house::paylink::checks_pass(&o.steps))),
-        ("payKey", obj(vec![("enabled", Out::B(key.is_ok() && write.is_none())), ("why", s(pay_why(pl, lang)))])),
+        ("payKey", obj(vec![("enabled", Out::B(key.is_ok() && write.is_none() && pl.again().is_none())), ("why", s(pay_why(pl, lang)))])),
         ("payStep", Out::N(u64::from(sh.desk.pay_step.load(std::sync::atomic::Ordering::SeqCst)))),
         ("payout", obj(vec![("accepted", s(pl.payout.clone())), ("tried", s(pl.payout_tried.clone())), ("value", s(payout_value)), ("why", opt(payout_why(pl, lang)))])),
         ("rungs", pairs(&rung_rows(o, lang))),
@@ -415,6 +434,7 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ("source", s(o.source.clone())),
         ("sourceShort", s(eravon_orders::table::short(&o.source))),
         ("steps", Out::A(steps)),
+        ("stepsState", s(crate::house::paylink::checks_of(&o.steps).word().to_string())),
         ("stepsSummary", s(steps_summary(o, lang))),
         ("t1", s(super::figure::span_text(o.t1))),
         ("t2", s(super::figure::span_text(o.t2))),
@@ -546,6 +566,29 @@ mod tests {
         };
         assert!(line.contains("2.5 USDC"), "victim: a buyer paying a link on the second chain reads the gap in a coin of the first: {line}");
         assert!(line.contains("0x00000000000000000000000000000000000000b1"), "{line}");
+    }
+
+    #[test]
+    fn a_stop_after_the_order_is_signed_names_the_order_and_one_before_it_does_not() {
+        use crate::house::i18n::Lang;
+        let o = opened(10, "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85");
+        let fee = crate::house::seller::Said::bad("E_V_PRECHECK", eravon_cli::fault::Fault::Precheck { gate: eravon_cli::fault::GATE_FEE.into(), why: format!("ETH 余额 0 wei 付不起这一笔最多要花的 {} wei(费率上限 × gas 上限 + 随附金额)", 25u128 * 10u128.pow(14)) }.detail());
+        for stop in ["short", "feeShort", "depositShort"] {
+            let mut v = short("2500000");
+            v.stop = stop;
+            v.stale = (stop != "short").then(|| fee.clone());
+            assert!(matches!(super::paid_line(&v, &o, Lang::Zh), super::Paid::Hint(_, true)), "{stop}: nothing signed, said before signing");
+            v.id = "abababababababab".into();
+            v.instance = "0x00000000000000000000000000000000000000c1".into();
+            match super::paid_line(&v, &o, Lang::Zh) {
+                super::Paid::GoOrder(l, i) => {
+                    assert!(l.starts_with(&crate::house::i18n::get(Lang::Zh, crate::house::i18n::Key::PlSignedUnpaid).0), "victim: a buyer who signed an order and is told only to top up: {l}");
+                    assert!(l.contains(match stop { "short" => "2.5 USDC", "depositShort" => "押金", _ => "ETH" }), "{l}");
+                    assert_eq!(i, v.instance, "the key goes to that order");
+                }
+                _ => panic!("{stop}: a signed order goes to the order"),
+            }
+        }
     }
 }
 

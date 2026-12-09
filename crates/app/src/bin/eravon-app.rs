@@ -19,6 +19,9 @@ const EXIT_MISUSE: u8 = 2;
 const FILE_BOUND: u64 = 16 * 1024 * 1024;
 
 fn main() -> ExitCode {
+    if let Some(code) = app::window::refuse_data() {
+        return ExitCode::from(u8::try_from(code).unwrap_or(EXIT_MISUSE));
+    }
     eravon_ui::trace::install(eravon_literals::trace::mark_code);
     let console = app::house::platform::console();
     let Some(args) = argv() else {

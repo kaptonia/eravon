@@ -146,7 +146,7 @@ fn sign_own(s: &eravon_vault::session::Session, data: &str, me: &str, w: &eravon
         match eravon_wallet::tx::post(&k, w, me, &key, &eravon_cli::send::Opts::default(), call, "0", &tag) {
             Ok(tx) => done.push(tx),
             Err(f) => {
-                let mut e = fee_said(f);
+                let mut e = bad(f);
                 if !done.is_empty() {
                     e.detail = format!("{};前面 {} 笔已上链:{}", e.detail, done.len(), done.join("、"));
                 }
@@ -155,16 +155,6 @@ fn sign_own(s: &eravon_vault::session::Session, data: &str, me: &str, w: &eravon
         }
     }
     Ok(done)
-}
-
-fn fee_said(f: eravon_wallet::fault::Fault) -> Said {
-    match eravon_cli::send::fee_gap(&f.detail) {
-        Some(gap) => {
-            let eth = crate::house::coin::eth(crate::lang::lang(), &gap, crate::house::coin::Form::Full);
-            Said::bad(&f.token, crate::house::i18n::filln(crate::house::i18n::Key::WlFeeShort, &[&eth]))
-        }
-        None => bad(f),
-    }
 }
 
 fn doc_logic(data: &str, me: &str, id: &str) -> Option<String> {

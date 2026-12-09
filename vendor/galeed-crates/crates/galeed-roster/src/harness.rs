@@ -1,6 +1,3 @@
-//! The harness command surface (HARNESS-ROSTER.md): argument spelling, five file forms, the 16 MiB bound. Anything malformed
-//! is a misuse (exit 2, empty stdout); every path is read and every form checked before the law predicate runs.
-
 use crate::{answer, Accession, Declaration, Logs, Publication, Status};
 use galeed::hexform;
 use galeed::json::{self, Value};
@@ -39,7 +36,6 @@ pub const F_DENY: &str = "deny";
 
 pub const FILE_BOUND: u64 = 16 * 1024 * 1024;
 
-/// A misuse: only the exit code and the empty stdout are contractual; the diagnostic is this implementation's own.
 #[derive(Debug)]
 pub struct Misuse(pub String);
 
@@ -51,7 +47,6 @@ fn arg_str(a: &OsString) -> Result<&str, Misuse> {
     a.to_str().ok_or_else(|| Misuse("参数不是 UTF-8".into()))
 }
 
-/// `<chainId>`, `<blockNumber>` and `<logIndex>`: the integer spelling of `galeed/1` §3.2.
 fn int_arg(a: &OsString) -> Result<u64, Misuse> {
     crate::int_spelling(arg_str(a)?).ok_or_else(|| Misuse(format!("整数参数的拼法不合:{}", a.to_string_lossy())))
 }
@@ -65,7 +60,6 @@ fn address_arg(a: &OsString) -> Result<String, Misuse> {
     }
 }
 
-/// Read one path: unreadable, over the bound or refused by the §1 reader are each a misuse.
 fn read_value(a: &OsString) -> Result<Value, Misuse> {
     let b = std::fs::read(a).map_err(|e| Misuse(format!("读不到 {}:{e}", a.to_string_lossy())))?;
     if b.len() as u64 > FILE_BOUND {
@@ -85,12 +79,10 @@ fn hex_at(v: &Value, k: &str, form: fn(&str) -> bool) -> Option<String> {
     v.get(k).and_then(Value::as_str).filter(|s| form(s)).map(str::to_string)
 }
 
-/// Transport hex: lowercase `0x` plus an even number of hex digits of either case; answers the bytes.
 fn transport_hex(v: &Value, k: &str) -> Option<Vec<u8>> {
     hexform::decode_digits(v.get(k)?.as_str()?.strip_prefix("0x")?.as_bytes())
 }
 
-/// Form of a publications element: `document` is the transport hex of the log's document octets, `word` hex32.
 pub fn publication_of(v: &Value) -> Option<Publication> {
     v.as_obj()?;
     Some(Publication {
@@ -115,7 +107,6 @@ pub fn status_of(v: &Value) -> Option<Status> {
     })
 }
 
-/// Form of a `declarations` element (one `Declared` log, law §4.1).
 pub fn declaration_of(v: &Value) -> Option<Declaration> {
     v.as_obj()?;
     Some(Declaration {
@@ -126,7 +117,6 @@ pub fn declaration_of(v: &Value) -> Option<Declaration> {
     })
 }
 
-/// Form of an `accessions` element (one `Acceded` log, law §4.1).
 pub fn accession_of(v: &Value) -> Option<Accession> {
     v.as_obj()?;
     Some(Accession {
@@ -145,9 +135,6 @@ fn arr_at<'a>(v: &'a Value, k: &str) -> Option<&'a [Value]> {
     }
 }
 
-/// Form of `<logs.json>`: the four arrays present, every element well formed, and no `(blockNumber, logIndex)`
-/// repeated across the four arrays together. Any violation is `None`. **The one reader of a logs-set file**: `gro` here and
-/// `gpp service-of`/`serving` (HARNESS-PAPERS reads the file "the same way") both read through it.
 #[cfg(not(feature = "ablate-k4-gro"))]
 pub fn logs_of(v: &Value) -> Option<Logs> {
     let logs = logs_members(v)?;
@@ -167,7 +154,6 @@ pub fn logs_of(v: &Value) -> Option<Logs> {
     Some(logs)
 }
 
-/// Fault-injection variant for the conformance gauges: repeated `(blockNumber, logIndex)` pairs are not checked.
 #[cfg(feature = "ablate-k4-gro")]
 pub fn logs_of(v: &Value) -> Option<Logs> {
     let _ = BTreeSet::<()>::new();
@@ -187,8 +173,6 @@ fn logs_members(v: &Value) -> Option<Logs> {
     Some(Logs { publications, statuses, declarations, accessions })
 }
 
-/// Form of `<query.json>`: `pointers` present and a list of strings; `allow` and `deny` empty when absent,
-/// and when present lists of hex20 (`null` does not qualify).
 fn query_file(a: &OsString) -> Result<(Vec<String>, Vec<String>, Vec<String>), Misuse> {
     let v = read_value(a)?;
     let strings = |k: &str, form: fn(&str) -> bool| -> Option<Vec<String>> { arr_at(&v, k)?.iter().map(|x| x.as_str().filter(|s| form(s)).map(str::to_string)).collect() };
@@ -199,13 +183,11 @@ fn query_file(a: &OsString) -> Result<(Vec<String>, Vec<String>, Vec<String>), M
     }
 }
 
-/// `<kind>`: exactly one of the five words naming a reserved prefix (law §1).
 fn kind_arg(a: &OsString) -> Result<crate::Kind, Misuse> {
     let w = arg_str(a)?;
     crate::Kind::of_word(w).ok_or_else(|| Misuse(format!("kind 要是 roster、guildcard、judge、guildamanah、verifier 之一:{w}")))
 }
 
-/// `<codeHash>`: hex32.
 fn code_hash_arg(a: &OsString) -> Result<String, Misuse> {
     let s = arg_str(a)?;
     if hexform::is_hex32(s) {
@@ -215,7 +197,6 @@ fn code_hash_arg(a: &OsString) -> Result<String, Misuse> {
     }
 }
 
-/// `<quotes.json>`: the root is an object; every member is decided by §5.10, none being misuse.
 fn quotes_file(a: &OsString) -> Result<Value, Misuse> {
     let v = read_value(a)?;
     if v.as_obj().is_some() {
@@ -238,7 +219,6 @@ pub fn run(args: &[OsString]) -> Result<Value, Misuse> {
             let (logs, addr, kind) = (logs_file(logs)?, address_arg(addr)?, kind_arg(kind)?);
             Ok(answer::publication(&logs, &addr, kind))
         }
-        // `<chainId>` is read for its spelling; §5.3 reads no chain.
         (Some(CMD_RESOLVE_IDENTITY), [logs, chain, addr]) => {
             let (logs, _, addr) = (logs_file(logs)?, int_arg(chain)?, address_arg(addr)?);
             Ok(answer::identity(&crate::resolve_identity(&logs, &addr)))
@@ -259,7 +239,6 @@ pub fn run(args: &[OsString]) -> Result<Value, Misuse> {
             let (logs, addr) = (logs_file(logs)?, address_arg(addr)?);
             Ok(answer::judge(&crate::judge_of(&logs, &addr)))
         }
-        // `<chainId>` is read for its spelling; §5.8 reads no chain.
         (Some(CMD_RESOLVE_JUDGE), [logs, chain, addr]) => {
             let (logs, _, addr) = (logs_file(logs)?, int_arg(chain)?, address_arg(addr)?);
             Ok(answer::resolved_judge(&crate::resolve_judge(&logs, &addr)))

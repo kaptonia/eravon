@@ -20,7 +20,7 @@ mod company;
 pub use company::{CompanyCard, CompanyOpen, company_gate, company_label, company_plan, kind_key};
 mod general;
 mod rotate;
-pub use rotate::RotView;
+pub use rotate::{refused_line as rotate_refused_line, sends as rotate_sends, unread_why, Cell as RotCell, RotView};
 mod cli;
 pub use cli::{cli_read, cli_word};
 pub use general::{every_of, every_parse, every_words, lang_now, look_now, look_of, reading_now, zone_now, zone_of, EVERY_MAX};
@@ -136,6 +136,7 @@ pub struct Settings {
     pub language: String,
     pub zone: String,
     pub refresh_every: u64,
+    pub notify_all: bool,
     pub way: String,
     pub way_unread: String,
     pub look: String,
@@ -202,6 +203,7 @@ impl Settings {
             language: String::new(),
             zone: String::new(),
             refresh_every: 0,
+            notify_all: false,
             way: "system".to_string(),
             way_unread: String::new(),
             look: String::new(),
@@ -241,6 +243,7 @@ impl Settings {
         self.keys = keys(data, self.seat);
         if let Ok(g) = eravon_vault::store::read_global(data) {
             self.refresh_every = every_of(g.refresh_every);
+            self.notify_all = g.notify_all;
         }
         if let Ok(m) = crate::machine::read() {
             (self.auto_lock, self.idle_minutes, self.last_backup, self.changed) = lock_rows(&m);
@@ -353,7 +356,7 @@ pub(crate) fn took(said: Option<&crate::house::seller::Said>) -> bool {
 
 crate::house::merge::lands!(Settings {
     whole: [me, seat],
-    data: [ticket, chains, home, zk_link, auto_lock, idle_minutes, last_backup, changed, last_backup_failed, keys, gas, gas_chains, gas_books, endpoints, rest, rest_on, zk, language, zone, refresh_every, way, way_unread, look, company, tokens, token_read, cli_path, cli_anchor, gas_book, gas_asked, rotate],
+    data: [ticket, chains, home, zk_link, auto_lock, idle_minutes, last_backup, changed, last_backup_failed, keys, gas, gas_chains, gas_books, endpoints, rest, rest_on, zk, language, zone, refresh_every, notify_all, way, way_unread, look, company, tokens, token_read, cli_path, cli_anchor, gas_book, gas_asked, rotate],
     page: [section, token_form, token_sheet],
     keyed(|_: &Settings| ()): [],
     nested: [],

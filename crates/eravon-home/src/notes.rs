@@ -60,6 +60,17 @@ pub struct Note {
     pub say: String,
     pub deadline: u64,
     pub items: Vec<(String, String)>,
+    pub act: bool,
+}
+
+impl Note {
+    pub fn waiting(self) -> Note {
+        Note { act: false, ..self }
+    }
+}
+
+pub fn listed(v: Vec<Note>, phone: bool) -> Vec<Note> {
+    v.into_iter().filter(|n| n.act && !(phone && n.kind == Kind::Backup)).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,7 +107,7 @@ pub fn note(kind: Kind, subject: &str, instance: &str, say: String, deadline: u6
 }
 
 pub fn note_on(chain: u64, kind: Kind, subject: &str, instance: &str, say: String, deadline: u64) -> Note {
-    Note { kind, chain, key: key(kind, if instance.is_empty() { subject } else { instance }, deadline, chain), subject: subject.to_string(), instance: instance.to_string(), say, deadline, items: Vec::new() }
+    Note { kind, chain, key: key(kind, if instance.is_empty() { subject } else { instance }, deadline, chain), subject: subject.to_string(), instance: instance.to_string(), say, deadline, items: Vec::new(), act: true }
 }
 
 fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Result<Vec<Note>, Why> {
@@ -109,18 +120,18 @@ fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Res
         match word {
             Some(Word::AwaitDelivery) => out.push(note(Kind::Deliver, &name, &r.instance, fill2(Key::HomeNoteDeliver, &name, &day(r.deadline)), r.deadline)),
             Some(Word::Disputed) => disputed(&mut out, &name, r),
-            Some(Word::AwaitRedraw) => out.push(note(Kind::Redraw, &name, &r.instance, fill2(Key::HomeNoteRedraw, &name, &day(r.deadline)), r.deadline)),
+            Some(Word::AwaitRedraw) => out.push(note(Kind::Redraw, &name, &r.instance, fill2(Key::HomeNoteRedraw, &name, &day(r.deadline)), r.deadline).waiting()),
             _ => {}
         }
         if let Some(o) = eravon_orders::detail::order_of(data, me, r) {
             match o.state {
                 State::Ready => out.push(note(Kind::Arrived, &name, &r.instance, fill1(Key::HomeNoteArrived, &name), 0)),
-                State::PendingConsent => out.push(note(Kind::Arrived, &name, &r.instance, fill1(Key::HomeNoteArrivedConsent, &name), 0)),
+                State::PendingConsent => out.push(note(Kind::Arrived, &name, &r.instance, fill1(Key::HomeNoteArrivedConsent, &name), 0).waiting()),
                 State::DepositShort => out.push(note(Kind::Deposit, &name, &r.instance, format!("{name} · {}", o.note), 0)),
                 _ => {}
             }
             if !o.notice.is_empty() {
-                out.push(note(Kind::Stale, &name, &r.instance, stale_said(&name, &o), 0));
+                out.push(note(Kind::Stale, &name, &r.instance, stale_said(&name, &o), 0).waiting());
             }
             if let Some(td) = eravon_deliver::todo::stored(&o) {
                 let mut n = note(Kind::Todo, &name, &r.instance, fill1(Key::HomeNoteTodo, &name), 0);
@@ -245,8 +256,12 @@ pub fn handle(data: &str, writer: &str, now: u64, me: &str, key: &str) -> Result
     put(data, writer, now, me, key, true, sent)
 }
 
+pub fn open<'a>(notes: &'a [Note], marks: &[(String, bool, bool)]) -> Vec<&'a Note> {
+    notes.iter().filter(|n| !marks.iter().any(|(k, h, _)| *k == n.key && *h)).collect()
+}
+
 pub fn badge(notes: &[Note], marks: &[(String, bool, bool)]) -> u64 {
-    notes.iter().filter(|n| !marks.iter().any(|(k, h, _)| *k == n.key && *h)).count() as u64
+    open(notes, marks).len() as u64
 }
 
 
@@ -286,6 +301,24 @@ pub fn sent(data: &str, writer: &str, now: u64, me: &str, keys: &[String]) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_notes_asking_this_seat_to_act_are_listed_and_counted() {
+        let i = format!("0x{}", "aa".repeat(20));
+        let all = vec![
+            note(Kind::Deliver, "1", &i, String::new(), 10),
+            note(Kind::Arrived, "2", &i, String::new(), 0).waiting(),
+            note(Kind::Redraw, "3", &i, String::new(), 10).waiting(),
+            note(Kind::Stale, "4", &i, String::new(), 0).waiting(),
+            note(Kind::Unread, "5", &i, String::new(), 0),
+            note(Kind::Backup, "6", "", String::new(), 0),
+        ];
+        let desk: Vec<Kind> = listed(all.clone(), false).into_iter().map(|n| n.kind).collect();
+        assert_eq!(desk, vec![Kind::Deliver, Kind::Unread, Kind::Backup], "victim: a seat shown notices for what the other side or the judge must do");
+        let phone = listed(all, true);
+        assert_eq!(phone.iter().map(|n| n.kind).collect::<Vec<_>>(), vec![Kind::Deliver, Kind::Unread], "the phone keeps backup off the list");
+        assert_eq!(badge(&phone, &[]), 2, "the count is what is listed");
+    }
 
     #[test]
     fn record_ids_fit_the_store_name_gate() {

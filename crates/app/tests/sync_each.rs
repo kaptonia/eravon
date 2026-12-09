@@ -13,7 +13,7 @@ fn leg(on: u64, url: &str, name: &str) -> app::house::refresh::Leg {
 }
 
 fn gate(sh: &Shell, chain: u64) -> Option<&'static str> {
-    write_block(false, Some(eravon_store::lock::Mode::Writer), false, false, true, sh.table_on(chain), Write::Chain)
+    write_block(false, Some(eravon_store::lock::Mode::Writer), false, false, true, sh.table_on(chain), Write::Chain(chain))
 }
 
 #[test]

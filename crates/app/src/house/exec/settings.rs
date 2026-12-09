@@ -17,6 +17,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::SetCompany
             | Step::SetTimeCheck
             | Step::SetPastCases
+            | Step::SetNotifyAll
             | Step::SetRotate
             | Step::SetRotateGo
             | Step::SetCompanyCheck
@@ -98,6 +99,13 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         }
         _ => {}
     }
+    if step == Step::SetRotate && a.opt("keep").is_some() {
+        let on = on_off(a, "keep")?;
+        let Some(crate::house::cards::SetCard::Rotate { keep, .. }) = sh.desk.set_card.as_mut() else { return Err("换钥卡没开".to_string()) };
+        *keep = on;
+        sh.desk.flush();
+        return Ok(format!("{} · keep {}", step.name(), if on { "on" } else { "off" }));
+    }
     if step == Step::SetRotate {
         sh.desk.set_card = Some(crate::house::cards::SetCard::Rotate { keep: false, let_expire: Vec::new(), revoke: Vec::new() });
         if let Some(x) = sh.desk.sh.seller.settings.as_mut() {
@@ -135,6 +143,22 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         x.endpoints_set(&data, &env, got, &crate::fill!(crate::house::i18n::Key::EndpointsSaid; n.to_string()));
         let said = x.said.as_ref().map_or(String::new(), |s| format!("{} · {}", s.name, s.detail));
         set_after_on(sh, step, &[on]);
+        return Ok(format!("{} · {said}", step.name()));
+    }
+    if step == Step::SetNotifyAll {
+        let on = on_off(a, "v")?;
+        let x = sh.desk.sh.seller.settings.as_mut().ok_or_else(|| "先打开设置那一页".to_string())?;
+        x.set_notify_all(&data, &env, on, &w(crate::house::i18n::Key::SettingSaved));
+        let said = x.said.as_ref().map_or(String::new(), |s| format!("{} · {}", s.name, s.detail));
+        if let Some((path, key)) = sh.desk.watch_at.clone() {
+            if let Ok(mut list) = crate::house::lookout::read(&path, &key) {
+                list.all = on;
+                if let Err(e) = crate::house::lookout::write(&path, &key, &list) {
+                    sh.desk.tr.push(step, crate::house::mark::FEATURE, format!("守望单写不成:{e}"));
+                }
+            }
+        }
+        sh.spawn_bhome();
         return Ok(format!("{} · {said}", step.name()));
     }
     let chain = step_chain(sh, a)?;

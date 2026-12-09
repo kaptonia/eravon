@@ -410,6 +410,7 @@ const FULL_ENTRIES: &[Entry] = &[
     e("ERAVON_TOAST_BODY", "app::notifier::program::TOAST_BODY", Role::Environment, S_ENV),
     e("ERAVON_CLI_LINK_DIR", "eravon_os::cli_path::ENV_DIR", Role::Environment, S_ENV),
     e("ERAVON_REST_KEYS", "eravon_vault::chainx::REST_KEYS_ENV", Role::Environment, S_ENV),
+    e(eravon_os::DATA_VAR, "eravon_os::DATA_VAR", Role::Environment, S_ENV),
 ];
 
 pub const PAIRS: &[(&str, &[Role])] = &[

@@ -165,6 +165,28 @@ fn sheet(sh: &mut Shell, a: &Act) -> Said {
     if at != "receipt" {
         sh.desk.bo_input.clear();
     }
+    let keyed = sh.desk.sh.buyer_orders.as_mut().and_then(|b| {
+        let key = b.open.as_ref().and_then(|o| b.find(&o.instance)).is_some_and(|r| r.access == eravon_after::act::Access::Key);
+        b.open.as_mut().map(|o| {
+            o.gas = None;
+            if at == "sweep" {
+                o.sweepable = None;
+            }
+            key
+        })
+    });
+    if at == "cancel" && keyed == Some(true) {
+        sh.spawn_bo_at(Site::Page, crate::house::flow::Ask::Asked, move |_, data, me, mut b| {
+            b.cancel_gas(data, me);
+            b
+        });
+    }
+    if at == "sweep" && keyed.is_some() {
+        sh.spawn_bo_at(Site::Page, crate::house::flow::Ask::Asked, move |_, data, me, mut b| {
+            b.sweep_read(data, me);
+            b
+        });
+    }
     Ok(v)
 }
 
@@ -226,7 +248,8 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         }
     }
     if send {
-        let why = sh.write_why(crate::house::shell::Write::Local).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
+        let on = sh.desk.sh.buyer_orders.as_ref().map_or(crate::house::shell::Write::Local, |b| b.write());
+        let why = sh.write_why(on).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
         let asked = sh.desk.sh.buyer_orders.as_ref().map_or(Ok(()), |b| crate::house::asked(b.plan(&data, name, &text))).and_then(|()| why.map_or(Ok(()), Err));
         if let Err(e) = asked {
             let line = format!("{} · {}", e.name, e.detail);
@@ -268,14 +291,18 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
                     Some(Err(e)) => b.said = Some(e),
                     first => {
                         let (ev, sealable) = first.and_then(|x| x.ok()).map_or((None, None), |(e, s)| (Some(e), s));
-                        b.seal_next = sealable;
+                        if let Some(o) = b.open.as_mut() {
+                            o.seal_next = sealable;
+                        }
                         b.co_dispute(data, me, now, form, ev.as_ref());
                     }
                 }
             }
             "commitSend" if co => match b.co_evidence(data, me, &home, path.as_deref(), kit.as_deref(), &note) {
                 Ok((ev, sealable)) => {
-                    b.seal_next = sealable;
+                    if let Some(o) = b.open.as_mut() {
+                            o.seal_next = sealable;
+                        }
                     b.co_act(data, me, now, |w, r| eravon_after::company::commit(w, &r.case(), &ev));
                 }
                 Err(e) => b.said = Some(e),

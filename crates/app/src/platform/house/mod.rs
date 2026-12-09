@@ -41,6 +41,19 @@ pub fn open_url(url: &str) -> Result<(), String> {
     sys::open_url(url)
 }
 
+pub fn reveal(path: &str) -> Result<(), String> {
+    sys::reveal(path)
+}
+
+pub fn opens(url: &str) -> Result<bool, String> {
+    sys::opens(url)
+}
+
+pub(crate) fn scheme_of(url: &str) -> Option<&str> {
+    let (scheme, _) = url.split_once(':')?;
+    (!scheme.is_empty() && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))).then_some(scheme)
+}
+
 pub const E_URL_SCHEME: &str = "E_APP_URL_SCHEME";
 
 pub fn foreign_ok(url: &str) -> Result<String, &'static str> {
@@ -129,6 +142,21 @@ fn https_host(rest: &str) -> Result<String, &'static str> {
         return Err(E_BACK_HOST);
     }
     Ok(host)
+}
+
+#[cfg(test)]
+mod opens_tests {
+    use super::*;
+
+    #[test]
+    fn a_scheme_this_system_has_no_program_for_is_answered_before_anything_is_handed_over() {
+        assert_eq!(scheme_of("ethereum:0xabc@1/transfer?uint256=1"), Some("ethereum"));
+        assert_eq!(scheme_of("0xabc"), None);
+        assert!(opens("0xabc").is_err(), "a bare address is not a link to hand over");
+        assert!(!matches!(opens("eravon-nothing-handles-this:x"), Ok(true)), "victim: a buyer sent to an app store, or shown nothing, for a link no program here takes");
+        #[cfg(target_os = "macos")]
+        assert_eq!(opens("https://example.com"), Ok(true), "the system browser takes https");
+    }
 }
 
 #[cfg(test)]

@@ -45,7 +45,7 @@ pub fn detail(sh: &Shell, goods_open: Option<&str>) -> Option<Route> {
     let d = &sh.desk.sh;
     let under = under(sh, goods_open)?;
     let inner = match (d.seat(), d.seller.page()) {
-        (Seat::Seller, Some(HPage::Orders)) => d.seller.orders.as_ref().and_then(|o| o.inner).map(|i| i.word().to_string()),
+        (Seat::Seller, Some(HPage::Orders)) => d.seller.orders.as_ref().and_then(|o| o.open.inner).map(|i| i.word().to_string()),
         (Seat::Seller, Some(HPage::Goods)) => d.seller.goods.as_ref().and_then(|g| g.shown.as_ref()).and_then(|s| s.inner.as_ref()).map(|i| i.word().to_string()),
         (Seat::Seller, Some(HPage::Cands)) => d.seller.cands.as_ref().and_then(|c| c.lapse.as_ref()).map(|_| "lapse".to_string()),
         (Seat::Buyer, Some(HPage::Orders)) => d.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).and_then(|o| o.inner).map(|i| i.word().to_string()),
@@ -113,7 +113,7 @@ pub fn inner_step(sh: &Shell) -> Option<(Step, Vec<(&'static str, String)>)> {
     let text = |goods: bool| (Step::PdDoc, vec![("k", if goods { "goods" } else { "delivery" }.to_string())]);
     let lapse = |who: &str| (Step::LapseOpen, vec![("a", who.to_string())]);
     match (d.seat(), d.seller.page()) {
-        (Seat::Seller, Some(HPage::Orders)) => d.seller.orders.as_ref().and_then(|o| o.inner).map(|i| case(i, Step::OrderHistory)),
+        (Seat::Seller, Some(HPage::Orders)) => d.seller.orders.as_ref().and_then(|o| o.open.inner).map(|i| case(i, Step::OrderHistory)),
         (Seat::Buyer, Some(HPage::Orders)) => d.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).and_then(|o| o.inner).map(|i| case(i, Step::BoHistory)),
         (Seat::Seller, Some(HPage::Goods)) => d.seller.goods.as_ref().and_then(|g| g.shown.as_ref()).and_then(|s| s.inner.as_ref()).map(|i| match i {
             crate::house::seller::GoodsInner::Doc(g) => text(*g),

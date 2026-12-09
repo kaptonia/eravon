@@ -63,6 +63,7 @@ pub struct Moment {
     pub at: u64,
     pub block: u64,
     pub log_index: u64,
+    pub tx_index: Option<u64>,
     pub say: String,
     pub name: String,
     pub tx: String,
@@ -149,13 +150,7 @@ pub fn overview(data: &str, me: &str, r: &Row, o: Option<&Order>) -> Overview {
     let judge = match &r.chain {
         Some(v) if v.seats > 0 => Judge {
             addr: v.judge.clone(),
-            state: if v.accepted != 0 {
-                "已接单"
-            } else if matches!(r.status.as_ref().map(|s| s.word), Ok(Word::AwaitAccept)) {
-                "待接单"
-            } else {
-                "未接单"
-            },
+            state: crate::status::seat(v).say(),
         },
         _ => Judge { addr: String::new(), state: "" },
     };
@@ -235,7 +230,7 @@ pub fn record(w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Result<Vec<Moment>, W
     ahead_stamps(w, moments.iter().map(|m| m.block));
     moments
         .into_iter()
-        .map(|m| Ok(Moment { at: if m.block == 0 { 0 } else { chain_time(w, m.block)? }, block: m.block, log_index: m.log_index, say: say(&m.name).into(), name: m.name, tx: m.tx }))
+        .map(|m| Ok(Moment { at: if m.block == 0 { 0 } else { chain_time(w, m.block)? }, block: m.block, log_index: m.log_index, tx_index: m.tx_index, say: say(&m.name).into(), name: m.name, tx: m.tx }))
         .collect()
 }
 

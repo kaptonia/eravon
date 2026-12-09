@@ -7,49 +7,49 @@ impl Orders {
         let read = self.wire_sel(data, addr)
             .and_then(|w| eravon_watch::poll::deal(data, addr, &o, &sw(&w)).map_err(|(n, d)| Said::bad(&n, d)))
             .and_then(|d| crate::house::judge_card::read(data, addr, self.chain(), &judge, &eravon_standard::order::hex_of(&d.o.offer.amanah_hash), now));
-        self.judge = Some(read);
+        self.open.judge = Some(read);
         if open {
-            self.judge_open = true;
+            self.open.judge_open = true;
             self.case_judge(data, addr, now, 0);
         }
     }
 
     pub fn judge_close(&mut self) {
-        self.judge_open = false;
-        if matches!(self.inner, Some(Inner::Judge(_)) | Some(Inner::Lapse)) {
-            self.inner = None;
+        self.open.judge_open = false;
+        if matches!(self.open.inner, Some(Inner::Judge(_)) | Some(Inner::Lapse)) {
+            self.open.inner = None;
         }
     }
 
     pub fn case_judge(&mut self, data: &str, addr: &str, now: u64, tab: u8) {
         let Some(o) = self.need_order() else { return };
-        if self.judge.is_none() {
+        if self.open.judge.is_none() {
             let judge = self.row().and_then(|r| r.chain.as_ref()).map(|v| v.judge.clone()).unwrap_or_default();
             let read = self.wire_sel(data, addr)
                 .and_then(|w| eravon_watch::poll::deal(data, addr, &o, &sw(&w)).map_err(|(n, d)| Said::bad(&n, d)))
                 .and_then(|d| crate::house::judge_card::read(data, addr, self.chain(), &judge, &eravon_standard::order::hex_of(&d.o.offer.amanah_hash), now));
-            self.judge = Some(read);
+            self.open.judge = Some(read);
         }
-        if self.bench.is_none() {
-            let card = self.judge.as_ref().and_then(|j| j.as_ref().ok()).cloned();
-            self.bench = Some(crate::house::case::bench(data, addr, &o, card.as_ref(), now));
+        if self.open.bench.is_none() {
+            let card = self.open.judge.as_ref().and_then(|j| j.as_ref().ok()).cloned();
+            self.open.bench = Some(crate::house::case::bench(data, addr, &o, card.as_ref(), now));
         }
-        self.inner = Some(Inner::Judge(tab));
+        self.open.inner = Some(Inner::Judge(tab));
     }
 
     pub fn case_docs(&mut self, data: &str, addr: &str, tab: u8) {
-        let (Some(o), Some(d)) = (self.order.clone(), self.detail.as_ref()) else {
+        let (Some(o), Some(d)) = (self.order.clone(), self.open.detail.as_ref()) else {
             self.said = Some(Said::bad("E_ORDERS_NO_RECORD", crate::house::i18n::t(crate::house::i18n::Key::OrdersNoRecord)));
             return;
         };
-        self.papers = Some(crate::house::case::papers(crate::house::case::seller_sources(data, addr, &o, &d.overview.terms)));
-        self.inner = Some(Inner::Docs(tab));
+        self.open.papers = Some(crate::house::case::papers(crate::house::case::seller_sources(data, addr, &o, &d.overview.terms)));
+        self.open.inner = Some(Inner::Docs(tab));
     }
 
     pub fn case_lapse(&mut self) -> Result<(), String> {
-        match self.bench.as_ref() {
+        match self.open.bench.as_ref() {
             Some(Ok(b)) if b.quote.is_ok() => {
-                self.inner = Some(Inner::Lapse);
+                self.open.inner = Some(Inner::Lapse);
                 Ok(())
             }
             _ => Err("先打开本案判官的报价".to_string()),
@@ -57,19 +57,23 @@ impl Orders {
     }
 
     pub fn inner_back(&mut self) {
-        self.inner = self.inner.and_then(Inner::over);
-        if self.inner.is_none() {
-            self.judge_open = false;
-            self.terms_open = false;
+        self.open.inner = self.open.inner.and_then(Inner::over);
+        if self.open.inner.is_none() {
+            self.open.judge_open = false;
+            self.open.terms_open = false;
         }
     }
 
     pub fn seal_export(&mut self, dir: &str) {
-        let Some(s) = self.sealable.clone() else {
+        if self.sel.as_deref().is_none_or(|i| !i.eq_ignore_ascii_case(&self.open.instance)) {
+            self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersPasteFirst)));
+            return;
+        }
+        let Some(s) = self.open.sealable.clone() else {
             self.said = Some(Said::bad("E_EVIDENCE_NONE", crate::house::i18n::t(crate::house::i18n::Key::SealNothing)));
             return;
         };
-        let got = match &self.judge {
+        let got = match &self.open.judge {
             Some(Ok(c)) => crate::house::judge_card::export(c, &s, dir),
             Some(Err(e)) => Err(e.clone()),
             None => Err(Said::bad("E_JUDGE_UNREAD", crate::house::i18n::t(crate::house::i18n::Key::JudgeReadKey))),
@@ -78,7 +82,7 @@ impl Orders {
             Ok(x) => Said::ok(crate::house::i18n::filln(crate::house::i18n::Key::SealDone, &[&x.files.len().to_string()])),
             Err(e) => e.clone(),
         });
-        self.sealed = Some(got);
+        self.open.sealed = Some(got);
     }
 }
 
@@ -102,7 +106,7 @@ impl Orders {
             Ok((r, judge, guild, _)) => {
                 let c = crate::house::complaint::read(data, addr, r.chain_id, &r.instance, &r.case_id, &judge, guild, now);
                 self.said = None;
-                self.complaint = Some(c);
+                self.open.complaint = Some(c);
             }
         }
     }
@@ -115,7 +119,7 @@ impl Orders {
                 return;
             }
         };
-        let mut c = match self.complaint.take().filter(|c| c.instance.eq_ignore_ascii_case(&r.instance) && c.guild.is_ok()) {
+        let mut c = match self.open.complaint.take().filter(|c| c.instance.eq_ignore_ascii_case(&r.instance) && c.guild.is_ok()) {
             Some(c) => c,
             None => crate::house::complaint::read(data, addr, r.chain_id, &r.instance, &r.case_id, &judge, guild, now),
         };
@@ -131,7 +135,7 @@ impl Orders {
         };
         c.written = Some(got);
         self.said = Some(crate::house::complaint::said_of(&c));
-        self.complaint = Some(c);
+        self.open.complaint = Some(c);
     }
 }
 

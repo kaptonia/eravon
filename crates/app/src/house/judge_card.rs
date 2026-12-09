@@ -144,12 +144,21 @@ pub fn sealed_out(s: &Result<eravon_dispute::seal::Sealed, Said>) -> Out {
     }
 }
 
+pub fn may_seal(c: &Card) -> bool {
+    c.pick().and_then(|p| eravon_dispute::seal::usable(&p)).is_some_and(|u| u.is_ok())
+}
+
 pub fn pick_said(c: &Card) -> Option<String> {
     use crate::house::i18n::{Key, filln, t};
-    Some(match c.pick()? {
-        Pick::One(_) => t(Key::JudgeRecipientOne),
-        Pick::Candidates { reason, list, .. } => filln(Key::JudgeRecipientCandidates, &[reason.name(), &list.len().to_string()]),
-        Pick::None => t(Key::JudgeRecipientNone),
-        Pick::Unread => filln(Key::JudgeRecipientUnread, &[c.unread.as_deref().unwrap_or("")]),
+    use eravon_dispute::seal::Refused;
+    let p = c.pick()?;
+    Some(match (eravon_dispute::seal::usable(&p), p) {
+        (Some(Err(Refused::Modulus)), _) => t(Key::JudgeRecipientModulus),
+        (Some(Err(Refused::SmallOrder)), _) => t(Key::JudgeRecipientSmallOrder),
+        (Some(Err(Refused::RecipientForm | Refused::AgeRecipient | Refused::AgeEncrypt)), _) => t(Key::JudgeRecipientForm),
+        (_, Pick::One(_)) => t(Key::JudgeRecipientOne),
+        (_, Pick::Candidates { reason, list, .. }) => filln(Key::JudgeRecipientCandidates, &[reason.name(), &list.len().to_string()]),
+        (_, Pick::None) => t(Key::JudgeRecipientNone),
+        (_, Pick::Unread) => filln(Key::JudgeRecipientUnread, &[c.unread.as_deref().unwrap_or("")]),
     })
 }

@@ -117,6 +117,40 @@ pub fn born_added(s: &store::Store, data: &str, address: &str, chain: u64, now: 
     Births { own, others }
 }
 
+pub fn new_defaults(data: &str, address: &str) -> R<()> {
+    crate::records::bind(data)?;
+    let (row, _) = crate::records::seat_of(address)?;
+    let Some(seller) = row.current(crate::roles::Role::Author).map(|a| a.hex()) else { return Ok(()) };
+    if crate::store::read_identity(data, &seller).is_err() {
+        return Ok(());
+    }
+    payout::set_own(data, &seller, true).map(|_| ())
+}
+
+pub fn found_row(data: &str, address: &str, chain: u64, testing: bool, custom: Option<(eravon_seal::ground::Chain, crate::chains::Measured)>) -> R<()> {
+    crate::records::bind(data)?;
+    let (row, _) = crate::records::seat_of(address)?;
+    for r in row.seats() {
+        let Some(a) = row.current(r).map(|a| a.hex()) else { continue };
+        let held = crate::store::home_settings(data, &a).map_err(Fault::from)?;
+        if custom.is_none() && held.as_ref().is_some_and(|h| h.testing == testing && h.chains.len() == 1 && crate::chains::home_chain(h) == chain) {
+            continue;
+        }
+        let custom = custom.clone();
+        crate::store::change_home(data, &a, |s| match custom {
+            Some((c, m)) if !testing => {
+                let id = c.chain_id;
+                crate::chains::only(s, c);
+                crate::chains::settle_one(s, id, m);
+                s.testing = false;
+            }
+            _ => crate::store::found(s, chain, testing),
+        })
+        .map_err(Fault::from)?;
+    }
+    Ok(())
+}
+
 pub fn seat(data: &str, seat: Seat, address: &str, chain: u64, now: u64) -> R<Born> {
     let s = store::open_write(data, WRITER, now).map_err(Fault::from)?;
     let existing = crate::store::read_global(data);
@@ -534,5 +568,27 @@ mod tests {
         .unwrap_err();
         assert_eq!(e.name(), "E_VAULT_ADDRESS");
         assert!(!vault::exists(&d), "错了就一个字节也不落:盘上不该有半个家");
+    }
+
+    #[test]
+    fn a_new_identitys_network_and_test_mode_are_laid_on_every_seat_of_its_row() {
+        let d = home("found-row");
+        land(&d, Mode::First, Seat::Seller, "主钥", false, Source::Words(PHRASE), PIN, None, None, 900).unwrap();
+        let mut open = Session::locked(&d);
+        open.unlock(PIN).unwrap();
+        let (row, _) = crate::records::seat_of(SELLER).unwrap();
+        let buyer = row.address(crate::vault::role_of(Seat::Buyer)).unwrap().hex();
+        let sepolia = eravon_literals::constants::NETWORK_SEPOLIA.chain_id;
+        found_row(&d, &buyer, sepolia, true, None).unwrap();
+        for a in [SELLER.to_string(), buyer.clone()] {
+            let h = crate::store::home_settings(&d, &a).unwrap().expect("the seat's home");
+            assert!(h.testing && crate::chains::home_chain(&h) == sepolia, "victim: a test-mode phone identity whose other seat is listed on the main network: {a} {:?}", h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>());
+        }
+        let main = eravon_literals::constants::default_network().chain_id;
+        found_row(&d, SELLER, main, false, None).unwrap();
+        for a in [SELLER.to_string(), buyer] {
+            let h = crate::store::home_settings(&d, &a).unwrap().expect("the seat's home");
+            assert!(!h.testing && crate::chains::home_chain(&h) == main, "out of test mode on both seats alike: {a}");
+        }
     }
 }

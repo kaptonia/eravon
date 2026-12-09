@@ -82,6 +82,7 @@ pub fn pick_out(p: &Pick) -> eravon_literals::json::Out {
             r.push(("recipient", Out::S(b.recipient().to_string())));
             r.push(("seq", Out::N(b.seq())));
             r.push(("state", Out::S(Pick::ONE.into())));
+            r.push(("usable", Out::S(eravon_dispute::seal::usable(p).and_then(Result::err).map_or("ok", |e| e.name()).into())));
         }
         Pick::Candidates { reason, list, .. } => {
             r.push(("count", Out::N(list.len() as u64)));

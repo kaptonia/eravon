@@ -140,10 +140,10 @@ private fun dropFresh(host: Host, face: String) {
 }
 
 @Composable
-private fun Next(label: String, enabled: Boolean, onClick: () -> Unit) = Button(onClick = onClick, enabled = enabled, modifier = Modifier.height(48.dp)) { Text(label, fontSize = 16.sp) }
+fun Next(label: String, enabled: Boolean, onClick: () -> Unit) = Button(onClick = onClick, enabled = enabled, modifier = Modifier.height(48.dp)) { Text(label, fontSize = 16.sp) }
 
 @Composable
-private fun Back(label: String, enabled: Boolean = true, onClick: () -> Unit) = TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.height(48.dp)) { Text(label, fontSize = 16.sp) }
+fun Back(label: String, enabled: Boolean = true, onClick: () -> Unit) = TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.height(48.dp)) { Text(label, fontSize = 16.sp) }
 
 @Composable
 private fun Frame.PinStep(host: Host) {
@@ -175,11 +175,7 @@ private fun Frame.KeyStep(host: Host, act: MainActivity) {
         z.importing -> {}
         z.restoring -> {}
         fresh != null && !z.confirming -> Page(
-            left = when {
-                z.wordsOpen -> ({ Back(w("IdHideNewWords")) { z.wordsOpen = false; z.shown = emptyList() } })
-                ui.vault?.text("anchor") == null -> ({ Back(w("WizPrev"), !busy) { dropFresh(host, wizFace(ui, "key")) } })
-                else -> null
-            },
+            left = if (ui.vault?.text("anchor") == null) ({ Back(w("WizPrev"), !busy) { dropFresh(host, wizFace(ui, "key")) } }) else null,
             right = {
                 Next(w("IdDoCopied"), z.wordsSeen) {
                     z.confirming = true
@@ -189,18 +185,16 @@ private fun Frame.KeyStep(host: Host, act: MainActivity) {
             },
         ) {
             Title(w("WizKeyTitle"))
-            if (z.wordsOpen && z.shown.size == 12) WordsCard(z.shown)
-            else Column(Modifier.fillMaxWidth().heightIn(min = 120.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).clickable(enabled = !z.wordsOpen) {
+            StepCount(1, 2)
+            WordsWarn()
+            WordBoard(z.shown, z.wordsOpen, {
                 z.wordsOpen = true
                 z.wordsSeen = true
                 host.shownWords()
-            }.padding(horizontal = 24.dp, vertical = 32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(w("IdShowNewWords"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-            }
+            }, { z.wordsOpen = false; z.shown = emptyList() })
         }
         fresh != null -> {
             val picks = fresh.optJSONArray("picks") ?: JSONArray()
-            var peek by remember { mutableStateOf(false) }
             Page(
                 left = { Back(w("WizPrev"), !busy) { z.confirming = false; z.answers = List(3) { "" } } },
                 right = {
@@ -212,14 +206,8 @@ private fun Frame.KeyStep(host: Host, act: MainActivity) {
                 },
             ) {
                 Title(w("WizKeyTitle"))
-                WordsHead(w("FirstVerify"), peek) { peek = !peek }
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    for (k in 0 until picks.length()) {
-                        val label = Words.fill("IdWordN", "${picks.optInt(k) + 1}")
-                        val set = { typed: String -> z.answers = z.answers.toMutableList().also { it[k] = typed.trim().lowercase() } }
-                        WordField(label, z.answers[k], set, hidden = !peek, enabled = !busy)
-                    }
-                }
+                StepCount(2, 2)
+                CheckBoard((0 until picks.length()).map { picks.optInt(it) }, z.answers, !busy) { k, typed -> z.answers = z.answers.toMutableList().also { it[k] = typed } }
                 Busy(busy)
             }
         }
@@ -246,38 +234,11 @@ private fun Frame.KeyStep(host: Host, act: MainActivity) {
 }
 
 @Composable
-fun WordsHead(title: String, peek: Boolean, toggle: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        Text(title, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-        IconButton(onClick = toggle) { EyeIcon(peek) }
-    }
-}
-
-@Composable
-private fun WordsCard(words: List<String>) {
-    Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).padding(horizontal = 6.dp, vertical = 14.dp)) {
-        for (row in 0 until 6) {
-            Row {
-                for (col in 0 until 2) {
-                    val i = row * 2 + col
-                    Row(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
-                        Text("${i + 1}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text(words[i], fontFamily = FontFamily.Monospace, fontSize = 16.sp, lineHeight = 24.sp)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun Frame.Import(host: Host) {
     Secure()
     val z = ui.wiz
     val busy = ui.flying("vault")
     val ways = ui.vault?.optJSONArray("importWays")?.texts() ?: emptyList()
-    var peek by remember { mutableStateOf(false) }
     Page(
         left = { Back(w("WizPrev"), !busy) { z.importing = false } },
         right = {
@@ -287,10 +248,7 @@ private fun Frame.Import(host: Host) {
         },
     ) {
         Title(w("WizKeyTitle"))
-        if ("words" in ways) {
-            WordsHead(w("IdTabWords"), peek) { peek = !peek }
-            WordsGrid(z.importWords, !busy, hidden = !peek) { z.importWords = it }
-        }
+        if ("words" in ways) ImportBoard(z.importWords, !busy) { z.importWords = it }
         Busy(busy)
     }
 }

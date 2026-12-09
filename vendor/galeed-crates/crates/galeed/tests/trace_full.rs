@@ -1,6 +1,3 @@
-//! The trace sink at its cap, in a process of its own (the sink is settled once per process): a file holding three
-//! bytes under the cap takes one three-byte mark exactly, the next is over, and the cap is said once.
-
 use galeed::marks::{dropped, mark, open_to, take_full, Feature, TRACE_CAP_BYTES};
 
 #[test]
