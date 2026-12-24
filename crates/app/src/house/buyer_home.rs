@@ -186,6 +186,10 @@ impl BHome {
     }
 
     pub fn open_on(s: &eravon_vault::session::Session, data: &str, me: &str, chain: u64) -> BHome {
+        BHome::open_with(s, data, me, chain, None)
+    }
+
+    pub fn open_with(s: &eravon_vault::session::Session, data: &str, me: &str, chain: u64, bo: Option<crate::house::buyer_orders::BOrders>) -> BHome {
         crate::house::mark::mark(crate::house::mark::FEATURE_P8);
         if !s.is_open() || me.is_empty() {
             return BHome { me: me.to_ascii_lowercase(), stopped: true, ..BHome::default() };
@@ -195,7 +199,7 @@ impl BHome {
             h.balance = Some(crate::house::orders::wire_on(data, me, chain).map(|w| eravon_wallet::balance::read_at(&w, data, me, &[], Some(crate::house::desk::wall_now()))));
             return h;
         }
-        let bo = crate::house::buyer_orders::BOrders::load_on(s, data, me, chain);
+        let bo = bo.unwrap_or_else(|| crate::house::buyer_orders::BOrders::load_on(s, data, me, chain));
         h.anchor = eravon_vault::keyset::root_of(s, me);
         let anchor = h.anchor.clone();
         let rows: Result<Vec<BRow>, Said> = match &bo.unscanned {
@@ -422,7 +426,7 @@ fn activity(w: &eravon_watch::Wire<'_>, data: &str, owners: &[String], rows: &Re
     let mut all = eravon_home::activity::recent(w, data, owners.first().map(String::as_str).unwrap_or_default(), &Ok(t), usize::MAX).map_err(said)?;
     for o in owners {
         for tx in eravon_wallet::tx::list_on(data, o, w.chain_id).map_err(|f| Said::bad(&f.token, f.detail))? {
-            if tx.hash.is_empty() || all.iter().any(|a| a.tx.eq_ignore_ascii_case(&tx.hash)) {
+            if tx.hash.is_empty() || tx.lost() || all.iter().any(|a| a.tx.eq_ignore_ascii_case(&tx.hash)) {
                 continue;
             }
             let row = rows.iter().find(|r| r.row.instance.eq_ignore_ascii_case(&tx.order));
@@ -560,7 +564,9 @@ fn gather(w: &eravon_cli::shared::Wire, rows: &[BRow], now: u64, offered: &[(Str
                         v.push(notes::note(Kind::Pay, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNotePay; name, crate::house::coin::shown_word(r.row.chain_id, &gap, r.row.decimals, &r.row.token)), 0));
                     }
                 }
-                if r.access == eravon_after::act::Access::Key && eravon_after::act::take_from(closed, !have.is_zero()) != eravon_after::act::Take::No {
+                if let Some(eravon_after::act::Take::Stage(bps)) = closed {
+                    v.push(notes::note(Kind::Expire, &name, &r.row.instance, format!("{name} · {}", crate::house::shown::order::stage_off_why(&r.row, u64::from(bps), crate::lang::lang())), 0));
+                } else if r.access == eravon_after::act::Access::Key && eravon_after::act::take_from(closed, !have.is_zero()) != eravon_after::act::Take::No {
                     v.push(notes::note(Kind::Expire, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteExpired; name), 0));
                 }
                 Ok(v)
@@ -690,7 +696,7 @@ mod own_tx_tests {
         use crate::house::lookout::{advance, Entry, Now, Seen};
         let mut ended = crate::house::shown::bo::tests::row(eravon_orders::status::Word::Settled, 1);
         ended.row.instance = "0x00000000000000000000000000000000000000a7".into();
-        let tx = |order: &str, hash: &str| eravon_wallet::tx::Tx { id: hash.into(), hash: hash.into(), from: String::new(), to: String::new(), kind: "settle".into(), order: order.into(), token: String::new(), amount: String::new(), block: "12".into(), status: "1".into(), gas_used: String::new(), gas_price: String::new(), fee: String::new(), at: 0, chain: 1, tx_index: None, l1_fee: String::new(), fee_whole: None, service_fee: String::new(), bought: String::new() };
+        let tx = |order: &str, hash: &str| eravon_wallet::tx::Tx { id: hash.into(), hash: hash.into(), from: String::new(), to: String::new(), payee: String::new(), kind: "settle".into(), order: order.into(), token: String::new(), amount: String::new(), block: "12".into(), status: "1".into(), gas_used: String::new(), gas_price: String::new(), fee: String::new(), at: 0, chain: 1, tx_index: None, l1_fee: String::new(), fee_whole: None, service_fee: String::new(), bought: String::new() };
         let sent = super::sent_of(&[tx(&ended.row.instance, "0xmine"), tx("0x00000000000000000000000000000000000000ff", "0xelse")], std::slice::from_ref(&ended));
         assert_eq!(sent, [(ended.row.instance.clone(), "0xmine".to_string())], "an order that ended still gives its transactions");
         let hashes: Vec<String> = sent.into_iter().map(|(_, h)| h).collect();

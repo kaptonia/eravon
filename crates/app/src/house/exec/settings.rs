@@ -113,7 +113,7 @@ fn wizard(sh: &mut Shell, s: Step) -> Said {
     if let Some((name, detail)) = sh.desk.ready.unread.clone() {
         return Err(crate::house::refusal::said(crate::lang::lang(), &name, &detail));
     }
-    sh.desk.wizard_due = true;
+    sh.desk.wizard_asked = true;
     sh.desk.tr.push(s, eravon_literals::trace::Feature::S9, String::new());
     Ok("向导".into())
 }
@@ -131,6 +131,9 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
     let env = crate::house::settings::Env { home: sh.desk.sh.seller.field.home.clone() };
     let w = |k: crate::house::i18n::Key| crate::house::i18n::t(k);
     let step = a.step;
+    if let Some(x) = sh.desk.sh.seller.settings.as_mut() {
+        x.said = None;
+    }
     match step {
         Step::SetGas => {
             sh.spawn_settings(step, crate::house::flow::Ask::Asked, |s, d| s.read_gas(d));
@@ -305,6 +308,7 @@ pub(crate) fn to_section(sh: &mut Shell, to: Option<Section>) -> Result<(), Stri
         sh.spawn_settings(Step::SetSection, false, move |s, d| s.fill_pending(d, now));
     }
     if moved && to == Some(Section::Network) {
+        sh.desk.gas_aged = true;
         let _ = sh.ensure(crate::house::run::Due::NetGas);
     }
     sh.desk.flush();

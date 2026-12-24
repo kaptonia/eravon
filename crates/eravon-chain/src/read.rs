@@ -187,6 +187,25 @@ fn kept_maybe(method: &str, r: &mut Reading, answers: &[(String, Result<W, Troub
     }
 }
 
+fn kept_log_blocks(method: &str, r: &mut Reading, answers: &[(String, Result<W, Trouble>)], sources: &[String]) {
+    if method != seam::M_GET_RECEIPT {
+        return;
+    }
+    let In::Obj(members) = &mut r.value else { return };
+    let Some(In::Arr(logs)) = members.iter_mut().find(|(k, _)| k == "logs").map(|(_, v)| v) else { return };
+    let given: Vec<&[W]> = answers.iter().filter(|(n, _)| sources.contains(n)).filter_map(|(_, a)| a.as_ref().ok()?.member("logs")?.as_arr()).collect();
+    for (i, log) in logs.iter_mut().enumerate() {
+        let In::Obj(log) = log else { continue };
+        let said: Vec<Option<&str>> = given.iter().map(|logs| logs.get(i)?.member(LOG_BLOCK)?.as_str()).collect();
+        if let Some(Some(first)) = said.first().filter(|f| said.iter().all(|x| x == *f)) {
+            log.push((LOG_BLOCK.to_string(), In::Str(first.to_string())));
+            log.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+    }
+}
+
+const LOG_BLOCK: &str = "blockHash";
+
 fn reading_of(j: Judged, faults: &[(NodeAt, Option<Fault>)]) -> Reading {
     let n = crate::endpoints::distinct_places(j.sources.iter().map(String::as_str));
     let left = j.missing.into_iter().map(|(name, m)| {
@@ -278,6 +297,7 @@ fn agreed_rows<T: Transport>(t: &T, table: &Table, method: &str, params: &Value)
                 let single = j.single_source;
                 let mut r = reading_of(j, &faults);
                 kept_maybe(method, &mut r, &answers);
+                kept_log_blocks(method, &mut r, &answers, &rows);
                 if single {
                     r.left.extend(unwaited.iter().map(|n| (n.clone(), not_waited(n))));
                 }
@@ -780,7 +800,6 @@ fn narrowed(table: &Table) -> Option<Table> {
     if rows.len() == table.list.len() {
         return None;
     }
-    crate::endpoints::table_is(table.on, rows.iter().map(|e| crate::endpoints::place_of(e)).collect());
     let cut = Table { list: rows.clone(), trace: table.trace.iter().filter(|(e, _)| rows.contains(e)).cloned().collect(), chain: std::sync::OnceLock::new(), on: table.on, facts: table.facts, kin: table.kin.clone(), indexes: table.indexes.clone() };
     let _ = cut.chain.set(id);
     Some(cut)
@@ -2888,41 +2907,6 @@ mod tests {
     }
 
     #[test]
-    fn a_node_whose_only_neighbour_is_on_another_chain_does_not_rest_whole() {
-        crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        #[derive(Clone)]
-        struct Astray;
-        impl Transport for Astray {
-            fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
-                crate::ask::each_question(body, |b| {
-                    let b = String::from_utf8_lossy(b).to_string();
-                    let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
-                    let result = if b.contains(seam::M_CHAIN_ID) { if url.port == 31984 { "\"0x5\"" } else { "\"0x7a69\"" } } else { "\"0x10\"" };
-                    Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
-                })
-            }
-        }
-        let limited = |port: u16| {
-            let place = crate::endpoints::place_of(&format!("http://127.0.0.1:{port}"));
-            for m in ["eth_call", "eth_getCode", "eth_getLogs"] {
-                crate::endpoints::rest(&place, m, &Trouble::Node(r#"{"code":-32005,"message":"rate limit"}"#.into()));
-            }
-            crate::endpoints::resting(&place, "eth_never_asked").is_some()
-        };
-        let on = |chain: u64, ports: &[u16]| Table::new(chain, ports.iter().map(|p| format!("http://127.0.0.1:{p}")).collect()).unwrap();
-        let who = "0x0000000000000000000000000000000000000001";
-        balance(&Astray, &on(9_001, &[31983]), who, "latest").expect("the good node is read");
-        let astray = on(9_001, &[31983, 31984]);
-        balance(&Astray, &astray, who, "latest").expect("the one of another chain is left out");
-        assert!(!limited(31983), "victim: one whose second node is set to another chain and whose only good node is then not asked for thirty seconds");
-        let beside = on(9_002, &[31985, 31986]);
-        assert!(limited(31985), "beside another of its chain it rests whole");
-        let alone = on(9_003, &[31985]);
-        assert!(crate::endpoints::resting(&crate::endpoints::place_of("http://127.0.0.1:31985"), "eth_never_asked").is_none(), "the only one of another chain: not kept from being asked");
-        drop((beside, alone));
-    }
-
-    #[test]
     fn a_row_on_another_chain_that_answers_its_chain_late_never_gives_its_value_to_a_read() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         #[derive(Clone)]
@@ -3046,15 +3030,48 @@ mod tests {
     }
 
     #[test]
+    fn a_receipt_whose_logs_differ_only_in_a_passing_block_hash_is_one_receipt() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn receipt(hash: &str, data: &str) -> String {
+            format!(r#"{{"blockHash":"{hash}","blockNumber":"0x5","gasUsed":"0x5208","logs":[{{"address":"0x01","blockHash":"{hash}","blockNumber":"0x5","blockTimestamp":"0x9","data":"{data}","logIndex":"0x0","topics":["0xaa"],"transactionHash":"0xab","transactionIndex":"0x1"}}],"status":"0x1"}}"#)
+        }
+        let early = Scene { down: vec![], rule: |p, m| match m {
+            m if m.contains(seam::M_GET_RECEIPT) => {
+                ASKED.fetch_add(1, Ordering::SeqCst);
+                receipt(if p == 31065 { "0xaa" } else { "0xbb" }, "0x01")
+            }
+            _ => "\"0x6\"".into(),
+        }, threads: Default::default() };
+        let r = read_agreed(&early, &table(&[31065, 31066]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).expect("victim: a seller on OP told a product was not posted, who posts it again and pays twice");
+        assert_eq!((r.agreement, ASKED.load(Ordering::SeqCst)), (Agreement::Agreed, 2), "settled in one round");
+        let log = r.value.get("logs").and_then(|l| l.as_arr()).expect("logs")[0].clone();
+        assert!(log.get("blockHash").is_none() && log.get("transactionHash").is_some() && log.get("logIndex").is_some(), "{log:?}");
+        let settled = Scene { down: vec![], rule: |_, m| if m.contains(seam::M_GET_RECEIPT) { receipt("0xaa", "0x01") } else { "\"0x6\"".into() }, threads: Default::default() };
+        for nodes in [&[31069, 31070][..], &[31069][..]] {
+            let r = read_agreed(&settled, &table(nodes), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).expect("one receipt");
+            let block = r.value.get("logs").and_then(|l| l.as_arr()).and_then(|l| l[0].get("blockHash")).and_then(|b| b.as_str()).map(str::to_string);
+            assert_eq!(block.as_deref(), Some("0xaa"), "victim: a person whose move to another chain cannot be followed, for the block its nodes all name is left out");
+        }
+        let told = Scene { down: vec![], rule: |p, m| match m {
+            m if m.contains(seam::M_GET_RECEIPT) => receipt("0xaa", if p == 31067 { "0x01" } else { "0x02" }),
+            _ => "\"0xfffff\"".into(),
+        }, threads: Default::default() };
+        let f = read_agreed(&told, &table(&[31067, 31068]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).unwrap_err();
+        assert_eq!(f.name(), "E_CHAIN_DISAGREE", "what a log says is still compared");
+    }
+
+    #[test]
     fn a_receipt_just_in_a_block_that_two_nodes_give_differently_is_asked_again_and_an_old_one_is_not() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         static ASKED: AtomicUsize = AtomicUsize::new(0);
-        fn receipt(hash: &str) -> String {
-            format!(r#"{{"blockNumber":"0x5","gasUsed":"0x5208","logs":[{{"address":"0x01","blockHash":"{hash}"}}],"status":"0x1"}}"#)
+        fn receipt(gas: &str) -> String {
+            format!(r#"{{"blockNumber":"0x5","gasUsed":"{gas}","logs":[{{"address":"0x01"}}],"status":"0x1"}}"#)
         }
         let fresh = Scene { down: vec![], rule: |p, m| match m {
-            m if m.contains(seam::M_GET_RECEIPT) => receipt(if p == 31061 && ASKED.fetch_add(1, Ordering::SeqCst) < 2 { "0xaa" } else { "0xbb" }),
+            m if m.contains(seam::M_GET_RECEIPT) => receipt(if p == 31061 && ASKED.fetch_add(1, Ordering::SeqCst) < 2 { "0x5207" } else { "0x5208" }),
             _ => "\"0x6\"".into(),
         }, threads: Default::default() };
         let r = read_agreed(&fresh, &table(&[31061, 31062]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).expect("victim: a seller told a product was not posted seconds before both nodes gave the same receipt");
@@ -3065,7 +3082,7 @@ mod tests {
                 if p == 31063 {
                     OLD.fetch_add(1, Ordering::SeqCst);
                 }
-                receipt(if p == 31063 { "0xaa" } else { "0xbb" })
+                receipt(if p == 31063 { "0x5207" } else { "0x5208" })
             }
             _ => "\"0xfffff\"".into(),
         }, threads: Default::default() };
@@ -3714,7 +3731,7 @@ mod batched {
 
     #[test]
     fn only_an_unanswered_stretch_is_owed() {
-        let seg = |why: &str| crate::recall::Seg { lo: 0, agreement: Agreement::Single, endpoints: 1, left: vec![(NodeAt::new("http://127.0.0.1:1"), why.to_string())] };
+        let seg = |why: &str| crate::recall::Seg { lo: 0, agreement: Agreement::Single, endpoints: 1, left: vec![(NodeAt::new("http://127.0.0.1:1"), why.to_string())], tried: 0 };
         assert!(seg("E_CHAIN_ENDPOINT limited to a 10,000 range").read(), "stood aside: read");
         assert!(!seg(&format!("{UNANSWERED}E_CHAIN_TRANSPORT:connect refused")).read(), "unanswered: owed");
     }

@@ -1739,6 +1739,7 @@ dependencies = [
  "eravon-store",
  "eravon-terms",
  "eravon-vault",
+ "eravon-watch",
 ]
 
 [[package]]

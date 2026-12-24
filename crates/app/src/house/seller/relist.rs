@@ -45,7 +45,7 @@ impl rl::Chains for HouseChains<'_> {
 
     fn send(&self, _chain: u64, w: &eravon_cli::shared::Wire, call: &eravon_standard::call::Call) -> Result<String, (String, String)> {
         use eravon_goods::goods::Sender as _;
-        crate::house::orders::GoodsSend { key: self.key, addr: self.addr, w, live: self.live, last: None }.send(call)
+        crate::house::orders::GoodsSend { data: self.data, key: self.key, addr: self.addr, w, live: self.live, last: None }.send(call)
     }
 
     fn ready(&self) -> Result<(), (String, String)> {
@@ -101,12 +101,11 @@ pub fn period(data: &str, addr: &str, now: u64, f: &Field, signer: &eravon_goods
     if sweep {
         for chain in crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE) {
             let c = super::goods::ctx(data, addr, f, now, signer, chain);
-            let read = eravon_goods::goods::sweep_read(&c).ok().flatten();
-            let _ = eravon_goods::goods::sweep_with(&c, read.as_ref());
+            let _ = eravon_goods::goods::sweep(&c);
         }
     }
     let items = rl::items(data, addr).ok()?;
-    let picked = rl::clear_of_orders(data, addr, rl::auto_picked(&items));
+    let picked = rl::clear_of_orders(data, addr, rl::auto_picked(&items)).into_iter().filter(|i| !eravon_goods::goods::busy(data, &i.id)).collect::<Vec<_>>();
     if picked.is_empty() {
         return None;
     }
@@ -115,7 +114,7 @@ pub fn period(data: &str, addr: &str, now: u64, f: &Field, signer: &eravon_goods
     let chains = HouseChains { data, addr, key, live: &live };
     let held = rl::held_by_orders(data, addr);
     let rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &[], held: &held }, &picked);
-    Some(if rep.all_done() { done_said(crate::house::i18n::Key::RelistAutoDoneN, &rep) } else { first_bad(&rep).unwrap_or_else(|| Said::ok("")) })
+    if rep.all_done() { Some(done_said(crate::house::i18n::Key::RelistAutoDoneN, &rep)) } else { first_bad(&rep) }
 }
 
 pub fn sweep_wanted(data: &str, addr: &str) -> bool {
@@ -180,7 +179,7 @@ impl Goods {
         let chains = HouseChains { data, addr, key, live: &live };
         let held = rl::held_by_orders(data, addr);
         let rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &shown, held: &held }, &refs);
-        u.said = Some(if rep.all_done() { done_said(crate::house::i18n::Key::RelistDoneN, &rep) } else { first_bad(&rep).unwrap_or_else(|| Said::ok("")) });
+        u.said = if rep.all_done() { Some(done_said(crate::house::i18n::Key::RelistDoneN, &rep)) } else { first_bad(&rep) };
         u.report = Some(rep);
         u.items = rl::items(data, addr).unwrap_or_default();
         self.reload(data, addr);

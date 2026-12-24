@@ -13,6 +13,7 @@ pub mod refs;
 pub mod resign;
 pub mod resolve;
 pub mod series;
+pub mod round;
 pub mod sign;
 pub mod terms;
 pub mod verdict;

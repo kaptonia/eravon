@@ -30,10 +30,15 @@ pub enum Kind {
     Withdraw,
     Prove,
     Finalize,
+    Deliver,
+    Refund,
+    Redraw,
+    List,
+    Unlist,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 22] = [
+    pub const ALL: [Kind; 27] = [
         Kind::Pay,
         Kind::Open,
         Kind::Fee,
@@ -56,6 +61,11 @@ impl Kind {
         Kind::Withdraw,
         Kind::Prove,
         Kind::Finalize,
+        Kind::Deliver,
+        Kind::Refund,
+        Kind::Redraw,
+        Kind::List,
+        Kind::Unlist,
     ];
 
     pub const fn word(self) -> &'static str {
@@ -82,6 +92,11 @@ impl Kind {
             Kind::Withdraw => "withdraw",
             Kind::Prove => "prove",
             Kind::Finalize => "finalize",
+            Kind::Deliver => "deliver",
+            Kind::Refund => "refund",
+            Kind::Redraw => "redraw",
+            Kind::List => "list",
+            Kind::Unlist => "unlist",
         }
     }
 
@@ -106,6 +121,99 @@ impl Tag {
     pub fn moving(kind: Kind, order: &str, token: &str, amount: &str) -> Tag {
         Tag { kind, order: order.to_ascii_lowercase(), token: token.to_ascii_lowercase(), amount: amount.to_string() }
     }
+}
+
+pub fn tag_of(call: &a1::call::Call) -> Option<Tag> {
+    use a1::sol;
+    let steps = a1::call::steps_of(call);
+    let of = |c: &a1::call::Call| -> Option<Tag> {
+        if a1::call::is_init(&c.data) {
+            let bare = a1::order::decode_init(&c.data).is_ok_and(|i| i.quote.is_empty());
+            return Some(Tag::of(if bare { Kind::Expire } else { Kind::Open }, &c.to));
+        }
+        let at = c.data.get(..4)?;
+        let is = |fs: &[sol::Fun]| fs.iter().any(|f| f.selector()[..] == *at);
+        let on_case = [
+            (Kind::Deliver, &[sol::CLAIM_DELIVERY, sol::CLAIM_DELIVERY_BY_SIG][..]),
+            (Kind::Refund, &[sol::REFUND, sol::REFUND_BY_SIG][..]),
+            (Kind::Confirm, &[sol::CONFIRM, sol::CONFIRM_BY_SIG][..]),
+            (Kind::Dispute, &[sol::DISPUTE, sol::DISPUTE_BY_SIG][..]),
+            (Kind::Settle, &[sol::SETTLE][..]),
+            (Kind::Commit, &[sol::COMMIT][..]),
+            (Kind::Advance, &[sol::ADVANCE][..]),
+            (Kind::Redraw, &[sol::REDRAW][..]),
+            (Kind::Sweep, &[sol::SWEEP][..]),
+            (Kind::Cancel, &[sol::CANCEL, sol::TRIAL_CANCEL][..]),
+        ];
+        if let Some((k, _)) = on_case.into_iter().find(|(_, fs)| is(fs)) {
+            return Some(Tag::of(k, &c.to));
+        }
+        [(Kind::List, &[sol::POST][..]), (Kind::Unlist, &[sol::REVOKE, sol::TRIAL_REVOKE][..])].into_iter().find(|(_, fs)| is(fs)).map(|(k, _)| Tag::of(k, ""))
+    };
+    steps.iter().rev().find_map(of).or_else(|| (call.to.eq_ignore_ascii_case(a1::call::deployer())).then(|| Tag::of(Kind::Open, "")))
+}
+
+fn payee_of(call: &a1::call::Call, kind: Kind) -> String {
+    if kind != Kind::Send {
+        return String::new();
+    }
+    let f = a1::sol::ERC20_TRANSFER;
+    if call.data.get(..4) != Some(&f.selector()[..]) {
+        return call.to.to_ascii_lowercase();
+    }
+    let args = a1::abi::args_of(f.sig).and_then(|t| a1::abi::decode(&t, &call.data[4..]));
+    args.ok().and_then(|v| v.first().and_then(|a| a.addr().ok())).map(|a| a1::order::hex_of(&a)).unwrap_or_default()
+}
+
+pub fn named(k: &Keep<'_>, o: &eravon_cli::send::Opts, call: &a1::call::Call, tag: &Tag) -> eravon_cli::send::Opts {
+    let once = matches!(tag.kind, Kind::Send | Kind::Deposit | Kind::Withdraw | Kind::Wrap | Kind::Unwrap);
+    let about = eravon_cli::deskops::underway::About { owner: k.owner.to_ascii_lowercase(), kind: tag.kind.word().to_string(), order: tag.order.clone(), token: tag.token.clone(), amount: tag.amount.clone(), payee: payee_of(call, tag.kind), once };
+    eravon_cli::send::Opts { about: Some(about), ..o.clone() }
+}
+
+
+fn guessed(r: &eravon_cli::deskops::underway::Row) -> (Tag, String) {
+    let call = a1::call::Call { to: r.to.clone(), data: r.data.clone() };
+    let tag = tag_of(&call).unwrap_or_else(|| {
+        let f = a1::sol::ERC20_TRANSFER;
+        let args = (call.data.get(..4) == Some(&f.selector()[..])).then(|| a1::abi::args_of(f.sig).and_then(|t| a1::abi::decode(&t, &call.data[4..])).ok()).flatten();
+        match args.and_then(|v| v.get(1).and_then(|a| a.word().ok())) {
+            Some(amount) => Tag::moving(Kind::Send, "", &r.to, &U256::from_be(&amount).to_dec()),
+            None if r.value != "0" => Tag::moving(Kind::Send, "", "", &r.value),
+            None => Tag::of(Kind::Send, ""),
+        }
+    });
+    let payee = payee_of(&call, tag.kind);
+    (tag, payee)
+}
+
+fn underway_tx(r: eravon_cli::deskops::underway::Row) -> Tx {
+    let (kind, order, token, amount, payee) = if r.about.kind.is_empty() {
+        let (t, payee) = guessed(&r);
+        (t.kind.word().to_string(), t.order, t.token, t.amount, payee)
+    } else {
+        let a = r.about;
+        (a.kind, a.order, a.token, a.amount, a.payee)
+    };
+    let status = if r.never { eravon_cli::deskops::receipts::LOST.to_string() } else { String::new() };
+    let none = String::new;
+    Tx { id: record_id(&r.hash), hash: r.hash, from: r.from, to: r.to, payee, kind, order, token, amount, block: none(), status, gas_used: none(), gas_price: none(), fee: none(), at: r.at, chain: r.chain, tx_index: None, l1_fee: none(), fee_whole: None, service_fee: none(), bought: none() }
+}
+
+fn underway(owner: &str) -> Vec<eravon_cli::deskops::underway::Row> {
+    eravon_cli::deskops::underway::of(owner)
+}
+
+
+fn listed(data: &str, owner: &str, on: Option<u64>) -> R<Vec<Tx>> {
+    let first = underway(owner);
+    let mut all = eravon_cli::deskops::receipts::list_on(data, owner, on).map_err(|s| Fault::new(s.name, s.detail))?;
+    let rows: Vec<_> = first.into_iter().filter(|r| on.is_none_or(|c| c == r.chain) && !all.iter().any(|t| t.hash.eq_ignore_ascii_case(&r.hash))).collect();
+    if !rows.is_empty() {
+        all.extend(rows.into_iter().map(underway_tx));
+        all.sort_by(|a, b| b.at.cmp(&a.at).then(b.hash.cmp(&a.hash)));
+    }
+    Ok(all)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -135,8 +243,8 @@ pub fn post(
 ) -> R<String> {
     crate::mark::mark(crate::mark::FEATURE);
     eravon_store::mirror::need_writable(k.data)?;
-    let d = eravon_cli::send::deliver_key(key_of, o, w, from, call, value)?;
-    let kept = keep(k, w, from, &call.to, &d.tx_hash, tag);
+    let d = eravon_cli::send::deliver_key(key_of, &named(k, o, call, tag), w, from, call, value)?;
+    let kept = keep(k, w, from, call, &d.tx_hash, tag);
     match (d.outcome(), kept) {
         (Ok(tx), Ok(())) => Ok(tx),
         (Ok(tx), Err(e)) => Err(Fault::new("E_P7_KEEP", format!("{tx} 已上链,本机交易回执没记下:{}:{}", e.token, e.detail))),
@@ -213,13 +321,24 @@ fn fee_of(gas_used: u64, price: &U256, l1_fee: Option<&U256>) -> String {
     l1_fee.map_or(exec, |l1| exec.overflowing_add(l1).0).to_dec()
 }
 
-pub(crate) fn keep(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, tag: &Tag) -> R<()> {
-    write(k, w, from, to, hash, &tag.kind.word().to_string(), &tag.order, &tag.token, &tag.amount)
+pub fn keep(k: &Keep<'_>, w: &Wire, from: &str, call: &a1::call::Call, hash: &str, tag: &Tag) -> R<()> {
+    write(k, w, &Row { from, to: &call.to, payee: &payee_of(call, tag.kind), hash, kind: tag.kind.word(), order: &tag.order, token: &tag.token, amount: &tag.amount }).or_else(|e| if eravon_cli::deskops::underway::holds(hash) { Ok(()) } else { Err(e) })
 }
 
 
-#[allow(clippy::too_many_arguments)]
-fn write(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, kind: &str, order: &str, token: &str, amount: &str) -> R<()> {
+struct Row<'a> {
+    from: &'a str,
+    to: &'a str,
+    payee: &'a str,
+    hash: &'a str,
+    kind: &'a str,
+    order: &'a str,
+    token: &'a str,
+    amount: &'a str,
+}
+
+fn write(k: &Keep<'_>, w: &Wire, r: &Row<'_>) -> R<()> {
+    let Row { from, to, payee, hash, kind, order, token, amount } = *r;
     let f = facts(w, hash).ok().flatten();
     let now = match &f {
         Some(x) => x.at,
@@ -236,6 +355,9 @@ fn write(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, kind: &str, o
         (s("to"), to.to_ascii_lowercase()),
         (s("token"), token.to_ascii_lowercase()),
     ];
+    if !payee.is_empty() {
+        fields.push((s(eravon_cli::deskops::receipts::PAYEE), payee.to_ascii_lowercase()));
+    }
     if let Some(x) = &f {
         fields.push((s("at"), x.at.to_string()));
         fields.push((s("block"), x.block.to_string()));
@@ -256,6 +378,7 @@ fn write(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, kind: &str, o
     let st = open_write_waiting(k, now)?;
     st.init_identity(k.owner, now)?;
     st.put(k.owner, K::TxReceipt, &record_id(hash), &fields, &[], now)?;
+    eravon_cli::deskops::underway::kept(hash);
     Ok(())
 }
 
@@ -303,12 +426,12 @@ fn open_write_waiting(k: &Keep<'_>, now: u64) -> R<eravon_vault::store::Store> {
 
 pub fn list(data: &str, owner: &str) -> R<Vec<Tx>> {
     crate::mark::mark(crate::mark::FEATURE);
-    eravon_cli::deskops::receipts::list_on(data, owner, None).map_err(|s| Fault::new(s.name, s.detail))
+    listed(data, owner, None)
 }
 
 pub fn list_on(data: &str, owner: &str, chain: u64) -> R<Vec<Tx>> {
     crate::mark::mark(crate::mark::FEATURE);
-    eravon_cli::deskops::receipts::list_on(data, owner, Some(chain)).map_err(|s| Fault::new(s.name, s.detail))
+    listed(data, owner, Some(chain))
 }
 
 pub fn again(t: &Tx, head: u64) -> bool {
@@ -323,7 +446,7 @@ pub fn fill(k: &Keep<'_>, w: &Wire) -> R<(usize, Option<Fault>)> {
         let _ = op_family(w);
     }
     let head = eravon_chain::clock::now(&w.t, &w.table).map(|(c, _)| c.timestamp).unwrap_or(0);
-    let open: Vec<Tx> = all.into_iter().filter(|t| !t.settled() || again(t, head)).collect();
+    let open: Vec<Tx> = all.into_iter().filter(|t| !t.lost() && (!t.settled() || again(t, head))).collect();
     ahead_facts(w, &open.iter().map(|t| t.hash.clone()).collect::<Vec<_>>());
     for t in open {
         match facts(w, &t.hash) {
@@ -334,7 +457,7 @@ pub fn fill(k: &Keep<'_>, w: &Wire) -> R<(usize, Option<Fault>)> {
                 continue;
             }
         }
-        write(k, w, &t.from, &t.to, &t.hash, &t.kind, &t.order, &t.token, &t.amount)?;
+        write(k, w, &Row { from: &t.from, to: &t.to, payee: &t.payee, hash: &t.hash, kind: &t.kind, order: &t.order, token: &t.token, amount: &t.amount })?;
         n += 1;
     }
     Ok((n, refused))
@@ -345,8 +468,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_send_says_its_kind_its_order_and_who_was_paid_from_the_call_itself() {
+        let (case, coin, who) = ("0x00000000000000000000000000000000000000c1", "0x00000000000000000000000000000000000000a4", "0x00000000000000000000000000000000000000b7");
+        let sel = |f: a1::sol::Fun| a1::call::Call { to: case.to_string(), data: f.selector().to_vec() };
+        for (f, k) in [(a1::sol::CLAIM_DELIVERY, Kind::Deliver), (a1::sol::REFUND, Kind::Refund), (a1::sol::COMMIT, Kind::Commit), (a1::sol::REDRAW, Kind::Redraw), (a1::sol::ADVANCE, Kind::Advance), (a1::sol::SETTLE, Kind::Settle)] {
+            assert_eq!(tag_of(&sel(f)), Some(Tag::of(k, case)), "victim: a seller whose fees were spent and whose records show no {}", k.word());
+        }
+        for (f, k) in [(a1::sol::POST, Kind::List), (a1::sol::REVOKE, Kind::Unlist)] {
+            assert_eq!(tag_of(&sel(f)), Some(Tag::of(k, "")));
+        }
+        assert_eq!(tag_of(&a1::call::Call { to: coin.into(), data: vec![1, 2, 3, 4] }), None);
+        let one = U256::from_u64(5).to_be();
+        let paid = a1::call::erc20_transfer(coin, who, &one).expect("a transfer");
+        assert_eq!(payee_of(&paid, Kind::Send), who, "victim: a buyer who sent coins and cannot find to whom");
+        assert_eq!(payee_of(&a1::call::Call { to: who.into(), data: Vec::new() }, Kind::Send), who);
+        assert_eq!(payee_of(&paid, Kind::Pay), "");
+        let two = a1::call::merged(&[&sel(a1::sol::ADVANCE), &sel(a1::sol::SWEEP)]);
+        if let Ok(m) = two {
+            assert_eq!(tag_of(&m).map(|t| t.order), Some(case.to_string()));
+        }
+    }
+
+    #[test]
     fn a_fee_without_its_l1_part_is_read_again_only_for_a_day_of_chain_time() {
-        let t = |whole: Option<bool>, at: u64| Tx { id: String::new(), hash: String::new(), from: String::new(), to: String::new(), kind: String::new(), order: String::new(), token: String::new(), amount: String::new(), block: "1".into(), status: "1".into(), gas_used: "1".into(), gas_price: "1".into(), fee: "1".into(), at, chain: 10, tx_index: None, l1_fee: String::new(), fee_whole: whole, service_fee: String::new(), bought: String::new() };
+        let t = |whole: Option<bool>, at: u64| Tx { id: String::new(), hash: String::new(), from: String::new(), to: String::new(), payee: String::new(), kind: String::new(), order: String::new(), token: String::new(), amount: String::new(), block: "1".into(), status: "1".into(), gas_used: "1".into(), gas_price: "1".into(), fee: "1".into(), at, chain: 10, tx_index: None, l1_fee: String::new(), fee_whole: whole, service_fee: String::new(), bought: String::new() };
         assert!(again(&t(Some(false), 1_000), 1_000 + PARTIAL_SECS - 1), "a partial fee is read again while young");
         assert!(!again(&t(Some(false), 1_000), 1_000 + PARTIAL_SECS), "victim: one with a single endpoint, whose wallet reads the same receipts on every refresh for good");
         assert!(!again(&t(Some(true), 1_000), 1_000), "a whole fee is not read again");
@@ -419,6 +564,7 @@ mod tests {
             hash: String::new(),
             from: String::new(),
             to: String::new(),
+            payee: String::new(),
             kind: "pay".into(),
             order: order.into(),
             token: String::new(),

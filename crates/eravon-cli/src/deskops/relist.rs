@@ -431,8 +431,8 @@ fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, send: &mut dyn g1::Sender) -> Re
         let p = g1::post(c, &i.id, send).map_err(said)?;
         m.link = Some(p.link);
     } else if now.pending.iter().any(|p| p != g1::POST) {
-        let (n, d) = (now.pending.join(","), String::new());
-        return Err((if n.is_empty() { E_RELIST_NONE.to_string() } else { n }, d));
+        let why = g1::view(r.data, r.me, &i.id, c.now).map(|v| v.link_state).unwrap_or_default();
+        return Err((if why.is_empty() { E_RELIST_NONE.to_string() } else { why }, format!("{}: not signed again; the version on sale is kept", i.name)));
     }
     relist::after_post(c, &i.id).map_err(said)?;
     Ok(m)

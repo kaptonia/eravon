@@ -555,6 +555,7 @@ pub use eravon_cli::deskops::paypage::{PL_OVER_CAP, PL_PARTY};
 pub const PL_KEY_UNOPENED: &str = "请先打开付款链接";
 pub const PL_KEY_FAILED: &str = "链接未通过验证";
 pub const PL_KEY_DUE: &str = "核验中";
+pub const PL_KEY_UNREAD: &str = "未读取";
 pub const PICK_NO_PANEL: &str = "无法打开文件选择框,可将文件拖入";
 pub const PL_KEY_NO_PICK: &str = "请先选择一位候选";
 pub const PL_KEY_NO_PAYOUT: &str = "请填写退款地址";

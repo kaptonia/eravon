@@ -191,7 +191,7 @@ pub(crate) mod stub {
                 format!("\"{h}\"")
             }
             "eth_getTransactionReceipt" => match place.filter(|i| *i < t.seen()) {
-                Some(_) => format!("{{\"blockHash\":\"0x{}\",\"blockNumber\":\"0x40\",\"gasUsed\":\"0x5208\",\"logs\":[],\"status\":\"0x{}\",\"transactionHash\":\"{first}\",\"transactionIndex\":\"0x0\"}}", "ab".repeat(32), u8::from(!t.reverted.contains(&first))),
+                Some(_) => format!("{{\"blockHash\":\"0x{}\",\"blockNumber\":\"0x40\",\"effectiveGasPrice\":\"0x3b9aca00\",\"gasUsed\":\"0x5208\",\"logs\":[],\"status\":\"0x{}\",\"transactionHash\":\"{first}\",\"transactionIndex\":\"0x0\"}}", "ab".repeat(32), u8::from(!t.reverted.contains(&first))),
                 None => "null".to_string(),
             },
             "eth_getTransactionByHash" => match place {

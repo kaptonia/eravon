@@ -618,11 +618,13 @@ pub(crate) fn ask_batch_said<T: Transport>(t: &T, node: &NodeAt, method: &'stati
         .collect())
 }
 
+pub(crate) const NONE_ANSWERED: &str = " · 每一家都没答:";
+
 pub fn none_answered(failed: Vec<(NodeAt, Fault)>) -> Fault {
     let lead = failed.iter().find(|(_, f)| matches!(f, Fault::Execution(_))).or_else(|| failed.iter().find(|(_, f)| matches!(f, Fault::OverAsks(_)))).or_else(|| failed.iter().find(|(_, f)| matches!(f, Fault::LogIndex(_)))).or(failed.first()).map(|(_, f)| f.clone());
     let Some(lead) = lead else { return Fault::Usage("端点表是空的".into()) };
     let each: Vec<String> = failed.iter().map(|(n, f)| format!("{n} {}:{}", f.name(), f.detail())).collect();
-    let detail = format!("{} · 每一家都没答:{}", lead.detail(), each.join(";"));
+    let detail = format!("{}{NONE_ANSWERED}{}", lead.detail(), each.join(";"));
     match lead {
         Fault::Transport(_) => Fault::Transport(detail),
         Fault::Endpoint(_) => Fault::Endpoint(detail),

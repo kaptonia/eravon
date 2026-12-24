@@ -21,7 +21,7 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let Some(Ok(o)) = pl.verified() else { return };
-        let item = if o.title.is_empty() { t(crate::house::i18n::Key::BoUntitled) } else { o.title.clone() };
+        let item = crate::house::shown::pay::item_name(o, lang);
         match inner {
             crate::house::paylink::PlInner::Doc(goods) => {
                 let seg = pl.segment(*goods);
@@ -135,8 +135,11 @@ impl Win {
         if let Some(line) = crate::house::shown::pay::followed_line(&o, lang) {
             states::banner(ui, states::Banner::Note, &line, |_| ());
         }
-        if let Some((n, full)) = &pl.old_held {
-            states::banner(ui, states::Banner::Warn, &crate::house::i18n::filln(if *full { crate::house::i18n::Key::PlOldPaidFull } else { crate::house::i18n::Key::PlOldHeld }, &[n]), |_| ());
+        if let Some(x) = &pl.old_held {
+            if states::banner(ui, states::Banner::Warn, &crate::house::i18n::filln(x.said(), &[&x.number]), |ui| key::key(ui, &t(crate::house::i18n::Key::HomeGoOrder), Role::Secondary, true).clicked()) {
+                self.step(Step::HomeOrder, &[("i", &x.instance)]);
+                return;
+            }
         }
         let summary = crate::house::shown::pay::steps_summary(&o, lang);
         card::section(ui, "", "", |ui| {
@@ -170,12 +173,12 @@ impl Win {
         }
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
             card::form(ui, |ui, f| {
-                f.info(ui, &t(crate::house::i18n::Key::PlTitle), card::Show::Text(&o.title));
+                f.info(ui, &t(crate::house::i18n::Key::PlTitle), card::Show::Text(&crate::house::shown::pay::item_name(&o, lang)));
                 f.info(ui, &t(crate::house::i18n::Key::OrdersAmount), card::Show::Text(&money(&o.amount)));
                 if one_only.is_some() {
                     f.info(ui, &t(crate::house::i18n::Key::PlQuantity), card::Show::Text(&t(crate::house::i18n::Key::ErrEPAYCOUNTSTAGED)));
                 } else {
-                    count_to = count_line(ui, f, &t(crate::house::i18n::Key::PlQuantity), count, (&t(crate::house::i18n::Key::PlDecrease), &t(crate::house::i18n::Key::PlIncrease)));
+                    count_to = count_line(ui, f, &t(crate::house::i18n::Key::PlQuantity), count, pl.count_top(), (&t(crate::house::i18n::Key::PlDecrease), &t(crate::house::i18n::Key::PlIncrease)));
                 }
                 let _ = f.row(ui, &t(crate::house::i18n::Key::GoodsT1), "", card::Value::Text(&span_text(o.t1)));
                 f.info(ui, &t(crate::house::i18n::Key::GoodsT2), card::Show::Text(&span_text(o.t2)));
@@ -343,6 +346,7 @@ impl Win {
             });
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         }
+        let result_top = ui.cursor().min;
         if let Some(b) = &batch {
             card::card(ui, |ui| {
                 if let Some(sh) = &b.short {
@@ -440,9 +444,9 @@ impl Win {
             None => {}
         });
         self.way_step(way);
-        if pl.paid.is_some() && pl.paid_gen != self.shell.desk.pl_paid_seen {
+        if (pl.paid.is_some() || batch.is_some()) && pl.paid_gen != self.shell.desk.pl_paid_seen {
             self.shell.desk.pl_paid_seen = pl.paid_gen;
-            landed.response.scroll_to_me(Some(egui::Align::Center));
+            ui.scroll_to_rect(landed.response.rect.union(egui::Rect::from_min_size(result_top, egui::Vec2::ZERO)), Some(egui::Align::Center));
         }
         let mut seek_next = false;
         eravon_ui::formparts::page_bar(ui, |ui| {
@@ -654,7 +658,7 @@ impl Win {
             let amount_word = t(crate::house::i18n::Key::OrdersAmount);
             let (q_word, per_word, total_word) = (t(crate::house::i18n::Key::PlQuantity), t(crate::house::i18n::Key::PlPerOrder), t(crate::house::i18n::Key::TrTotal));
             let total = eravon_pay::pay::times(&eravon_terms::u256::U256::from_dec(&o.amount).unwrap_or(eravon_terms::u256::U256::ZERO), n).to_dec();
-            let mut head: Vec<(&str, kv::Val)> = vec![(&t_title, kv::Val::Text(o.title.clone()))];
+            let mut head: Vec<(&str, kv::Val)> = vec![(&t_title, kv::Val::Text(crate::house::shown::pay::item_name(o, lang)))];
             if n > 1 {
                 head.push((&q_word, kv::Val::Text(n.to_string())));
                 head.push((&per_word, kv::Val::Amount(money_tip(&o.amount))));
@@ -697,11 +701,11 @@ impl Win {
     }
 }
 
-fn count_line(ui: &mut egui::Ui, f: &mut card::Form, title: &str, count: u64, tips: (&str, &str)) -> Option<u64> {
+pub(super) fn count_line(ui: &mut egui::Ui, f: &mut card::Form, title: &str, count: u64, top: u64, tips: (&str, &str)) -> Option<u64> {
     controls_line(ui, f, title, |ui| {
         let from_right = ui.layout().prefer_right_to_left();
         let less = |ui: &mut egui::Ui| eravon_ui::layer::tip(key::key(ui, "−", Role::Secondary, count > 1), tips.0).clicked();
-        let more = |ui: &mut egui::Ui| eravon_ui::layer::tip(key::key(ui, "+", Role::Secondary, count < eravon_literals::literals::COUNT_MAX), tips.1).clicked();
+        let more = |ui: &mut egui::Ui| eravon_ui::layer::tip(key::key(ui, "+", Role::Secondary, count < top), tips.1).clicked();
         let (down, up) = if from_right {
             let up = more(ui);
             ui.label(egui::RichText::new(count.to_string()).monospace());
@@ -736,7 +740,7 @@ mod count_line_tests {
                     card::form(ui, |ui, f| {
                         f.info(ui, "Amount", card::Show::Text("10 USDC"));
                         let top = ui.cursor().min.y;
-                        let _ = count_line(ui, f, "Quantity", 7, ("less", "more"));
+                        let _ = count_line(ui, f, "Quantity", 7, 10, ("less", "more"));
                         bottoms = (top, ui.cursor().min.y);
                         f.info(ui, "Term", card::Show::Text("14 days"));
                     });

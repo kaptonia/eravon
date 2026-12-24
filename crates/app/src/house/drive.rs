@@ -176,6 +176,7 @@ pub(crate) fn booted_one_on(r: &Run<'_>, chain: Option<u64>) -> Result<Shell, St
 fn boot(r: &Run<'_>, one_act: bool, reads_only: Option<u64>) -> Result<Shell, String> {
     let mut sh = boot_bare();
     sh.desk.one_act = one_act;
+    sh.desk.reads_all = true;
     sh.desk.reads_only = reads_only;
     sh.desk.data = r.data.to_string();
     sh.desk.session = eravon_vault::session::Session::locked(r.data);
@@ -504,7 +505,7 @@ pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
             Some(q) => vec![
                 ("flags", Out::A(crate::house::approve::awaiting_flags(sh).into_iter().map(Out::S).collect())),
                 ("held", Out::S(q.verb.clone())),
-                ("rows", Out::A(crate::house::shown::swap::card_rows(sh, crate::lang::lang(), &q.verb, &q.args).into_iter().map(|(k, v)| Out::O(vec![("label", Out::S(k)), ("value", Out::S(v))])).collect())),
+                ("rows", Out::A(crate::house::approve::awaiting_about(sh).iter().cloned().chain(crate::house::shown::swap::card_rows(sh, crate::lang::lang(), &q.verb, &q.args)).map(|(k, v)| Out::O(vec![("label", Out::S(k)), ("value", Out::S(v))])).collect())),
             ],
             None => Vec::new(),
         }),

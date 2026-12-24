@@ -25,6 +25,7 @@ impl Side {
 }
 
 pub fn target(side: Side, chains: &[u64], input: &str) -> R<String> {
+    let input = input.trim();
     match side {
         Side::Judge => judge_address(input),
         Side::Guild => guild_address(chains, input),
@@ -235,6 +236,11 @@ mod tests {
         let p = format!("galeed:guild:{chain}:0x00000000000000000000000000000000000000aa");
         let p = p.as_str();
         assert_eq!(target(Side::Guild, &[chain], p).unwrap(), "0x00000000000000000000000000000000000000aa");
+        for (side, given) in [(Side::Judge, "0xABCDEF0123456789abcdef0123456789ABCDEF01"), (Side::Guild, p)] {
+            for pasted in [format!("{given} "), format!(" {given}\n"), format!("\u{a0}{given}\t")] {
+                assert_eq!(target(side, &[chain], &pasted), target(side, &[chain], given), "victim: one who pasted a right address with a space and is told it is wrong");
+            }
+        }
         assert_eq!(target(Side::Guild, &[chain], "0x00000000000000000000000000000000000000aa").unwrap_err().name(), "E_CANDS_POINTER");
         assert_eq!(target(Side::Guild, &[chain], "galeed:guild:5:0x00000000000000000000000000000000000000aa").unwrap_err().name(), "E_CANDS_CHAIN");
         assert_eq!(need_label("  ").unwrap_err().name(), "E_CANDS_LABEL");

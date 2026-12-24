@@ -77,6 +77,22 @@ pub fn record_confirm_in(s: &eravon_vault::store::Store, owners: &[String], by: 
     Ok(false)
 }
 
+pub fn kept_confirm(data: &str, owners: &[String], instance: &str) -> R<Option<String>> {
+    let s = eravon_vault::store::open_read(data).map_err(Fault::from)?;
+    for owner in owners {
+        let rows = match s.list(owner, Box_::Packs) {
+            Ok(r) => r,
+            Err(eravon_store::fault::Fault::Missing(_)) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let mine = rows.iter().find(|r| r.kind == Kind::OrderFile && r.field("instance").is_some_and(|i| i.eq_ignore_ascii_case(instance)));
+        if let Some(sig) = mine.and_then(|r| r.field("confirmSig")).filter(|x| !x.is_empty()) {
+            return Ok(Some(sig.to_string()));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn pack_chain(c: &Ctx, who: &str, instance: &str) -> u64 {
     pack_chains(c, who, instance).first().copied().unwrap_or(c.chain)
 }
@@ -143,7 +159,7 @@ fn opened(phase: u64) -> Fault {
     }
 }
 
-fn phase_of(w: &shared::Wire, instance: &str) -> R<u64> {
+pub(super) fn phase_of(w: &shared::Wire, instance: &str) -> R<u64> {
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     Ok(eravon_watch::poll::phase(&sw, instance).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?.0)
 }
@@ -184,7 +200,11 @@ fn stage_lets_cancel(w: &shared::Wire, o: &a1::order::Order) -> R<()> {
     if o.prev.eq_ignore_ascii_case(a1::order::NO_PREV) {
         return Ok(());
     }
-    let got = a1::chain::stage(&w.t, &w.table, &o.prev).map(|r| r.value).map_err(|e| e.detail());
+    let got = match a1::chain::stage(&w.t, &w.table, &o.prev) {
+        Ok(r) => Ok(r.value),
+        Err(e) if eravon_watch::act::unread(&e.name()) => return Err(e.into()),
+        Err(e) => Err(e.detail()),
+    };
     match cancel_held(&o.prev, &got) {
         None => Ok(()),
         Some(why) => Err(a1::fault::Fault::Precheck { gate: a1::precheck::GATE_STAGE, why }.into()),
@@ -332,6 +352,8 @@ mod tests {
         assert_eq!(got("p1", eravon_orders::table::CONFIRM_HANDED).as_deref(), Some("1790000123"));
         assert_eq!(got("p1", eravon_orders::table::CONFIRM_BY), Some(by.clone()), "the key that signed");
         assert_eq!(got("p1", "confirmSig").as_deref(), Some("0xsig"));
+        assert_eq!(kept_confirm(&data, &owners, &mine).expect("reads").as_deref(), Some("0xsig"), "victim: a buyer who may ask for no refund any more and has lost the confirmation the seller needs");
+        assert_eq!(kept_confirm(&data, &owners, &other).expect("reads"), None);
         assert_eq!(got("p2", eravon_orders::table::CONFIRM_HANDED), None, "别一单不动");
         assert!(!record_confirm_in(&s, &owners, &by, &format!("0x{}", "d4".repeat(20)), "0xsig", 1_790_000_124).expect("答得出"), "没有订单档:不记");
     }

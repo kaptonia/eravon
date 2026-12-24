@@ -2,6 +2,7 @@ use eravon_standard as a1;
 use a1::chain::status_col as col;
 use eravon_terms::u256::U256;
 use eravon_watch::order::Order;
+use eravon_watch::pool::Due;
 use eravon_watch::send::Post;
 
 use crate::seat_col;
@@ -90,6 +91,48 @@ pub fn card(data: &str, me: &str, w: &Wire<'_>, o: &Order) -> Result<Card, Why> 
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Received {
+    pub buyer: U256,
+    pub seller: U256,
+    pub judge: U256,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settling {
+    pub due: Due,
+    pub received: Option<Received>,
+}
+
+fn received(due: &Due, amount: &U256, deposit: &U256, lf_held: &U256, stray: &U256) -> Option<Received> {
+    let zero = U256::ZERO;
+    let (to_buyer, to_seller, standby, ruling) = match due {
+        Due::Seat(o) => {
+            let share = |i: usize| o.shares.get(i).map_or(zero, U256::from_be);
+            (share(0), share(1), U256::from_be(&o.standby_fee), U256::from_be(&o.ruling_fee))
+        }
+        Due::Resigned => (zero, *amount, zero, zero),
+        Due::Draw => (*amount, zero, zero, zero),
+        Due::No | Due::Past => return None,
+    };
+    if to_buyer.is_zero() && to_seller.is_zero() {
+        return None;
+    }
+    let sum = |a: &U256, b: &U256| a.overflowing_add(b).0;
+    let less = |a: &U256, b: &U256| if a.cmp_u(b) == core::cmp::Ordering::Less { zero } else { a.overflowing_sub(b).0 };
+    Some(Received { buyer: sum(&sum(&to_buyer, &less(lf_held, &ruling)), stray), seller: sum(&to_seller, &less(deposit, &standby)), judge: sum(&standby, &ruling) })
+}
+
+pub fn settling(w: &Wire<'_>, instance: &str, token: &str, amount: &U256, due: Due) -> Result<Settling, Why> {
+    if !due.ran_out() {
+        return Ok(Settling { due, received: None });
+    }
+    let st = status(w, instance)?;
+    let stray = eravon_watch::poll::stray(w, instance, token, &st, amount)?;
+    let received = received(&due, amount, &big(&st, col::DEPOSIT)?, &big(&st, col::LF_HELD)?, &stray);
+    Ok(Settling { due, received })
+}
+
 pub const CLAIMED: u64 = 2;
 
 pub fn dispute_open(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<(), Why> {
@@ -110,6 +153,22 @@ pub fn refund(w: &Wire<'_>, o: &Order, post: &mut dyn Post) -> Result<String, Wh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_lapsed_deadline_pays_each_side_counts_the_fee_and_deposit_that_come_back() {
+        let n = U256::from_u64;
+        let seat = |buyer: u64, seller: u64, standby: u64| Due::Seat(a1::chain::Outcome { state: 5, shares: vec![n(buyer).to_be(), n(seller).to_be()], standby_fee: n(standby).to_be(), ruling_fee: n(0).to_be(), ruling_fee_from: Vec::new() });
+        let (amount, deposit) = (n(100), n(6));
+        let got = |d: &Due, lf_held: u64, stray: u64| received(d, &amount, &deposit, &n(lf_held), &n(stray)).map(|r| (r.buyer.to_dec(), r.seller.to_dec(), r.judge.to_dec()));
+        let is = |b: &str, s: &str, j: &str| Some((b.to_string(), s.to_string(), j.to_string()));
+        assert_eq!(got(&seat(100, 0, 0), 0, 0), is("100", "6", "0"), "delivery overdue: the whole deposit goes back to the seller");
+        assert_eq!(got(&seat(0, 100, 1), 0, 0), is("0", "105", "1"), "confirmation lapsed under a seated judge");
+        assert_eq!(got(&seat(0, 100, 0), 5, 2), is("7", "106", "0"), "victim: a seller told 100 and a buyer told 0 where 106 and 7 are paid, the judge having let the ruling lapse");
+        assert_eq!(got(&Due::Resigned, 0, 3), is("3", "106", "0"), "the judge resigned: the deposit comes back whole");
+        assert_eq!(got(&Due::Draw, 0, 0), is("100", "6", "0"), "nobody drew a judge in time");
+        assert_eq!(got(&seat(0, 0, 0), 0, 0), None, "victim: one shown three zeros while the guild is only drawing the next judge and nothing is paid");
+        assert_eq!((got(&Due::No, 0, 0), got(&Due::Past, 0, 0)), (None, None));
+    }
 
     #[test]
     fn no_refund_while_a_dispute_is_ruled_inside_t3() {

@@ -95,18 +95,17 @@ impl Win {
             }
             match &m.kits {
                 Ok(ks) => {
-                    let mut labels: Vec<String> = ks.iter().map(|(id, n, c)| format!("{id} · {n} · {}", crate::house::i18n::filln(crate::house::i18n::Key::BoFilesN, &[&c.to_string()]))).collect();
-                    labels.push(t(crate::house::i18n::Key::OrdersKitNone));
-                    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-                    let at = match &m.kit {
-                        Some(id) => ks.iter().position(|(k, _, _)| k == id),
-                        None => Some(ks.len()),
-                    };
-                    for (i, l) in refs.iter().enumerate() {
-                        if eravon_ui::house::choice_line(ui, egui::Id::new(("order-kit", i)), at == Some(i), l).clicked() {
-                            kit = Some(ks.get(i).map(|(id, _, _)| id.clone()));
+                    card::form(ui, |ui, f| {
+                        for k in ks {
+                            let (name, sub) = crate::house::shown::order::kit_lines(k, lang);
+                            if pick_row(ui, f, m.kit.as_deref() == Some(k.id.as_str()), true, &name, (&sub, C::Ink3)).clicked() {
+                                kit = Some(Some(k.id.clone()));
+                            }
                         }
-                    }
+                        if pick_row(ui, f, m.kit.is_none(), true, &t(crate::house::i18n::Key::OrdersKitNone), ("", C::Ink3)).clicked() {
+                            kit = Some(None);
+                        }
+                    });
                 }
                 Err(s) => {
                     if !away {

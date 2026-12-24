@@ -360,7 +360,7 @@ impl Bench {
         let book = self.book_here();
         let outbox = eravon_dispute::outbox::list(&self.data, &self.me).unwrap_or_default();
         let members = self.chain.members();
-        let shown = super::rows::Shown { me: &self.me, book: &book, members: Some(&members), labels: &[], live: false, pulled_at: None, outbox: &outbox, judges: &[] };
+        let shown = super::rows::Shown { me: &self.me, book: &book, members: Some(&members), labels: &Default::default(), live: false, pulled_at: None, outbox: &outbox, judges: &[] };
         let line = line_of("judge", &members, &self.me);
         let list = shown.list(&line, 0, 200, false, None);
         super::rows::list(&list, "messages").iter().filter(|m| super::rows::text(m, "kind") == "evidence").map(|m| (super::rows::text(m, "id"), super::rows::text(super::rows::get(m, "evidence").unwrap_or(&eravon_literals::json::Out::Null), "state"))).collect()

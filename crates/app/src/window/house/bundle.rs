@@ -46,7 +46,6 @@ impl Win {
     pub(super) fn goods_bundle(&mut self, ui: &mut egui::Ui, v: &View) {
         let lang = crate::lang::lang();
         let t = |k: K| crate::house::i18n::get(lang, k).0;
-        self.hero_keys(ui, &t(K::BundlePreview), &v.site, &[]);
         let mut go: Option<crate::house::seller::bundle::Gap> = None;
         let mut copied = None;
         card::section(ui, &t(K::GoodsBasics), "", |ui| {
@@ -151,25 +150,22 @@ impl Win {
         } else {
             crate::house::i18n::filln(K::GoodsPublishToN, &[&v.chains.len().to_string()])
         };
-        let busy = v.publishing || self.shell.house_in_flight(crate::task::Kind::Goods);
-        let (mut keep, mut publish) = (false, false);
-        eravon_ui::formparts::page_bar(ui, |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if listed < total {
-                    publish = key::show(ui, key::Key::new(&publish_word, Role::Primary).enabled(v.ready() && !busy).phase(if busy { key::Phase::Busy { frac: None } } else { key::Phase::Idle })).clicked();
-                }
-                let leave = match v.leave() {
-                    crate::house::seller::bundle::Leave::Close => t(K::BundleClose),
-                    crate::house::seller::bundle::Leave::Keep => t(K::BundleKeep),
-                    crate::house::seller::bundle::Leave::Done => t(K::BundleBackGoods),
-                };
-                keep = key::key(ui, &leave, if listed == total && total > 0 { Role::Primary } else { Role::Secondary }, !busy).clicked();
-                if busy && total > 0 {
-                    ui.label(crate::house::i18n::filln(K::BundlePublishingN, &[&listed.to_string(), &total.to_string()]));
-                } else if listed > 0 && listed < total {
-                    ui.label(crate::house::i18n::filln(K::BundlePublishedN, &[&listed.to_string(), &total.to_string()]));
-                }
-            });
+        let busy = v.publishing || self.shell.key_busy(crate::task::Kind::Goods, Step::PeBundlePublish);
+        let mut publish = false;
+        let leave = match v.leave() {
+            crate::house::seller::bundle::Leave::Close => t(K::BundleClose),
+            crate::house::seller::bundle::Leave::Keep => t(K::BundleKeep),
+            crate::house::seller::bundle::Leave::Done => t(K::BundleBackGoods),
+        };
+        let keep = Self::page_foot(ui, (&leave, if listed == total && total > 0 { Role::Primary } else { Role::Secondary }, !busy), |ui| {
+            if listed < total {
+                publish = key::show(ui, key::Key::new(&publish_word, Role::Primary).enabled(v.ready() && !busy).phase(if busy { key::Phase::Busy { frac: None } } else { key::Phase::Idle })).clicked();
+            }
+            if busy && total > 0 {
+                ui.label(crate::house::i18n::filln(K::BundlePublishingN, &[&listed.to_string(), &total.to_string()]));
+            } else if listed > 0 && listed < total {
+                ui.label(crate::house::i18n::filln(K::BundlePublishedN, &[&listed.to_string(), &total.to_string()]));
+            }
         });
         if publish {
             self.step(Step::PeBundlePublish, &[]);

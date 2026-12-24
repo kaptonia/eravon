@@ -18,7 +18,7 @@ pub(super) fn more_row(lang: crate::house::i18n::Lang) -> table::Row {
     table::Row { cells: vec![table::Cell::Empty, table::Cell::Text(crate::house::i18n::get(lang, crate::house::i18n::Key::HomeActsMore).0), table::Cell::Chev], click: true, gone: false, on: false }
 }
 
-pub(super) fn notes_list(ui: &mut egui::Ui, notes: &[eravon_home::notes::Note], marks: &[(String, bool, bool)], item_words: &str) -> (Option<String>, Option<NoteGo>) {
+pub(super) fn notes_list(ui: &mut egui::Ui, notes: &[eravon_home::notes::Note], marks: &[(String, bool, bool)]) -> (Option<String>, Option<NoteGo>) {
     let lang = crate::lang::lang();
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     let open = crate::house::shown::home::open_notes(notes, marks);
@@ -40,14 +40,6 @@ pub(super) fn notes_list(ui: &mut egui::Ui, notes: &[eravon_home::notes::Note], 
                 .clicked();
             if hit {
                 jump = target.map(|x| x.1);
-            }
-            for (k, val) in &n.items {
-                f.row_with(ui, None, &crate::house::i18n::get_named(lang, &format!("{item_words}.{k}")).0, &eravon_ui::width::elide_chars(val, eravon_ui::house::RAIL_NOTE_CHARS), card::Value::None, |ui| {
-                    if key::key(ui, &t(crate::house::i18n::Key::OrdersCopy), Role::Secondary, !val.is_empty()).clicked() {
-                        ui.ctx().copy_text(val.clone());
-                        tell_copied(ui.ctx(), Some(val.clone()));
-                    }
-                });
             }
         }
     });
@@ -122,9 +114,9 @@ impl Win {
                 let hit = match i {
                     0 => card::tile(ui, &card::Tile { title: &t(crate::house::i18n::Key::OrdersActive), figure: &active, mark: None, figure_colour: None, sub: &if active_unread { super::unread_word(syncing) } else if let Some(s) = &short { s.clone() } else { format!("{} {}", eravon_home::notes::orders_to_handle(h.notes.as_deref().unwrap_or_default(), &h.marks), t(crate::house::i18n::Key::HomeTodo)) }, mono_figure: false, clickable: true }).clicked(),
                     1 => {
-                        let (title, figure) = super::money_tile(ui, &t(crate::house::i18n::Key::HomeIncome), &income);
+                        let (title, figure, all) = super::money_tile(ui, &t(crate::house::i18n::Key::HomeIncome), &income);
                         let r = card::tile(ui, &card::Tile { title: &title, figure: &figure, mark: None, figure_colour: None, sub: &if income_unread { super::unread_word(syncing) } else if let Some(s) = &short { s.clone() } else { crate::house::i18n::filln(crate::house::i18n::Key::HomeCount, &[&count.to_string()]) }, mono_figure: false, clickable: true });
-                        if cut || figure.ends_with('…') { eravon_ui::layer::tip(r, whole.join("\n")) } else { r }.clicked()
+                        if cut || !all { eravon_ui::layer::tip(r, whole.join("\n")) } else { r }.clicked()
                     }
                     2 => card::tile(ui, &card::Tile { title: &t(crate::house::i18n::Key::NavGoods), figure: &goods, mark: None, figure_colour: None, sub: &t(crate::house::i18n::Key::HomeOnSale), mono_figure: false, clickable: true }).clicked(),
                     _ => card::tile(ui, &card::Tile { title: &t(crate::house::i18n::Key::NavCands), figure: &cands, mark: None, figure_colour: None, sub: &t(crate::house::i18n::Key::HomeChoosable), mono_figure: false, clickable: true }).clicked(),
@@ -313,7 +305,7 @@ impl Win {
         let since = self.hx.page_at.1;
         eravon_ui::motion::stagger(ui, egui::Id::new(("eravon-stagger", 0)), since.to_bits(), 0, |ui| match &h.notes {
             Ok(v) => {
-                let (h_, j_) = notes_list(ui, v, &h.marks, "orders");
+                let (h_, j_) = notes_list(ui, v, &h.marks);
                 handled = h_;
                 jump = j_;
             }
@@ -322,7 +314,7 @@ impl Win {
         });
         eravon_ui::motion::stagger(ui, egui::Id::new(("eravon-stagger", 1)), since.to_bits(), 1, |ui| self.activity_card(ui, &h));
         match jump {
-            Some(NoteGo::Order(i)) => self.step(Step::HomeOrder, &[("i", &i)]),
+            Some(NoteGo::Order(i, tab)) => self.step(Step::HomeOrder, &[("i", &i), ("tab", tab.word())]),
             Some(g) => self.note_jump(g),
             None => {}
         }
@@ -342,7 +334,7 @@ impl Win {
                 }
             }
             NoteGo::Flow(id) => self.step(Step::Page, &[("to", crate::house::seam::PAGE_WALLET), ("flow", &id)]),
-            NoteGo::Order(_) => {}
+            NoteGo::Order(..) => {}
         }
     }
 }

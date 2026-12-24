@@ -126,7 +126,7 @@ pub fn box_dir(addr: &str, b: Box_) -> Result<PathBuf, Fault> {
 }
 
 pub fn record_name(b: Box_, id: &str) -> Result<String, Fault> {
-    Ok(name_under(&crate::names::key()?, b, id))
+    Ok(name_under(&*crate::kept::name_key()?, b, id))
 }
 
 fn name_under(nk: &crate::names::NameKey, b: Box_, id: &str) -> String {

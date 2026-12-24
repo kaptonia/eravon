@@ -179,6 +179,7 @@ mod page_cells {
             past: false,
             logic: String::new(),
             series: Some(eravon_terms::doc::Series { id: format!("0x{}", "22".repeat(32)), stage: 1, stages: 2 }),
+                unread: None,
         };
         let f = crate::shared::Flags::read(&[]).expect("旗");
         let eravon_literals::json::Out::O(m) = super::order_row(&f, &[], &r) else { panic!("行是对象") };

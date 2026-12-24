@@ -46,8 +46,22 @@ impl Orders {
             }
             (_, s) => {
                 self.unscanned = s;
-                self.table = Some(Ok(got.read.into_iter().flat_map(|(_, t)| t.rows).collect()));
+                let mut rows: Vec<Row> = got.read.into_iter().flat_map(|(_, t)| t.rows).collect();
+                if let Some(Ok(old)) = &self.table {
+                    eravon_orders::table::keep_read(old, &mut rows);
+                }
+                self.table = Some(Ok(rows));
             }
+        }
+        self.follow_record(data, addr);
+    }
+
+    fn follow_record(&mut self, data: &str, addr: &str) {
+        let Some(record) = self.row().map(|r| r.record.clone()).filter(|x| !x.is_empty()) else { return };
+        if self.order.as_ref().is_none_or(|o| o.id != record)
+            && let Ok(o) = order::load(data, addr, &record)
+        {
+            self.order = Some(o);
         }
     }
 
@@ -137,7 +151,7 @@ impl Orders {
 
     pub(crate) fn open_row_shape(&self) -> Option<String> {
         self.sel.as_ref()?;
-        self.row().map(|r| format!("{r:?}"))
+        self.row().map(Row::shape)
     }
 
     pub(crate) fn open_follow(&self) -> Option<(String, Option<String>)> {
@@ -191,7 +205,7 @@ impl Orders {
             }
             eravon_standard::chain::code_matches(&w.t, &w.table, &r.instance, &w.logic).map_err(|f| Said::bad(&f.name(), f.detail()))?;
             let call = eravon_standard::call::Action::Advance { case_id, seat }.call(&r.instance).map_err(|f| Said::bad(&f.name(), f.detail()))?;
-            let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
+            let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
             p.post(&call).map_err(said)
         })();
         self.said = Some(match sent {
@@ -251,6 +265,7 @@ impl Orders {
     }
 
     pub(super) fn pick(&mut self, instance: &str) {
+        self.advance_ask = false;
         open_for(&mut self.open, instance);
     }
 
@@ -334,7 +349,7 @@ impl Orders {
             let got = match key.get() {
                 Some(k) => {
                     let moved = || self.landed_now(data, addr);
-                    let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: Some(&moved) };
+                    let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: Some(&moved) };
                     eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, Some(&mut p))
                 }
                 None => eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, None),
@@ -510,7 +525,7 @@ impl Orders {
             self.said = Some(Said::bad("E_VAULT_LOCKED", crate::house::i18n::t(crate::house::i18n::Key::OrdersBumpLocked)));
             return;
         };
-        let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
+        let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
         match eravon_watch::send::bump(data, seam::WRITER, now, addr, &sw(&w), &id, &mut p) {
             Ok(t) => {
                 self.said = Some(match (&t.sent, &t.refused) {
@@ -582,7 +597,7 @@ impl Orders {
         let got = match key.get() {
             Some(k) => {
                 let moved = || self.landed_now(data, addr);
-                let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: opts.clone(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: Some(&moved) };
+                let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: opts.clone(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: Some(&moved) };
                 eravon_watch::send::tick(data, seam::WRITER, now, addr, &sw(&w), &id, opens, Some(&mut p))
             }
             None => eravon_watch::send::tick(data, seam::WRITER, now, addr, &sw(&w), &id, opens, None),

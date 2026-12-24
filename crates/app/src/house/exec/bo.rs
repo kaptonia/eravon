@@ -54,12 +54,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         Step::BoSheet => sheet(sh, a),
         Step::BoSheetClose => sheet_close(sh, a),
         Step::BoOpen => a.arg("instance").and_then(|i| {
-            let inst = i.clone();
-            let go = sh.spawn_bo_at(Site::Page, crate::house::flow::Ask::Asked, move |_, data, me, mut b| {
-                b.open_row(data, me, &inst, Tab::Overview);
-                b
-            });
-            sh.started(go)?;
+            super::core::buyer_order_at(sh, &i, Tab::Overview)?;
             sh.desk.tr.push(Step::BoOpen, crate::house::mark::FEATURE_P5, i.clone());
             Ok(i)
         }),
@@ -172,9 +167,14 @@ fn local(sh: &mut Shell, a: &Act) -> Said {
 fn sheet(sh: &mut Shell, a: &Act) -> Said {
     let v = a.arg("v")?;
     let at = crate::house::buyer_orders::SHEETS.iter().copied().find(|x| *x == v).ok_or_else(|| format!("认不出这一张单:{v}"))?;
+    let handed = sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.row_of(&b.open.as_ref()?.instance)).is_some_and(|r| r.row.handed);
+    if at == "confirmHand" && handed {
+        return act(sh, &Act::with(Step::BoConfirmHand, &[]));
+    }
     sh.desk.bo_sheet = Some(at);
     if at != "receipt" {
         sh.desk.bo_input.clear();
+        unsay(sh);
     }
     let keyed = sh.desk.sh.buyer_orders.as_mut().and_then(|b| {
         let key = b.open.as_ref().and_then(|o| b.find(&o.instance)).is_some_and(|r| r.access == eravon_after::act::Access::Key);
@@ -246,6 +246,12 @@ fn named(a: &Act) -> Result<(&'static str, String), String> {
     })
 }
 
+fn unsay(sh: &mut Shell) {
+    if let Some(b) = sh.desk.sh.buyer_orders.as_mut() {
+        (b.said, b.said_on) = (None, None);
+    }
+}
+
 fn act(sh: &mut Shell, a: &Act) -> Said {
     let (name, text) = named(a)?;
     let send = matches!(name, "confirmSend" | "confirmHandSend" | "disputeSend" | "disputePull" | "commitSend" | "settleSign" | "settleCall" | "sweepSend" | "advanceSend" | "expireSend" | "cancelSend" | "openSend" | "pay");
@@ -272,6 +278,7 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         }
         sh.desk.retry_on(crate::task::Kind::Bo, a.clone());
     }
+    unsay(sh);
     let tok = (!text.is_empty()).then(|| text.clone());
     let kit = a.opt("kit").map(str::to_string);
     let note = a.opt("note").unwrap_or_default().to_string();

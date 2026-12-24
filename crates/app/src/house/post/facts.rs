@@ -48,6 +48,17 @@ impl CaseFacts {
         self.reading().ok_or_else(|| (E_NO_CASE.to_string(), format!("order {} has no case", self.venue)))?.members().map_err(eravon_casepost::host::said)
     }
 
+    pub fn seat_of(&self, who: &str) -> &'static str {
+        let party = |i: usize| eravon_orders::detail::stands_for(&self.parties, &self.current, i, who);
+        match () {
+            _ if party(0) => "buyer",
+            _ if party(1) => "seller",
+            _ if self.judges_ever().iter().any(|j| j.eq_ignore_ascii_case(who)) => "judge",
+            _ if self.parties.len() > 1 => "other",
+            _ => "",
+        }
+    }
+
     pub fn judges_ever(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for j in self.events.iter().filter(|e| e.name == "Seated").filter_map(|e| e.args.first()).chain(self.seats.iter().map(|(j, _)| j)) {

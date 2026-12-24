@@ -132,7 +132,7 @@ fn a_read_floor_is_written_wherever_this_home_reads_its_own_transaction_landed()
         v.sort();
         v
     };
-    assert_eq!(count("floor::landed_here("), vec![("eravon-cli/src/send.rs".to_string(), 1), ("eravon-deliver/src/deliver.rs".to_string(), 1), ("eravon-dispute/src/settle.rs".to_string(), 1), ("eravon-goods/src/goods/relist.rs".to_string(), 2), ("eravon-goods/src/goods/save.rs".to_string(), 1), ("eravon-watch/src/send.rs".to_string(), 1)], "the floor is kept through the send path's one door, the watch's own check, the seller's claim and settlement offer read back, a successor record and a posting of this home read back");
+    assert_eq!(count("floor::landed_here("), vec![("eravon-cli/src/send.rs".to_string(), 1), ("eravon-deliver/src/deliver.rs".to_string(), 1), ("eravon-dispute/src/settle.rs".to_string(), 1), ("eravon-goods/src/goods/relist.rs".to_string(), 2), ("eravon-watch/src/send.rs".to_string(), 1)], "the floor is kept through the send path's one door, the watch's own check, the seller's claim and settlement offer read back, and what this home posted, a listing or a successor record, read back in one place");
     assert_eq!(count("send::landed("), vec![("eravon-cli/src/deskops/direct.rs".to_string(), 2), ("eravon-pay/src/pay.rs".to_string(), 1), ("eravon-wallet/src/flows.rs".to_string(), 1), ("eravon-wallet/src/tx.rs".to_string(), 1)], "a direct send checked later, a payment sent before, a move of money in flight, a wallet transaction read back");
     let send = code_only(&read_src_file("eravon-cli/src/send.rs").expect("读得出"));
     assert!(body_of(&send, "fn waited(").is_some_and(|b| b.contains("landed(w, r.block)")), "the receipt a send waited for is kept");
@@ -259,7 +259,7 @@ fn the_two_languages_carry_the_same_key_set() {
     }
 }
 
-const CLICKABLE: [&str; 22] = [
+const CLICKABLE: [&str; 21] = [
     "key::key(",
     "key::Key::new(",
     "key::link(",
@@ -280,7 +280,6 @@ const CLICKABLE: [&str; 22] = [
     ".press_saying(ui,",
     ".press_long(ui,",
     "foot_item(ui,",
-    "choice_line(ui,",
     "toggle::toggle(ui,",
 ];
 

@@ -36,6 +36,7 @@ pub fn publish_recorded(c: &Ctx<'_>, id: Option<&str>, d: &Draft) -> Result<Save
 }
 
 pub fn confirm_fees(c: &Ctx<'_>, id: &str) -> Result<Saved, Fault> {
+    let _turn = super::turn::Turn::wait(c.data, id);
     let rec = prev_of(c, id)??;
     let seen = rec
         .field(field::FEES_NEW)
@@ -102,6 +103,7 @@ fn stamp(fields: &mut Vec<(String, String)>, c: &Ctx<'_>, old: Option<&eravon_st
 
 fn nothing_new(signed: Option<&[u8]>, made: &[u8], why: &[String]) -> bool {
     use crate::resign::Reason;
+    let why: Vec<&String> = why.iter().filter(|w| *w != super::FEES_DUE).collect();
     let moved = !why.is_empty() && why.iter().all(|w| Reason::of(w).is_some_and(|r| r != Reason::Expiry));
     let (Some(old), Ok(new)) = (signed.and_then(|b| eravon_terms::doc::terms(b).ok()), eravon_terms::doc::terms(made)) else { return false };
     moved && crate::next::same_but_for_time(&old, &new)
@@ -109,6 +111,8 @@ fn nothing_new(signed: Option<&[u8]>, made: &[u8], why: &[String]) -> bool {
 
 pub(super) fn save_with(c: &Ctx<'_>, id: Option<&str>, d: &Draft, why: &[String], auto: bool, publish: bool, seen: Option<&[crate::resolve::Fee]>) -> Result<Saved, Fault> {
     crate::mark::mark(crate::mark::FEATURE);
+    let asked_at = id.filter(|_| publish).map(|i| Ok::<_, Fault>(prev_of(c, i)?.ok().map_or(0, |r| super::relist::version_in(&r)))).transpose()?;
+    let _turn = id.filter(|_| publish).map(|i| super::turn::Turn::wait(c.data, i));
     let (prev, listed, signed_prev) = match id {
         Some(i) => match prev_of(c, i)? {
             Ok(r) => (
@@ -156,6 +160,14 @@ pub(super) fn save_with(c: &Ctx<'_>, id: Option<&str>, d: &Draft, why: &[String]
         && nothing_new(super::terms_of(c.data, c.me, i)?.as_deref(), &m.bytes, why)
     {
         return Ok(Saved { id: i.to_string(), chain, draft: false, version: prev, terms_hash: None, verdict, resolved, link: None, link_state: None, company_refused: None, pending: Vec::new() });
+    }
+    if let (true, Some(m), Some(i)) = (publish && !auto, made.as_ref(), id)
+        && let Some((h, rec)) = standing(c, i, prev, &m.bytes, asked_at.is_some_and(|v| v < prev))?
+    {
+        let pending: Vec<String> = rec.field(field::PENDING).unwrap_or_default().split(',').filter(|w| !w.is_empty()).map(str::to_string).collect();
+        let link = rec.field(field::LINK).filter(|_| !pending.iter().any(|p| p == POST)).map(str::to_string);
+        let link_state = link.is_none().then(|| (crate::link::E_GOODS_LINK_UNPOSTED.to_string(), "这一版已签好,不另签".to_string()));
+        return Ok(Saved { id: i.to_string(), chain, draft: false, version: prev, terms_hash: Some(h), verdict, resolved, link, link_state, company_refused: None, pending });
     }
     let made = made.filter(|_| publish);
     let bytes = made.as_ref().map(|m| m.bytes.clone());
@@ -232,7 +244,7 @@ pub(super) fn save_with(c: &Ctx<'_>, id: Option<&str>, d: &Draft, why: &[String]
         (field::TITLE.to_string(), d.name.clone()),
         (field::DRAFT.to_string(), (!formal).to_string()),
         (field::VERSION.to_string(), version.to_string()),
-        (field::LISTED.to_string(), old.as_ref().and_then(|o| o.field(field::LISTED)).map(str::to_string).or(listed).unwrap_or_else(|| "true".into())),
+        (field::LISTED.to_string(), listed_after(formal && !auto, old.as_ref(), listed)),
         (field::CHAIN.to_string(), chain.to_string()),
     ];
     stamp(&mut fields, c, old.as_ref());
@@ -320,6 +332,43 @@ pub(super) fn save_with(c: &Ctx<'_>, id: Option<&str>, d: &Draft, why: &[String]
     Ok(Saved { id, chain, draft: !formal, version, terms_hash, verdict, resolved, link: None, link_state, company_refused, pending })
 }
 
+fn sent_unread(rec: &eravon_store::record::Record) -> bool {
+    rec.field(field::DRAFT) == Some("false")
+        && rec.field(field::REVOKED).is_none()
+        && rec.field(field::PENDING).unwrap_or_default().split(',').any(|w| w == POST)
+        && rec.field(field::SENT).is_some_and(|t| !t.is_empty())
+        && super::view::SendFault::of(rec).is_some_and(|f| f.kind == super::view::Sent::Post)
+}
+
+fn standing(c: &Ctx<'_>, id: &str, version: u64, made: &[u8], just_signed: bool) -> Result<Option<(String, eravon_store::record::Record)>, Fault> {
+    let Ok(rec) = prev_of(c, id)? else { return Ok(None) };
+    if !just_signed && !sent_unread(&rec) {
+        return Ok(None);
+    }
+    let signed = super::terms_of(c.data, c.me, id)?;
+    let (Some(old), Ok(new)) = (signed.as_deref().and_then(|b| eravon_terms::doc::terms(b).ok()), eravon_terms::doc::terms(made)) else { return Ok(None) };
+    if !crate::next::same_but_for_time(&old, &new) || old.expiry <= c.now {
+        return Ok(None);
+    }
+    if rec.field(field::EDITING).is_some() {
+        let s = eravon_vault::store::open_write(c.data, c.writer, c.now)?;
+        let owner = super::view::owner_in(&s, c.data, c.me, id)?;
+        let rec = s.get(&owner, Box_::Products, id)?;
+        if super::relist::version_in(&rec) == version {
+            let fields: Vec<(String, String)> = rec.fields.iter().filter(|(k, _)| k != field::EDITING).cloned().collect();
+            s.put(&owner, Kind::Product, id, &fields, &[], c.now)?;
+        }
+    }
+    Ok(Some((eravon_galeed::hash::hex_encode(&old.terms_hash), rec)))
+}
+
+fn listed_after(by_hand: bool, old: Option<&eravon_store::record::Record>, before: Option<String>) -> String {
+    if by_hand {
+        return "true".into();
+    }
+    old.and_then(|o| o.field(field::LISTED)).map(str::to_string).or(before).unwrap_or_else(|| "true".into())
+}
+
 fn quotes_of(r: &Resolved) -> Vec<String> {
     r.judges.iter().map(|j| j.quote.clone()).chain(r.guilds.iter().map(|g| g.quote.clone())).collect()
 }
@@ -399,6 +448,7 @@ pub(super) fn fault_kept(c: &Ctx<'_>, id: &str, kind: super::view::Sent, e: &Fau
 
 pub fn post(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<Posted, Fault> {
     crate::mark::mark(crate::mark::FEATURE);
+    let _turn = super::turn::Turn::wait(c.data, id);
     let r = eravon_vault::store::open_read(c.data)?;
     let owner = super::view::owner_in(&r, c.data, c.me, id)?;
     let rec = r.get(&owner, Box_::Products, id)?;
@@ -435,9 +485,7 @@ pub fn post(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<Posted, Fa
         company_proposes(&[c.me.to_string()], id, &t.seller_key)?;
         let (rt, table) = c.route.clone().map_err(chain_fault)?;
         if let Some(tx) = &sent_before {
-            let seen = eravon_scan::board::by_tx(&rt, &table, tx, &hash).map_err(|e| Fault::Chain { name: e.name(), detail: e.detail() })?;
-            if let Some(p) = seen.iter().find(|p| p.key == terms_hash) {
-                eravon_scan::floor::landed_here(table.on, p.block, &table);
+            if read_back(tx, super::relist::landed_of(&rt, &table, &terms_hash, tx, &hash))? {
                 let link = crate::link::link_of(chain, tx, &listing).map_err(chain_fault)?;
                 return Ok((tx.clone(), link));
             }
@@ -452,8 +500,7 @@ pub fn post(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<Posted, Fa
             }
         };
         tx_out = Some(tx.clone());
-        let seen = eravon_scan::board::by_tx(&rt, &table, &tx, &hash).map_err(|e| Fault::Chain { name: e.name(), detail: e.detail() })?;
-        if !seen.iter().any(|p| p.key == terms_hash) {
+        if !read_back(&tx, super::relist::landed_of(&rt, &table, &terms_hash, &tx, &hash))? {
             return Err(Fault::Chain { name: E_GOODS_POST_UNSEEN.into(), detail: format!("交易 {tx} 的回执里读不到这份清单(公告板码、hash 与 key 三样)") });
         }
         let link = crate::link::link_of(chain, &tx, &listing).map_err(chain_fault)?;
@@ -487,6 +534,19 @@ pub fn post(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<Posted, Fa
     Ok(Posted { link, tx, hash, expiry })
 }
 
+fn read_back(tx: &str, seen: Result<super::relist::Landed, Fault>) -> Result<bool, Fault> {
+    use super::relist::Landed;
+    let unread = |why: String| Fault::Unsent { name: E_SENT_UNREAD.into(), detail: format!("交易 {tx} 已发出,还没有读回:{why};再发布会先读它,不另发") };
+    match seen {
+        Ok(Landed::Seen) => Ok(true),
+        Ok(Landed::Void) => Ok(false),
+        Ok(Landed::Waiting) => Err(unread("还没有进块".into())),
+        Err(e) => Err(unread(e.detail())),
+    }
+}
+
+pub const E_SENT_UNREAD: &str = "E_V_UNCONFIRMED";
+
 fn handed_on(archive: &[String], me: &str, id: &str, seller: &str, stands: impl FnOnce() -> Result<bool, (String, String)>) -> Result<(), Fault> {
     if seller.eq_ignore_ascii_case(me) || !archive.iter().any(|k| seller.eq_ignore_ascii_case(k)) {
         return Ok(());
@@ -518,7 +578,7 @@ fn posted_seen(rec: &eravon_store::record::Record, id: &str, version: u64) -> Re
     let (signed, shown) = (read(field::FEES_SIGNED), read(field::FEES_SHOWN));
     let unseen = || Fault::Unseen(format!("{id} 第 {version} 版签进去的费用({})与示过的费用({})对不上:先保存,看过费用再发布,再上板", fees_said(signed.as_deref()), fees_said(shown.as_deref())));
     let (Some(s), Some(w)) = (signed.as_deref(), shown.as_deref()) else { return Err(unseen()) };
-    seen_check(s, w).map_err(|_| unseen())
+    if crate::resolve::same_fees(s, w) { Ok(()) } else { Err(unseen()) }
 }
 
 fn fees_said(f: Option<&[crate::resolve::Fee]>) -> String {
@@ -568,10 +628,32 @@ pub fn revoke(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<String, 
 }
 
 fn revoke_rest(c: &Ctx<'_>, id: &str, tid: &str, sender: &mut dyn Sender) -> Result<(), Fault> {
-    for v in super::relist::versions(c.data, c.me, id)?.into_iter().filter(|v| v.tid != tid && v.posted.is_some() && !v.revoked) {
+    for v in still_out(c.data, c.me, id, tid, c.now)? {
         revoke_version(c, id, &v.tid, sender)?;
     }
     Ok(())
+}
+
+fn still_out(data: &str, me: &str, id: &str, but: &str, now: u64) -> Result<Vec<super::relist::Version>, Fault> {
+    Ok(super::relist::payable(data, me, id, now)?.into_iter().filter(|v| v.tid != but && v.posted.is_some()).collect())
+}
+
+pub fn revoke_calls(data: &str, me: &str, id: &str, now: u64) -> Result<Vec<eravon_standard::call::Call>, Fault> {
+    let rec = super::view::record(data, me, id)?;
+    let head = rec.field(field::TERMS_ID).filter(|_| rec.field(field::REVOKED).is_none()).map(str::to_string);
+    let mut docs: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Some(tid) = &head {
+        let r = eravon_vault::store::open_read(data)?;
+        let owner = super::view::owner_in(&r, data, me, id)?;
+        docs.push((tid.clone(), r.part(&owner, Box_::Products, tid, PART_TERMS)?));
+    }
+    docs.extend(still_out(data, me, id, head.as_deref().unwrap_or_default(), now)?.into_iter().map(|v| (v.tid, v.terms)));
+    docs.into_iter()
+        .map(|(tid, terms)| {
+            let t = eravon_terms::doc::terms(&terms).map_err(|f| Fault::Form(format!("{tid}:{}", f.token.name())))?;
+            eravon_standard::call::revoke(&t.logic, &t.seller_key, &t.terms_hash).map_err(|f| Fault::Chain { name: f.name(), detail: f.detail() })
+        })
+        .collect()
 }
 
 fn revoke_sent(c: &Ctx<'_>, t: &eravon_terms::doc::Terms, ask_first: bool, sender: &mut dyn Sender) -> (Result<Option<String>, Fault>, Option<String>) {
@@ -754,13 +836,27 @@ pub(super) fn keep_pending_with(c: &Ctx<'_>, id: &str, why: &[String], state: &s
     fields.push((field::PENDING.to_string(), why.join(",")));
     fields.push((field::LINK_STATE.to_string(), state.to_string()));
     fields.extend(extra.iter().cloned());
+    if same_fields(&rec.fields, &fields) {
+        return Ok(());
+    }
     s.put(&owner, Kind::Product, id, &fields, &[], c.now)?;
     Ok(())
 }
 
+fn same_fields(a: &[(String, String)], b: &[(String, String)]) -> bool {
+    let sorted = |x: &[(String, String)]| {
+        let mut v = x.to_vec();
+        v.sort();
+        v
+    };
+    a.len() == b.len() && sorted(a) == sorted(b)
+}
+
 pub fn sweep(c: &Ctx<'_>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
-    let read = sweep_read(c)?;
-    sweep_with(c, read.as_ref())
+    crate::round::one(|| {
+        let read = sweep_read(c)?;
+        sweep_with(c, read.as_ref())
+    })
 }
 
 fn pieces_on_ctx(c: &Ctx<'_>) -> Result<Vec<Row>, Fault> {
@@ -797,25 +893,33 @@ pub fn sweep_read(c: &Ctx<'_>) -> Result<Option<crate::resign::Read>, Fault> {
         return Ok(None);
     }
     let chain = match table {
-        Ok(_) => eravon_cands::wire::Wire::on(&c.route, c.registries, c.now).and_then(|w| eravon_cands::registry::logs_of(&w, &asked).map(|l| (w, l))).ok(),
+        Ok(_) => eravon_cands::wire::Wire::on(&c.route, c.registries, c.now).and_then(|w| crate::round::logs_of(&w, &asked).map(|l| (w, l))).ok(),
         Err(_) => None,
     };
     Ok(chain.as_ref().map(|(w, l)| crate::resign::Read::of(w, l, &docs.iter().map(Vec::as_slice).collect::<Vec<_>>())))
 }
 
 pub fn sweep_with(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
+    crate::round::one(|| sweep_each(c, read))
+}
+
+fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
     let rows = pieces_on_ctx(c)?;
     let mut out = Vec::new();
     for r in &rows {
+        let Some(_turn) = super::turn::Turn::free(c.data, &r.id) else { continue };
         let s = eravon_vault::store::open_read(c.data)?;
         let owner = super::view::owner_in(&s, c.data, c.me, &r.id)?;
         let rec = s.get(&owner, Box_::Products, &r.id)?;
+        if super::relist::version_in(&rec) != r.version {
+            continue;
+        }
         let Some(tid) = rec.field(field::TERMS_ID).map(str::to_string) else { continue };
         let Ok(bytes) = s.part(&owner, Box_::Products, &tid, PART_TERMS) else { continue };
         let due = crate::resign::due_with(c.data, c.me, &bytes, c.now, read);
         let triggers: Vec<String> = due.iter().map(|x| x.word().to_string()).collect();
         let words = reason_words(&bytes, &due, read);
-        let mut why: Vec<String> = r.pending.iter().filter(|p| *p != POST).cloned().collect();
+        let mut why: Vec<String> = rec.field(field::PENDING).unwrap_or_default().split(',').filter(|p| !p.is_empty() && *p != POST).map(str::to_string).collect();
         for t in &triggers {
             if !why.contains(t) {
                 why.push(t.clone());
@@ -1084,6 +1188,33 @@ mod post_gate_tests {
     }
 
     #[test]
+    fn what_a_seller_publishes_again_after_taking_it_down_is_on_sale_and_what_is_signed_behind_them_is_not() {
+        let down = eravon_store::record::Record { fields: vec![(field::LISTED.to_string(), "false".into())], ..rec(None, None) };
+        assert_eq!(listed_after(true, Some(&down), None), "true", "victim: a seller whose product sells on the chain while this machine says it is taken down, and never updates it again");
+        assert_eq!(listed_after(false, Some(&down), None), "false", "taken off here, a version signed behind the seller does not put it back");
+        assert_eq!((listed_after(false, None, Some("false".into())), listed_after(false, None, None)), ("false".into(), "true".into()));
+    }
+
+    fn quoted(auto_accept: bool, ruling_window: u64, fee_bps: u64) -> String {
+        let (zero, n) = (format!("{:064x}", 0), |n: u64| format!("{n:064x}"));
+        let words = [format!("{:0>64}", "c2".repeat(20)), n(100), zero.clone(), zero.clone(), zero.clone(), n(0), n(5), n(fee_bps), n(0), n(0), n(0), n(ruling_window), n(86_400), n(0), n(u64::from(auto_accept))];
+        format!("0x{}", words.concat())
+    }
+
+    #[test]
+    fn a_judge_who_changes_only_how_orders_are_taken_stops_no_product_and_one_who_changes_a_fee_does() {
+        let shown = [fee(&quoted(false, 1_209_600, 500), 1200)];
+        for (what, auto, ruling) in [("takes orders by itself", true, 1_209_600), ("has longer to rule", false, 2_419_200)] {
+            let now = [fee(&quoted(auto, ruling, 500), 1200)];
+            assert!(resign_seen(&now, Some(&shown)), "victim: a seller whose products all stop for new fees that are the old ones, because the judge now {what}");
+            assert_eq!(posted_seen(&rec(Some(&now), Some(&shown)), "p1", 2), Ok(()), "signed again, it goes on the board too");
+            assert!(seen_check(&now, &shown).is_err(), "a person publishing by hand is still shown the whole quote first");
+        }
+        let dearer = [fee(&quoted(false, 1_209_600, 600), 1200)];
+        assert!(!resign_seen(&dearer, Some(&shown)) && posted_seen(&rec(Some(&dearer), Some(&shown)), "p1", 2).is_err(), "victim: a seller signing a fee never seen");
+    }
+
+    #[test]
     fn a_version_posts_only_with_the_fees_it_showed() {
         let shown = [fee("0xq1", 1200)];
         assert_eq!(posted_seen(&rec(Some(&shown), Some(&shown)), "p1", 2), Ok(()));
@@ -1118,6 +1249,64 @@ mod cell_tests {
 
 #[cfg(test)]
 mod again_tests {
+    use super::super::relist::Landed;
+    use super::*;
+
+    #[test]
+    fn a_product_that_went_out_and_was_not_read_back_says_so_with_its_transaction() {
+        let split = Fault::Chain { name: "E_CHAIN_DISAGREE".into(), detail: "eth_getTransactionReceipt".into() };
+        for seen in [Err(split), Ok(Landed::Waiting)] {
+            let (name, detail) = read_back("0xabc", seen).expect_err("not read back").said();
+            assert_eq!(name, "E_V_UNCONFIRMED", "victim: a seller told the product was not posted, who posts it again and pays twice");
+            assert!(detail.contains("0xabc"), "{detail}");
+        }
+        assert_eq!((read_back("0xabc", Ok(Landed::Seen)), read_back("0xabc", Ok(Landed::Void))), (Ok(true), Ok(false)));
+    }
+
+    fn sold(expiry: u64, more: &[(&str, &str)]) -> (String, String, eravon_vault::session::Session) {
+        const NOW: u64 = 1_790_000_000;
+        let data = eravon_vault::testing::fresh();
+        let mut v = eravon_vault::vault::create("48261537", eravon_store::vault::Seat::Seller, "k", Some("test test test test test test test test test test test junk"), NOW).expect("a vault");
+        v.write(&data).expect("on disk");
+        let mut session = eravon_vault::session::Session::locked(&data);
+        session.unlock("48261537").expect("opened");
+        let me = eravon_vault::accounts::who(&data, eravon_store::vault::Seat::Seller).expect("a key").to_ascii_lowercase();
+        let s = eravon_vault::store::open_write(&data, "goods-test", NOW).expect("writable");
+        s.init(&eravon_store::settings::Global::default()).expect("laid out");
+        s.init_identity(&me, NOW).expect("an identity");
+        let terms = crate::next::tests::sample().replace("\"expiry\":1800000000", &format!("\"expiry\":{expiry}"));
+        s.put(&me, Kind::TermsDocument, "terms-p1-v7", &[(field::TERMS_HASH.into(), "0x01".into())], &[(PART_TERMS.to_string(), terms.into_bytes())], NOW).expect("terms");
+        let mut fields: Vec<(String, String)> = [(field::DRAFT, "false"), (field::VERSION, "7"), (field::TERMS_ID, "terms-p1-v7"), (field::PENDING, POST), (field::EDITING, "draft")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        fields.extend(more.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        s.put(&me, Kind::Product, "p1", &fields, &[(PART_DRAFT.to_string(), Draft::default().seal())], NOW).expect("a product");
+        (data, me, session)
+    }
+
+    #[test]
+    fn a_version_that_already_went_out_is_read_back_and_not_signed_again() {
+        const NOW: u64 = 1_790_000_100;
+        let fault = super::super::view::SendFault { kind: super::super::view::Sent::Post, name: "E_V_UNCONFIRMED".into(), detail: "0xabc".into() }.text();
+        let went: &[(&str, &str)] = &[(field::SENT, "0xabc"), (field::FAULT, fault.as_str())];
+        let k = crate::sign::Signer::locked();
+        let look = |data: &str, me: &str, made: &str, just: bool| {
+            let c = Ctx { data, writer: "goods-test", now: NOW, me, registries: &[], signer: &k, route: Err(("E_TEST".into(), "no route".into())), chain: 1, mark: None };
+            standing(&c, "p1", 7, made.as_bytes(), just).expect("read")
+        };
+        let asked = |data: &str, me: &str, made: &str| look(data, me, made, false);
+        let next = crate::next::tests::sample().replace("\"nonce\":7", "\"nonce\":8").replace("\"expiry\":1800000000", "\"expiry\":1800086400");
+        let (data, me, _open) = sold(1_800_000_000, went);
+        assert!(asked(&data, &me, &next).is_some(), "victim: a seller whose product went out, who publishes again and pays for a second one");
+        let r = eravon_vault::store::open_read(&data).expect("readable").get(&me, Box_::Products, "p1").expect("the product");
+        assert_eq!((r.field(field::EDITING), r.field(field::SENT), r.field(field::PENDING)), (None, Some("0xabc"), Some(POST)));
+        let edited = next.replace("One illustration", "Two illustration");
+        assert!(edited != next && asked(&data, &me, &edited).is_none(), "a changed product is a new version");
+        let (data, me, _open) = sold(1_800_000_000, &[]);
+        assert!(asked(&data, &me, &next).is_none(), "signed and never sent");
+        assert!(look(&data, &me, &next, true).is_some(), "signed by another hand while this one waited its turn: that one stands");
+        let (data, me, _open) = sold(1_790_000_050, went);
+        assert!(asked(&data, &me, &next.replace("1800086400", "1800000000")).is_none(), "a version past its time is signed anew");
+    }
+
     #[test]
     fn a_product_judged_due_on_an_old_reading_is_not_signed_again_when_the_fresh_one_says_the_same() {
         let signed = crate::next::tests::sample();
@@ -1125,6 +1314,7 @@ mod again_tests {
         let due = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         let same = |made: &str, why: &[&str]| super::nothing_new(Some(signed.as_bytes()), made.as_bytes(), &due(why));
         assert!(same(&again, &["candidate"]) && same(&again, &["candidate", "fund"]), "victim: a seller whose open window signed the same product over again every round, and whose key change then named a version never posted");
+        assert!(same(&again, &["candidate", crate::goods::FEES_DUE]), "victim: a seller whose window signed the same product once more right after its new fees were confirmed by a command, two versions on sale");
         assert!(!same(&again, &["expiry"]) && !same(&again, &["candidate", "expiry"]), "a link about to lapse is signed for its new time");
         assert!(!same(&again, &["candidate", super::PRESIGN]) && !same(&again, &[]), "an offer not signed yet is still owed");
         let moved = again.replace("0xcd447e35b8b6d8fe442e3d437204e52db2221a58008a05a6c4647159c324c985", "0x1d447e35b8b6d8fe442e3d437204e52db2221a58008a05a6c4647159c324c985");

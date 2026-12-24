@@ -55,7 +55,7 @@ impl Win {
                         if let Ok(s) = &b.state
                             && !s.resign_items.is_empty()
                         {
-                            sub = format!("{sub} · {}", resign_line(lang, &s.resign_items));
+                            sub = format!("{sub} · {}", crate::house::i18n::filln_in(lang, crate::house::i18n::Key::CandsResignN, &[&s.resign_items.len().to_string()]));
                         }
                         if let Some(f) = &b.flaw {
                             sub = format!("{f} · {sub}");
@@ -203,7 +203,7 @@ impl Win {
                             practice_row(ui, f, &t(crate::house::i18n::Key::CandsPractice), &nets);
                             let law = match j.law() {
                                 Ok(v) => crate::house::i18n::filln(crate::house::i18n::Key::CandsVersion, &[&v.to_string()]),
-                                Err(u) => format!("{} · {}", t(crate::house::i18n::Key::CandsLawUnread), unread_word(lang, &u)),
+                                Err(u) => format!("{} · {}", t(crate::house::i18n::Key::CandsLawUnread), crate::house::seller::unread_word(lang, &u)),
                             };
                             f.info(ui, &t(crate::house::i18n::Key::CandsLaw), card::Show::Text(&format!("{law} · {}", crate::house::i18n::filln(crate::house::i18n::Key::CandsPublished, &[&date_of(j.published)]))));
                             f.info(ui, &t(crate::house::i18n::Key::CandsAccept), card::Show::Text(&if j.accepting { t(crate::house::i18n::Key::CandsAccepting) } else { t(crate::house::i18n::Key::CandsPaused) }));
@@ -419,26 +419,9 @@ fn law_word(lang: crate::lang::Lang, version: Option<u64>, unread: Option<&eravo
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     match (unread, version) {
         (None, Some(v)) => format!("{} {}", t(crate::house::i18n::Key::CandsLaw), crate::house::i18n::filln_in(lang, crate::house::i18n::Key::CandsVersion, &[&v.to_string()])),
-        (Some(u), _) => format!("{} · {}", t(crate::house::i18n::Key::CandsLawUnread), unread_word(lang, u)),
-        (None, None) => format!("{} · {}", t(crate::house::i18n::Key::CandsLawUnread), unread_word(lang, &eravon_cands::judge::Unread::NoVersion)),
+        (Some(u), _) => format!("{} · {}", t(crate::house::i18n::Key::CandsLawUnread), crate::house::seller::unread_word(lang, u)),
+        (None, None) => format!("{} · {}", t(crate::house::i18n::Key::CandsLawUnread), crate::house::seller::unread_word(lang, &eravon_cands::judge::Unread::NoVersion)),
     }
-}
-
-fn unread_word(lang: crate::lang::Lang, u: &eravon_cands::judge::Unread) -> String {
-    use eravon_cands::judge::Unread;
-    crate::house::i18n::get(
-        lang,
-        match u {
-            Unread::Ledger(_) => crate::house::i18n::Key::CandsUnreadLedger,
-            Unread::Stranger => crate::house::i18n::Key::CandsUnreadStranger,
-            Unread::Undecided => crate::house::i18n::Key::CandsUnreadNotIn,
-            Unread::Broken => crate::house::i18n::Key::CandsUnreadBroken,
-            Unread::Discarded => crate::house::i18n::Key::CandsUnreadDiscarded,
-            Unread::GuildTrack => crate::house::i18n::Key::ErrEACTGUILDTRACK,
-            Unread::NoVersion => crate::house::i18n::Key::CandsUnreadNoVersion,
-        },
-    )
-    .0
 }
 
 fn resign_line(lang: crate::lang::Lang, items: &[String]) -> String {

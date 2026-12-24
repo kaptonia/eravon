@@ -113,6 +113,48 @@ mod tests {
     }
 
     #[test]
+    fn a_seller_without_the_order_s_receipt_here_is_still_shown_the_settle_sheet() {
+        if !alone("a_seller_without_the_order_s_receipt_here_is_still_shown_the_settle_sheet", "ERAVON_WEB_LIVE_SETTLE") {
+            return;
+        }
+        let (root, mut sh, k) = home("settle");
+        let data = sh.desk.data.clone();
+        if sh.home.is_none() {
+            let h = crate::home::Home::open_or_create(std::path::Path::new(&data)).expect("the data folder opens");
+            if sh.lock.is_none() {
+                sh.lock = Some(crate::lock::take(&h).expect("the lock"));
+            }
+            sh.home = Some(h);
+        }
+        eravon_vault::store::change_home(&data, &k.seller, |h| {
+            eravon_vault::chains::only(h, eravon_seal::ground::Chain { nodes: vec!["http://127.0.0.1:1".into()], ..eravon_seal::ground::Chain::new(1, eravon_seal::ground::Standing::Earlier, [0x11; 20], 0) });
+        })
+        .expect("a home");
+        let mut row = crate::house::shown::bo::tests::row(eravon_orders::status::Word::JudgeOverdue, 1).row;
+        row.record = String::new();
+        row.decimals = Some(6);
+        let wire = crate::house::orders::wire_on(&data, &k.seller, 1).expect("a wire");
+        let (mut detail, _) = eravon_cli::deskops::orderpage::read_detail(&data, &k.seller, &crate::house::orders::sw(&wire), &row);
+        let n = eravon_terms::u256::U256::from_u64;
+        detail.advance = Some(Ok(eravon_dispute::refund::Settling { due: eravon_watch::pool::Due::Resigned, received: Some(eravon_dispute::refund::Received { buyer: n(5_000_000), seller: n(21_200_000), judge: n(0) }) }));
+        let mut os = crate::house::orders::Orders { me: k.seller.clone(), table: Some(Ok(vec![row.clone()])), sel: Some(row.instance.clone()), sel_chain: Some(1), advance_ask: true, ..Default::default() };
+        os.open.detail = Some(detail);
+        assert!(os.order.is_none(), "no receipt of this order is kept here");
+        let mut d = WinDrive::start(sh, None).expect("the window starts");
+        d.shell_mut().desk.addr = k.seller.clone();
+        d.shell_mut().desk.sh.set_seat(Seat::Seller);
+        d.shell_mut().go_page_now(Some(crate::house::seller::Page::Orders));
+        for _ in 0..40 {
+            d.shell_mut().desk.sh.set_seat(Seat::Seller);
+            d.shell_mut().desk.sh.seller.orders = Some(os.clone());
+            d.frames(1);
+        }
+        let said = d.texts();
+        assert!(said.contains("21.2"), "victim: a seller on another computer who presses Settle and sees nothing happen: {said}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_proof_is_signed_by_whichever_key_here_holds_the_address_and_nothing_else_moves() {
         if !alone("a_proof_is_signed_by_whichever_key_here_holds_the_address_and_nothing_else_moves", "ERAVON_WEB_LIVE_PROVE") {
             return;
@@ -123,7 +165,7 @@ mod tests {
         let disk = || {
             let mut m = std::collections::BTreeMap::new();
             files(&root, &mut m);
-            m.retain(|k, _| !k.ends_with("/identity.json"));
+            m.retain(|k, _| std::path::Path::new(k).file_name() != Some(std::ffi::OsStr::new("identity.json")));
             m
         };
         let data = root.join("data").display().to_string();

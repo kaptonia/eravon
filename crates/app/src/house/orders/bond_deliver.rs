@@ -1,7 +1,7 @@
 use super::*;
 
-pub(super) fn post_of<'a>(key: &Key, addr: &'a str, w: &'a eravon_cli::shared::Wire) -> Option<ShellPost<'a>> {
-    key.get().map(|k| ShellPost { key: k, addr, w, sent: None, opts: Default::default(), moved: None, ours: Vec::new() })
+pub(super) fn post_of<'a>(data: &'a str, key: &Key, addr: &'a str, w: &'a eravon_cli::shared::Wire) -> Option<ShellPost<'a>> {
+    key.get().map(|k| ShellPost { data, key: k, addr, w, sent: None, opts: Default::default(), moved: None, ours: Vec::new() })
 }
 
 pub(super) fn locked() -> Said {
@@ -186,7 +186,7 @@ impl Orders {
         };
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
         let r = deliver::sheet(&m.path, addr, &o, w.chain_id, &w.logic, note).and_then(|s| {
-            let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
+            let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
             deliver::claim(data, seam::WRITER, now, addr, &sw(&w), &o, &s, &m.method, &m.note, &mut p)
         });
         self.said = Some(match r {

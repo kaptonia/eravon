@@ -123,6 +123,7 @@ pub enum Walk {
     Retype(String, String),
     Cells(Vec<String>),
     FromLink(u64),
+    Wheel(f32),
 }
 
 pub fn probe_walk(ctx: &egui::Context, shell: Shell, place: Place, walk: &[Walk], width: f32, height: f32) -> (Shell, Vec<Vec<String>>) {
@@ -131,13 +132,28 @@ pub fn probe_walk(ctx: &egui::Context, shell: Shell, place: Place, walk: &[Walk]
 }
 
 pub fn probe_walk_cells(ctx: &egui::Context, shell: Shell, place: Place, walk: &[Walk], width: f32, height: f32) -> (Shell, Vec<Vec<String>>, Vec<String>) {
+    walked(ctx, shell, place, walk, egui::vec2(width, height), |out| texts_of(out).into_iter().map(|d| d.text).collect())
+}
+
+pub fn probe_walk_sight(ctx: &egui::Context, shell: Shell, place: Place, walk: &[Walk], width: f32, height: f32) -> Vec<Vec<String>> {
+    let in_sight = |out: &egui::FullOutput| {
+        let of = |c: &egui::epaint::ClippedShape| match &c.shape {
+            egui::Shape::Text(s) if c.clip_rect.contains(s.visual_bounding_rect().center()) => Some(s.galley.job.text.clone()),
+            _ => None,
+        };
+        out.shapes.iter().filter_map(of).collect()
+    };
+    walked(ctx, shell, place, walk, egui::vec2(width, height), in_sight).1
+}
+
+fn walked(ctx: &egui::Context, shell: Shell, place: Place, walk: &[Walk], size: egui::Vec2, read: impl Fn(&egui::FullOutput) -> Vec<String>) -> (Shell, Vec<Vec<String>>, Vec<String>) {
     let role = shell.settings.role;
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(place, role));
     ux.wizard_asked = true;
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
-    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
     let mut clock = 0.0;
     let mut run = |win: &mut Win, events: Vec<egui::Event>| -> egui::FullOutput {
         clock += 0.1;
@@ -169,11 +185,14 @@ pub fn probe_walk_cells(ctx: &egui::Context, shell: Shell, place: Place, walk: &
             }
             Walk::Cells(cells) => win.chain_cells_put(chainpages::CellsAt::Sheet, cells.clone()),
             Walk::FromLink(chain) => win.open_add_chain(*chain, 0.0),
+            Walk::Wheel(by) => {
+                let _ = run(&mut win, vec![egui::Event::PointerMoved(screen.center()), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, *by), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move }]);
+            }
         }
         for _ in 0..6 {
             out = run(&mut win, Vec::new());
         }
-        said.push(texts_of(&out).into_iter().map(|d| d.text).collect());
+        said.push(read(&out));
     }
     let cells = std::mem::take(&mut win.typed.chain_cells);
     (win.shell, said, cells)
@@ -811,4 +830,55 @@ pub fn probe_update_notice(ctx: &egui::Context, shell: Shell, steps: Vec<NoticeS
         seen.push(frame(&win));
     }
     (win.shell, seen)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Repicked {
+    pub sheet: &'static str,
+    pub shown: bool,
+    pub after: bool,
+    pub reopened: bool,
+    pub path: String,
+}
+
+pub fn probe_backup_repick(ctx: &egui::Context, shell: Shell, f: &crate::fault::Fault, to: &str, width: f32, height: f32) -> (Shell, Vec<Repicked>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Settings(Section::Data), role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut reads = |win: &mut Win| -> bool {
+        let mut seen = false;
+        for _ in 0..8 {
+            clock += 0.1;
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+            let out = ctx.run_ui(input, |ui| win.draw(ui));
+            seen = texts_of(&out).iter().any(|d| d.text.contains(f.human()));
+        }
+        seen
+    };
+    let mut got = Vec::new();
+    for (sheet, salt, which) in [("peek", "bk-peek", Bk::Peek), ("restore", "bk-restore", Bk::Restore(RestoreFrom::Settings))] {
+        let mut one = Repicked { sheet, ..Default::default() };
+        win.bk_open(which);
+        win.ux.bk_path = "/backups/one.eravon".into();
+        win.shell.failed.insert(crate::task::Kind::Backup, f.clone());
+        one.shown = reads(&mut win);
+        let pass = eravon_ui::motion::pass(ctx);
+        ctx.data_mut(|d| d.get_temp_mut_or_default::<PathMail>(path_mail()).answer = Some((egui::Id::new(("eravon-foot-pick", salt)), to.to_string(), pass)));
+        one.after = reads(&mut win);
+        one.path = win.ux.bk_path.clone();
+        win.shell.failed.insert(crate::task::Kind::Backup, f.clone());
+        win.ux.bk_close();
+        win.bk_open(which);
+        one.reopened = reads(&mut win);
+        win.ux.bk_close();
+        win.shell.failed.remove(&crate::task::Kind::Backup);
+        let _ = reads(&mut win);
+        got.push(one);
+    }
+    (win.shell, got)
 }

@@ -100,6 +100,14 @@ impl Cands {
         }
     }
 
+    pub fn again(from: &Cands, data: &str, addr: &str, f: &Field, now: u64, shown: &[std::sync::Arc<eravon_chain::recall::Recall>]) -> Cands {
+        let got = Cands::kept(data, addr, f, now, from.tab, shown);
+        if got.unread {
+            return from.clone();
+        }
+        Cands { rows: got.rows, chains: got.chains, ..from.clone() }
+    }
+
     pub fn local(data: &str, addr: &str, tab: Side) -> Cands {
         let rows = eravon_cands::table::read(data, addr)
             .map(|rows| rows.into_iter().map(|r| Brief { row: r.row, state: Err(eravon_cands::fault::Absent::Unreachable(String::new())), warn: None, flaw: r.flaw, on: Vec::new() }).collect())
@@ -152,6 +160,9 @@ impl Cands {
                 if let Ok(rows) = self.rows.as_mut() {
                     if let Some(b) = rows.iter_mut().find(|b| b.row.address == d.0.address) {
                         b.state = d.1.as_ref().map(eravon_cands::view::summary_of).map_err(Clone::clone);
+                        if let (Ok(s), Some(o)) = (&b.state, b.on.iter_mut().find(|o| o.chain == chain)) {
+                            o.state = s.clone();
+                        }
                     }
                 }
                 self.detail = Some(d);

@@ -187,6 +187,14 @@ fn save(sh: &mut Shell) -> Said {
     Ok("保存".into())
 }
 
+fn start_clean(sh: &mut Shell) {
+    let Some(g) = sh.desk.sh.seller.goods.as_mut() else { return };
+    g.said = None;
+    for v in g.shown.iter_mut().flat_map(|s| s.pieces.iter_mut()).filter_map(|p| p.view.as_mut().ok()) {
+        v.fault = None;
+    }
+}
+
 fn pass(sh: &mut Shell, step: Step) -> Said {
     use crate::house::seller::goods::Pass;
     let held = goods(sh)?.pass.clone();
@@ -195,11 +203,16 @@ fn pass(sh: &mut Shell, step: Step) -> Said {
     let said = match (step, held) {
         (Step::PePublishCancel, Some(_)) => {
             let unposted = word(crate::house::i18n::Key::GoodsPostPending);
-            goods(sh)?.post_cancel(&unposted);
+            if sh.steps_gone().contains(&"goods-save") {
+                goods(sh)?.pass = None;
+            } else {
+                goods(sh)?.post_cancel(&unposted);
+            }
             word(crate::house::i18n::Key::CfBack)
         }
         (Step::PePublishGo | Step::PePublishSend, Some(Pass::Gas { .. })) => {
             let ok = word(crate::house::i18n::Key::GoodsPublished);
+            start_clean(sh);
             sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| gd.publish_send(data, addr, field, now, signer, &key, &ok));
             word(crate::house::i18n::Key::GoodsPublish)
         }
@@ -276,15 +289,23 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
     }
     if a.step == Step::PdPost {
         let ok = word(crate::house::i18n::Key::GoodsPostedSaid);
+        start_clean(sh);
         let chain = asked;
         sh.spawn_goods_at(Site::Page, move |gd, data, addr, field, signer| gd.post(data, addr, field, now, signer, &key, chain, &ok));
         sh.desk.tr.push(Step::PdPost, eravon_goods::mark::FEATURE, id.clone());
         return Ok(format!("上板 {id}"));
     }
+    if a.opt("ask") == Some("true") {
+        goods(sh)?.revoke_gas = None;
+        sh.spawn_goods_at(Site::Sheet("goods-confirm"), move |gd, data, addr, _field, _signer| gd.revoke_ask(data, addr, now));
+        sh.desk.tr.push(Step::PdRevoke, eravon_goods::mark::FEATURE, id.clone());
+        return Ok(format!("下架单 {id}"));
+    }
     let done = word(crate::house::i18n::Key::GoodsRevokedNow);
     let at = word(crate::house::i18n::Key::OrdersProposalAt);
     let home = sh.desk.sh.seller.field.home.clone();
     let dir = a.opt("dir").map(str::to_string);
+    start_clean(sh);
     sh.spawn_goods_at(Site::Sheet("goods-confirm"), move |gd, data, addr, _field, signer| {
         let live = || signer.live();
         let d = match dir {
@@ -423,6 +444,13 @@ fn edit(sh: &mut Shell, a: &Act) -> Said {
                 eravon_goods::opening::set_auto_relist(&data, crate::house::seam::WRITER, &addr, now, &id, on).map_err(|x| format!("{}:{}", x.name(), x.detail()))?;
                 if let Some(st) = e.stored.as_mut() {
                     st.auto_relist = on;
+                }
+            }
+            if let (eravon_goods::draft::MAX_COUNT, Some(id)) = (k.as_str(), e.id.clone().filter(|i| eravon_goods::goods::on_disk(&data, &addr, i))) {
+                let n = e.draft.max_count;
+                eravon_goods::opening::set_max_count(&data, crate::house::seam::WRITER, &addr, now, &id, n).map_err(|x| format!("{}:{}", x.name(), x.detail()))?;
+                if let Some(st) = e.stored.as_mut() {
+                    st.max_count = n;
                 }
             }
             format!("{k} 改成 {} 字", v.chars().count())

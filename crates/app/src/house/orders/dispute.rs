@@ -88,7 +88,7 @@ impl Orders {
                 return;
             }
         };
-        let Some(mut p) = post_of(key, addr, &w) else {
+        let Some(mut p) = post_of(data, key, addr, &w) else {
             self.said = Some(locked());
             return;
         };
@@ -127,7 +127,7 @@ impl Orders {
 
     pub fn evidence_kit_begin(&mut self, kit: Option<String>) {
         let Some(m) = self.open.evidence.as_mut() else { return };
-        let listed = |id: &str| m.kits.as_ref().is_ok_and(|ks| ks.iter().any(|(k, _, _)| k == id));
+        let listed = |id: &str| m.kits.as_ref().is_ok_and(|ks| ks.iter().any(|k| k.id == id));
         if kit.as_deref().is_some_and(|k| !listed(k)) {
             return;
         }
@@ -235,7 +235,7 @@ impl Orders {
             }
             return;
         }
-        let Some(mut p) = post_of(key, addr, &w) else {
+        let Some(mut p) = post_of(data, key, addr, &w) else {
             self.said = Some(locked());
             return;
         };
@@ -328,8 +328,11 @@ impl Orders {
             settle::remember(data, seam::WRITER, now, addr, &o, &of).map_err(said)?;
             let case_id = eravon_standard::order::b32_of("案号", &o.case_id).map_err(|e| Said::bad(&e.name(), e.detail()))?;
             let call = settle::post_call(&case_id, &of.bytes).map_err(said)?;
-            let tx = eravon_cli::send::deliver_key(&|| Ok(k), &eravon_cli::send::Opts::default(), &w, addr, &call, "0")
-                .map_err(|e| Said::bad(e.name(), e.detail()))?
+            let tag = eravon_wallet::tx::Tag::of(eravon_wallet::tx::Kind::Settle, &o.instance);
+            let opts = named_tx(data, addr, &eravon_cli::send::Opts::default(), &call, Some(tag.clone()));
+            let sent = eravon_cli::send::deliver_key(&|| Ok(k), &opts, &w, addr, &call, "0").map_err(|e| Said::bad(e.name(), e.detail()))?;
+            kept_tx(data, addr, &w, &call, &sent.tx_hash, Some(tag));
+            let tx = sent
                 .outcome()
                 .map_err(|(n, d)| Said::bad(&n, d))?;
             settle::posted(&sw(&w), &tx, &case_id, &of.bytes).map_err(said)?;
@@ -387,7 +390,7 @@ impl Orders {
                 return;
             }
         };
-        let Some(mut p) = post_of(key, addr, &w) else {
+        let Some(mut p) = post_of(data, key, addr, &w) else {
             self.said = Some(locked());
             return;
         };
@@ -409,7 +412,7 @@ impl Orders {
     }
 
     pub(super) fn dispute_tick(&mut self, data: &str, addr: &str, now: u64, key: &Key, w: &eravon_cli::shared::Wire, o: &Order) {
-        let mut p = post_of(key, addr, w);
+        let mut p = post_of(data, key, addr, w);
         let company = crate::house::orders::company_mode(data, addr).is_some();
         let got = tick::tick(data, seam::WRITER, now, addr, &sw(w), o, p.as_mut().map(|x| x as &mut dyn Post), company);
         match got {
@@ -464,7 +467,7 @@ impl Orders {
             let kits = match &e.kits {
                 Ok(ks) => Out::A(
                     ks.iter()
-                        .map(|(id, note, n)| Out::O(vec![("contents", Out::N(*n)), ("id", Out::S(id.clone())), ("note", Out::S(note.clone()))]))
+                        .map(|k| Out::O(vec![("contents", Out::N(k.count)), ("id", Out::S(k.id.clone())), ("note", Out::S(k.note.clone()))]))
                         .collect(),
                 ),
                 Err(s) => s.out(),

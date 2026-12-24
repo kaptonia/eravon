@@ -198,7 +198,7 @@ fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Res
             match o.state {
                 State::Ready => out.push(note(Kind::Arrived, &name, &r.instance, fill1(Key::HomeNoteArrived, &name), 0)),
                 State::PendingConsent => out.push(note(Kind::Arrived, &name, &r.instance, fill1(Key::HomeNoteArrivedConsent, &name), 0).waiting()),
-                State::DepositShort => out.push(note(Kind::Deposit, &name, &r.instance, format!("{name} · {}", o.note), 0)),
+                State::DepositShort => out.push(note(Kind::Deposit, &name, &r.instance, format!("{name} · {}", eravon_vault::lang::t(Key::OrdersStateDepositShort)), 0)),
                 _ => {}
             }
             if !o.notice.is_empty() {
@@ -421,6 +421,7 @@ mod tests {
             past: false,
             logic: String::new(),
             series: None,
+            unread: None,
         }
     }
 

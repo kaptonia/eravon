@@ -208,8 +208,15 @@ pub fn opens_for(data: &str, me: &str, d: &Deal) -> Opens {
     own_opens(data, me, &a1::order::hex_of(&d.o.offer.terms_hash))
 }
 
-pub fn draw(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &mut Order, post: Option<&mut dyn Post>) -> Result<Option<(&'static str, String)>, Why> {
-    let mut sent = None;
+#[derive(Default)]
+pub struct Drew {
+    pub sent: Option<(&'static str, String)>,
+    pub refused: Told,
+    pub unsure: Told,
+}
+
+pub fn draw(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &mut Order, post: Option<&mut dyn Post>) -> Result<Drew, Why> {
+    let mut drew = Drew::default();
     if let Ok(d) = poll::deal(data, me, o, w)
         && d.guild
         && let Some(call) = crate::pool::draw_due(w, &o.instance)?
@@ -219,15 +226,18 @@ pub fn draw(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &mut 
             Some(p) => match crate::pool::drawn_elsewhere(p.post(&call), || crate::pool::still_due(w, &o.instance)) {
                 Ok(Some(tx)) => {
                     o.note = format!("已抽签:{tx}");
-                    sent = Some(("redraw", tx));
+                    drew.sent = Some(("redraw", tx));
                 }
                 Ok(None) => {}
-                Err((n, detail)) => o.note = format!("抽签未发:{n}:{detail}"),
+                Err((n, detail)) => {
+                    o.note = missed("抽签未发", &n, &detail, false);
+                    (drew.refused, drew.unsure) = told(n, detail);
+                }
             },
         }
         order::save(data, writer, now, me, o, &[])?;
     }
-    Ok(sent)
+    Ok(drew)
 }
 
 pub fn draw_round(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, post: &mut dyn Post) -> Result<Vec<(String, Result<String, Why>)>, Why> {
@@ -242,8 +252,8 @@ pub fn draw_round(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, po
             continue;
         }
         match draw(data, writer, now, me, w, &mut o, Some(&mut *post)) {
-            Ok(Some((_, tx))) => out.push((o.id.clone(), Ok(tx))),
-            Ok(None) => {}
+            Ok(Drew { sent: Some((_, tx)), .. }) => out.push((o.id.clone(), Ok(tx))),
+            Ok(_) => {}
             Err(e) => out.push((o.id.clone(), Err(e))),
         }
     }
@@ -254,7 +264,24 @@ pub struct Ticked {
     pub order: Order,
     pub sent: Option<(&'static str, String)>,
     pub refused: Option<(String, String)>,
+    pub unsure: Option<(String, String)>,
     pub landed: Option<(String, String)>,
+}
+
+impl Ticked {
+    fn still(order: Order) -> Ticked {
+        Ticked { order, sent: None, refused: None, unsure: None, landed: None }
+    }
+
+    pub fn undone(&self) -> Option<&(String, String)> {
+        self.refused.as_ref().or(self.unsure.as_ref()).filter(|_| self.sent.is_none())
+    }
+}
+
+type Told = Option<(String, String)>;
+
+fn told(n: String, detail: String) -> (Told, Told) {
+    if sent_anyway(&n) { (None, Some((n, detail))) } else { (Some((n, detail)), None) }
 }
 
 fn deploy_call(w: &Wire<'_>, d: &Deal) -> Result<a1::call::Call, Why> {
@@ -381,7 +408,7 @@ pub fn bump(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, id: &str
         }
     };
     order::save(data, writer, now, me, &o, &[])?;
-    Ok(Ticked { order: o, sent: None, refused, landed: None })
+    Ok(Ticked { order: o, sent: None, refused, landed: None, unsure: None })
 }
 
 fn mined(o: &mut Order, what: &str, tx: &str) {
@@ -406,7 +433,7 @@ fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Orde
     if let Err(gap) = nonce_gap(w, &from, at.nonce) {
         o.note = format!("未发送:{}:{}", gap.0, gap.1);
         order::save(data, writer, now, me, &o, &[])?;
-        return Ok(Ticked { order: o, sent: None, refused: Some(gap), landed: None });
+        return Ok(Ticked { refused: Some(gap), ..Ticked::still(o) });
     }
     let d = poll::deal(data, me, &o, w)?;
     let (call, what) = match what.as_str() {
@@ -419,7 +446,7 @@ fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Orde
         _ => (deploy_call(w, &d)?, PENDING_DEPLOY),
     };
     let mut sent = None;
-    let mut refused = None;
+    let (mut refused, mut unsure): (Told, Told) = (None, None);
     let mut l = Landing::new(data, writer, now, me, &o, what);
     let got = match how {
         Again::Bump => replace(p, &call, &at, &mut |tx, b| l.land(tx, b)),
@@ -447,9 +474,7 @@ fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Orde
             let landed = l.keep_unless_refused(&mut o, &(n.clone(), detail.clone()));
             held(&mut o, &n, what, p);
             o.note = missed(if how == Again::Bump { "加价重发未成" } else { "未发送" }, &n, &detail, landed);
-            if !sent_anyway(&n) {
-                refused = Some((n, detail));
-            }
+            (refused, unsure) = told(n, detail);
         }
     }
     let saved = order::save(data, writer, now, me, &o, &[]);
@@ -459,7 +484,7 @@ fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Orde
         }
         None => saved?,
     }
-    Ok(Ticked { order: o, sent, refused, landed: None })
+    Ok(Ticked { order: o, sent, refused, unsure, landed: None })
 }
 
 fn replace(p: &mut dyn Post, call: &a1::call::Call, at: &Broadcast, land: Land<'_>) -> Result<String, Why> {
@@ -628,12 +653,12 @@ pub fn tick(
     let Some(_turn) = Turn::take(data, me, id, if asked { TURN_WAIT } else { std::time::Duration::ZERO }) else {
         let mut o = order::load(data, me, id)?;
         o.note = if asked { format!("未发送:{TURN_BUSY}:{TURN_BUSY_SAYS}") } else { TURN_NOTE.to_string() };
-        return Ok(Ticked { order: o, sent: None, refused: asked.then(|| (TURN_BUSY.to_string(), TURN_BUSY_SAYS.to_string())), landed: None });
+        return Ok(Ticked { refused: asked.then(|| (TURN_BUSY.to_string(), TURN_BUSY_SAYS.to_string())), ..Ticked::still(o) });
     };
     let mut landed = None;
     let mut o = order::load(data, me, id)?;
     if poll::past_held(data, me, &o) {
-        return Ok(Ticked { order: o, sent: None, refused: None, landed: None });
+        return Ok(Ticked::still(o));
     }
     if crate::units::of(&o).is_none() {
         let th = order::part(data, me, &o.id, &order::part_receipt())
@@ -647,13 +672,13 @@ pub fn tick(
     }
     if o.state == State::Deployed {
         if opens == Opens::Read {
-            return Ok(Ticked { order: o, sent: None, refused: None, landed: None });
+            return Ok(Ticked::still(o));
         }
-        let sent = draw(data, writer, now, me, w, &mut o, post)?;
-        return Ok(Ticked { order: o, sent, refused: None, landed: None });
+        let Drew { sent, refused, unsure } = draw(data, writer, now, me, w, &mut o, post)?;
+        return Ok(Ticked { order: o, sent, refused, unsure, landed: None });
     }
     if matches!(o.state, State::Cancelled) || (matches!(o.state, State::Expired | State::Revoked) && !o.expire_tx.is_empty()) {
-        return Ok(Ticked { order: o, sent: None, refused: None, landed: None });
+        return Ok(Ticked::still(o));
     }
     let mut post = post;
     if let Some((what, tx)) = o.pending() {
@@ -667,15 +692,15 @@ pub fn tick(
             Seen::Held => {
                 o.note = format!("已发出 {tx},等待上链;不重发");
                 order::save(data, writer, now, me, &o, &[])?;
-                return Ok(Ticked { order: o, sent: None, refused: None, landed: None });
+                return Ok(Ticked { unsure: Some(("E_V_UNCONFIRMED".to_string(), o.note.clone())), ..Ticked::still(o) });
             }
             Seen::Unused => {
                 return match (post.take(), opens) {
-                    (_, Opens::Read) => Ok(Ticked { order: o, sent: None, refused: None, landed: None }),
+                    (_, Opens::Read) => Ok(Ticked::still(o)),
                     (None, _) => {
                         o.note = NO_KEY_NOTE.to_string();
                         order::save(data, writer, now, me, &o, &[])?;
-                        Ok(Ticked { order: o, sent: None, refused: Some(("E_VAULT_LOCKED".to_string(), NO_KEY_NOTE.to_string())), landed: None })
+                        Ok(Ticked { refused: Some(("E_VAULT_LOCKED".to_string(), NO_KEY_NOTE.to_string())), ..Ticked::still(o) })
                     }
                     (Some(p), _) => again(data, writer, now, me, w, o, p, Again::Lost),
                 };
@@ -699,7 +724,7 @@ pub fn tick(
     o.gap = gap;
     o.note = note;
     let mut sent = None;
-    let mut refused: Option<(String, String)> = None;
+    let (mut refused, mut unsure): (Told, Told) = (None, None);
     let full = state == State::Ready && !d.past && opens != Opens::Read && crate::limit::full(data, me, &a1::order::hex_of(&d.o.offer.terms_hash));
     match state {
         State::Ready if d.past => {
@@ -736,7 +761,7 @@ pub fn tick(
                             held(&mut o, &n, PENDING_INIT, p);
                         }
                         o.note = missed("未发送", &n, &detail, landed);
-                        refused = (!sent_anyway(&n)).then(|| (n.clone(), detail.clone()));
+                        (refused, unsure) = told(n, detail);
                     }
                 }
             }
@@ -756,7 +781,7 @@ pub fn tick(
                         held(&mut o, &n, PENDING_EXPIRE, p);
                     }
                     o.note = missed("退回买家未发送", &n, &detail, landed);
-                    refused = (!sent_anyway(&n)).then(|| (n.clone(), detail.clone()));
+                    (refused, unsure) = told(n, detail);
                 }
             },
         },
@@ -775,7 +800,7 @@ pub fn tick(
         }
         None => saved?,
     }
-    Ok(Ticked { order: o, sent, refused, landed })
+    Ok(Ticked { order: o, sent, refused, unsure, landed })
 }
 
 fn not_past(data: &str, me: &str, o: &Order) -> Result<(), Why> {
@@ -840,7 +865,7 @@ mod void_tests {
 
 #[cfg(test)]
 mod missed_tests {
-    use super::{missed, missed_parts};
+    use super::{missed, missed_parts, told};
 
     #[test]
     fn a_note_of_a_send_not_made_reads_back_as_its_refusal() {
@@ -849,6 +874,9 @@ mod missed_tests {
         let back = missed("退回买家未发送", "E_CHAIN_EXECUTION", "reverted", false);
         assert_eq!(missed_parts(&back), Some(("E_CHAIN_EXECUTION", "reverted")));
         assert_eq!(missed_parts(&missed("未发送", "E_V_UNCONFIRMED", "x", false)), None, "sent, waiting to be confirmed");
+        let (refused, unsure) = told("E_V_UNCONFIRMED".into(), "0xabc".into());
+        assert!(refused.is_none() && unsure.is_some(), "victim: a seller's window turning red over an opening that is only waiting for its block");
+        assert_eq!(told("E_A1_PRECHECK".into(), "x".into()).0.map(|e| e.0), Some("E_A1_PRECHECK".into()));
         assert_eq!(missed_parts(&missed("未发送", "E_CHAIN_FUNDS", "x", true)), None, "signed and kept: outcome unknown");
         assert_eq!(missed_parts(super::NO_KEY_NOTE), None);
         assert_eq!(missed_parts("未发送:E_A1_PAST_LISTING"), Some(("E_A1_PAST_LISTING", "")));

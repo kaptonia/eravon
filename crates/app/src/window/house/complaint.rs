@@ -124,7 +124,7 @@ impl Win {
             card::section(ui, &t(K::CpFiles), "", |ui| {
                 card::form(ui, |ui, f| {
                     if form.files.is_empty() {
-                        f.info(ui, &t(K::CpFiles), card::Show::Empty(&t(K::CpFilesNone)));
+                        f.info(ui, "", card::Show::Empty(&t(K::CpFilesNone)));
                     }
                     for (i, (k, p)) in form.files.iter().enumerate() {
                         f.with(ui, &last_of(p), "", |ui| {

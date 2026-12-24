@@ -721,6 +721,51 @@ mod group_tests {
     }
 
     #[test]
+    fn a_link_nobody_can_pay_by_is_not_among_the_links_that_still_sell() {
+        let at = home(&[1]);
+        let base = crate::next::tests::sample();
+        let doc = |v: u64| base.replace("\"nonce\":7", &format!("\"nonce\":{}", 6 + v));
+        let put = |id: &str, versions: &[(u64, String, bool)]| {
+            let s = eravon_vault::store::open_write(&at.data, "goods-test", NOW).expect("writable");
+            for (v, terms, down) in versions {
+                let mut fields = vec![(field::TERMS_HASH.to_string(), format!("0x{v:064x}"))];
+                if *down {
+                    fields.push((field::REVOKED.to_string(), "0xdead".into()));
+                }
+                s.put(&at.me, Kind::TermsDocument, &format!("terms-{id}-v{v}"), &fields, &[(PART_TERMS.to_string(), terms.clone().into_bytes())], NOW).expect("the terms");
+                s.put(&at.me, Kind::Payload, &listing_id(id, *v), &[(field::VERSION.to_string(), v.to_string()), (field::EXPIRY.to_string(), (NOW + 100).to_string()), (field::LINK.to_string(), format!("eravon://open?e={v}")), (field::POSTED_TX.to_string(), "0x1".into()), (field::POSTED_HASH.to_string(), "0x2".into())], &[], NOW).expect("the listing");
+            }
+            let last = versions.last().map(|(v, ..)| *v).unwrap_or_default();
+            s.put(&at.me, Kind::Product, id, &[(field::DRAFT.to_string(), "false".into()), (field::VERSION.to_string(), last.to_string()), (field::CHAIN.to_string(), "1".into()), (field::LISTED.to_string(), "true".into())], &[(PART_DRAFT.to_string(), Draft::default().seal())], NOW).expect("the product");
+        };
+        let sells = |id: &str| view(&at.data, &at.me, id, NOW).expect("reads").links.iter().map(|l| l.version).collect::<Vec<_>>();
+        put("p1", &[(1, doc(1), true), (2, doc(2), false), (3, doc(3), false)]);
+        assert_eq!(sells("p1"), [3, 2], "victim: a seller told that a version taken down on the chain still takes orders; the one signed for the same judges does");
+        let moved = |v: u64| doc(v).replace("0xcd447e35b8b6d8fe442e3d437204e52db2221a58008a05a6c4647159c324c985", "0x1d447e35b8b6d8fe442e3d437204e52db2221a58008a05a6c4647159c324c985");
+        put("p2", &[(1, doc(1), false), (2, moved(2), false)]);
+        assert_eq!(sells("p2"), [2], "victim: a seller told the old link still sells once its judges published anew, while no buyer can pay by it");
+    }
+
+    #[test]
+    fn a_take_down_sends_one_for_the_version_on_sale_and_one_for_each_older_one_still_payable() {
+        let at = home(&[1]);
+        let base = crate::next::tests::sample();
+        let s = eravon_vault::store::open_write(&at.data, "goods-test", NOW).expect("writable");
+        for (v, until) in [(1u64, NOW - 1), (2, NOW + 100), (3, NOW + 100)] {
+            let terms = base.replace("\"nonce\":7", &format!("\"nonce\":{}", 6 + v));
+            s.put(&at.me, Kind::TermsDocument, &format!("terms-p1-v{v}"), &[(field::TERMS_HASH.to_string(), format!("0x{v:064x}"))], &[(PART_TERMS.to_string(), terms.into_bytes())], NOW).expect("the terms");
+            s.put(&at.me, Kind::Payload, &listing_id("p1", v), &[(field::VERSION.to_string(), v.to_string()), (field::EXPIRY.to_string(), until.to_string()), (field::POSTED_TX.to_string(), "0x1".into()), (field::POSTED_HASH.to_string(), "0x2".into())], &[], NOW).expect("the listing");
+        }
+        s.put(&at.me, Kind::Product, "p1", &[(field::DRAFT.to_string(), "false".into()), (field::VERSION.to_string(), "3".into()), (field::TERMS_ID.to_string(), "terms-p1-v3".into())], &[(PART_DRAFT.to_string(), Draft::default().seal())], NOW).expect("the product");
+        drop(s);
+        let sends = |now: u64| revoke_calls(&at.data, &at.me, "p1", now).expect("listed").len();
+        assert_eq!(sends(NOW), 2, "victim: a seller who pays gas to take down a version nobody can pay any more, and is never told how many go out");
+        assert_eq!(sends(NOW + 101), 1, "once the older one lapsed too, only the version on sale");
+        revoked_recorded(&at.data, &at.me, "goods-test", NOW + 2, "p1", "0xab").expect("taken down");
+        assert_eq!(sends(NOW + 3), 1, "the one on sale is down: what is left is the older one");
+    }
+
+    #[test]
     fn a_live_listing_is_counted_only_on_its_own_chain() {
         let at = home(&[1, 10]);
         let s = eravon_vault::store::open_write(&at.data, "goods-test", NOW).expect("可写");

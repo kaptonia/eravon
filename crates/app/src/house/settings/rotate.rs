@@ -16,7 +16,7 @@ pub struct RotView {
     pub orders: usize,
     pub offers: usize,
     pub deposits: usize,
-    pub refunds: Vec<String>,
+    pub refunds: Vec<eravon_watch::kept::Kept>,
     pub handed: usize,
     pub order_ids: Vec<String>,
     pub product_ids: Vec<String>,
@@ -141,6 +141,9 @@ impl RotView {
                         rows.push((t(Key::IdRotateOrders), Cell::Figure(n.orders.to_string())));
                         rows.push((t(Key::IdRotateOffers), Cell::Figure(n.terms.to_string())));
                         rows.push((t(Key::IdRotateDeposits), Cell::Figure(n.deposits.to_string())));
+                        if let Some(kept) = kept_said(lang, chain, &self.refunds) {
+                            rows.push((t(Key::IdRotateKept), Cell::Figure(kept)));
+                        }
                         rows.push((t(Key::IdRotateCases), Cell::Figure(n.cases.to_string())));
                         if n.handed > 0 {
                             rows.push((t(Key::IdRotateHanded), Cell::Figure(n.handed.to_string())));
@@ -209,7 +212,7 @@ impl RotView {
             ("new", s(&self.new)),
             ("offers", Out::N(self.offers as u64)),
             ("productIds", Out::A(self.product_ids.iter().map(|x| s(x)).collect())),
-            ("refunds", Out::A(self.refunds.iter().map(|x| s(x)).collect())),
+            ("refunds", eravon_cli::vaultverbs::rotateverb::kept(&self.refunds)),
             ("refused", Out::A(self.refused.iter().map(|(st, n, w)| Out::O(vec![("name", s(n)), ("seat", s(st.word())), ("why", s(w))])).collect())),
             ("seriesShort", Out::A(self.series_short.iter().map(|(id, have, all)| Out::O(vec![("id", s(id)), ("listed", Out::N(*have)), ("stages", Out::N(*all))])).collect())),
             ("orderIds", Out::A(self.order_ids.iter().map(|x| s(x)).collect())),
@@ -233,6 +236,14 @@ impl RotView {
             ("unswept", Out::A(self.unswept.iter().map(|c| Out::N(*c)).collect())),
         ])
     }
+}
+
+pub fn kept_said(lang: crate::house::i18n::Lang, chain: u64, all: &[eravon_watch::kept::Kept]) -> Option<String> {
+    let on: Vec<eravon_watch::kept::Kept> = all.iter().filter(|k| k.chain == chain).cloned().collect();
+    let mut said = vec![on.len().to_string()];
+    let coins = eravon_watch::kept::sums(&on).ok()?;
+    said.extend(coins.iter().map(|(t, sum)| crate::house::coin::amount(chain, lang, &sum.to_dec(), crate::house::coin::known_decimals(chain, t), t, crate::house::coin::Form::Full)));
+    (!on.is_empty()).then(|| said.join(" \u{b7} "))
 }
 
 pub fn refused_line(lang: crate::house::i18n::Lang, name: &str, why: &str) -> String {
@@ -288,7 +299,7 @@ impl Settings {
             orders: l.orders.len(),
             offers: l.offers.len(),
             deposits: l.deposits.len(),
-            refunds: ids(l.refunds.iter().map(|r| &r.0)),
+            refunds: l.refunds.iter().map(|r| r.0.clone()).collect(),
             handed: l.handed.len(),
             order_ids: ids(l.orders.iter().map(|o| &o.0)),
             product_ids: ids(l.terms.iter().map(|t| &t.0)),

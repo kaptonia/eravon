@@ -64,6 +64,12 @@ pub enum Put {
     Refused(String),
 }
 
+pub fn unanswered(url: &str, e: &Refusal) {
+    if e.name == refuse::RELAY_DOWN && !closing(e) {
+        crate::resting::silent(url);
+    }
+}
+
 impl Relay {
     pub fn open(url: &str) -> R<Relay> {
         Relay::open_as(url, Role::Inbox)
@@ -72,6 +78,9 @@ impl Relay {
     pub fn open_as(url: &str, role: Role) -> R<Relay> {
         let asked = observe::ask(url, role, observe::OPEN);
         let r = Relay::opened(url, role);
+        if let Err(e) = &r {
+            unanswered(url, e);
+        }
         observe::done(asked, &r);
         r
     }
@@ -165,6 +174,9 @@ impl Relay {
     pub fn publish(&mut self, e: &Event, auth: Option<&[u8; 32]>, now: u64) -> R<Put> {
         let asked = observe::ask(&self.url, self.role, observe::PUBLISH);
         let r = self.published(e, auth, now);
+        if r.is_ok() {
+            crate::resting::answered(&self.url);
+        }
         match (&r, asked) {
             (Ok(Put::Refused(_)), Some(a)) => observe::said(a, observe::REFUSED, Some(refuse::RELAY_REFUSED)),
             (_, a) => observe::done(a, &r),
@@ -206,6 +218,9 @@ impl Relay {
     pub fn query(&mut self, filter: Value, keys: &[[u8; 32]], now: u64, wait: Duration) -> R<(Vec<Event>, bool)> {
         let asked = observe::ask(&self.url, self.role, observe::QUERY);
         let r = self.queried(filter, keys, now, wait);
+        if r.as_ref().is_ok_and(|(_, whole)| *whole) {
+            crate::resting::answered(&self.url);
+        }
         observe::done(asked, &r);
         r
     }
@@ -299,7 +314,10 @@ impl Live {
             let heard = self.relay.hear_wire(if out.is_empty() { left } else { Duration::ZERO })?;
             match heard {
                 Some(Said::Event(s, e)) if s == self.sub => out.push(Heard::Wrap(e)),
-                Some(Said::Eose(s)) if s == self.sub => out.push(Heard::CaughtUp),
+                Some(Said::Eose(s)) if s == self.sub => {
+                    crate::resting::answered(&self.relay.url);
+                    out.push(Heard::CaughtUp)
+                }
                 Some(Said::Closed(s, why)) if s == self.sub => {
                     if why.starts_with("auth-required:") && !self.tried_auth && !self.keys.is_empty() {
                         self.tried_auth = true;

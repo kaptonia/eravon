@@ -103,6 +103,10 @@ fn refusal_at(status: u16, said: &str) -> Refusal {
     }
 }
 
+pub fn already_held(t: &Trouble) -> bool {
+    refusal(t) == Some(Refusal::Pending)
+}
+
 pub fn refused_outright(t: &Trouble) -> bool {
     if rpc::status_of(t).is_some() {
         return false;
@@ -119,6 +123,7 @@ const INTERNAL: &str = "-32603";
 pub fn refusal(t: &Trouble) -> Option<Refusal> {
     match t {
         Trouble::Node(e) => Some(refusal_of(e)),
+        Trouble::Transport(rpc::Broke::OtherChain { .. }) => Some(Refusal::WrongChain),
         Trouble::Transport(b) => rpc::status_of(t).map(|s| refusal_at(s, &b.evidence())),
         Trouble::NotServed(_) | Trouble::Contradiction(_) => None,
     }
@@ -189,6 +194,14 @@ pub fn reverted_of(b: &[u8]) -> Reverted {
     }
 }
 
+pub type ErrorName = fn([u8; 4]) -> Option<&'static str>;
+
+static ERROR_NAMES: std::sync::OnceLock<ErrorName> = std::sync::OnceLock::new();
+
+pub fn name_errors_by(f: ErrorName) {
+    let _ = ERROR_NAMES.set(f);
+}
+
 impl Reverted {
     pub fn evidence(&self) -> String {
         match self {
@@ -197,7 +210,10 @@ impl Reverted {
                 Some(m) => format!("panic 0x{code:02x}: {m}"),
                 None => format!("panic 0x{code:02x}"),
             },
-            Reverted::Custom(sel, n) => format!("custom error {} with {n} bytes of arguments", eravon::hexfmt::encode(sel)),
+            Reverted::Custom(sel, n) => {
+                let named = ERROR_NAMES.get().and_then(|f| f(*sel)).map(|name| format!("{name} ")).unwrap_or_default();
+                format!("custom error {named}{} with {n} bytes of arguments", eravon::hexfmt::encode(sel))
+            }
             Reverted::Silent => "no reason given".into(),
             Reverted::Unreadable(h) => format!("revert data not readable: {h}"),
         }

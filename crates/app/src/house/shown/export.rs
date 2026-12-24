@@ -330,6 +330,7 @@ mod tests {
                 past: false,
                 logic: String::new(),
                 series: None,
+                unread: None,
             };
             Export { picks: Some(Ok(vec![eravon_export::pick::Pick { row, missing: Vec::new() }])), ..Export::default() }
         };

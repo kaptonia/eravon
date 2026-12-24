@@ -56,7 +56,7 @@ pub fn add_refused(shell: &Shell, chain: u64, base: &str, key: &str) -> Option<c
     };
     let key = key.trim();
     let service = target.authority();
-    if (key.is_empty() && !eravon_chain::rest::file_gives(&service)) || key.chars().any(char::is_whitespace) {
+    if (key.is_empty() && eravon_chain::rest::needs_key(base) && !eravon_chain::rest::file_gives(&service)) || key.chars().any(char::is_whitespace) {
         return Some(Fault::known(Known::SettingsShape, String::new()).worded(Some(L::NetRestKeyBad), None));
     }
     let listed = rows_of(shell, chain).iter().any(|b| eravon_chain::rest::service_key(b).is_some_and(|s| s == service));

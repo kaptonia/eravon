@@ -592,9 +592,8 @@ impl Hand {
         if let Some(d) = sh.house_wake_in() {
             due.push(d.as_millis() as u64);
         }
-        if sh.unlocked() && sh.machine.auto_lock {
-            let left = sh.desk.sh.last_input as f64 + sh.machine.auto_lock_secs as f64 - now;
-            due.push((left.max(0.5) * 1000.0) as u64);
+        if let Some(at) = crate::machine::locks_at(&sh.machine, sh.desk.sh.last_input as f64).filter(|_| sh.unlocked()) {
+            due.push(((at - now).max(0.5) * 1000.0) as u64);
         }
         if let Some(t) = sh.desk.sh.toasts.first() {
             let life = if t.tone == crate::house::seller::Tone::Bad { eravon_ui::metrics::TOAST_BAD_LIFE_SECONDS } else { eravon_ui::metrics::TOAST_LIFE_SECONDS };
@@ -647,7 +646,7 @@ impl Hand {
         crate::house::notice::log::turn(&mut self.shell);
         let goto = self.shell.desk.goto.take().map(|p| p.map_or(crate::house::seam::PAGE_HOME, Page::name).to_string());
         let section = self.shell.desk.goto_section.take().map(|s| s.as_str().to_string());
-        let wizard = std::mem::take(&mut self.shell.desk.wizard_due).then(|| format!("{:?}", crate::steps::Progress::of(&self.shell).first_open().unwrap_or(crate::nav::Step::Pin)));
+        let wizard = self.shell.wizard_wanted().then(|| format!("{:?}", crate::steps::Progress::of(&self.shell).first_open().unwrap_or(crate::nav::Step::Pin)));
         self.seat_fall();
         let changed = !landed.is_empty() || !said.is_empty() || pin.is_some() || locked || backed || goto.is_some() || section.is_some() || wizard.is_some() || self.mark() != before;
         let applied = said.iter().map(applied_out).collect();
@@ -684,7 +683,8 @@ impl Hand {
             if let Some(d) = page_due(page) {
                 self.ensure(d);
             }
-            if page == "wizard" && self.shell.take_measure_due() {
+            let counts = page == "wizard" || page == "settings" && self.shell.desk.sh.seller.settings.as_ref().is_some_and(|s| s.section == Some(crate::house::settings::Section::Data));
+            if counts && self.shell.take_measure_due() {
                 let _ = self.family(Fam::Measure);
             }
             if page == "settings" {

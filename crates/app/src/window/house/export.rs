@@ -137,16 +137,8 @@ impl Win {
                         let (no, name, at) = pick_cols(p, e.buyer, lang);
                         let why = (!p.ready()).then(|| format!("{} {}", t(crate::house::i18n::Key::ExMissing), p.missing.iter().map(|m| crate::house::i18n::library(lang, m)).collect::<Vec<_>>().join(&t(crate::house::i18n::Key::ListJoin))));
                         let chosen = sel.as_deref() == Some(key_of(p.row.chain_id, &p.row.instance).as_str());
-                        let (resp, _) = f.choice(ui, why.is_none(), chosen, |ui| {
-                            ui.label(egui::RichText::new(&at).font(Type::MonoSmall.font()).color(c(C::Ink3)));
-                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.label(egui::RichText::new(&no).font(Type::MonoSmall.font()).color(c(C::Ink2)));
-                                ui.label(egui::RichText::new(&name).font(Type::Note.font()).color(c(C::Ink)));
-                                if let Some(w) = &why {
-                                    mark::pill(ui, w, eravon_ui::palette::Tone::Bad);
-                                }
-                            });
-                        }, |_| ());
+                        let sub = why.as_ref().map_or_else(|| format!("{no} · {at}"), |w| format!("{w} · {no} · {at}"));
+                        let resp = pick_row(ui, f, chosen, why.is_none(), &name, (&sub, if why.is_some() { C::BadInk } else { C::Ink3 }));
                         if resp.clicked() {
                             sel = Some(key_of(p.row.chain_id, &p.row.instance));
                             if resp.double_clicked() {

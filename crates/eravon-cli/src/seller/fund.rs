@@ -156,6 +156,13 @@ pub struct CompanySetup {
     pub bind: Option<crate::company::Export>,
 }
 
+pub fn company_bind(w: &shared::Wire, co: &crate::company::Company) -> R<crate::company::Export> {
+    let wallet = &co.views.wallet;
+    let (bind, abi) = a1::proposal::wallet_fund(wallet, &w.logic)?;
+    let face = vec![format!("公司钱包 {wallet} 在逻辑合约 {} 上登记为本公司的押金地址(acceptFunding)", w.logic)];
+    Ok(crate::company::Export { verb: "fund-bind", calls: vec![bind], originals: vec![abi], items: Vec::new(), face, deal: crate::company::Deal::None })
+}
+
 pub fn company_setup(w: &shared::Wire, co: &crate::company::Company, token: &str, amount: &k2::u256::U256) -> R<CompanySetup> {
     let token = token.to_ascii_lowercase();
     let wallet = co.views.wallet.clone();
@@ -175,9 +182,7 @@ pub fn company_setup(w: &shared::Wire, co: &crate::company::Company, token: &str
     let bind = if state.bound {
         None
     } else {
-        let (bind, abi) = a1::proposal::wallet_fund(&wallet, &w.logic)?;
-        let face = vec![format!("公司钱包 {wallet} 在逻辑合约 {} 上登记为本公司的押金地址(acceptFunding)", w.logic)];
-        Some(crate::company::Export { verb: "fund-bind", calls: vec![bind], originals: vec![abi], items: Vec::new(), face, deal: crate::company::Deal::None })
+        Some(company_bind(w, co)?)
     };
     Ok(CompanySetup { state, allow, bind })
 }

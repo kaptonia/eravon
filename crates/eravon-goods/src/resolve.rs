@@ -1,6 +1,4 @@
-use eravon_cands::fault::Absent;
-use eravon_cands::guild;
-use eravon_cands::judge::{self, JudgeView};
+use eravon_cands::judge::JudgeView;
 use eravon_cands::table::Side;
 use eravon_cands::wire::Wire;
 use eravon_roster::adapter::Logs;
@@ -53,6 +51,17 @@ impl Fee {
     pub fn same_terms(&self, other: &Fee) -> bool {
         self.candidate.eq_ignore_ascii_case(&other.candidate) && self.quote == other.quote && self.token.eq_ignore_ascii_case(&other.token) && self.amount == other.amount
     }
+
+    pub fn same_cost(&self, other: &Fee) -> bool {
+        self.candidate.eq_ignore_ascii_case(&other.candidate) && self.token.eq_ignore_ascii_case(&other.token) && self.amount == other.amount && (self.quote == other.quote || cost_of(&self.quote).is_some_and(|c| Some(c) == cost_of(&other.quote)))
+    }
+}
+
+type Cost = (u64, String, String, String, u64, eravon_terms::u256::U256, u64, eravon_terms::u256::U256, eravon_terms::u256::U256);
+
+fn cost_of(quote: &str) -> Option<Cost> {
+    let q = eravon_terms::quote::decode(&eravon_standard::order::bytes_of("报价", quote).ok()?).ok()?;
+    Some((q.premium_bps, q.fee_unit, q.feed_token, q.feed_unit, q.max_stale, q.fee_fixed, q.fee_bps, q.fee_min, q.fee_max))
 }
 
 impl Fee {
@@ -110,7 +119,7 @@ pub fn fees_of_text(s: &str) -> Option<Vec<Fee>> {
 }
 
 pub fn same_fees(a: &[Fee], b: &[Fee]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_terms(y))
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_cost(y))
 }
 
 pub fn fees_of(w: &Wire, bytes: &[u8], r: &Resolved, decimals: Option<u64>) -> Vec<Fee> {
@@ -145,10 +154,6 @@ fn in_token<'a>(v: &'a JudgeView, token: &str) -> Vec<&'a eravon_cands::quote::R
 }
 
 
-fn read_judge(w: &Wire, logs: &Logs, addr: &str) -> Result<JudgeView, Absent> {
-    judge::open(w, logs, addr, "")
-}
-
 fn seat_for(v: &JudgeView, token: &str) -> Result<String, (&'static str, String)> {
     if !v.accepting {
         return Err(("E_GOODS_NOT_ACCEPTING", format!("{} 暂停接单", v.address)));
@@ -173,7 +178,7 @@ pub fn resolve(w: &Wire, logs: &Logs, me: &str, table: &[Candidate], picks: &[St
         };
         match Side::of(&row.kind) {
             Some(Side::Judge) => named.push(a),
-            Some(Side::Guild) => match guild::open(w, logs, &a) {
+            Some(Side::Guild) => match crate::round::guild(w, logs, &a) {
                 Err(e) => r.excluded.push(Excluded { address: a, name: e.name().into(), detail: e.detail() }),
                 Ok(g) if g.pool => match pool_one(w, logs, me, &g, token) {
                     Ok(el) => r.guilds.push(el),
@@ -187,8 +192,7 @@ pub fn resolve(w: &Wire, logs: &Logs, me: &str, table: &[Candidate], picks: &[St
             None => r.excluded.push(Excluded { address: a, name: "E_CANDS_KIND".into(), detail: "候选类型无效".into() }),
         }
     }
-    let held = std::sync::Arc::new((w.clone(), logs.clone()));
-    let views = eravon_chain::read::side_by_side(named.clone(), move |a| read_judge(&held.0, &held.1, &a));
+    let views = crate::round::judges(w, logs, &named);
     for (a, view) in named.iter().zip(views) {
         match view.map_err(|e| (e.name(), e.detail())).and_then(|v| {
             seat_for(&v, token).map(|q| (v, q)).map_err(|(n, d)| (n, d))
@@ -202,8 +206,7 @@ pub fn resolve(w: &Wire, logs: &Logs, me: &str, table: &[Candidate], picks: &[St
         let chain = w.table.on;
         let set = eravon_roster::pool::candidate_set(logs, chain, &pointers, &[], &[me.to_ascii_lowercase()]);
         let left: Vec<String> = set.list.into_iter().filter(|a| !named.contains(a) && !r.judges.iter().any(|j| j.judge == *a)).collect();
-        let held = std::sync::Arc::new((w.clone(), logs.clone()));
-        let views = eravon_chain::read::side_by_side(left.clone(), move |a| read_judge(&held.0, &held.1, &a));
+        let views = crate::round::judges(w, logs, &left);
         for (a, view) in left.into_iter().zip(views) {
             let source = sets.iter().find(|(_, ms)| ms.contains(&a)).map(|(p, _)| p.clone());
             match view.map_err(|e| (e.name(), e.detail())).and_then(|v| seat_for(&v, token).map(|q| (v, q))) {
@@ -307,8 +310,8 @@ mod tests {
         }
     }
 
-    fn pool_guild(chain: u64) -> guild::GuildView {
-        guild::GuildView {
+    fn pool_guild(chain: u64) -> eravon_cands::guild::GuildView {
+        eravon_cands::guild::GuildView {
             pointer: format!("0x{}", "9a".repeat(20)),
             address: format!("0x{}", "9a".repeat(20)),
             word: String::new(),

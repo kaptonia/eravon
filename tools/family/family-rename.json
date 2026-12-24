@@ -3,34 +3,34 @@
  "foreign": "ZIKARON",
  "foreignCommit": "ac0eda85ffac4d2d59d3d8319cb346f6a8c9e120",
  "snapshots": {
-  "node-answer": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "tx-send": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "node-agreement": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "os-platform": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "durable-write": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "single-writer": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "node-answer": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "tx-send": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "node-agreement": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "os-platform": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "durable-write": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "single-writer": "d93cd525a40c62dac57f9af49a9903e7f7932179",
   "local-seal": "721c3ee5d2661bf516afca81625558becb2b3e7b",
-  "passcode-gate": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "ui-kit": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "bilingual-table": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "app-skeleton": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "cli-skeleton": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "passcode-gate": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "ui-kit": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "bilingual-table": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "app-skeleton": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "cli-skeleton": "d93cd525a40c62dac57f9af49a9903e7f7932179",
   "ci-toolchain": "97b924c03e68fff0bd8e3297195f1b6b0ab7bd35",
-  "family-literals": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "family-literals": "d93cd525a40c62dac57f9af49a9903e7f7932179",
   "structure-pins": "721c3ee5d2661bf516afca81625558becb2b3e7b",
-  "cli-desktop": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "sealed-layer": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "cli-desktop": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "sealed-layer": "d93cd525a40c62dac57f9af49a9903e7f7932179",
   "page-reads": "721c3ee5d2661bf516afca81625558becb2b3e7b",
-  "log-scan": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "transport": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "machine-backup": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "log-scan": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "transport": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "machine-backup": "d93cd525a40c62dac57f9af49a9903e7f7932179",
   "packaging-release": "97b924c03e68fff0bd8e3297195f1b6b0ab7bd35",
-  "identity-page": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "chain-pages": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "update-check": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "first-run": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "deploy-table": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
-  "key-file": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6"
+  "identity-page": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "chain-pages": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "update-check": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "first-run": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "deploy-table": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "key-file": "d93cd525a40c62dac57f9af49a9903e7f7932179"
  },
  "words": [
   [
@@ -1165,7 +1165,7 @@
   {
    "component": "node-answer",
    "home": "crates/eravon-send/src/node.rs",
-   "from": "crates/zikaron-send/src/node.rs"
+   "from": "crates/zikaron-anchor/src/node.rs"
   },
   {
    "component": "tx-send",
@@ -2941,6 +2941,56 @@
    "component": "node-agreement",
    "home": "crates/eravon-chain/tests/log_index_default.rs",
    "from": "crates/zikaron-anchor/tests/log_index_default.rs"
+  },
+  {
+   "component": "node-agreement",
+   "home": "crates/eravon-send/tests/both_down.rs",
+   "from": "crates/zikaron-anchor/tests/both_down.rs"
+  },
+  {
+   "component": "node-agreement",
+   "home": "crates/eravon-chain/tests/fact_tables.rs",
+   "from": "crates/zikaron-anchor/tests/fact_tables.rs"
+  },
+  {
+   "component": "node-agreement",
+   "home": "crates/eravon-send/tests/late_chain.rs",
+   "from": "crates/zikaron-anchor/tests/late_chain.rs"
+  },
+  {
+   "component": "transport",
+   "home": "crates/eravon-net/tests/host.rs",
+   "from": "crates/zikaron-net/tests/host.rs"
+  },
+  {
+   "component": "node-answer",
+   "home": null,
+   "from": "crates/zikaron-send/src/node.rs"
+  },
+  {
+   "component": "node-answer",
+   "home": null,
+   "from": "crates/zikaron-anchor/src/trouble.rs"
+  },
+  {
+   "component": "node-agreement",
+   "home": null,
+   "from": "crates/zikaron-anchor/tests/reading.rs"
+  },
+  {
+   "component": "node-agreement",
+   "home": null,
+   "from": "crates/zikaron-send/tests/names_kept.rs"
+  },
+  {
+   "component": "node-agreement",
+   "home": null,
+   "from": "crates/zikaron-send/tests/open_nodes.rs"
+  },
+  {
+   "component": "node-agreement",
+   "home": null,
+   "from": "crates/zikaron-send/tests/own_open.rs"
   }
  ]
 }

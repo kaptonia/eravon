@@ -85,8 +85,7 @@ impl Win {
                         });
                     }
                     Ok(v) => {
-                        let bound = v.rows.iter().find_map(|(_, st)| st.as_ref().ok().map(|s| s.bound));
-                        let (bound_word, tone) = match (v.own, bound) {
+                        let (bound_word, tone) = match (v.own, v.bound) {
                             (true, _) => (t(Key::WlOwnNoBind), eravon_ui::palette::Tone::Ok),
                             (false, Some(true)) => (t(Key::WlBoundSay), eravon_ui::palette::Tone::Ok),
                             (false, Some(false)) => (t(Key::GoodsRegNotHeld), eravon_ui::palette::Tone::Warn),
@@ -94,8 +93,13 @@ impl Win {
                         };
                         let pills: Vec<(&str, eravon_ui::palette::Tone)> = if bound_word.is_empty() { Vec::new() } else { vec![(bound_word.as_str(), tone)] };
                         let sub = format!("{} {}", t(Key::WlVault), short(&v.fund));
-                        if card::chain_head(ui, &title, &sub, &pills, |ui| !v.own && key::key(ui, &t(Key::ExChange), Role::Secondary, !vault_busy).clicked()) {
-                            set_vault = true;
+                        let (change, register) = card::chain_head(ui, &title, &sub, &pills, |ui| {
+                            let change = !v.own && key::key(ui, &t(Key::ExChange), Role::Secondary, !vault_busy).clicked();
+                            (change, v.bound == Some(false) && key::key(ui, &t(Key::WlRegister), Role::Primary, !vault_busy).clicked())
+                        });
+                        set_vault |= change;
+                        if register {
+                            adjust = Some((chain, String::new()));
                         }
                         if v.rows.is_empty() {
                             card::form(ui, |ui, f| f.note(ui, &t(Key::WlVaultNoGoods)));
@@ -132,8 +136,12 @@ impl Win {
             self.shell.desk.vault_fund = Some(String::new());
         }
         if let Some((chain, token)) = adjust {
+            let bind = token.is_empty();
             self.shell.desk.vault_adjust = Some((chain, token, String::new()));
             self.step(Step::WlVaultClose, &[]);
+            if bind {
+                self.step(Step::WlVaultSetup, &[("token", ""), ("chain", &chain.to_string())]);
+            }
         }
         let (payout, payout_own, own_shown) = self.shell.desk.sh.seller.pay.as_ref().map(|p| (p.payout.clone(), p.payout_own, p.own_shown)).unwrap_or_default();
         let mut change = false;
@@ -184,6 +192,7 @@ impl Win {
             self.company_trade_key(ui, &w, many, &chain_said, send_busy, &open, &mut own_out);
         }
         self.formers_section(ui, &w, former_busy, &open);
+        self.txs_card(ui, &w, syncing);
         if let Some((chain, token)) = own_out {
             self.shell.desk.wl_again.clear();
             self.open_send(chain, token.as_deref());
@@ -221,6 +230,13 @@ impl Win {
                     });
                 }
                 Ok(v) => {
+                    if v.bound == Some(false) {
+                        card::form(ui, |ui, f| {
+                            if f.act(ui, &t(Key::WlVault), &t(Key::GoodsRegNotHeld), key::Key::new(&t(Key::WlRegister), Role::Primary).enabled(!vault_busy)).clicked() {
+                                *adjust = Some((chain, String::new()));
+                            }
+                        });
+                    }
                     if v.rows.is_empty() {
                         card::form(ui, |ui, f| {
                             let copied = f.info(ui, &t(Key::WlVault), card::Show::Short(&v.fund));
@@ -235,15 +251,13 @@ impl Win {
                             Ok(s) => {
                                 let decimals = v.decimals.get(token).copied().flatten();
                                 let tip = |raw: &eravon_terms::u256::U256| crate::house::coin::amount_tip(chain, lang, &raw.to_dec(), decimals, token);
-                                let (stood, waiting) = v.stands(token, &s.available);
+                                let stands = v.stands(token, &s.available);
                                 let (state, tint) = if !s.bound {
                                     (t(Key::GoodsRegNotHeld), card::Tint::Warn)
                                 } else if s.allowance.is_zero() {
                                     (t(Key::WlNoAllowance), card::Tint::Warn)
-                                } else if waiting > 0 && stood < waiting {
-                                    (crate::house::i18n::filln(Key::WlStandsShort, &[&stood.to_string(), &waiting.to_string()]), card::Tint::Warn)
-                                } else if waiting > 0 {
-                                    (crate::house::i18n::filln(Key::WlStands, &[&stood.to_string()]), card::Tint::Ok)
+                                } else if stands.waiting > 0 {
+                                    (stands.said(lang), if stands.all() { card::Tint::Ok } else { card::Tint::Warn })
                                 } else {
                                     (t(Key::WlReady), card::Tint::Ok)
                                 };
@@ -365,24 +379,28 @@ impl Win {
         let Some((chain, token, mut amount)) = self.shell.desk.vault_adjust.take() else { return };
         let lang = crate::lang::lang();
         let t = |k: Key| crate::house::i18n::get(lang, k).0;
+        let bind = token.is_empty();
         let set = w.vault_set.as_ref().filter(|s| s.chain == chain && s.token.eq_ignore_ascii_case(&token) && s.amount == amount.trim()).cloned();
         let mut open_uri: Option<String> = None;
         let fund = w.vault_on(chain).and_then(|v| v.as_ref().ok()).map(|v| v.fund.clone()).unwrap_or_default();
         let own = w.vault_on(chain).and_then(|v| v.as_ref().ok()).is_some_and(|v| v.own && v.company.is_empty());
         let (hit, back) = {
             let (_, hit, back) = Self::sheet_pick(ctx, "wl-vault", eravon_ui::metrics::MODAL_WIDE_W, |ui, keys| {
-                Self::sheet_head(ui, &t(Key::WlAdjust), "");
+                Self::sheet_head(ui, &t(if bind { Key::WlRegister } else { Key::WlAdjust }), "");
                 let coin = crate::house::coin::name(chain, lang, &token);
                 let (vault, tokens, allowance) = (t(Key::WlVault), t(Key::SetSecTokens), t(Key::WlAllowance));
                 let key_w = kv::key_width([&vault, &tokens, &allowance].iter().map(|k| ui.painter().layout_no_wrap(k.to_string(), Type::Body.font(), ui.visuals().text_color()).size().x).fold(0.0, f32::max));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = eravon_ui::tokens::KV_ROW_GAP;
-                    for (k, v) in [(&vault, kv::Val::Mono(short(&fund))), (&tokens, kv::Val::Text(coin.clone()))] {
+                    for (k, v) in [(&vault, kv::Val::Mono(short(&fund))), (&tokens, kv::Val::Text(coin.clone()))].into_iter().take(if bind { 1 } else { 2 }) {
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = eravon_ui::tokens::KV_COL_GAP;
                             kv_label(ui, k, key_w);
                             kv::value(ui, &v);
                         });
+                    }
+                    if bind {
+                        return;
                     }
                     ui.horizontal(|ui| {
                         ui.set_min_height(eravon_ui::tokens::INPUT_H);
@@ -432,8 +450,8 @@ impl Win {
                 let formed = set.as_ref().is_some_and(|s| s.calls.as_ref().is_ok_and(|c| match c { crate::house::wallet::Setup::Calls(c) => !c.is_empty(), crate::house::wallet::Setup::Proposals(p) => !p.is_empty(), crate::house::wallet::Setup::Sent(_) => false }));
                 if own {
                     Self::sheet_keys_n(keys, &t(Key::CfBack), &[(&t(Key::WlAdjust), Role::Commit, !busy && !amount.trim().is_empty())]);
-                } else if formed {
-                    Self::sheet_keys_n(keys, &t(Key::CfBack), &[(&t(Key::WlVaultReread), Role::Primary, !busy)]);
+                } else if formed || bind {
+                    Self::sheet_keys_n(keys, &t(Key::CfBack), &[(&t(Key::WlVaultReread), Role::Primary, !busy && formed)]);
                 } else {
                     Self::sheet_keys_n(keys, &t(Key::CfBack), &[(&t(Key::WlAdjust), Role::Primary, !busy && !amount.trim().is_empty())]);
                 }
@@ -586,8 +604,8 @@ fn waiting_card(ui: &mut egui::Ui, chain: u64, v: &crate::house::wallet::Vault) 
         let mut copied = None;
         for (token, s) in rows {
             let decimals = v.decimals.get(token).copied().flatten();
-            let (stood, waiting) = v.stands(token, &s.available);
-            let (mark, said) = if stood < waiting { (Mark::Warn, crate::house::i18n::filln(Key::WlStandsShort, &[&stood.to_string(), &waiting.to_string()])) } else { (Mark::Ok, crate::house::i18n::filln(Key::WlStands, &[&stood.to_string()])) };
+            let stands = v.stands(token, &s.available);
+            let (mark, said) = (if stands.all() { Mark::Ok } else { Mark::Warn }, stands.said(lang));
             let coin = crate::house::coin::name(chain, lang, token);
             f.info(ui, &coin, card::Show::Mark(mark, &said));
             let each: Vec<(String, kv::Val)> = v

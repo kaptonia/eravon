@@ -560,7 +560,7 @@ mod tests {
             decimals: None,
             past: false,
             logic: String::new(),
-            series: None,
+            series: None, unread: None,
         }
     }
 

@@ -433,6 +433,7 @@ mod once_tests {
             past: false,
             logic: String::new(),
             series: None,
+            unread: None,
         };
         eravon_export::pick::Pick { row, missing: Vec::new() }
     }

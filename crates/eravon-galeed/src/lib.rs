@@ -140,9 +140,33 @@ pub mod sign {
     }
 
 
+    const SEEN_MOST: usize = 4096;
+
+    type Seen = std::collections::BTreeMap<([u8; 32], [u8; 32], [u8; 32], u8), Option<[u8; 20]>>;
+
+    static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(Seen::new());
+
+    static WORKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    pub fn recoveries() -> u64 {
+        WORKED.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn recover(digest: &[u8; 32], r: &[u8; 32], s: &[u8; 32], i: u8) -> Option<[u8; 20]> {
         mark::mark(mark::FEATURE);
-        galeed::cryptox::recover_address(digest, r, s, i)
+        let seen = || SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let of = (*digest, *r, *s, i);
+        if let Some(got) = seen().get(&of) {
+            return *got;
+        }
+        WORKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let got = galeed::cryptox::recover_address(digest, r, s, i);
+        let mut held = seen();
+        if held.len() >= SEEN_MOST {
+            held.clear();
+        }
+        held.insert(of, got);
+        got
     }
 
     pub fn scalar_in_range(b: &[u8; 32]) -> bool {

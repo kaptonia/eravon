@@ -34,7 +34,9 @@ struct Inner {
     unvouched: Mutex<Vec<(u64, String, String)>>,
     lent: Mutex<BTreeMap<(u64, String, u64), (u64, Arc<Vec<W>>)>>,
     borrowing: Mutex<Vec<u64>>,
+    grace: Mutex<Option<std::time::Duration>>,
     unwanted: Mutex<Option<Unwanted>>,
+    cut_short: std::sync::atomic::AtomicBool,
     behind: bool,
 }
 
@@ -147,6 +149,7 @@ pub struct Action(Arc<Inner>, Life);
 
 impl Action {
     fn new(inner: Inner) -> Action {
+        let inner = Inner { grace: Mutex::new(crate::endpoints::grace_set()), ..inner };
         Action(Arc::new(inner), Life::Owner(Arc::new(Lived::default())))
     }
 
@@ -155,6 +158,14 @@ impl Action {
             Life::Owner(l) => Some(l.clone()),
             Life::Worker(w) => w.upgrade(),
         }
+    }
+
+    pub(crate) fn grace(&self) -> Option<std::time::Duration> {
+        *self.0.grace.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn set_grace(&self, d: Option<std::time::Duration>) {
+        *self.0.grace.lock().unwrap_or_else(|e| e.into_inner()) = d;
     }
 
     pub fn worker(&self) -> Action {
@@ -211,8 +222,17 @@ pub fn unwanted_when(told: Unwanted) {
 }
 
 pub fn unwanted() -> bool {
-    let told = current().and_then(|a| a.0.unwanted.lock().unwrap_or_else(|e| e.into_inner()).clone());
-    told.is_some_and(|t| t())
+    let Some(a) = current() else { return false };
+    let told = a.0.unwanted.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let cut = told.is_some_and(|t| t());
+    if cut {
+        a.0.cut_short.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    cut
+}
+
+pub fn cut_short() -> bool {
+    current().is_some_and(|a| a.0.cut_short.load(std::sync::atomic::Ordering::SeqCst))
 }
 
 pub fn current() -> Option<Action> {

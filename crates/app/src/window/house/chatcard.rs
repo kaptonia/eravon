@@ -902,11 +902,14 @@ fn compose(ui: &mut egui::Ui, id: egui::Id, draft: &mut String, hint: &str, atta
                 if enter && draft.ends_with('\n') {
                     draft.pop();
                 }
+                ui.ctx().data_mut(|d| d.insert_temp(id.with(STREAM_JUMP), true));
                 hits.push(Hit::Send);
             }
         });
     });
 }
+
+const STREAM_JUMP: &str = "stream-jump";
 
 fn paint_clip(p: &egui::Painter, at: egui::Pos2, ink: Color32) {
     let s = stroke(1.6, ink);
@@ -1052,7 +1055,7 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
     let picking = v.picking;
     let used_id = v.id.with("stream-used");
     let seen_id = v.id.with("stream-seen");
-    let jump_id = v.id.with("stream-jump");
+    let jump_id = v.id.with(STREAM_JUMP);
     let last_used: f32 = ui.ctx().data(|d| d.get_temp(used_id)).unwrap_or(0.0);
     let bottom_id = v.id.with("stream-bottom");
     let was_bottom: bool = ui.ctx().data(|d| d.get_temp(bottom_id)).unwrap_or(true);
@@ -1228,8 +1231,9 @@ pub fn badge_in(ui: &mut egui::Ui, n: usize, muted: bool) -> egui::Response {
     resp
 }
 
-pub fn lead_at(row: Rect) -> egui::Pos2 {
-    pos2(row.left() + eravon_ui::tokens::FORM_PAD_X + 14.0, row.center().y)
+pub fn lead_at(ctx: &egui::Context, row: Rect) -> egui::Pos2 {
+    let pad = if eravon_ui::sheet::inside(ctx) { 0.0 } else { eravon_ui::tokens::FORM_PAD_X };
+    pos2(row.left() + pad + 14.0, row.center().y)
 }
 
 pub fn lead_tile(p: &egui::Painter, at: egui::Pos2) {

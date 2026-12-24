@@ -187,7 +187,8 @@ impl Win {
             self.pass_open();
         }
         if let Some(tag) = drop {
-            self.act(Action::CliPassDrop { tag }, now);
+            self.sheets_clear();
+            self.ux.pass_drop = Some(tag);
         }
         if flip_desktop {
             self.act(Action::SetCliDesktop { on: !desktop }, now);
@@ -216,6 +217,39 @@ impl Win {
         self.ux.pass_pin.clear();
         self.ux.pass_out = None;
         self.ux.pass_trouble = None;
+    }
+
+    pub(super) fn pass_drop_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(tag) = self.ux.pass_drop.clone() else { return };
+        let Some(row) = self.shell.passes.iter().find(|p| p.tag == tag).cloned() else {
+            self.ux.pass_drop = None;
+            return;
+        };
+        let (mut go, mut close) = (false, false);
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("cli-pass-drop", tk::SHEET_NARROW),
+            self,
+            |ui, _me| {
+                sheet::title(ui, t(Key::CliPassDropTitle), "");
+                card::form(ui, |ui, f| {
+                    let _ = f.line(ui, None, &row.note, &fill1(Key::SaidRestAdded, &crate::when::when(row.added)), false, false, c(C::Ink), |_| ());
+                });
+                eravon_ui::callout::callout(ui, t(Key::CliPassDropSay));
+            },
+            |ui, me| {
+                let r = key::key(ui, t(Key::SetRemove), Role::Danger, me.shell.unlocked());
+                eravon_ui::probe::spot(ui.ctx(), "cli:dropGo", r.rect);
+                go = r.clicked();
+                close = foot_cancel(ui, true);
+            },
+        );
+        if go {
+            self.act(Action::CliPassDrop { tag }, now);
+        }
+        if go || close || out.esc {
+            self.ux.pass_drop = None;
+        }
     }
 
     pub(super) fn pass_sheet(&mut self, ctx: &egui::Context, now: f64) {
@@ -277,7 +311,7 @@ impl Win {
                 }
                 let ready = !me.ux.pass_note.trim().is_empty() && me.ux.pass_pin.chars() == len && !busy;
                 let why = still_needs(&[(me.ux.pass_note.trim().is_empty(), Key::BoNote), (me.ux.pass_pin.chars() != len, Key::IdPinGate)]);
-                let r = page::Page::new().primary_why(ui, t(Key::CliPassAddGo), ready, &why).1;
+                let r = page::Page::new().primary_why(ui, t(if me.ux.pass_for_ai { Key::CliPassAddCopy } else { Key::CliPassAddGo }), ready, &why).1;
                 eravon_ui::probe::spot(ui.ctx(), "cli:passGo", r.rect);
                 go = r.clicked() && ready;
                 close = foot_cancel(ui, !busy);
@@ -561,7 +595,7 @@ impl Win {
 
     fn set_about(&mut self, ui: &mut egui::Ui, now: f64) {
         let unseated = self.shell.seat_unseated();
-        let last = self.shell.last.as_ref().map(|x| format!("{} \u{b7} {} \u{b7} {}", x.found(), x.faces.iter().map(|f| f.bytes).sum::<u64>(), x.marks));
+        let last = self.shell.last.as_ref().map(|x| x.outcome());
         let phase = self.phase_of(crate::task::Kind::SelfCheck);
         let title = format!("{} {}", t(Key::AppName), crate::about::version());
         stagger(ui, 0, |ui| {

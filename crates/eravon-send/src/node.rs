@@ -96,8 +96,12 @@ pub fn nodes_of(g: &eravon_seal::ground::Ground, chain: u64) -> Vec<Endpoint> {
     out
 }
 
+fn preset_index(c: &eravon_seal::ground::Chain, url: &str) -> bool {
+    c.log_indexes_seeded.iter().any(|s| s == url) || eravon_chain::deploy::preset_index(c.chain_id, &c.registry, url).is_some()
+}
+
 pub fn log_index_in_use(c: &eravon_seal::ground::Chain, url: &str) -> bool {
-    !c.log_indexes_seeded.iter().any(|s| s == url) || eravon_chain::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes)
+    !preset_index(c, url) || eravon_chain::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes)
 }
 
 pub fn log_indexes_of(g: &eravon_seal::ground::Ground) -> Vec<(u64, String)> {
@@ -125,7 +129,7 @@ pub fn index_table(g: &eravon_seal::ground::Ground) -> IndexTable {
             if eravon_net::parse(u).is_none() || t.nodes.iter().any(|(x, y)| *x == c.chain_id && y == u) {
                 continue;
             }
-            let seeded = c.log_indexes_seeded.iter().any(|s| s == u);
+            let seeded = preset_index(c, u);
             if seeded && !eravon_chain::deploy::preset_registry(c.chain_id, &c.registry) {
                 continue;
             }
@@ -319,7 +323,80 @@ pub fn said_trouble(url: &str, t: &rpc::Trouble) -> Trouble {
 }
 
 pub fn endpoint_at(url: &str) -> Option<Box<dyn rpc::Endpoint + Send>> {
-    opened_at(url).map(|ep| endpoints::remembering(url, ep))
+    opened_at(url).map(|ep| endpoints::remembering(url, Box::new(OnItsChain { at: url.to_string(), ep })))
+}
+
+struct OnItsChain {
+    at: String,
+    ep: Box<dyn rpc::Endpoint + Send>,
+}
+
+impl OnItsChain {
+    fn heard(&mut self, within: Option<std::time::Duration>) -> Result<std::time::Duration, rpc::Trouble> {
+        let Some(chains) = UNHEARD.lock().unwrap_or_else(|e| e.into_inner()).get(&self.at).cloned() else { return Ok(std::time::Duration::ZERO) };
+        let began = std::time::Instant::now();
+        let place = endpoints::place_of(&self.at);
+        for chain in chains {
+            let known = SERVES.lock().unwrap_or_else(|e| e.into_inner()).get(&(place.clone(), chain)).copied();
+            let serves = match known {
+                Some(serves) => serves,
+                None => {
+                    let empty = Value::Arr(Vec::new());
+                    let said = match within {
+                        Some(d) => self.ep.call_within("eth_chainId", &empty, d),
+                        None => self.ep.call("eth_chainId", &empty),
+                    };
+                    match chain_named(&said) {
+                        Named::Chain(serves) => {
+                            SERVES.lock().unwrap_or_else(|e| e.into_inner()).insert((place.clone(), chain), serves);
+                            serves
+                        }
+                        Named::None => continue,
+                        Named::Unheard => return said.map(|_| began.elapsed()),
+                    }
+                }
+            };
+            if eravon_chain::scan::serves_another(Some(serves), chain).is_some() {
+                return Err(rpc::Trouble::Transport(rpc::Broke::OtherChain { node: eravon_net::sayable(&self.at), serves, chain }));
+            }
+        }
+        UNHEARD.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.at);
+        Ok(began.elapsed())
+    }
+}
+
+impl rpc::Endpoint for OnItsChain {
+    fn call(&mut self, method: &str, params: &Value) -> Result<wire::W, rpc::Trouble> {
+        if method != "eth_chainId" {
+            self.heard(None)?;
+        }
+        self.ep.call(method, params)
+    }
+    fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<wire::W, rpc::Trouble> {
+        let took = if method == "eth_chainId" { std::time::Duration::ZERO } else { self.heard(Some(within))? };
+        self.ep.call_within(method, params, within.saturating_sub(took))
+    }
+    fn waits_out_limits(&self, method: &str) -> bool {
+        self.ep.waits_out_limits(method)
+    }
+    fn asks_a_node(&self) -> bool {
+        self.ep.asks_a_node()
+    }
+    fn call_batch(&mut self, asks: &[rpc::Ask<'_>]) -> Option<Result<rpc::Batched, rpc::Trouble>> {
+        if let Err(t) = self.heard(None) {
+            return Some(Err(t));
+        }
+        self.ep.call_batch(asks)
+    }
+    fn another(&self) -> Option<Box<dyn rpc::Endpoint + Send>> {
+        Some(Box::new(OnItsChain { at: self.at.clone(), ep: self.ep.another()? }))
+    }
+    fn name(&self) -> String {
+        self.ep.name()
+    }
+    fn place(&self) -> String {
+        self.ep.place()
+    }
 }
 
 fn opened_at(url: &str) -> Option<Box<dyn rpc::Endpoint + Send>> {
@@ -883,30 +960,67 @@ pub fn head_time(eps: &[Endpoint], chain: u64) -> Result<(u64, u64, usize), Trou
 
 static SERVES: std::sync::Mutex<std::collections::BTreeMap<(String, u64), u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+static UNHEARD: std::sync::Mutex<std::collections::BTreeMap<String, std::collections::BTreeSet<u64>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+enum Named {
+    Chain(u64),
+    None,
+    Unheard,
+}
+
+fn chain_named(said: &Result<wire::W, rpc::Trouble>) -> Named {
+    match said {
+        Ok(w) => eravon_chain::scan::chain_served(w).map_or(Named::None, Named::Chain),
+        Err(t) if eravon_chain::patience::lacks_the_method("eth_chainId", t) => Named::None,
+        Err(_) => Named::Unheard,
+    }
+}
+
+fn hear_chains(eps: &[Endpoint], chain: u64) -> Vec<String> {
+    let unknown: Vec<Endpoint> = {
+        let known = SERVES.lock().unwrap_or_else(|e| e.into_inner());
+        eps.iter().filter(|e| !known.contains_key(&(e.url.place(), chain))).cloned().collect()
+    };
+    if unknown.is_empty() {
+        return Vec::new();
+    }
+    let mut names_none = Vec::new();
+    let (answers, _) = ask_all_with(&unknown, "eth_chainId", &Value::Arr(Vec::new()), &endpoint_at, None, false);
+    let mut known = SERVES.lock().unwrap_or_else(|e| e.into_inner());
+    for (url, got) in answers {
+        let said = got.or_else(|m| match m {
+            eravon_chain::judge::Missing::Unreadable(_) => Ok(wire::W::of(wire::Body::Null)),
+            eravon_chain::judge::Missing::Trouble(t) => Err(t),
+        });
+        match chain_named(&said) {
+            Named::Chain(id) => {
+                known.insert((endpoints::place_of(&url), chain), id);
+            }
+            Named::None => names_none.push(endpoints::place_of(&url)),
+            Named::Unheard => {}
+        }
+    }
+    names_none
+}
+
 pub fn serving(eps: &[Endpoint], chain: u64) -> Result<(Vec<Endpoint>, Vec<Why>), Trouble> {
     let _read = OneRead::open();
     let mine: Vec<Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
-    let unknown: Vec<Endpoint> = {
-        let known = SERVES.lock().unwrap_or_else(|e| e.into_inner());
-        mine.iter().filter(|e| !known.contains_key(&(e.url.place(), chain))).cloned().collect()
-    };
-    if !unknown.is_empty() {
-        let (answers, _) = ask_all(&unknown, "eth_chainId", &Value::Arr(Vec::new()));
-        let mut known = SERVES.lock().unwrap_or_else(|e| e.into_inner());
-        for (url, got) in answers {
-            if let Some(id) = got.ok().as_ref().and_then(eravon_chain::scan::chain_served) {
-                known.insert((endpoints::place_of(&url), chain), id);
-            }
-        }
-    }
+    let names_none = hear_chains(&mine, chain);
     let known = SERVES.lock().unwrap_or_else(|e| e.into_inner());
     let mut kept = Vec::new();
     let mut left: Vec<Why> = Vec::new();
     for e in mine {
-        match eravon_chain::scan::serves_another(known.get(&(e.url.place(), chain)).copied(), chain) {
-            Some(serves) => left.push(Why::WrongChainNode { node: e.url.said(), serves, chain }),
-            None => kept.push(e),
+        let place = e.url.place();
+        let served = known.get(&(place.clone(), chain)).copied();
+        if let Some(serves) = eravon_chain::scan::serves_another(served, chain) {
+            left.push(Why::WrongChainNode { node: e.url.said(), serves, chain });
+            continue;
         }
+        if served.is_none() && !names_none.contains(&place) {
+            UNHEARD.lock().unwrap_or_else(|e| e.into_inner()).entry(e.url.for_transport().to_string()).or_default().insert(chain);
+        }
+        kept.push(e);
     }
     if kept.is_empty() && !left.is_empty() {
         return Err(Trouble::new(Code::WrongChain, Why::Each(left)));
@@ -959,9 +1073,10 @@ pub fn ask_ahead(eps: &[Endpoint], chain: u64, asks: &(dyn Fn(&mut dyn rpc::Endp
                 _ => eravon_chain::ahead::ask_ahead(ep.as_mut(), &first),
             }
             let held = |method: &str| eravon_chain::action::answered(&url, method, &empty);
-            let serves = known(&url).or_else(|| held("eth_chainId").as_ref().and_then(eravon_chain::scan::chain_served));
+            let told = held("eth_chainId");
+            let serves = known(&url).or_else(|| told.as_ref().and_then(eravon_chain::scan::chain_served)).map_or(told.is_some(), |c| c == chain);
             let head = held("eth_blockNumber").as_ref().and_then(height_of);
-            Some((url, ep, serves.is_none_or(|c| c == chain), head))
+            Some((url, ep, serves, head))
         },
         || None,
         |slots: &[Option<Came>]| endpoints::distinct_places(slots.iter().filter_map(|s| s.as_ref().and_then(Option::as_ref)).filter(|(_, _, serves, head)| *serves && head.is_some()).map(|(u, _, _, _)| u.as_str())) >= 2,
@@ -1046,7 +1161,7 @@ pub fn tx_as_held(urls: &[NodeAddr], chain: u64, tx: &str) -> AsHeld {
 
 pub fn forget_serving() {
     SERVES.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    endpoints::forget_tables();
+    UNHEARD.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 pub fn balance(eps: &[Endpoint], chain: u64, who: &[u8; 20]) -> Result<(u128, Reading), Trouble> {

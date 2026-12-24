@@ -106,8 +106,20 @@ impl Standing {
     }
 }
 
-fn version_in(rec: &eravon_store::record::Record) -> u64 {
+pub(super) fn version_in(rec: &eravon_store::record::Record) -> u64 {
     rec.field(field::VERSION).and_then(|x| x.parse().ok()).unwrap_or(0)
+}
+
+pub fn selling(all: &[Version], current: u64) -> Vec<u64> {
+    let terms = |v: &Version| eravon_terms::doc::terms(&v.terms).ok();
+    let now = all.iter().find(|v| v.version == current).and_then(terms);
+    let named = |t: &eravon_terms::doc::Terms| -> Vec<[String; 3]> {
+        let one = |a: &str, b: &str, c: &str| [a.to_ascii_lowercase(), b.to_ascii_lowercase(), c.to_ascii_lowercase()];
+        t.judges.iter().map(|j| one(&j.judge, &j.amanah_hash, &j.quote_hash)).chain(t.guilds.iter().map(|g| one(&g.address, &g.amanah_hash, &g.quote_hash))).collect()
+    };
+    let stand = now.as_ref().map(named);
+    let stands = |v: &Version| v.version == current || stand.as_ref().is_none_or(|s| terms(v).is_none_or(|t| named(&t).iter().any(|c| s.contains(c))));
+    all.iter().filter(|v| !v.revoked && stands(v)).map(|v| v.version).collect()
 }
 
 pub fn payable(data: &str, me: &str, id: &str, now: u64) -> Result<Vec<Version>, Fault> {
@@ -227,10 +239,10 @@ pub enum Landed {
     Void,
 }
 
-fn landed_of<T: eravon_chain::transport::Transport>(t: &T, table: &eravon_chain::endpoints::Table, seller: &str, tx: &str, hash: &[u8; 32]) -> Result<Landed, Fault> {
+pub(super) fn landed_of<T: eravon_chain::transport::Transport>(t: &T, table: &eravon_chain::endpoints::Table, key: &[u8; 32], tx: &str, hash: &[u8; 32]) -> Result<Landed, Fault> {
     let chain = |e: eravon_chain::fault::Fault| Fault::Chain { name: e.name().to_string(), detail: e.detail() };
     let seen = eravon_scan::board::by_tx(t, table, tx, hash).map_err(|e| Fault::Chain { name: e.name(), detail: e.detail() })?;
-    if let Some(p) = seen.iter().find(|p| p.key == crate::next::key(seller)) {
+    if let Some(p) = seen.iter().find(|p| p.key == *key) {
         eravon_scan::floor::landed_here(table.on, p.block, table);
         return Ok(Landed::Seen);
     }
@@ -287,7 +299,7 @@ pub fn post_next(c: &Ctx<'_>, sender: &mut dyn Sender) -> Result<Option<String>,
     let (rt, table) = c.route.clone().map_err(|(name, detail)| Fault::Chain { name, detail })?;
     if let Some((tx, hash, rows)) = sent_of(c, &owed)? {
         let digest: [u8; 32] = eravon_galeed::hexform::decode_digits(hash.trim_start_matches("0x").as_bytes()).and_then(|b| b.try_into().ok()).unwrap_or([0; 32]);
-        match landed_of(&rt, &table, c.me, &tx, &digest)? {
+        match landed_of(&rt, &table, &crate::next::key(c.me), &tx, &digest)? {
             Landed::Seen => {
                 let done = carried_by(&owed, &rows);
                 next_landed(c, &done, &tx)?;
@@ -312,7 +324,7 @@ pub fn post_next(c: &Ctx<'_>, sender: &mut dyn Sender) -> Result<Option<String>,
         }
     };
     keep_sent(c, &batch, Some((&tx, &eravon_galeed::hash::hex_encode(&digest), &rows)))?;
-    if landed_of(&rt, &table, c.me, &tx, &digest)? != Landed::Seen {
+    if landed_of(&rt, &table, &crate::next::key(c.me), &tx, &digest)? != Landed::Seen {
         return Err(Fault::Chain { name: E_GOODS_NEXT_UNSEEN.into(), detail: format!("transaction {tx} carries no successor record yet; it is read again before anything is sent") });
     }
     next_landed(c, &batch, &tx)?;

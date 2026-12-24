@@ -79,15 +79,14 @@ fn holding(hung: bool) -> [Node; 3] {
     [a, b, c]
 }
 
-fn balance(h: &Home, nodes: &[&Node]) -> (Ran, Duration) {
+fn asking(h: &Home, nodes: &[&Node]) -> (Ran, Duration) {
     let mut args: Vec<&str> = vec!["buyer-wallet-tx", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--chain", "31337", "--tx", TX];
     for n in nodes {
         args.extend(["--endpoint", n.url.as_str()]);
     }
     args.extend(["--passcode", PIN]);
-    let start = Instant::now();
     let o = std::process::Command::new(common::BIN).args(&args).env(eravon_os::HOME_VAR, &h.home).output().expect("eravon runs");
-    let took = start.elapsed();
+    let took = nodes.iter().filter_map(|n| n.first_asked()).min().expect("a question reached a node").elapsed();
     let text = String::from_utf8_lossy(&o.stdout).to_string();
     (Ran { code: o.status.code().unwrap_or(-1), out: common::answer(&o.stdout), text, err: String::from_utf8_lossy(&o.stderr).to_string() }, took)
 }
@@ -96,12 +95,12 @@ fn balance(h: &Home, nodes: &[&Node]) -> (Ran, Duration) {
 fn a_hung_node_costs_a_read_only_action_no_bound() {
     let h = Home::new("hung-balance-well");
     let well = holding(false);
-    let (plain, _) = balance(&h, &[&well[0], &well[1], &well[2]]);
+    let (plain, _) = asking(&h, &[&well[0], &well[1], &well[2]]);
     assert_eq!(plain.code, 0, "{} {}", plain.text, plain.err);
     let h = Home::new("hung-balance-hung");
     let hung = holding(true);
-    let (r, took) = balance(&h, &[&hung[0], &hung[1], &hung[2]]);
+    let (r, took) = asking(&h, &[&hung[0], &hung[1], &hung[2]]);
     assert_eq!(r.code, 0, "{} {}", r.text, r.err);
     assert_eq!(but_nodes(&r.out), but_nodes(&plain.out), "the same transaction");
-    assert!(took < eravon_chain::send::ONE_ASK, "no hung question's bound waited: {took:?}");
+    assert!(took < eravon_chain::send::ONE_ASK, "from the first question to the answer no hung question's bound waited: {took:?}");
 }

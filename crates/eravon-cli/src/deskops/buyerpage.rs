@@ -68,15 +68,32 @@ pub enum Take {
     No,
     Lapsed,
     Revoked,
+    Stage(u16),
 }
 
 pub fn closed(w: &Wire, c: &Case, now: u64) -> Result<Option<Take>, eravon_standard::fault::Fault> {
     let Some(o) = unopened(c) else { return Ok(None) };
-    if a1::precheck::in_window(o.offer.expiry.min(o.open_by), now).is_err() {
+    if taken_as(&o, now) == Take::Lapsed {
         return Ok(Some(Take::Lapsed));
     }
     let logic = c.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b)).map_or_else(|| w.logic.clone(), |p| p.listing.logic.clone());
-    Ok(a1::chain::revoked(&w.t, &w.table, &logic, &o.offer.seller_key, &o.offer.terms_hash)?.value.then_some(Take::Revoked))
+    if a1::chain::revoked(&w.t, &w.table, &logic, &o.offer.seller_key, &o.offer.terms_hash)?.value {
+        return Ok(Some(Take::Revoked));
+    }
+    if o.prev.eq_ignore_ascii_case(a1::order::NO_PREV) {
+        return Ok(None);
+    }
+    Ok(a1::chain::stage(&w.t, &w.table, &o.prev).ok().map(|r| r.value).filter(a1::chain::Stage::later_cancellable).map(|v| Take::Stage(v.buyer_bps)))
+}
+
+pub fn taken_as(o: &a1::order::Order, now: u64) -> Take {
+    if a1::precheck::in_window(o.offer.expiry.min(o.open_by), now).is_err() { Take::Lapsed } else { Take::Revoked }
+}
+
+impl Take {
+    pub fn end(self) -> eravon_watch::order::State {
+        if self == Take::Revoked { eravon_watch::order::State::Revoked } else { eravon_watch::order::State::Expired }
+    }
 }
 
 pub fn take_from(how: Option<Take>, funded: bool) -> Take {
@@ -168,6 +185,7 @@ pub struct Budget {
     pub lapsed: bool,
     pub revoked: bool,
     pub emptied: Option<Take>,
+    pub stage_off: Option<u16>,
     pub buyer_may_open: bool,
     pub payout: String,
     pub receipt: String,
@@ -197,16 +215,20 @@ pub fn budget_of(w: &Wire, r: &BRow, now: Option<u64>) -> Option<Result<Budget, 
         let need = pk.listing.order.amount;
         let owe = if have.cmp_u(&need) == std::cmp::Ordering::Less { need.overflowing_sub(&have).0 } else { U256::ZERO };
         let short = !owe.is_zero() && deposit_short(w, r);
-        let pay_uri = if owe.is_zero() || short {
-            String::new()
-        } else {
-            let call = eravon_standard::call::erc20_transfer(&r.row.token, &r.row.instance, &owe.to_be()).map_err(|e| Said::bad(&e.name(), e.detail()))?;
-            wallet_uri(w.chain_id, &call.to, &call.data, "0")
-        };
         let until = eravon_orders::table::open_until(&pk);
         let how = match now {
             Some(n) => closed(w, &r.case(), n).map_err(|f| Said::bad(&f.name(), f.detail()))?,
             None => None,
+        };
+        let (how, stage_off) = match how {
+            Some(Take::Stage(bps)) => (None, Some(bps)),
+            how => (how, None),
+        };
+        let pay_uri = if owe.is_zero() || short || stage_off.is_some() {
+            String::new()
+        } else {
+            let call = eravon_standard::call::erc20_transfer(&r.row.token, &r.row.instance, &owe.to_be()).map_err(|e| Said::bad(&e.name(), e.detail()))?;
+            wallet_uri(w.chain_id, &call.to, &call.data, "0")
         };
         let take = take_from(how, !have.is_zero());
         let unlisted = matches!(r.row.status.as_ref().map(|s| s.word), Ok(eravon_orders::status::Word::Revoked));
@@ -221,6 +243,7 @@ pub fn budget_of(w: &Wire, r: &BRow, now: Option<u64>) -> Option<Result<Budget, 
             lapsed: take == Take::Lapsed || revoked,
             revoked,
             emptied,
+            stage_off,
             buyer_may_open: pk.listing.order.buyer_may_open,
             payout: pk.receipt.buyer_payout.to_ascii_lowercase(),
             receipt: receipt_of(r.pack.as_deref()).unwrap_or_default(),
@@ -537,6 +560,8 @@ pub fn budget_acts(b: &Budget) -> &'static [&'static str] {
         &[]
     } else if b.lapsed {
         &["expire"]
+    } else if b.stage_off.is_some() {
+        &["cancel"]
     } else if b.paid() && b.buyer_may_open {
         &["openCase", "cancel"]
     } else {
@@ -553,6 +578,7 @@ pub enum Pre {
     RevokedOpen,
     Ended(eravon_orders::status::Word),
     LapsedOpen,
+    StageOff,
     AwaitOpen,
     AwaitPay,
 }
@@ -563,6 +589,7 @@ impl Pre {
             Pre::RevokedOpen => "revokedOpen",
             Pre::Ended(w) => w.word(),
             Pre::LapsedOpen => "lapsedOpen",
+            Pre::StageOff => "stageOff",
             Pre::AwaitOpen => "awaitOpen",
             Pre::AwaitPay => eravon_orders::status::Word::AwaitPay.word(),
         }
@@ -574,6 +601,7 @@ pub fn pre_state(r: &BRow) -> Option<Pre> {
         Ok(b) if b.revoked => Some(Pre::RevokedOpen),
         Ok(b) if b.emptied.is_some() => Some(Pre::Ended(ended_word(b))),
         Ok(b) if b.lapsed => Some(Pre::LapsedOpen),
+        Ok(b) if b.stage_off.is_some() => Some(Pre::StageOff),
         Ok(b) if b.paid() => Some(Pre::AwaitOpen),
         Ok(_) => Some(Pre::AwaitPay),
         Err(_) => None,
@@ -582,7 +610,7 @@ pub fn pre_state(r: &BRow) -> Option<Pre> {
 
 pub fn worded(r: &mut BRow) {
     if let Some(Pre::Ended(word)) = pre_state(r) {
-        r.row.status = Ok(eravon_orders::status::Status::of(word));
+        r.row.status = Ok(eravon_orders::status::Status { cleared: true, ..eravon_orders::status::Status::of(word) });
     }
 }
 
@@ -625,6 +653,7 @@ pub fn row_out(r: &BRow, tokens: &[eravon_store::settings::TokenRow], read_only:
         ("series", crate::deskops::orderpage::series_out(&r.row.series)),
         ("state", Out::S(word)),
     ];
+    v.extend(r.row.unread.as_ref().map(|(n, _)| ("unread", Out::S(n.clone()))));
     if let Some(u) = eravon_literals::constants::explorer_of(r.row.chain_id, &r.row.instance) {
         v.push(("explorer", Out::S(u)));
     }
@@ -693,12 +722,22 @@ pub(crate) mod page_tests {
             past: false,
             logic: String::new(),
             series,
+            unread: None,
         };
         BRow { row, owner: String::new(), record: String::new(), access: Access::Key, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None }
     }
 
     fn budget(owe: &str, lapsed: bool, revoked: bool) -> Budget {
-        Budget { have: "0".into(), need: "10".into(), owe: owe.into(), until: 0, lapsed, revoked, emptied: None, buyer_may_open: true, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false }
+        Budget { have: "0".into(), need: "10".into(), owe: owe.into(), until: 0, lapsed, revoked, emptied: None, stage_off: None, buyer_may_open: true, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false }
+    }
+
+    #[test]
+    fn an_order_whose_product_was_taken_down_is_done_once_its_money_is_back_and_says_taken_down() {
+        let mut r = row(Word::Revoked, "0xa3", None);
+        assert!(!eravon_orders::table::done(&r.row), "taken down with money still in it: not done");
+        r.budget = Some(Ok(Budget { emptied: Some(Take::Revoked), lapsed: true, ..budget("0", true, false) }));
+        worded(&mut r);
+        assert!(r.row.status.as_ref().is_ok_and(|s| s.word == Word::Revoked) && eravon_orders::table::done(&r.row), "victim: a buyer paid back by the seller whose order stays under way for good");
     }
 
     #[test]
@@ -740,6 +779,8 @@ pub(crate) mod page_tests {
         assert_eq!(pre_state(&paid).map(Pre::word), Some("awaitOpen"));
         paid.budget = Some(Ok(budget("3", false, false)));
         assert_eq!(pre_state(&paid).map(Pre::word), Some("awaitPay"));
+        paid.budget = Some(Ok(Budget { stage_off: Some(10_000), ..budget("0", false, false) }));
+        assert_eq!((pre_state(&paid).map(Pre::word), shown_acts(&paid, read_only)), (Some("stageOff"), &["cancel"][..]), "victim: a buyer whose earlier installment was refunded, told to wait months for a case that can never open");
     }
 
     #[test]
@@ -803,7 +844,7 @@ pub fn detail_out(data: &str, r: &BRow, w: &Wire, owners: &[String], fee_line: F
     let ctx = std::sync::Arc::new((w.clone(), r.row.clone(), data.to_string(), r.owner.clone()));
     let read_record = {
         let c = ctx.clone();
-        move || eravon_orders::detail::record(&sw(&c.0), &c.1, None)
+        move || eravon_orders::detail::record(&sw(&c.0), &c.1, None, eravon_orders::detail::signed_since(&c.2, &c.3, &c.1, None))
     };
     let read_delivery = {
         let c = ctx.clone();

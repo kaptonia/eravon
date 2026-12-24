@@ -28,6 +28,7 @@ impl Win {
     pub(super) fn buyer_orders_page(&mut self, ui: &mut egui::Ui) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        self.info_sheet(ui.ctx());
         let me = self.shell.desk.addr.clone();
         if self.shell.bo_waiting() {
             Self::home_skeleton(ui, 0);
@@ -38,7 +39,7 @@ impl Win {
             Self::home_skeleton(ui, 0);
             return;
         };
-        if let Some(s) = b.said_here() {
+        if let Some(s) = b.said_here().filter(|_| !b.open.as_ref().is_some_and(|o| crate::house::shown::bo::sheet_up(o, self.shell.desk.bo_sheet))) {
             self.said_box(ui, "bo-said", s, "");
         }
         if let Some(o) = &b.open {
@@ -160,18 +161,15 @@ impl Win {
                     self.seal_card(ui, o.judge.as_ref(), o.sealable.is_some(), o.sealed.as_ref(), Step::BoEvidenceJudge, Step::BoEvidenceSeal);
                 } else {
                     card::card(ui, |ui| eravon_ui::states::empty_pad(ui, eravon_ui::icons::Glyph::House(eravon_ui::page_marks::PageMark::Scale), &t(crate::house::i18n::Key::BoNoDispute), eravon_ui::house::EMPTY_PAD_CARD));
+                    if o.sealable.is_some() || o.sealed.is_some() {
+                        self.seal_card(ui, o.judge.as_ref(), o.sealable.is_some(), o.sealed.as_ref(), Step::BoEvidenceJudge, Step::BoEvidenceSeal);
+                    }
                 }
             }
             Tab::Record => {
                 let (marks, failed) = crate::house::shown::bo::record_rows(&d);
-                let heads = [t(crate::house::i18n::Key::WlColTime), t(crate::house::i18n::Key::BoEvent)];
-                let cols = [table::col(&heads[0], table::Col::Px(eravon_ui::house::COL_RECORD_TIME)), table::col(&heads[1], eravon_ui::house::REST)];
-                let make = |i: usize| {
-                    let (at, say) = &marks[i];
-                    table::Row { cells: vec![table::Cell::Mono(at.clone()), table::Cell::Text(say.clone())], ..Default::default() }
-                };
                 let empty = if failed.is_empty() { t(crate::house::i18n::Key::BoRecordNone) } else { failed.clone() };
-                table::table_with(ui, "bo-record", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&empty), marks.len(), make);
+                self.record_table(ui, "bo-record", &marks, &empty);
             }
             Tab::Fee => {
                 let (v, split) = crate::house::shown::bo::fee_rows(row.as_ref(), &d, lang);
@@ -186,10 +184,12 @@ impl Win {
         let ctx = ui.ctx().clone();
         let mut close: Option<&'static str> = None;
         let mut input = self.shell.desk.bo_input.clone();
+        let told = b.said_here().cloned();
         if let Some(Ok(c)) = &o.card {
             let (tags, go, back) = Self::sheet_pick(&ctx, "bo-confirm", eravon_ui::metrics::MODAL_W, |ui, keys| {
                 let tags: (Vec<&'static str>, Option<&'static str>);
                 Self::sheet_head(ui, &t(crate::house::i18n::Key::BoActConfirm), "");
+                Self::sheet_said(ui, "bo-confirm-said", told.as_ref());
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 let (rows, raw) = crate::house::shown::bo::confirm_rows(row.as_ref(), c, lang);
                 kv::kv(ui, &rows.iter().map(|(k, v)| (k.as_str(), kv::Val::Text(v.clone()))).collect::<Vec<_>>());
@@ -211,6 +211,7 @@ impl Win {
             let (tags, go, back) = Self::sheet_pick(&ctx, "bo-dispute", eravon_ui::metrics::MODAL_W, |ui, keys| {
                 let tags: (Vec<&'static str>, Option<&'static str>);
                 Self::sheet_head(ui, &t(crate::house::i18n::Key::BoActDispute), "");
+                Self::sheet_said(ui, "bo-dispute-said", told.as_ref());
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 let (v, raw) = crate::house::shown::bo::refund_rows(&self.shell.desk.cand_names.2, row.as_ref(), o, &d, rf, lang);
                 kv::kv(ui, &v.iter().enumerate().map(|(i, (k, x))| (k.as_str(), if i == 0 { kv::Val::Mono(x.clone()) } else { kv::Val::Text(x.clone()) })).collect::<Vec<_>>());
@@ -222,10 +223,11 @@ impl Win {
                     match &o.first_kits {
                         Some(Ok(ks)) if !ks.is_empty() => {
                             card::form(ui, |ui, f| {
-                                for (id, note, n) in ks {
-                                    let on = self.shell.desk.bo_kit.as_deref() == Some(id.as_str());
-                                    if f.row_with(ui, on.then_some(mark::Mark::Ok), id, &format!("{note} · {n}"), card::Value::Nav, |_| ()).clicked() {
-                                        self.shell.desk.bo_kit = if on { None } else { Some(id.clone()) };
+                                for k in ks {
+                                    let on = self.shell.desk.bo_kit.as_deref() == Some(k.id.as_str());
+                                    let (name, sub) = crate::house::shown::order::kit_lines(k, lang);
+                                    if pick_row(ui, f, on, true, &name, (&sub, C::Ink3)).clicked() {
+                                        self.shell.desk.bo_kit = if on { None } else { Some(k.id.clone()) };
                                     }
                                 }
                             });
@@ -260,6 +262,7 @@ impl Win {
             let (tags, go, back) = Self::sheet_pick(&ctx, "bo-evidence", eravon_ui::metrics::MODAL_WIDE_W, |ui, keys| {
                 let tags: (Vec<&'static str>, Option<&'static str>);
                 Self::sheet_head(ui, &t(crate::house::i18n::Key::OrdersEvidenceKey), "");
+                Self::sheet_said(ui, "bo-evidence-said", told.as_ref());
                 let away = matches!(k, Err(e) if crate::house::settings::zk_away(e).is_some());
                 if !away {
                     ui.add_space(eravon_ui::metrics::CARD_GAP);
@@ -268,10 +271,11 @@ impl Win {
                     Ok(ks) if ks.is_empty() => eravon_ui::states::empty_pad(ui, eravon_ui::icons::Glyph::Kit, &t(crate::house::i18n::Key::BoKitsNone), eravon_ui::house::EMPTY_PAD_INLINE),
                     Ok(ks) => {
                         card::form(ui, |ui, f| {
-                            for (id, note, n) in ks {
-                                let on = self.shell.desk.bo_kit.as_deref() == Some(id.as_str());
-                                if f.row_with(ui, on.then_some(mark::Mark::Ok), id, &format!("{note} · {n}"), card::Value::Nav, |_| ()).clicked() {
-                                    self.shell.desk.bo_kit = if on { None } else { Some(id.clone()) };
+                            for k in ks {
+                                let on = self.shell.desk.bo_kit.as_deref() == Some(k.id.as_str());
+                                let (name, sub) = crate::house::shown::order::kit_lines(k, lang);
+                                if pick_row(ui, f, on, true, &name, (&sub, C::Ink3)).clicked() {
+                                    self.shell.desk.bo_kit = if on { None } else { Some(k.id.clone()) };
                                 }
                             }
                         });
@@ -306,6 +310,7 @@ impl Win {
             let (tags, go, back) = Self::sheet_pick(&ctx, "bo-settle", eravon_ui::metrics::MODAL_W, |ui, keys| {
                 let tags: (Vec<&'static str>, Option<&'static str>);
                 Self::sheet_head(ui, &t(crate::house::i18n::Key::BoActSettle), "");
+                Self::sheet_said(ui, "bo-settle-said", told.as_ref());
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 match &o.offer {
                     Some(Ok(of)) => {
@@ -340,6 +345,7 @@ impl Win {
             let (tags, go, back) = Self::sheet_pick(&ctx, "bo-timeout", eravon_ui::metrics::MODAL_W, |ui, keys| {
                 let tags: (Vec<&'static str>, Option<&'static str>);
                 Self::sheet_head(ui, &crate::house::i18n::get_named(lang, &format!("bo.act.{a}")).0, "");
+                Self::sheet_said(ui, "bo-timeout-said", told.as_ref());
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 if let Some(r) = &row {
                     let (v, shade) = crate::house::shown::bo::timeout_rows(r, o, a, lang);
@@ -358,6 +364,10 @@ impl Win {
                     ui.add_space(eravon_ui::metrics::CARD_GAP);
                     eravon_ui::states::banner(ui, if s { eravon_ui::states::Banner::Bad } else { eravon_ui::states::Banner::Note }, &line, |_| ());
                 }
+                if a == "confirmHand" {
+                    ui.add_space(eravon_ui::metrics::CARD_GAP);
+                    eravon_ui::states::banner(ui, eravon_ui::states::Banner::Note, &t(crate::house::i18n::Key::BoHandNote), |_| ());
+                }
                 let send = crate::house::i18n::get_named(lang, &format!("bo.act.{a}")).0;
                 Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&send, Role::Commit, !short)));
                 tags = (vec![match a {
@@ -375,21 +385,21 @@ impl Win {
                 close = tags.1;
             }
         }
-        let mut copied_next = false;
         if let Some(h) = &o.handed {
-            let (_, _, back) = Self::sheet_pick(&ctx, "bo-handed", eravon_ui::metrics::MODAL_W, |ui, keys| {
+            let sig = crate::house::shown::bo::handed_copy(h);
+            let (_, hit, back) = Self::sheet_pick(&ctx, "bo-handed", eravon_ui::metrics::MODAL_W, |ui, keys| {
                 Self::sheet_head(ui, &t(crate::house::i18n::Key::BoHandedTitle), "");
-                kv::kv(ui, &[("to", kv::Val::Mono(h.to.clone())), ("data", kv::Val::Mono(h.data.clone()))]);
-                if card_keys(ui, |ui| key::key(ui, &t(crate::house::i18n::Key::OrdersCopy), Role::Secondary, true).clicked()) {
-                    ui.ctx().copy_text(h.data.clone());
-                    copied_next = true;
-                }
-                Self::sheet_keys_n(keys, &t(crate::house::i18n::Key::CfBack), &[]);
+                ui.add_space(eravon_ui::metrics::CARD_GAP);
+                kv::kv(ui, &[(&t(crate::house::i18n::Key::OrdersSigHint), kv::Val::Mono(sig.to_string()))]);
+                ui.add_space(eravon_ui::metrics::CARD_GAP);
+                eravon_ui::states::hint(ui, &t(crate::house::i18n::Key::BoHandedHow));
+                Self::sheet_keys(keys, &t(crate::house::i18n::Key::ToastClose), Some((&t(crate::house::i18n::Key::BoCopySig), Role::Primary, true)));
             });
             if back {
                 close = Some("handed");
             }
-            if copied_next {
+            if hit == Some(0) {
+                ctx.copy_text(sig.to_string());
                 self.shell.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Ok, head: t(crate::house::i18n::Key::SaidCopied), next: t(crate::house::i18n::Key::BoHandedNext), detail: None });
             }
         }
@@ -412,6 +422,7 @@ impl Win {
             let (take, _, back) = Self::sheet_pick(&ctx, "bo-sweep", eravon_ui::metrics::MODAL_W, |ui, keys| {
                 let mut take: Option<String> = None;
                 Self::sheet_head(ui, &t(crate::house::i18n::Key::BoActSweep), "");
+                Self::sheet_said(ui, "bo-sweep-said", told.as_ref());
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 match &o.sweepable {
                     None => states::okline(ui, eravon_ui::mark::Mark::Busy, &t(crate::house::i18n::Key::BoSweepReading)),
@@ -725,6 +736,15 @@ impl Win {
                 }
                 Budget::Ended { title } => {
                     f.summary(ui, Glyph::Vault, card::Tint::Blue, &title, None, &t(crate::house::i18n::Key::BoNothingLeft), |_| ());
+                    f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
+                    return;
+                }
+                Budget::StageOff { sub } => {
+                    f.summary(ui, Glyph::Vault, card::Tint::Warn, &t(crate::house::i18n::Key::BoStateStageOff), None, &sub, |ui| {
+                        if key::show(ui, key::Key::new(&t(crate::house::shown::bo::cancel_key(b)), Role::Commit).enabled(can && !lacks("cancel") && !busy(Step::BoCancel)).phase(phase(Step::BoCancel)).why(&why_of("cancel"))).clicked() {
+                            hit = Some("cancel");
+                        }
+                    });
                     f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
                     return;
                 }

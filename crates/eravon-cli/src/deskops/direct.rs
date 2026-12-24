@@ -39,14 +39,41 @@ impl Checked {
 
 pub fn open(me: &str, secret: &[u8; 32]) -> Result<Vec<Direct>, No> {
     let machine = eravon_store::writer::machine_dir().map_err(No::store)?;
-    let open = eravon_send::sent::open(&machine, secret).map_err(|e| io(crate::send::record_fault(e)))?;
+    let key = [me.to_ascii_lowercase().as_bytes(), b"\0", &eravon::cryptox::sha256(secret)[..]].concat();
+    eravon_vault::round::once("direct", &machine.join(eravon::hexfmt::encode(&key)), || {
+        let Some(stands) = stands_of(&machine) else { return read(&machine, me, secret) };
+        let kept = eravon_vault::kept::worked("direct", &[&key[..], machine.display().to_string().as_bytes(), &stands[..]].concat(), || read(&machine, me, secret).ok());
+        match kept.as_ref() {
+            Some(rows) => Ok(rows.clone()),
+            None => read(&machine, me, secret),
+        }
+    })
+}
+
+fn stands_of(machine: &std::path::Path) -> Option<Vec<u8>> {
+    let root = machine.join(eravon_send::sent::DIR);
+    let mut each: Vec<(String, Vec<u8>)> = Vec::new();
+    for e in std::fs::read_dir(&root).ok()? {
+        let at = e.ok()?.path();
+        let name = at.file_name()?.to_string_lossy().into_owned();
+        if at.is_dir() && !name.starts_with('.') {
+            each.push((name, eravon_vault::kept::of(&at)?.bytes()));
+        }
+    }
+    each.sort();
+    let chains = eravon_vault::kept::of(&machine.join(CHAIN_DIR)).map(|s| s.bytes()).unwrap_or_default();
+    Some(each.into_iter().flat_map(|(n, s)| [n.into_bytes(), vec![0], s].concat()).chain(chains).collect())
+}
+
+fn read(machine: &std::path::Path, me: &str, secret: &[u8; 32]) -> Result<Vec<Direct>, No> {
+    let open = eravon_send::sent::open(machine, secret).map_err(|e| io(crate::send::record_fault(e)))?;
     Ok(open
         .into_iter()
         .filter_map(|(dir, recs)| {
             let last = recs.last()?.clone();
             let c = &last.carried;
             (c.from.is_empty() || c.from.eq_ignore_ascii_case(me)).then(|| Direct {
-                chain: chain_of(&machine, &dir),
+                chain: chain_of(machine, &dir),
                 dir: dir.display().to_string(),
                 from: c.from.clone(),
                 to: c.to.clone(),
@@ -129,20 +156,30 @@ fn unheld_all(w: &Wire, txs: &[String]) -> Result<bool, No> {
     Ok(true)
 }
 
-fn unused(w: &Wire, from: &str, txs: &[String], nonce: u64) -> Result<bool, No> {
-    let Some(last) = txs.last() else { return Ok(false) };
+fn read_back(w: &Wire, tx: &str) -> Result<Option<eravon_watch::send::Voided>, No> {
+    let machine = eravon_store::writer::machine_dir().map_err(No::store)?;
+    let Some((nonce, from)) = tx_of(&machine, tx) else { return Ok(None) };
+    if let Some(r) = eravon_chain::sending::receipt(&w.t, &w.table, tx).map_err(|e| No::new(e.name(), vec![e.detail()]))? {
+        crate::send::landed(w, r.block);
+        return Ok(None);
+    }
     let at = eravon_watch::order::Broadcast { nonce, max_fee: String::new(), priority_fee: String::new(), gas_limit: 0 };
-    Ok(matches!(eravon_watch::send::void_check(from, &sw(w), last, &at).map_err(|(n, why)| No::new(&n, vec![why]))?, eravon_watch::send::Voided::Unused { .. }) && unheld_all(w, txs)?)
+    eravon_watch::send::void_check(&from, &sw(w), tx, &at).map(Some).map_err(|(n, why)| No::new(&n, vec![why]))
 }
 
 pub fn lost(w: &Wire, tx: &str) -> Result<bool, No> {
-    let machine = eravon_store::writer::machine_dir().map_err(No::store)?;
-    let Some((nonce, from)) = tx_of(&machine, tx) else { return Ok(false) };
-    if let Some(r) = eravon_chain::sending::receipt(&w.t, &w.table, tx).map_err(|e| No::new(e.name(), vec![e.detail()]))? {
-        crate::send::landed(w, r.block);
-        return Ok(false);
+    Ok(matches!(read_back(w, tx)?, Some(eravon_watch::send::Voided::Unused { .. })) && unheld_all(w, &[tx.to_string()])?)
+}
+
+pub fn gone(w: &Wire, tx: &str) -> Result<bool, No> {
+    match read_back(w, tx)? {
+        Some(eravon_watch::send::Voided::Void) => {
+            super::underway::never(tx);
+            Ok(true)
+        }
+        Some(eravon_watch::send::Voided::Unused { .. }) => unheld_all(w, &[tx.to_string()]),
+        _ => Ok(false),
     }
-    unused(w, &from, &[tx.to_string()], nonce)
 }
 
 pub fn judges_on(d: &Direct, chain: u64, sole: bool) -> bool {

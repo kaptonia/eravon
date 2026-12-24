@@ -55,7 +55,7 @@ pub struct Checklist {
     pub fund: Option<String>,
     pub deposits: Vec<String>,
     pub deposit_chains: Vec<(String, u64)>,
-    pub refunds: Vec<(String, Seat)>,
+    pub refunds: Vec<(eravon_watch::kept::Kept, Seat)>,
     pub series_short: Vec<(String, u64, u64)>,
     pub unswept: Vec<u64>,
     pub stranded: Vec<(String, u64, Seat)>,
@@ -264,11 +264,38 @@ pub fn seller_of(i: &In<'_>) -> Option<String> {
     }
 }
 
+struct Over {
+    token: String,
+    chain: u64,
+    more: k2::u256::U256,
+    kept: bool,
+}
+
+impl Over {
+    fn said(&self) -> String {
+        let rows = eravon_vault::tokens::current();
+        let dp = eravon_vault::tokens::decimals_of(&rows, self.chain, &self.token, None);
+        let much = dp.map_or_else(|| self.more.to_dec(), |d| eravon_literals::units::units_text(&self.more.to_dec(), d, false));
+        let coin = eravon_vault::tokens::label_of(&rows, self.chain, &self.token).unwrap_or_else(|| self.token.clone());
+        format!("链 {} {much} {coin}{}", self.chain, if self.kept { "(为已付款订单保留的押金之外)" } else { "" })
+    }
+}
+
 fn coins_on_chain(i: &In<'_>, seller: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for o in coins_over(i, seller) {
+        if !out.contains(&o.token) {
+            out.push(o.token);
+        }
+    }
+    out
+}
+
+fn coins_over(i: &In<'_>, seller: &str) -> Vec<Over> {
     let rows = eravon_vault::tokens::current();
     let mut orders: Vec<String> = eravon_watch::order::all(i.data, seller).map(|v| v.into_iter().map(|o| o.token.to_ascii_lowercase()).collect()).unwrap_or_default();
     orders.retain(|t| eravon_chain::seam::address_ok(t));
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<Over> = Vec::new();
     for (chain, _) in nets_of(i.data, seller) {
         let Ok(Some(w)) = wire_on(i.reach, i.data, seller, chain) else { continue };
         let mut tokens: Vec<String> = eravon_vault::tokens::on_chain(&rows, chain).into_iter().map(|r| r.address.to_ascii_lowercase()).collect();
@@ -278,21 +305,27 @@ fn coins_on_chain(i: &In<'_>, seller: &str) -> Vec<String> {
             }
         }
         a1::chain::ahead_erc20_balances(&w.t, &w.table, &tokens.iter().map(|t| (t.clone(), seller.to_string())).collect::<Vec<_>>());
+        let kept = kept_on(i, &w, seller).unwrap_or_default();
         for t in tokens {
-            let held = a1::chain::erc20_balance(&w.t, &w.table, &t, seller).is_ok_and(|b| b.value != [0u8; 32]);
-            if held && !out.contains(&t) {
-                out.push(t);
+            let Ok(b) = a1::chain::erc20_balance(&w.t, &w.table, &t, seller) else { continue };
+            if let Some((more, kept)) = more_than_kept(&k2::u256::U256::from_be(&b.value), &kept, &t) {
+                out.push(Over { token: t, chain, more, kept });
             }
         }
     }
     out
 }
 
+fn more_than_kept(have: &k2::u256::U256, kept: &[eravon_watch::kept::Kept], token: &str) -> Option<(k2::u256::U256, bool)> {
+    let k = eravon_watch::kept::sum(kept, token).ok()?;
+    (have.cmp_u(&k) == std::cmp::Ordering::Greater).then(|| (have.overflowing_sub(&k).0, !k.is_zero()))
+}
+
 fn held_gate(i: &In<'_>) -> R<()> {
     let Some(seller) = seller_of(i) else { return Ok(()) };
     let held = match i.coins {
         Some(c) => c.to_vec(),
-        None => coins_on_chain(i, &seller),
+        None => coins_over(i, &seller).iter().map(Over::said).collect(),
     };
     if held.is_empty() {
         return Ok(());
@@ -710,7 +743,7 @@ fn seat_list(i: &In<'_>, new: Option<&str>) -> R<Checklist> {
         let seg = seg_of(&w, i.old, new);
         if matches!(i.seat, Seat::Seller) {
             match in_flight(&w, i.data, i.old) {
-                Ok(c) => scanned.extend(c.into_iter().map(|x| (x, chain))),
+                Ok(c) => scanned.extend(c.into_iter().filter(eravon_orders::table::opened).map(|r| (r.instance, chain))),
                 Err(f) => out.cases_unread.push((chain, f.name().to_string(), f.detail(), i.seat)),
             }
         }
@@ -779,12 +812,12 @@ fn other_of(s: Seat) -> Seat {
     }
 }
 
-fn in_flight(w: &Wire, data: &str, key: &str) -> R<Vec<String>> {
+fn in_flight(w: &Wire, data: &str, key: &str) -> R<Vec<eravon_orders::table::Row>> {
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let t = eravon_orders::table::table(data, key, eravon_scan::scan::Side::Seller, &sw)
         .and_then(eravon_orders::table::Table::complete)
         .map_err(|(token, why)| Fault::Down { layer: "S2", token, why: format!("链 {} 上本席的订单没读全,在途的案列不全:{why}", w.chain_id) })?;
-    Ok(t.rows.iter().filter(|r| !eravon_orders::table::done(r)).map(|r| r.instance.clone()).collect())
+    Ok(t.rows.into_iter().filter(|r| !eravon_orders::table::done(r)).collect())
 }
 
 fn buyer_items(i: &In<'_>, out: &mut Checklist) -> R<()> {
@@ -934,23 +967,17 @@ fn seller_items(i: &In<'_>, out: &mut Checklist) -> R<()> {
         }
     }
     out.series_short = series;
-    for o in eravon_watch::order::all(i.data, i.old).map_err(|(n, d)| named(&n, d))? {
-        if !matches!(o.state, eravon_watch::order::State::Cancelled | eravon_watch::order::State::Expired | eravon_watch::order::State::Revoked) {
-            if let Some(c) = o.chain() {
-                out.case_chains.push((o.instance.clone(), c));
-            }
-            out.cases.push(o.instance.clone());
-        }
-        use eravon_watch::order::State as S;
-        if matches!(o.state, S::Ready | S::PendingConsent | S::PriceStale | S::DepositShort | S::Blocked | S::AwaitPrev) && funded_by(i.data, i.old, &o.id) {
-            out.refunds.push((o.id.clone(), i.seat));
+    for c in set {
+        if let Ok(Some(w)) = wire_on(i.reach, i.data, &nodes_of(i), c) {
+            out.refunds.extend(kept_on(i, &w, i.old)?.into_iter().map(|k| (k, i.seat)));
         }
     }
     Ok(())
 }
 
-fn funded_by(data: &str, key: &str, id: &str) -> bool {
-    eravon_watch::order::part(data, key, id, &eravon_watch::order::part_terms()).ok().and_then(|b| k2::doc::terms(&b).ok()).is_some_and(|t| t.seller_fund.eq_ignore_ascii_case(key))
+fn kept_on(i: &In<'_>, w: &Wire, seller: &str) -> R<Vec<eravon_watch::kept::Kept>> {
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    eravon_watch::kept::from_key(i.data, seller, seller, w.chain_id, i.now, &sw).map_err(|(n, d)| named(&n, d))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1125,6 +1152,20 @@ pub fn signed_to(key: &[u8; 32], old: &str) -> R<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_deposit_of_a_paid_order_holds_up_no_key_change_and_what_is_beyond_it_does() {
+        use eravon_terms::u256::U256;
+        let kept = [eravon_watch::kept::Kept { id: "o".into(), instance: String::new(), chain: 1, token: "0xaa".into(), deposit: Ok(U256::from_u64(7)) }];
+        let held = |have: u64, token: &str| super::more_than_kept(&U256::from_u64(have), &kept, token).is_some();
+        assert!(!held(7, "0xAA") && !held(3, "0xaa"), "victim: a seller told to move out the deposit a paid order still needs before the keys may change");
+        assert!(held(8, "0xaa") && held(1, "0xbb") && !held(0, "0xbb"));
+        let usdc = eravon_vault::tokens::factory().into_iter().find(|t| t.chain == 1 && t.decimals == Some(6)).expect("a coin").address;
+        let kept = [eravon_watch::kept::Kept { token: usdc.clone(), ..kept[0].clone() }];
+        let (more, some) = super::more_than_kept(&U256::from_u64(2_500_007), &kept, &usdc).expect("more");
+        let said = super::Over { token: usdc, chain: 1, more, kept: some }.said();
+        assert!(said.contains("链 1") && said.contains("2.5") && said.contains("押金之外"), "victim: a seller told only that coins remain, not how much of them is free to move: {said}");
+    }
+
     use eravon_store::vault::Seat;
 
     #[test]
@@ -1682,6 +1723,19 @@ mod tests {
         let both = super::In { sends: &super::BOTH_SEATS, ..i };
         assert!(super::sends_gate(&both).is_ok(), "the desktop and the command line send for both seats: no trace is asked");
         assert_eq!(super::Trace::Used("商品".into()).why(Seat::Seller), "seller 席用过(商品),这一端不发它的交易:回桌面换钥");
+    }
+
+    #[test]
+    fn a_case_is_counted_as_going_on_only_where_the_chain_says_so() {
+        let (data, s) = opened();
+        let (seller, ..) = keys(&data, &s);
+        let o = eravon_watch::order::Order { id: "o1".into(), case_id: "0x01".into(), instance: "0x00000000000000000000000000000000000000c1".into(), buyer_key: "0x00000000000000000000000000000000000000b1".into(), buyer_payout: String::new(), verdict: "ok".into(), token: "0x00000000000000000000000000000000000000d1".into(), need: "1".into(), open_by: NOW + 9, candidate: 0, expiry: NOW + 9, state: eravon_watch::order::State::Awaiting, balance: "0".into(), gap: "1".into(), note: String::new(), notice: String::new(), notice_at: 0, deploy_tx: String::new(), expire_tx: String::new(), source: String::new(), opened: 0, extra: Vec::new() };
+        eravon_watch::order::save(&data, WRITER, NOW, &seller, &o, &[]).expect("an order nobody paid");
+        let reach = super::Reach::default();
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
+        let mut l = super::Checklist::default();
+        super::seller_items(&i, &mut l).expect("listed");
+        assert_eq!((l.cases, l.case_chains), (Vec::new(), Vec::new()), "victim: a seller told of cases going on that ended or were never paid, off this machine's own list");
     }
 
     #[test]

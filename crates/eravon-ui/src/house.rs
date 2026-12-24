@@ -93,6 +93,16 @@ pub fn address_face_w(ctx: &egui::Context, key_word: &str, plate_w: f32) -> f32 
     2.0 * tokens::SHEET_PAD + key_w(ctx, key_word) + GAS_COL_GAP + addr_w(ctx) + GAS_GROUP_GAP + plate_w
 }
 
+pub fn address_cell_w(ctx: &egui::Context, key_word: Option<&str>) -> f32 {
+    let wide = |s: String, font: egui::FontId| ctx.fonts_mut(|f| f.layout_no_wrap(s, font, egui::Color32::BLACK).size().x);
+    let digits = wide("0".repeat(42), tokens::Type::MonoSmall.font());
+    let key = key_word.map_or(0.0, |k| ADDR_KEY_MORE + wide(k.to_string(), tokens::Type::InnerKey.font()));
+    (2.0 * tokens::SHEET_PAD + ADDR_CELL_PAD + digits + key).ceil().max(crate::metrics::MODAL_W)
+}
+
+const ADDR_CELL_PAD: f32 = 12.0 + 8.0 + 4.0;
+const ADDR_KEY_MORE: f32 = 12.0 + 12.0 + 19.0 + 4.0 + 4.0;
+
 pub fn address_face(ui: &mut egui::Ui, key_word: &str, address: &str, caption: &str, plate_w: f32, plate: impl FnOnce(&mut egui::Ui)) {
     use tokens::Type;
     let aw = addr_w(ui.ctx());
@@ -192,26 +202,6 @@ pub fn step_slide<R>(ui: &mut egui::Ui, at: usize, add: impl FnOnce(&mut egui::U
         ui.spacing_mut().item_spacing.y = 0.0;
         add(ui)
     })
-}
-
-pub fn choice_line(ui: &mut egui::Ui, id: egui::Id, on: bool, title: &str) -> egui::Response {
-    let w = ui.available_width();
-    let text_x = 14.0 + 8.0 + 8.0 + 10.0;
-    let h = 12.0 + tokens::Type::Strong.line() + 12.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
-    let lit = motion::flag(ui.ctx(), id.with("on"), on, tokens::FAST);
-    let dot = motion::to(ui.ctx(), id.with("dot"), if on { 1.0 } else { 0.0 }, tokens::FAST, motion::Curve::Spring);
-    let p = ui.painter().clone();
-    let fill = crate::palette::mix(c(C::Surface), c(C::Sel), lit);
-    let edge = crate::palette::mix(c(C::Line), c(C::Accent), lit);
-    p.rect(rect, tokens::Radius::Menu.egui(), fill, egui::Stroke::new(1.0_f32, edge), egui::StrokeKind::Inside);
-    let rc = egui::pos2(rect.left() + 14.0 + 8.0, rect.center().y);
-    p.circle_stroke(rc, 7.5, egui::Stroke::new(1.5_f32, edge));
-    if dot > 0.0 {
-        p.circle_filled(rc, 4.5 * dot, c(C::Accent));
-    }
-    p.text(egui::pos2(rect.left() + text_x, rect.center().y), egui::Align2::LEFT_CENTER, title, tokens::Type::Strong.font(), c(C::Ink));
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub const CHIP_H: f32 = 30.0;
@@ -574,6 +564,29 @@ pub fn foot_line(ui: &mut egui::Ui, s: &str, bad: bool) {
     let h = g.size().y.max(tokens::Type::Small.line());
     let (r, _) = ui.allocate_exact_size(egui::vec2(g.size().x, h), egui::Sense::hover());
     ui.painter().galley(egui::pos2(r.left(), r.center().y - g.size().y / 2.0), g, ink);
+}
+
+#[cfg(test)]
+mod address_cell_tests {
+    #[test]
+    fn an_address_beside_its_key_is_seen_to_its_last_digit() {
+        let ctx = egui::Context::default();
+        let _ = crate::skin::dress(&ctx);
+        let address = format!("0x{}", "8".repeat(40));
+        for key in [None, Some("常用地址"), Some("Saved addresses")] {
+            let mut room = 0.0;
+            for _ in 0..2 {
+                let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 600.0))), ..Default::default() }, |ui| {
+                    let w = super::address_cell_w(ui.ctx(), key) - 2.0 * crate::tokens::SHEET_PAD;
+                    let mut text = address.clone();
+                    let (r, _) = crate::fields::joined(ui, &mut text, "0x", w, crate::fields::Look { mono: true, ..Default::default() }, key.map(|k| move |ui: &mut egui::Ui| crate::fields::inner_key(ui, k, Some(crate::icons::Glyph::Down))));
+                    room = r.rect.width();
+                });
+            }
+            let need = ctx.fonts_mut(|f| f.layout_no_wrap(address.clone(), crate::tokens::Type::MonoSmall.font(), egui::Color32::BLACK).size().x);
+            assert!(room >= need, "victim: a person sending coins who cannot check the last digits of where they go: {key:?} {room} < {need}");
+        }
+    }
 }
 
 #[cfg(test)]

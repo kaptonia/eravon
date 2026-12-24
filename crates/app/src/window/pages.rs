@@ -57,7 +57,7 @@ impl Win {
     }
 
     pub(super) fn wizard_when_due(&mut self) {
-        if std::mem::take(&mut self.shell.desk.wizard_due) {
+        if self.shell.wizard_wanted() {
             self.wizard_open(self.progress().first_open().unwrap_or(crate::nav::Step::Pin));
         }
     }

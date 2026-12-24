@@ -39,12 +39,15 @@ mod consent;
 mod webcard;
 #[cfg(test)]
 mod web_live;
+#[cfg(test)]
+mod still_live;
 mod settings;
 mod swap;
 mod cross;
 pub(crate) mod windrive;
 pub(crate) mod pageframes;
 mod pages;
+mod pinned;
 
 #[derive(Default)]
 pub(super) struct Hx {
@@ -76,8 +79,24 @@ pub(super) enum Placed {
 
 const SHEET_ACTING: &str = "sheet-acting";
 
-fn sheet_acting(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(egui::Id::new(SHEET_ACTING)).unwrap_or(false))
+const SHEET_LEFT: &str = "sheet-left";
+
+const SHEET_GONE: &str = "sheet-gone";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Acting {
+    #[default]
+    No,
+    Yes,
+    Gone,
+}
+
+fn sheet_acting(ctx: &egui::Context, id: &str) -> Acting {
+    let gone = ctx.data(|d| d.get_temp::<Vec<&'static str>>(egui::Id::new(SHEET_GONE)).unwrap_or_default());
+    if foot::sent_from(id).iter().any(|s| gone.contains(s)) {
+        return Acting::Gone;
+    }
+    if ctx.data(|d| d.get_temp::<bool>(egui::Id::new(SHEET_ACTING)).unwrap_or(false)) { Acting::Yes } else { Acting::No }
 }
 
 fn folded(text: &str, most: usize) -> String {
@@ -522,6 +541,10 @@ impl Win {
 
     pub(super) fn said_box(&self, ui: &mut egui::Ui, id: &str, s: &crate::house::seller::Said, next: &str) {
         let f = crate::house::shown::said::face(crate::lang::lang(), s, next);
+        if crate::house::refusal::by_choice(&s.name) {
+            states::hint(ui, &f.head);
+            return;
+        }
         if f.bad {
             states::err_box(ui, id, &f.head, &f.next, &crate::house::i18n::t(crate::house::i18n::Key::U3RawError), &f.detail);
             return;
@@ -540,8 +563,14 @@ impl Win {
 impl Win {
     pub(in crate::window) fn house_layers(&mut self, ctx: &egui::Context) {
         self.shell.desk.focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
-        let acting = self.shell.sheet_acting();
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(SHEET_ACTING), acting));
+        if let Some(id) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new(SHEET_LEFT))) {
+            self.shell.sheet_left(foot::sent_from(&id));
+        }
+        let (acting, gone) = (self.shell.sheet_acting(), self.shell.steps_gone());
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new(SHEET_ACTING), acting);
+            d.insert_temp(egui::Id::new(SHEET_GONE), gone);
+        });
         self.door_ask_modal(ctx);
         self.time_ask_modal(ctx);
         self.web_modal(ctx);
@@ -558,7 +587,8 @@ impl Win {
             return self.web_approve(ctx, &a);
         }
         let flags = q.args.iter().map(|(k, v)| format!("--{k} {v}")).collect::<Vec<_>>().join("\n");
-        let message = q.verb.contains("-message-");
+        let message = q.verb.ends_with("-message-send") || q.verb.ends_with("-message-send-file");
+        let about = crate::house::approve::awaiting_about(&self.shell).to_vec();
         let judge_named = {
             let arg = |k: &str| q.args.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
             let inst = arg("instance").unwrap_or_default();
@@ -568,15 +598,15 @@ impl Win {
                 if label.is_empty() { eravon_orders::table::short(&crate::house::post::rows::text(m, "address")) } else { label }
             }))
         };
-        let goods = q.args.iter().find(|(n, _)| n == "instance").and_then(|(_, i)| crate::house::post::page::goods_of(&self.shell, i));
         let (_, go, back) = Self::sheet_with(ctx, "door-ask", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, &t(crate::house::i18n::Key::DoorAskTitle), &if message { t(crate::house::i18n::Key::MsgAgentSub) } else { String::new() });
             let mut rows: Vec<(String, Val)> = vec![(t(crate::house::i18n::Key::DoorAskVerb), if message { Val::text(t(crate::house::i18n::Key::MsgAgentVerb)) } else { whole_val(ui, &q.verb) })];
             if message {
-                rows = crate::house::post::words::agent_rows(&q.args, goods.as_deref(), judge_named.as_deref()).into_iter().map(|(k, v, mono)| (k, if mono { Val::mono(v) } else { Val::text(v) })).collect();
+                rows = crate::house::post::words::agent_rows(&q.args, &about, judge_named.as_deref()).into_iter().map(|(k, v, mono)| (k, if mono { Val::mono(v) } else { Val::text(v) })).collect();
             } else {
                 let card = crate::house::shown::swap::card_rows(&self.shell, crate::lang::lang(), &q.verb, &q.args);
                 let none = card.is_empty();
+                rows.extend(about.iter().map(|(k, v)| (k.clone(), Val::text(v.clone()))));
                 rows.extend(card.into_iter().map(|(k, v)| (k, Val::text(v))));
                 if none {
                     rows.push((t(crate::house::i18n::Key::DoorAskFlags), whole_val(ui, &flags)));
@@ -658,21 +688,25 @@ pub fn shell_headless() -> crate::shell::Shell {
 
 pub(super) use crate::house::shown::order::{unread, unread_word};
 
-pub(super) fn money_tile(ui: &egui::Ui, title: &str, amounts: &[(String, String)]) -> (String, String) {
+pub(super) fn money_tile(ui: &egui::Ui, title: &str, amounts: &[(String, String)]) -> (String, String, bool) {
     let room = ui.available_width() - 2.0 * eravon_ui::tokens::CARD_PAD_X;
     let fits = |s: &str| eravon_ui::width::elide_to(ui, s, eravon_ui::tokens::Type::Figure.font(), room) == s;
+    let named = |s: &str| eravon_ui::width::elide_to(ui, s, eravon_ui::tokens::Type::Note.font(), room) == s;
     let whole = |(f, u): &(String, String)| if u.is_empty() { f.clone() } else { format!("{f} {u}") };
     let all: Vec<String> = amounts.iter().map(whole).collect();
-    match amounts {
-        [] => (title.to_string(), String::new()),
-        [one] if !fits(&all[0]) && !one.1.is_empty() => (format!("{title} · {}", one.1), one.0.clone()),
-        [_] => (title.to_string(), all[0].clone()),
+    let (title, figure, cut) = match amounts {
+        [] => (title.to_string(), String::new(), false),
+        [one] if !fits(&all[0]) && !one.1.is_empty() => (format!("{title} · {}", one.1), one.0.clone(), false),
+        [_] => (title.to_string(), all[0].clone(), false),
         _ => {
             let every = all.join(" · ");
             let shown = if fits(&every) { None } else { (1..all.len()).rev().map(|n| format!("{} · …", all[..n].join(" · "))).find(|s| fits(s)) };
-            (title.to_string(), shown.unwrap_or(every))
+            let cut = shown.is_some();
+            (title.to_string(), shown.unwrap_or(every), cut)
         }
-    }
+    };
+    let seen = !cut && named(&title) && fits(&figure);
+    (title, figure, seen)
 }
 
 pub(super) fn unread_block(ui: &mut egui::Ui, syncing: bool, widths: &[f32]) {
@@ -686,11 +720,11 @@ pub(super) fn unread_block(ui: &mut egui::Ui, syncing: bool, widths: &[f32]) {
 #[cfg(test)]
 mod money_tile_tests {
     use eravon_ui::egui;
-    fn laid(w: f32, amounts: &[(&str, &str)]) -> (String, String) {
+    fn laid(w: f32, amounts: &[(&str, &str)]) -> (String, String, bool) {
         let ctx = egui::Context::default();
         let _ = eravon_ui::skin::dress(&ctx);
         let amounts: Vec<(String, String)> = amounts.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-        let mut out = (String::new(), String::new());
+        let mut out = (String::new(), String::new(), false);
         for _ in 0..2 {
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))), ..Default::default() };
             #[allow(deprecated)]
@@ -706,12 +740,13 @@ mod money_tile_tests {
     #[test]
     fn a_short_token_name_is_never_cut_again_by_the_tile() {
         let unit = "未登载 0xdc64…f6c9";
-        assert_eq!(laid(640.0, &[("12.5", unit)]), ("余额".to_string(), format!("12.5 {unit}")), "with room, beside its figure");
-        let (title, figure) = laid(180.0, &[("12.5", unit)]);
+        assert_eq!(laid(640.0, &[("12.5", unit)]), ("余额".to_string(), format!("12.5 {unit}"), true), "with room, beside its figure");
+        let (title, figure, whole) = laid(180.0, &[("12.5", unit)]);
         assert_eq!((title.as_str(), figure.as_str()), (format!("余额 · {unit}").as_str(), "12.5"), "without, up beside the title");
+        assert!(!whole, "victim: a person whose coin name is cut in the title with nothing to say it whole");
         let many = [("12.5 USDC", ""), ("3 DAI", ""), ("1000 USDT", ""), ("7 EURC", "")];
-        let (title, figure) = laid(260.0, &many);
-        assert_eq!(title, "余额");
+        let (title, figure, whole) = laid(260.0, &many);
+        assert_eq!((title.as_str(), whole), ("余额", false));
         let shown: Vec<&str> = figure.split(" · ").collect();
         assert_eq!(shown.last(), Some(&"…"), "fewer shown, said: {figure}");
         assert!(shown[..shown.len() - 1].iter().all(|x| many.iter().any(|(m, _)| m == x)), "each shown amount whole: {figure}");

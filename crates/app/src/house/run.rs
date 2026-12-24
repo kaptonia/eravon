@@ -24,11 +24,15 @@ pub enum Due {
 }
 
 impl Shell {
+    pub(crate) fn aged(&self, kind: Kind) -> bool {
+        self.desk.aged.contains(&kind)
+    }
+
     pub fn ensure(&mut self, due: Due) -> Option<crate::house::act::Act> {
         let me = self.desk.addr.clone();
         match due {
             Due::Bo => {
-                if !self.desk.sh.buyer_orders.as_ref().is_some_and(|b| b.fresh_for(&me)) && !self.page_in_flight(Kind::Bo) {
+                if (self.aged(Kind::Bo) || !self.desk.sh.buyer_orders.as_ref().is_some_and(|b| b.fresh_for(&me))) && !self.page_in_flight(Kind::Bo) {
                     self.load_bo();
                 }
             }
@@ -38,20 +42,21 @@ impl Shell {
                 }
             }
             Due::Wallet => {
-                if !self.desk.sh.wallet.as_ref().is_some_and(|w| w.me.eq_ignore_ascii_case(&me)) && !self.page_in_flight(Kind::Wallet) {
+                if (self.aged(Kind::Wallet) || !self.desk.sh.wallet.as_ref().is_some_and(|w| w.me.eq_ignore_ascii_case(&me))) && !self.page_in_flight(Kind::Wallet) {
                     self.load_wallet();
                 }
             }
             Due::Export => {
                 let buyer = self.desk.sh.seat() == Seat::Buyer;
-                if !self.desk.sh.export.as_ref().is_some_and(|e| e.buyer == buyer) && !self.page_in_flight(Kind::Export) {
+                if (self.aged(Kind::Export) || !self.desk.sh.export.as_ref().is_some_and(|e| e.buyer == buyer)) && !self.page_in_flight(Kind::Export) {
                     self.load_export();
                 }
             }
             Due::NetGas => {
                 let Some(who) = self.anchor else { return None };
                 let missing = self.settings.chains.iter().any(|c| self.chain_gas.of(c.chain_id, &who).is_none());
-                if missing && !self.tasks.in_flight(Kind::ChainGas) {
+                if (missing || self.desk.gas_aged) && !self.settings.chains.is_empty() && !self.tasks.in_flight(Kind::ChainGas) {
+                    self.desk.gas_aged = false;
                     let _ = crate::action::apply(self, crate::action::Action::ReadChainGas);
                 }
             }
@@ -221,10 +226,6 @@ impl Shell {
             }
             o
         });
-    }
-
-    pub(crate) fn orders_open_row_at(&mut self, i: String, to_messages: bool) -> bool {
-        self.orders_open_row_tab(i, if to_messages { crate::house::orders::Tab::Messages } else { crate::house::orders::Tab::Overview }, false, None)
     }
 
     pub(crate) fn orders_open_row_tab(&mut self, i: String, tab: crate::house::orders::Tab, read_again: bool, chain: Option<u64>) -> bool {
@@ -480,6 +481,7 @@ impl Shell {
         self.spawn_bo_at(Site::Page, false, move |s, data, me, cur| {
             let mut b = crate::house::refresh::draw(&shown, || BOrders::load(s, data, me));
             if cur.fresh_for(me) {
+                b.keep_read(cur.rows.as_ref());
                 b.open = cur.open;
                 b.readvance(data, me);
             }

@@ -34,6 +34,7 @@ pub struct Draft {
     pub open_window: Option<u64>,
     pub limit_orders: bool,
     pub max_orders: Option<u64>,
+    pub max_count: Option<u64>,
 }
 
 impl Default for Draft {
@@ -72,6 +73,7 @@ impl Default for Draft {
             open_window: None,
             limit_orders: false,
             max_orders: None,
+            max_count: None,
         }
     }
 }
@@ -89,6 +91,7 @@ pub const BUYER_MAY_OPEN: &str = "buyerMayOpen";
 pub const OPEN_WINDOW: &str = "openWindow";
 pub const LIMIT_ORDERS: &str = "limitOrders";
 pub const MAX_ORDERS: &str = "maxOrders";
+pub const MAX_COUNT: &str = "maxCount";
 pub const MAX_ORDERS_DEFAULT: u64 = 1;
 pub const MAX_ORDERS_TOP: u64 = i64::MAX as u64;
 
@@ -98,6 +101,10 @@ pub fn orders_count(v: &str) -> Option<u64> {
         return None;
     }
     v.parse::<u64>().ok().filter(|n| (1..=MAX_ORDERS_TOP).contains(n))
+}
+
+pub fn count_cell(v: &str) -> Option<u64> {
+    orders_count(v).filter(|n| *n <= eravon_literals::literals::COUNT_MAX)
 }
 
 pub const FIELDS: [&str; 16] = [
@@ -137,6 +144,11 @@ impl Draft {
                 }
                 None => false,
             };
+        }
+        if k == MAX_COUNT {
+            let Some(n) = count_cell(v) else { return false };
+            self.max_count = Some(n).filter(|n| *n < eravon_literals::literals::COUNT_MAX);
+            return true;
         }
         if k == OPEN_WINDOW {
             let v = v.trim();
@@ -324,6 +336,9 @@ impl Draft {
         if let Some(n) = self.max_orders {
             own.push((MAX_ORDERS, Out::N(n)));
         }
+        if let Some(n) = self.max_count {
+            own.push((MAX_COUNT, Out::N(n)));
+        }
         let mut all = vec![
             ("cands", Out::A(self.cands.iter().map(|c| s(c)).collect())),
             ("deliveryNote", s(&self.delivery_note)),
@@ -377,6 +392,11 @@ impl Draft {
             Some(In::Int(n)) if *n >= 1 => Some(*n as u64),
             Some(_) => return None,
         };
+        let max_count = match v.get(MAX_COUNT) {
+            None => None,
+            Some(In::Int(n)) if (1..=eravon_literals::literals::COUNT_MAX as i64).contains(n) => Some(*n as u64).filter(|n| *n < eravon_literals::literals::COUNT_MAX),
+            Some(_) => return None,
+        };
         let ladder = match v.get("ladder") {
             Some(In::Arr(a)) => a
                 .iter()
@@ -413,6 +433,7 @@ impl Draft {
             open_window,
             limit_orders,
             max_orders,
+            max_count,
         })
     }
 }

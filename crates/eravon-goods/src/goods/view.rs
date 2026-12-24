@@ -67,6 +67,10 @@ impl View {
         self.company.as_ref().is_some_and(|(state, _, _)| state == "awaiting")
     }
 
+    pub fn given_link(&self) -> Option<String> {
+        self.current_link().map(|l| crate::link::given(&l.link, self.draft.max_count))
+    }
+
     pub fn current_link(&self) -> Option<&LinkRow> {
         if !self.pending.is_empty() {
             return None;
@@ -85,6 +89,7 @@ pub fn view(data: &str, me: &str, id: &str, now: u64) -> Result<View, Fault> {
     let s = eravon_vault::store::open_read(data)?;
     let owner = owner_in(&s, data, me, id)?;
     let ended = former_signed(data, me, id)?;
+    let selling = super::relist::selling(&super::relist::versions(data, me, id)?, row.version);
     let me = owner.as_str();
     let rec = s.get(me, Box_::Products, id)?;
     let mut links = Vec::new();
@@ -97,7 +102,7 @@ pub fn view(data: &str, me: &str, id: &str, now: u64) -> Result<View, Fault> {
             let version: u64 = r.field(field::VERSION).and_then(|x| x.parse().ok()).unwrap_or(0);
             if expiry >= now && ended.contains(&version) {
                 rekeyed += 1;
-            } else if expiry >= now {
+            } else if expiry >= now && selling.contains(&version) {
                 links.push(LinkRow {
                     version,
                     link: link.to_string(),
@@ -492,6 +497,10 @@ pub fn record(data: &str, me: &str, id: &str) -> Result<eravon_store::record::Re
     let s = eravon_vault::store::open_read(data)?;
     let owner = owner_in(&s, data, me, id)?;
     Ok(s.get(&owner, Box_::Products, id)?)
+}
+
+pub fn sent_tx(data: &str, me: &str, id: &str) -> Option<String> {
+    record(data, me, id).ok()?.field(field::SENT).filter(|x| !x.is_empty()).map(str::to_string)
 }
 
 pub fn on_disk(data: &str, me: &str, id: &str) -> bool {

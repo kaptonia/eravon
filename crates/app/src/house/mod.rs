@@ -169,6 +169,10 @@ pub fn write_global(f: impl FnOnce(&mut eravon_store::settings::Global)) -> Resu
 }
 
 pub fn remeasure(shell: &mut crate::shell::Shell) {
+    if !shell.desk.reads_all {
+        shell.desk.measure_owed = true;
+        return;
+    }
     if let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) {
         crate::action::spawn_for(shell, crate::task::Kind::Archive, move || measure(&root));
     }

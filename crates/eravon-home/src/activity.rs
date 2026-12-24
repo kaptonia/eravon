@@ -28,7 +28,10 @@ impl Act {
 
 fn rows_of(w: &Wire<'_>, data: &str, me: &str, r: &table::Row) -> Result<Vec<Act>, Why> {
     let o = detail::order_of(data, me, r);
-    let mut out: Vec<Act> = detail::record(w, r, o.as_ref())?
+    if detail::opened_at(r, o.as_ref()).is_none() {
+        return local(w, r, o.as_ref());
+    }
+    let mut out: Vec<Act> = detail::record(w, r, o.as_ref(), 0)?
         .into_iter()
         .filter(|m| !m.tx.is_empty())
         .map(|m| Act { at: m.at, block: m.block, tx_index: m.tx_index, pos: m.log_index, order: table::name(r), product: r.product.clone(), say: m.say, tx: m.tx, unread: None })

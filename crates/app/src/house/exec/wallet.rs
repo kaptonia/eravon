@@ -180,7 +180,8 @@ fn vault_setup(sh: &mut Shell, a: &Act) -> Said {
     if sh.desk.sh.wallet.is_none() {
         return Err("先打开钱包页".to_string());
     }
-    let (token, amount) = (a.arg("token")?, a.arg("amount")?.trim().to_string());
+    let token = a.arg("token")?;
+    let amount = if token.is_empty() { String::new() } else { a.arg("amount")?.trim().to_string() };
     let chain = chain_asked(sh, a)?;
     let say = format!("{token} · {amount}");
     let mut dir = String::new();
@@ -276,8 +277,29 @@ fn former_move(sh: &mut Shell, a: &Act) -> Said {
     if sh.desk.sh.wallet.is_none() {
         return Err("先打开钱包页".to_string());
     }
+    if a.opt("ask") == Some("false") {
+        sh.desk.wl_former = None;
+        if let Some(w) = sh.desk.sh.wallet.as_mut() {
+            w.former_ask = None;
+        }
+        return Ok("wl-former-move".into());
+    }
     let from = a.arg("a")?.trim().to_ascii_lowercase();
     let chain = chain_asked(sh, a)?;
+    if a.opt("ask") == Some("true") {
+        if let Some(w) = sh.desk.sh.wallet.as_mut() {
+            (w.former_ask, w.said) = (None, None);
+        }
+        let asked = from.clone();
+        let go = sh.spawn_wallet_at(Site::Sheet(crate::house::wallet::FORMER_ASK), crate::house::flow::Ask::Asked, move |_s, data, me, mut w, _t| {
+            w.ask_former(data, me, chain, &asked);
+            w
+        });
+        sh.started(go)?;
+        sh.desk.wl_former = Some((chain, from.clone()));
+        sh.desk.tr.push(Step::WlFormerMove, eravon_wallet::mark::FEATURE, from.clone());
+        return Ok(from);
+    }
     if let Some(w) = sh.write_why(crate::house::shell::Write::Chain(chain)) {
         let e = crate::house::seller::Said::bad("E_APP_WRITE", w);
         let line = format!("{}: {}", e.name, e.detail);
@@ -285,7 +307,8 @@ fn former_move(sh: &mut Shell, a: &Act) -> Said {
         return Err(line);
     }
     let said = from.clone();
-    sh.spawn_wallet_at(Site::Page, true, move |s, data, me, mut w, t| {
+    let site = if sh.desk.wl_former.is_some() { Site::Sheet(crate::house::wallet::FORMER_SHEET) } else { Site::Page };
+    sh.spawn_wallet_at(site, true, move |s, data, me, mut w, t| {
         let t = *t;
         w.move_former(s, data, me, chain, &from, &move || t.live());
         w

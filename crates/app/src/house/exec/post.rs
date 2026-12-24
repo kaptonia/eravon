@@ -144,7 +144,7 @@ fn kept_first(sh: &mut Shell, a: &Act) {
         return;
     }
     let line = a.opt("line").filter(|l| !l.is_empty()).unwrap_or("all").to_string();
-    let labels = eravon_orders::label::all(&sh.desk.data, &sh.desk.addr).unwrap_or_default();
+    let labels = crate::house::post::rows::Names::of(&sh.desk.data, &sh.desk.addr);
     if let Ok((lines, list)) = page::kept(&sh.desk.data, &sh.desk.addr, &c, &line, &labels) {
         let p = &mut sh.desk.post;
         p.instance = c.case.venue.clone();
@@ -212,8 +212,12 @@ fn which(sh: &Shell, a: &Act) -> Result<Which, String> {
 }
 
 fn spawn(sh: &mut Shell, step: Step, quiet: bool, f: impl FnOnce(Ask) -> Done + Send + 'static) -> Said {
+    spawn_from(sh, crate::house::desk::Site::Page, step, quiet, f)
+}
+
+fn spawn_from(sh: &mut Shell, site: crate::house::desk::Site, step: Step, quiet: bool, f: impl FnOnce(Ask) -> Done + Send + 'static) -> Said {
     let a = ask(sh)?;
-    let ok = sh.house_spawn(Kind::Post, crate::house::desk::Site::Page, crate::house::flow::Ask::Read, move |_| {
+    let ok = sh.house_spawn(Kind::Post, site, crate::house::flow::Ask::Read, move |_| {
         let mut x = a;
         let mut d = f(Ask { s: std::mem::replace(&mut x.s, eravon_vault::session::Session::locked(&x.data)), pulled_once: std::sync::OnceLock::new(), ..x });
         d.quiet = quiet;
@@ -327,19 +331,19 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
             let from = file_at(step, a)?;
             let only_enter = a.opt(ENTER_ONLY) == Some("true");
             spawn(sh, step, quiet, move |x| {
+                let mut undone = None;
                 let r = (|| {
+                    x.pulled();
                     let o = entered(&x, &c, &line, &text, from.as_deref())?;
                     if only_enter {
                         return Ok(page::out_of(&o));
                     }
                     let _moving = eravon_casepost::moving::under(o.id.clone());
                     let o = ops::deliver(&x.sending(), &c, &o.id)?.out();
-                    match ops::unsent(&o, None) {
-                        Some(e) => Err(e),
-                        None => Ok(page::out_of(&o)),
-                    }
+                    undone = ops::unsent(&o, None);
+                    Ok(page::out_of(&o))
                 })();
-                Done::of(step, r)
+                Done { undone, ..Done::of(step, r) }
             })
         }
         Step::MsgResend => {
@@ -356,14 +360,19 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
                     }
                     return Done::of(step, ops::pull_all(&x.s, &x.data, x.now).map(|_| Out::O(vec![("ok", Out::B(true))])));
                 }
-                let r = ops::resend(&x.sending(), &c, &id, only.as_deref()).map(|s| match s {
+                x.pulled();
+                let mut undone = None;
+                let r = ops::resend(&x.sending(), &c, &id, only.as_deref()).map(|(s, e)| {
+                    undone = e;
+                    s
+                }).map(|s| match s {
                     eravon_casepost::post::Sent::Done(o) => page::out_of(&o),
                     eravon_casepost::post::Sent::Pending(o) => {
                         crate::house::post::listen::poke();
                         page::out_of(&o)
                     }
                 });
-                Done::of(step, r)
+                Done { undone, ..Done::of(step, r) }
             })
         }
         Step::MsgFetch => {
@@ -400,7 +409,8 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
                     return Err(format!("E_APP_WRITE: {w}"));
                 }
             }
-            spawn(sh, step, quiet, move |x| Done::of(step, crate::house::post::evidence::run(x, &q)))
+            let site = if q.send { crate::house::desk::Site::Sheet(crate::house::post::evidence::SHEET) } else { crate::house::desk::Site::Page };
+            spawn_from(sh, site, step, quiet, move |x| Done::of(step, crate::house::post::evidence::run(x, &q)))
         }
         Step::SetMessages => {
             let v = on(a)?;

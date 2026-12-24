@@ -57,11 +57,15 @@ pub struct Scene {
     pub codes: Vec<String>,
     pub unlisted: Vec<String>,
     pub base: Option<&'static str>,
+    pub time: Option<u64>,
+    pub code: Option<String>,
+    pub refuse_first: usize,
+    pub tx: Option<String>,
 }
 
 impl Default for Scene {
     fn default() -> Scene {
-        Scene { estimate: ok("\"0x5208\""), head: ok("\"0x40\""), pending: Some(0), latest: 0, refuse: false, receipt: None, block: None, holds: false, only: None, logs: None, hang_receipt: false, hang: Vec::new(), fail: Vec::new(), log_cap: None, natives: Vec::new(), chain: None, call: None, slow: Vec::new(), heads: Vec::new(), refused_with: None, codes: Vec::new(), unlisted: Vec::new(), base: None }
+        Scene { estimate: ok("\"0x5208\""), head: ok("\"0x40\""), pending: Some(0), latest: 0, refuse: false, receipt: None, block: None, holds: false, only: None, logs: None, hang_receipt: false, hang: Vec::new(), fail: Vec::new(), log_cap: None, natives: Vec::new(), chain: None, call: None, slow: Vec::new(), heads: Vec::new(), refused_with: None, codes: Vec::new(), unlisted: Vec::new(), base: None, time: None, code: None, refuse_first: 0, tx: None }
     }
 }
 
@@ -72,6 +76,7 @@ pub struct Node {
     pub questions: Arc<Mutex<Vec<(String, String)>>>,
     pub raws: Arc<Mutex<Vec<Vec<u8>>>>,
     pub held: Arc<Mutex<Vec<std::time::Duration>>>,
+    first: Arc<Mutex<Option<std::time::Instant>>>,
     at: SocketAddr,
     open: Arc<(Mutex<usize>, Condvar)>,
 }
@@ -94,6 +99,10 @@ impl Node {
         self.asked.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.questions.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.held.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        *self.first.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    pub fn first_asked(&self) -> Option<std::time::Instant> {
+        *self.first.lock().unwrap_or_else(|e| e.into_inner())
     }
     pub fn asked(&self, m: &str) -> usize {
         self.asked.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|x| *x == m).count()
@@ -162,12 +171,13 @@ pub fn node() -> Node {
     let raws: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
     let questions: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
     let held: Arc<Mutex<Vec<std::time::Duration>>> = Arc::default();
+    let first: Arc<Mutex<Option<std::time::Instant>>> = Arc::default();
     let at = l.local_addr().expect("addr");
     let open: Arc<(Mutex<usize>, Condvar)> = Arc::default();
-    let (sc, a, r, q, hd, op) = (scene.clone(), asked.clone(), raws.clone(), questions.clone(), held.clone(), open.clone());
+    let (sc, a, r, q, hd, op, fi) = (scene.clone(), asked.clone(), raws.clone(), questions.clone(), held.clone(), open.clone(), first.clone());
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
-            let (sc, a, r, q, hd) = (sc.clone(), a.clone(), r.clone(), q.clone(), hd.clone());
+            let (sc, a, r, q, hd, fi) = (sc.clone(), a.clone(), r.clone(), q.clone(), hd.clone(), fi.clone());
             *op.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
             let leaves = Leaves(op.clone());
             std::thread::spawn(move || {
@@ -185,6 +195,7 @@ pub fn node() -> Node {
                     _ => Vec::new(),
                 };
                 let id = body.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("1").trim().to_string();
+                fi.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(std::time::Instant::now);
                 a.lock().unwrap_or_else(|e| e.into_inner()).push(method.clone());
                 let canon = String::from_utf8_lossy(&eravon::json::canon_bytes(&eravon::json::Value::Arr(params.clone()))).into_owned();
                 q.lock().unwrap_or_else(|e| e.into_inner()).push((method.clone(), canon));
@@ -210,9 +221,9 @@ pub fn node() -> Node {
                         let mut g = sc.lock().unwrap_or_else(|e| e.into_inner());
                         if g.heads.is_empty() { scene.head.clone() } else { g.heads.remove(0) }
                     }
-                    "eth_getBlockByNumber" => ok(&format!("{{{}\"baseFeePerGas\":\"{}\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}}", scene.block.clone().unwrap_or_default(), scene.base.unwrap_or("0x3b9aca00"))),
+                    "eth_getBlockByNumber" => ok(&format!("{{{}\"baseFeePerGas\":\"{}\",\"number\":\"0x40\",\"timestamp\":\"0x{:x}\"}}", scene.block.clone().unwrap_or_default(), scene.base.unwrap_or("0x3b9aca00"), scene.time.unwrap_or(100))),
                     "eth_feeHistory" => ok("{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}"),
-                    "eth_getCode" => ok(if params.first().and_then(|x| x.as_str()).is_some_and(|a| scene.codes.iter().any(|c| c.eq_ignore_ascii_case(a))) { "\"0x6001\"" } else { "\"0x\"" }),
+                    "eth_getCode" => ok(&if params.first().and_then(|x| x.as_str()).is_some_and(|a| scene.codes.iter().any(|c| c.eq_ignore_ascii_case(a))) { format!("\"{}\"", scene.code.as_deref().unwrap_or("0x6001")) } else { "\"0x\"".to_string() }),
                     "eth_estimateGas" => scene.estimate.clone(),
                     "eth_call" => match scene.call.as_deref() {
                         Some(w) => ok(&format!("\"0x{}\"", answer_of(params.first().and_then(|p| p.member("data")).and_then(|d| d.as_str()).unwrap_or_default(), w))),
@@ -235,8 +246,12 @@ pub fn node() -> Node {
                     "eth_sendRawTransaction" => {
                         let bytes = params.first().and_then(|x| x.as_str()).and_then(eravon::hexfmt::decode).unwrap_or_default();
                         let h = eravon::cryptox::keccak256(&bytes);
-                        r.lock().unwrap_or_else(|e| e.into_inner()).push(bytes);
-                        if scene.refuse {
+                        let nth = {
+                            let mut g = r.lock().unwrap_or_else(|e| e.into_inner());
+                            g.push(bytes);
+                            g.len()
+                        };
+                        if scene.refuse || nth <= scene.refuse_first {
                             error(200, &format!("{{\"code\":-32000,\"message\":\"{}\"}}", scene.refused_with.as_deref().unwrap_or("insufficient funds for gas * price + value")))
                         } else {
                             ok(&format!("\"{}\"", eravon::hexfmt::encode(&h)))
@@ -256,6 +271,7 @@ pub fn node() -> Node {
                     }) => error(200, &format!("{{\"code\":-32012,\"message\":\"exceed maximum block range: {}\"}}", scene.log_cap.unwrap_or(0))),
                     "eth_getLogs" if scene.unlisted.iter().any(|a| body.contains(a.as_str())) => error(200, "{\"code\":-32012,\"message\":\"logs outside the index are served at most 200000 blocks per request\"}"),
                     "eth_getLogs" if scene.logs.is_some() => ok(scene.logs.as_deref().unwrap_or("[]")),
+                    "eth_getTransactionByHash" if scene.tx.is_some() => ok(scene.tx.as_deref().unwrap_or("null")),
                     "eth_getTransactionByHash" if scene.holds => {
                         let h = params.first().and_then(|x| x.as_str()).unwrap_or_default().to_string();
                         ok(&format!("{{\"blockNumber\":null,\"hash\":\"{h}\",\"nonce\":\"0x0\"}}"))
@@ -269,7 +285,7 @@ pub fn node() -> Node {
             });
         }
     });
-    Node { url, scene, asked, questions, raws, held, at, open }
+    Node { url, scene, asked, questions, raws, held, first, at, open }
 }
 
 pub struct Home {

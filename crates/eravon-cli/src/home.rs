@@ -422,7 +422,7 @@ pub fn in_the_window() {
     WINDOWED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-fn windowed() -> bool {
+pub(crate) fn windowed() -> bool {
     WINDOWED.load(std::sync::atomic::Ordering::SeqCst)
 }
 

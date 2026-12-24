@@ -45,7 +45,7 @@ pub fn ask(a: &Args) -> Answer {
 
 pub fn machine_of(home: &std::path::Path) -> Result<std::path::PathBuf, eravon_os::machine::Unread> {
     let at = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-    match at.ancestors().skip(1).find(|a| a.join(eravon_seal::writer::MACHINE_FILE).is_file()) {
+    match at.ancestors().find(|a| a.join(eravon_seal::writer::MACHINE_FILE).is_file()) {
         Some(m) => Ok(m.to_path_buf()),
         None => eravon_os::machine::here().map(|(m, _)| m),
     }

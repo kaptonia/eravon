@@ -36,6 +36,7 @@ pub struct Row {
     pub past: bool,
     pub logic: String,
     pub series: Option<eravon_terms::doc::Series>,
+    pub unread: Option<Why>,
 }
 
 pub fn in_flight(rows: &[Row], fund: &str) -> Vec<(String, eravon_terms::u256::U256)> {
@@ -54,8 +55,30 @@ pub fn in_flight(rows: &[Row], fund: &str) -> Vec<(String, eravon_terms::u256::U
 }
 
 impl Row {
+    pub fn keeps(&mut self, old: &Row) -> bool {
+        let Err(e) = &self.status else { return false };
+        if !eravon_watch::act::unread(&e.0) || old.status.is_err() || self.chain_id != old.chain_id || !self.instance.eq_ignore_ascii_case(&old.instance) {
+            return false;
+        }
+        self.unread = Some(e.clone());
+        (self.status, self.chain, self.deadline) = (old.status.clone(), old.chain.clone(), old.deadline);
+        true
+    }
+
+    pub fn shape(&self) -> String {
+        format!("{:?}", Row { unread: None, ..self.clone() })
+    }
+
     pub fn wire<'a>(&'a self, w: &Wire<'a>) -> Wire<'a> {
         Wire { logic: if self.logic.is_empty() { w.logic } else { &self.logic }, ..*w }
+    }
+}
+
+pub fn keep_read(old: &[Row], fresh: &mut [Row]) {
+    for r in fresh.iter_mut() {
+        if let Some(o) = old.iter().find(|o| o.chain_id == r.chain_id && o.instance.eq_ignore_ascii_case(&r.instance)) {
+            r.keeps(o);
+        }
     }
 }
 
@@ -98,6 +121,11 @@ pub const CONFIRM_BY: &str = "confirmBy";
 
 pub fn pack_of(bytes: &[u8]) -> Option<std::sync::Arc<eravon_link::pack::Pack>> {
     let read = eravon_vault::kept::worked("pack", bytes, || eravon_link::pack::pack(bytes).ok().map(std::sync::Arc::new));
+    (*read).clone()
+}
+
+pub fn listing_of(bytes: &[u8]) -> Option<std::sync::Arc<eravon_link::listing::Listing>> {
+    let read = eravon_vault::kept::worked("listing", bytes, || eravon_link::listing::listing(bytes).ok().map(std::sync::Arc::new));
     (*read).clone()
 }
 
@@ -164,6 +192,32 @@ pub fn parties(data: &str, owners: &[String], side: Side) -> Result<Vec<Party>, 
     let mut out = Vec::new();
     for o in owners {
         out.extend(locals_on(data, o, side, None)?.into_iter().filter(|l| !l.party.is_empty() && !l.instance.is_empty()).map(|l| Party { party: l.party, chain: l.chain, instance: l.instance }));
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    pub chain: u64,
+    pub instance: String,
+    pub record: String,
+    pub product: String,
+}
+
+pub fn known(data: &str, owners: &[String], side: Side) -> Result<Vec<Known>, Why> {
+    let titled = |b: &eravon_galeed::Value, held: Option<&str>| eravon_goods::terms::goods_of(b, held).map(|t| eravon_goods::terms::name_of(&t));
+    let mut out = Vec::new();
+    for o in owners {
+        for l in locals_on(data, o, side, None)? {
+            let product = match &l.order {
+                Some(x) => {
+                    let held = order::part(data, o, &x.id, PART_GOODS_TEXT).ok().and_then(|b| String::from_utf8(b).ok());
+                    order::part(data, o, &x.id, &order::part_terms()).ok().and_then(|b| eravon_terms::doc::terms(&b).ok()).and_then(|t| titled(&t.block, held.as_deref()))
+                }
+                None => eravon_vault::store::open_read(data).ok().and_then(|s| s.part(o, Box_::Packs, &l.record, "pack.json").ok()).and_then(|b| pack_of(&b)).and_then(|p| titled(&p.listing.terms.block, None)),
+            };
+            out.push(Known { chain: l.chain, instance: l.instance, record: l.record, product: product.unwrap_or_default() });
+        }
     }
     Ok(out)
 }
@@ -247,14 +301,15 @@ fn locals_on(data: &str, me: &str, side: Side, only: Option<u64>) -> Result<Vec<
                 .and_then(|x| eravon_literals::json::read(&x).ok().and_then(|v| v.get("seller").and_then(|x| x.as_str()).map(str::to_ascii_lowercase)))
                 .unwrap_or_default(),
         };
+        let of = |l: &eravon_link::listing::Listing| (l.chain_id, l.terms.series.clone());
         let listing = match (&order, side) {
-            (Some(o), _) => eravon_watch::order::part(data, me, &o.id, &eravon_watch::order::part_listing()).ok().and_then(|b| eravon_link::listing::listing(&b).ok()),
-            (None, Side::Buyer) => pack.map(|p| p.listing.clone()),
+            (Some(o), _) => eravon_watch::order::part(data, me, &o.id, &eravon_watch::order::part_listing()).ok().and_then(|b| listing_of(&b)).map(|l| of(&l)),
+            (None, Side::Buyer) => pack.map(|p| of(&p.listing)),
             (None, Side::Seller) => None,
         };
         let on = match (&order, &listing) {
             (Some(o), _) => eravon_watch::poll::order_chain(data, me, o),
-            (None, Some(l)) => l.chain_id,
+            (None, Some((chain, _))) => *chain,
             (None, None) => r.field(eravon_watch::order::CHAIN).and_then(|x| x.parse().ok()).unwrap_or_else(|| eravon_vault::store::network(data, me).unwrap_or(eravon_literals::constants::default_network().chain_id)),
         };
         if only.is_some_and(|c| c != on) {
@@ -283,7 +338,7 @@ fn locals_on(data: &str, me: &str, side: Side, only: Option<u64>) -> Result<Vec<
             until,
             handed_by: if side == Side::Buyer { hand_of(&r, me) } else { None },
             past,
-            series: listing.and_then(|l| l.terms.series).map(|x| eravon_terms::doc::Series { id: x.id.to_ascii_lowercase(), ..x }),
+            series: listing.and_then(|(_, series)| series).map(|x| eravon_terms::doc::Series { id: x.id.to_ascii_lowercase(), ..x }),
             party,
         });
     }
@@ -579,6 +634,7 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
             past,
             logic: chain_logic,
             series: l.as_ref().and_then(|l| l.series.clone()),
+            unread: None,
         });
     }
     crate::ended::add(ended);
@@ -596,7 +652,7 @@ fn local_inputs(l: Option<&Local>, side: Side, w: Option<&Wire<'_>>) -> (Option<
         None => l.is_some_and(|l| l.handed_by.is_some()),
     };
     let note = l.and_then(|l| l.order.as_ref()).map(|o| o.note.clone()).unwrap_or_default();
-    let seen = l.and_then(|l| l.order.as_ref()).filter(|_| side == Side::Seller).map(status::seen_of).unwrap_or_default();
+    let seen = l.and_then(|l| l.order.as_ref()).filter(|_| side == Side::Seller).map(status::seen_of).unwrap_or_else(|| status::Seen { cleared: l.is_some_and(|l| l.state == Some(State::Revoked)), ..Default::default() });
     (local, handed, note, seen)
 }
 
@@ -644,7 +700,7 @@ impl Row {
 pub const KEPT_STATE: &str = "state";
 
 pub fn ended_of(word: &str) -> Option<State> {
-    [State::Expired, State::Cancelled].into_iter().find(|s| s.word() == word)
+    [State::Expired, State::Cancelled, State::Revoked].into_iter().find(|s| s.word() == word)
 }
 
 pub fn open_until(p: &eravon_link::pack::Pack) -> u64 {
@@ -700,7 +756,7 @@ pub fn opened(r: &Row) -> bool {
 }
 
 pub fn done(r: &Row) -> bool {
-    r.status.as_ref().map(|s| s.word.done()).unwrap_or(false)
+    r.status.as_ref().is_ok_and(Status::done)
 }
 
 pub fn done_in(rows: &[Row], r: &Row) -> bool {
@@ -824,10 +880,10 @@ mod tests {
 
     #[test]
     fn an_end_this_seat_made_before_a_case_opens_is_kept_by_its_word_and_read_back() {
-        for s in [State::Cancelled, State::Expired] {
+        for s in [State::Cancelled, State::Expired, State::Revoked] {
             assert_eq!(ended_of(s.word()), Some(s));
         }
-        assert_eq!(ended_of(State::Ready.word()), None, "only the two ends are kept");
+        assert_eq!(ended_of(State::Ready.word()), None, "only the ends are kept");
         let (mut r, done) = (row("A", "0xa", 1), row("B", "0xb", 1));
         assert!(done.unrecorded(), "no local record");
         r.record = "rec-a".into();
@@ -923,7 +979,28 @@ mod tests {
             past: false,
             logic: String::new(),
             series: None,
+            unread: None,
         }
+    }
+
+    #[test]
+    fn a_row_whose_new_reading_brought_no_answer_keeps_what_was_last_read() {
+        let status = |word| status::Status { word, ..status::judge_seen(Some(State::Cancelled), None, false, "", Default::default(), &Ok(0)).expect("a status") };
+        let on = |s: Result<Status, Why>| Row { instance: "0xaB".into(), deadline: if s.is_ok() { 9 } else { 0 }, status: s, ..row("A", "0xa", 1) };
+        let old = [on(Ok(status(status::Word::Refunded)))];
+        let mut fresh = vec![Row { instance: "0xAb".into(), ..on(Err(why("E_CHAIN_UNREAD", "x"))) }];
+        keep_read(&old, &mut fresh);
+        assert_eq!((fresh[0].status.as_ref().map(|s| s.word), fresh[0].deadline), (Ok(status::Word::Refunded), 9), "victim: a buyer whose finished order jumps back to the open tab as unknown each time one node is slow");
+        assert_eq!(fresh[0].unread.as_ref().map(|e| e.0.as_str()), Some("E_CHAIN_UNREAD"), "and it is said that nothing newer was read");
+        assert_eq!(fresh[0].shape(), old[0].shape().replace("0xaB", "0xAb"), "the open page is not turned over for it");
+        for said in [Err(why("E_CHAIN_EXECUTION", "x")), Err(why("E_WATCH_NO_ENDPOINT", "x")), Ok(status(status::Word::Cancelled))] {
+            let mut fresh = vec![on(said.clone())];
+            keep_read(&old, &mut fresh);
+            assert_eq!(fresh[0].status.as_ref().map(|s| s.word), said.as_ref().map(|s| s.word), "a real answer stands");
+        }
+        let mut other = vec![Row { chain_id: 10, ..on(Err(why("E_CHAIN_UNREAD", "x"))) }];
+        keep_read(&old, &mut other);
+        assert!(other[0].status.is_err(), "another chain's row is another order");
     }
 
     #[test]

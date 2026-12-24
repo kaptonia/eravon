@@ -43,35 +43,46 @@ pub(super) fn signs(c: &Ctx, f: &Flags) -> R<bool> {
 }
 
 pub(super) fn confirm(c: &Ctx, f: &Flags) -> R<Out> {
-    let signing = signs(c, f)?;
+    if let crate::home::Opened::Failed(e) = c.opened() {
+        return Err(e);
+    }
+    if !f.flag("--hand-over") {
+        return act(c, f, a1::call::Action::Confirm);
+    }
+    if crate::send::asked(f) || exporting(f).is_some() {
+        return Err(Fault::Arg("--hand-over true 只签一份交给卖家提交,不与 --send true、--export-proposal 同用".into()));
+    }
+    hand_over(c, f)
+}
+
+fn hand_over(c: &Ctx, f: &Flags) -> R<Out> {
+    let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
     let mut answer = act(c, f, a1::call::Action::Confirm)?;
-    if signing {
-        let who = c.who(f.one("--address"))?;
-        let key = c.key(&who, f.one("--passcode"))?;
-        let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
-        let chain_id = f.opt_int("--chain")?.unwrap_or_else(|| super::case::pack_chain(c, &who, &instance));
-        let d = bysig_digest(chain_id, &instance, &k2::derive::Action::Confirm);
-        let sig = shared::sign(&key, &d)?;
-        let bs = a1::call::BySig::Confirm {
-            sig: a1::order::bytes_of("sig", &sig)?,
-        };
-        let call = bs.call(&instance)?;
-        let w = shared::wire(f, c, Some(&who))?;
-        let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-        eravon_dispute::settle::check_pasted(&dw, &instance, eravon_dispute::settle::Paste::Confirm, &sig, &[]).map_err(p6)?;
-        let recorded = record_confirm(c, &who, &instance, &sig)?;
-        if let Out::O(m) = &mut answer {
-            m.push((
-                "bySig",
-                Out::O(vec![
-                    ("data", Out::S(call.hex())),
-                    ("digest", Out::S(hex(&d))),
-                    ("recorded", Out::B(recorded)),
-                    ("sig", Out::S(sig)),
-                    ("to", Out::S(call.to.clone())),
-                ]),
-            ));
-        }
+    let who = c.who(f.one("--address"))?;
+    let w = shared::wire(f, c, Some(&who))?;
+    let phase = super::case::phase_of(&w, &instance)?;
+    if phase != a1::precheck::PHASE_CLAIMED {
+        return Err(a1::fault::Fault::Precheck { gate: a1::precheck::GATE_STAGE, why: format!("{instance} 不在待确认(阶段 {phase}),确认交出去也没人提交得了;没签") }.into());
+    }
+    let key = c.key(&who, f.one("--passcode"))?;
+    let chain_id = f.opt_int("--chain")?.unwrap_or_else(|| super::case::pack_chain(c, &who, &instance));
+    let d = bysig_digest(chain_id, &instance, &k2::derive::Action::Confirm);
+    let sig = shared::sign(&key, &d)?;
+    let call = a1::call::BySig::Confirm { sig: a1::order::bytes_of("sig", &sig)? }.call(&instance)?;
+    let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    eravon_dispute::settle::check_pasted(&dw, &instance, eravon_dispute::settle::Paste::Confirm, &sig, &[]).map_err(p6)?;
+    let recorded = record_confirm(c, &who, &instance, &sig)?;
+    if let Out::O(m) = &mut answer {
+        m.push((
+            "bySig",
+            Out::O(vec![
+                ("data", Out::S(call.hex())),
+                ("digest", Out::S(hex(&d))),
+                ("recorded", Out::B(recorded)),
+                ("sig", Out::S(sig)),
+                ("to", Out::S(call.to.clone())),
+            ]),
+        ));
     }
     Ok(answer)
 }
@@ -377,6 +388,11 @@ pub(super) fn sweep(c: &Ctx, f: &Flags) -> R<Out> {
     act(c, f, a1::call::Action::Sweep { who: o.payout, token: o.token })
 }
 
+fn kept_on(c: &Ctx, w: &shared::Wire, who: &str, from: &str) -> R<Vec<eravon_watch::kept::Kept>> {
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    eravon_watch::kept::from_key(&c.data, who, from, w.chain_id, c.now, &sw).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })
+}
+
 pub(crate) fn wallet_former_move(c: &Ctx, f: &Flags) -> R<Out> {
     use crate::former;
     let who = c.who(f.one("--address"))?.to_ascii_lowercase();
@@ -400,6 +416,8 @@ pub(crate) fn wallet_former_move(c: &Ctx, f: &Flags) -> R<Out> {
         return Err(former::p7(if native == "0" { former::AMOUNT } else { former::FEE }, format!("{from} 上没有可转到 {who} 的")));
     }
     let eth = native != "0";
+    let kept = kept_on(c, &w, &who, &from)?;
+    let takes = former::takes(&coins.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>(), &kept)?;
     let leg = |token: &str, amount: &str, tx: Option<&str>| {
         let mut v = vec![("amount", Out::S(amount.to_string())), ("token", Out::S(token.to_string()))];
         if let Some(t) = tx {
@@ -407,8 +425,9 @@ pub(crate) fn wallet_former_move(c: &Ctx, f: &Flags) -> R<Out> {
         }
         Out::O(v)
     };
-    let moves = coins.iter().map(|(t, a)| leg(t, a, None)).chain(eth.then(|| leg("", &native, None))).collect();
-    let mut rows = vec![("address", Out::S(who.clone())), ("from", Out::S(from.clone())), ("moves", Out::A(moves))];
+    let quoted = former::quote(&w, &from, &who, &takes, &crate::send::Opts::of(f)?)?;
+    let moves = quoted.legs.iter().map(|(t, a)| leg(t, a, None)).collect();
+    let mut rows = vec![("address", Out::S(who.clone())), ("feeAtMost", Out::S(quoted.fee)), ("from", Out::S(from.clone())), ("kept", crate::vaultverbs::rotateverb::kept(&kept)), ("moves", Out::A(moves))];
     if !crate::send::asked(f) {
         rows.push(("sent", Out::B(false)));
         rows.push(("why", Out::S("没给 --send true,故只说这一手要转的".into())));
@@ -428,8 +447,7 @@ pub(crate) fn wallet_former_move(c: &Ctx, f: &Flags) -> R<Out> {
             }),
         }
     };
-    let tokens: Vec<String> = coins.into_iter().map(|(t, _)| t).collect();
-    let m = former::run(&w, &from, &who, &tokens, eth, &base, &mut post, &|| true);
+    let m = former::run(&w, &from, &who, &takes, eth, &base, &mut post, &|| true);
     if let Some(former::Stop::Token(e) | former::Stop::Eth(e)) = m.stop {
         return Err(if m.sent.is_empty() { e } else { Fault::Series { sent: m.sent.into_iter().map(|t| (t, "mined")).collect(), stop: Box::new(e) } });
     }

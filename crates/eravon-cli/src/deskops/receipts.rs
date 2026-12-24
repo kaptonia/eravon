@@ -9,6 +9,7 @@ pub const TX_INDEX: &str = "txIndex";
 pub const L1_FEE: &str = "l1Fee";
 pub const FEE_WHOLE: &str = "feeWhole";
 pub const SERVICE_FEE: &str = "serviceFee";
+pub const PAYEE: &str = "payee";
 
 pub const LOST: &str = "lost";
 
@@ -18,6 +19,7 @@ pub struct Tx {
     pub hash: String,
     pub from: String,
     pub to: String,
+    pub payee: String,
     pub kind: String,
     pub order: String,
     pub token: String,
@@ -75,6 +77,7 @@ pub fn list_on(data: &str, owner: &str, on: Option<u64>) -> Result<Vec<Tx>, Said
                 hash: g("hash"),
                 from: g("from"),
                 to: g("to"),
+                payee: g(PAYEE),
                 kind: g("kind"),
                 order: g("order"),
                 token: g("token"),

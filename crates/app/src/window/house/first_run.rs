@@ -82,6 +82,7 @@ impl Win {
             if o.changed {
                 self.ux.wiz_trouble = None;
                 self.ux.wiz_empty.clear();
+                self.ux.chain_seek = false;
             }
             self.first_said(ui);
             return;
@@ -125,6 +126,7 @@ impl Win {
             let failed = self.chain_marks(super::super::chainpages::CellsAt::Wizard).is_some_and(|m| m.iter().any(Option::is_some));
             let phase = if checking { Phase::Busy { frac: None } } else { Phase::Idle };
             if key::show(ui, key::Key::new(t(Key::WizardNext), Role::Primary).enabled(crate::chainpages::may_next(failed, checking)).phase(phase)).clicked() {
+                self.ux.chain_seek = true;
                 let empty = self.own_chain_wanted(&self.typed.wiz_cells);
                 if !empty.is_empty() {
                     self.ux.wiz_empty = empty;

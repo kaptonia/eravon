@@ -519,6 +519,7 @@ pub enum From<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Restored {
     pub summary: Summary,
+    pub aside: Vec<PathBuf>,
 }
 
 fn fresh_home(usual: &Path) -> PathBuf {
@@ -735,10 +736,14 @@ pub fn restore(path: &Path, password: &str, from: From) -> Result<Restored, Faul
         return Err(f);
     }
     crate::local::cut_point(crate::local::Cut::AfterCommit)?;
-    if let Err(f) = crate::local::settle_pending() {
-        crate::local::note_trouble(f);
-    }
-    Ok(Restored { summary })
+    let aside = match crate::local::settle_pending() {
+        Ok(s) => s.aside.into_iter().map(|(_, at)| at).collect(),
+        Err(f) => {
+            crate::local::note_trouble(f);
+            Vec::new()
+        }
+    };
+    Ok(Restored { summary, aside })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

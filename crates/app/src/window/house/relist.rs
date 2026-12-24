@@ -39,13 +39,7 @@ impl Win {
                     ui.label(egui::RichText::new(t(K::DoingReadGoods)).color(eravon_ui::palette::c(eravon_ui::palette::C::Ink2)));
                 });
             });
-            let mut close = false;
-            eravon_ui::formparts::page_bar(ui, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = key::key(ui, &t(K::BundleBackGoods), Role::Secondary, true).clicked();
-                });
-            });
-            if close {
+            if Self::page_foot(ui, (&t(K::BundleBackGoods), Role::Secondary, true), |_| ()) {
                 self.step(Step::RelistClose, &[]);
             }
             return;
@@ -77,18 +71,15 @@ impl Win {
         });
         let links = u.links();
         let sendable = u.sendable().len();
-        let busy = self.shell.house_in_flight(crate::task::Kind::Goods);
-        let (mut ask, mut close) = (false, false);
-        eravon_ui::formparts::page_bar(ui, |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if sendable > 0 {
-                    ask = key::show(ui, key::Key::new(&crate::house::i18n::filln(K::RelistSendN, &[&sendable.to_string()]), Role::Primary).enabled(!busy).phase(if busy { key::Phase::Busy { frac: None } } else { key::Phase::Idle })).clicked();
-                }
-                close = key::key(ui, &t(K::BundleBackGoods), if sendable == 0 { Role::Primary } else { Role::Secondary }, !busy).clicked();
-                if !links.is_empty() && key::key(ui, &t(K::RelistCopyLinks), Role::Secondary, true).clicked() {
-                    copy = Some(links.join("\n"));
-                }
-            });
+        let busy = self.shell.key_busy(crate::task::Kind::Goods, Step::RelistSend);
+        let mut ask = false;
+        let close = Self::page_foot(ui, (&t(K::BundleBackGoods), if sendable == 0 { Role::Primary } else { Role::Secondary }, !busy), |ui| {
+            if sendable > 0 {
+                ask = key::show(ui, key::Key::new(&crate::house::i18n::filln(K::RelistSendN, &[&sendable.to_string()]), Role::Primary).enabled(!busy).phase(if busy { key::Phase::Busy { frac: None } } else { key::Phase::Idle })).clicked();
+            }
+            if !links.is_empty() && key::key(ui, &t(K::RelistCopyLinks), Role::Secondary, true).clicked() {
+                copy = Some(links.join("\n"));
+            }
         });
         if let Some(c) = copy {
             ui.ctx().copy_text(c.clone());
@@ -109,8 +100,7 @@ impl Win {
         let lang = crate::lang::lang();
         let n = u.sendable().len();
         let enough = u.gas.iter().all(|g| g.enough);
-        let mut pick: Option<bool> = None;
-        let out = eravon_ui::sheet::show(ctx, eravon_ui::sheet::Spec::new("relist-ask", eravon_ui::metrics::MODAL_W), &mut pick, |ui, _pick| {
+        let (_, go, back) = Self::sheet_with(ctx, "relist-ask", eravon_ui::metrics::MODAL_W, |ui, keys| {
             eravon_ui::sheet::title(ui, &crate::house::i18n::filln(K::RelistSendN, &[&n.to_string()]), "");
             card::form(ui, |ui, f| {
                 for g in &u.gas {
@@ -124,19 +114,12 @@ impl Win {
                     f.info(ui, &chain_said(g.chain), card::Show::Mark(if g.enough { mark::Mark::Ok } else { mark::Mark::Warn }, &line));
                 }
             });
-        }, |ui, pick| {
-            if key::key(ui, &crate::house::i18n::filln(K::RelistSendN, &[&n.to_string()]), Role::Primary, enough && n > 0).clicked() {
-                *pick = Some(true);
-            }
-            foot_cancel(ui, true)
+            Self::sheet_keys(keys, &crate::house::i18n::t(K::CfBack), Some((&crate::house::i18n::filln(K::RelistSendN, &[&n.to_string()]), Role::Primary, enough && n > 0)));
         });
-        if out.foot || out.esc {
-            pick = pick.or(Some(false));
-        }
-        match pick {
-            Some(true) => self.step(Step::RelistSend, &[]),
-            Some(false) => self.step(Step::RelistClose, &[]),
-            None => {}
+        if go {
+            self.step(Step::RelistSend, &[]);
+        } else if back {
+            self.step(Step::RelistClose, &[]);
         }
     }
 

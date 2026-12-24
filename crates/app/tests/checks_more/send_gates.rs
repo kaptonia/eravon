@@ -171,7 +171,7 @@ fn direct(nodes: &[&Node]) -> eravon_cli::fault::R<eravon_cli::send::Delivered> 
     let key = [0x42u8; 32];
     let who = app::key::Secret::take(key).expect("a key").address().expect("its address").hex();
     let call = eravon_standard::call::Call { to: format!("0x{}", "00".repeat(20)), data: Vec::new() };
-    let o = eravon_cli::send::Opts { gas_limit: None, fees: None, wait: Some(0), nonce: None, l1_fee: None, via: eravon_cli::send::Via::Table };
+    let o = eravon_cli::send::Opts { gas_limit: None, fees: None, wait: Some(0), nonce: None, l1_fee: None, via: eravon_cli::send::Via::Table, about: None };
     eravon_cli::send::deliver_key(&|| Ok(key), &o, &w, &who, &call, "0")
 }
 

@@ -133,6 +133,7 @@ mod budget_acts_tests {
             past: false,
             logic: String::new(),
             series: None,
+            unread: None,
         };
         BRow { row, owner: String::new(), record: String::new(), access, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None }
     }
@@ -140,10 +141,10 @@ mod budget_acts_tests {
     #[test]
     fn a_handed_confirmation_offers_no_refund_and_a_by_call_order_has_no_action() {
         use eravon_orders::status::Word;
-        assert_eq!(acts(&row(Word::AwaitConfirm, Access::Key)), &["confirm", "confirmHand", "dispute", "advance"]);
-        assert_eq!(acts(&row(Word::ConfirmHanded, Access::Key)), &["confirm", "advance"]);
-        assert_eq!(acts(&row(Word::AwaitConfirm, Access::Company)), &["confirm", "dispute", "advance"]);
-        assert_eq!(acts(&row(Word::ConfirmPassed, Access::Key)), &["confirm", "confirmHand", "advance"], "victim: a buyer offered a refund the contract no longer takes");
+        assert_eq!(acts(&row(Word::AwaitConfirm, Access::Key)), &["confirm", "confirmHand", "dispute", "commit", "advance"]);
+        assert_eq!(acts(&row(Word::ConfirmHanded, Access::Key)), &["confirm", "confirmHand", "commit", "advance"], "victim: a buyer who may ask for no refund any more and cannot get the confirmation back to give the seller");
+        assert_eq!(acts(&row(Word::AwaitConfirm, Access::Company)), &["confirm", "dispute", "commit", "advance"]);
+        assert_eq!(acts(&row(Word::ConfirmPassed, Access::Key)), &["confirm", "confirmHand", "commit", "advance"], "victim: a buyer offered a refund the contract no longer takes");
         assert!(acts(&row(Word::AwaitConfirm, Access::ByCall)).is_empty());
     }
 
@@ -187,7 +188,7 @@ mod budget_acts_tests {
     }
 
     fn b(owe: &str, lapsed: bool, may: bool) -> Budget {
-        Budget { have: "0".into(), need: "10".into(), owe: owe.into(), until: 0, lapsed, revoked: false, emptied: None, buyer_may_open: may, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false }
+        Budget { have: "0".into(), need: "10".into(), owe: owe.into(), until: 0, lapsed, revoked: false, emptied: None, stage_off: None, buyer_may_open: may, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false }
     }
 
     #[test]
@@ -291,8 +292,8 @@ impl BOrders {
                     match c {
                         Ok(c) => {
                             let mut m = vec![("due", Out::S(due_word(&c.due).into()))];
-                            if let Some((b, s, j)) = &c.shares {
-                                m.extend([("toBuyer", Out::S(b.clone())), ("toJudge", Out::S(j.clone())), ("toSeller", Out::S(s.clone()))]);
+                            if let Some(x) = &c.received {
+                                m.extend([("toBuyer", Out::S(x.buyer.to_dec())), ("toJudge", Out::S(x.judge.to_dec())), ("toSeller", Out::S(x.seller.to_dec()))]);
                             }
                             Out::O(m)
                         }
@@ -340,7 +341,7 @@ impl BOrders {
                 v.push((
                     "firstKits",
                     match k {
-                        Ok(ks) => Out::A(ks.iter().map(|(id, note, n)| Out::O(vec![("contents", Out::N(*n)), ("id", Out::S(id.clone())), ("note", Out::S(note.clone()))])).collect()),
+                        Ok(ks) => Out::A(ks.iter().map(|k| Out::O(vec![("contents", Out::N(k.count)), ("id", Out::S(k.id.clone())), ("note", Out::S(k.note.clone()))])).collect()),
                         Err(s) => s.out(),
                     },
                 ));
@@ -349,7 +350,7 @@ impl BOrders {
                 v.push((
                     "kits",
                     match k {
-                        Ok(ks) => Out::A(ks.iter().map(|(id, note, n)| Out::O(vec![("contents", Out::N(*n)), ("id", Out::S(id.clone())), ("note", Out::S(note.clone()))])).collect()),
+                        Ok(ks) => Out::A(ks.iter().map(|k| Out::O(vec![("contents", Out::N(k.count)), ("id", Out::S(k.id.clone())), ("note", Out::S(k.note.clone()))])).collect()),
                         Err(s) => s.out(),
                     },
                 ));

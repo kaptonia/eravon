@@ -5,7 +5,7 @@
 Version 0.1.5. `main` is under development; stable versions are on the `stable` branch and the
 [releases page](https://github.com/kaptonia/eravon/releases).
 
-Latest preview: [0.1.5.1](https://github.com/kaptonia/eravon/releases/tag/v0.1.5.1) (not anchored).
+Latest preview: [0.1.5.2](https://github.com/kaptonia/eravon/releases/tag/v0.1.5.2) (not anchored), with the desktop packages and the Android APK.
 
 Eravon lets a seller sell goods through payment links whose funds are held on chain until the order completes, with a
 judge or a guild of judges named in the terms to rule a dispute. The seller publishes products and follows orders in
@@ -49,33 +49,40 @@ Every push to `main` and every pull request builds and runs `cargo test --worksp
 
 ## Networks
 
-One build knows three preset chains, Ethereum mainnet, OP Mainnet and Sepolia, and treats every chain alike. The logic
-contract of the Eravon standard, `Eravon`, is deployed through the public keyless CREATE2 deployer and has the same
+One build knows six preset trading chains, Ethereum mainnet, OP Mainnet and Base, and the test networks Ethereum
+Sepolia, OP Sepolia and Base Sepolia, and treats every chain alike. The logic contract of the Eravon standard, `Eravon`, is deployed through the public keyless CREATE2 deployer and has the same
 address on each; every order is one EIP-1167 minimal proxy instance of it (runtime codeHash
 `0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f`).
 
 | Chain | Chain id | Standard contract (logic) | From block | Judge registry |
 |---|---|---|---|---|
-| Ethereum mainnet (default) | 1 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 26496124 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Ethereum mainnet (home chain) | 1 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 26496124 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
 | OP Mainnet | 10 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 160086565 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
-| Sepolia testnet | 11155111 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 12010682 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Base | 8453 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 70877549 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Ethereum Sepolia testnet | 11155111 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 12010682 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| OP Sepolia testnet | 11155420 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 52436783 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Base Sepolia testnet | 84532 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 74004600 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
 
-Each home keeps its set of chains. The chain a home is made on is chosen when the home is made (the first-run wizard's
-Network step, Ethereum mainnet or Custom, or the Test mode switch that pins it to Sepolia; the same on the new-identity
-and import sheets; `--chain` on the command line's `seller-vault-init` and `buyer-vault-init`; mainnet when none is
-chosen). Settings > Network then adds chains (OP Mainnet is preset, or a custom chain; it is saved only once its nine
-required contracts pass the check) and removes them (never Ethereum mainnet, nor a chain that still has an unfinished
-order, a product on sale or money not claimed back). Every chain added is online at once, each read through its own
-nodes, and an endpoint table that answers another chain is refused by name. A home in test mode adds no chain. There is
-one install and one data folder (`ERAVON`) however many chains its homes have.
+Each home keeps its set of chains. The chains a home is made on are chosen when the home is made (the first-run wizard's
+Network step, Ethereum mainnet / OP Mainnet / Base or Custom, or the Test mode switch that makes it on the three test
+networks; the same on the new-identity and import sheets; on the command line's `seller-vault-init` and
+`buyer-vault-init`, `--chain` makes it on one chain alone and `--test-mode on` on the three test networks; Ethereum
+mainnet, OP Mainnet and Base when none is chosen). Settings > Network then adds chains (a preset one not added yet, or a
+custom chain; it is saved only once its nine required contracts pass the check) and removes them (never the only trading
+chain left, nor a chain that still has an unfinished order, a product on sale or money not claimed back). A new product
+is published on OP Mainnet by default when the home has it. Every chain added is online at once, each read through its
+own nodes, and an endpoint table that answers another chain is refused by name. A home in test mode can add custom
+networks, but no main network, and cannot remove the three test networks. There is one install and one data folder
+(`ERAVON`) however many chains its homes have.
 
-On first start the home's chain already holds its factory endpoints (three for each preset chain, run by different
-operators); Settings > Network has one group for each chain, adds and removes RPC nodes one at a time, adds services such
+On first start the home's chains already hold their factory endpoints (two or more for each preset chain, run by
+different operators); Settings > Network has one group for each chain, adds and removes RPC nodes one at a time, adds services such
 as Etherscan or Blockscout under "REST API mode", and sets the proxy.
 
 On mainnet, publishing, paying and opening cases spend real ETH for gas, and settlement is in real tokens. The built-in
-settlement tokens are USDT, USDC, USDS, DAI, PYUSD, FDUSD, EURC, USDe, WETH and WBTC on mainnet, USDC, USDT, DAI, WETH
-and WBTC on OP Mainnet, and USDC, EURC, USDT, WETH and RPT on Sepolia. To try the app out without spending real funds,
+settlement tokens are USDT, USDC, USDS, DAI, PYUSD, FDUSD, EURC, USDe, WETH and WBTC on mainnet; USDC, USDT, DAI and
+WETH on OP Mainnet; USDC, USDT, DAI, EURC and WETH on Base; USDC, EURC, USDT, WETH and RPT on Ethereum Sepolia; and USDC
+and WETH on OP Sepolia and Base Sepolia. To try the app out without spending real funds,
 turn on Test mode when you make a home.
 
 ## Install

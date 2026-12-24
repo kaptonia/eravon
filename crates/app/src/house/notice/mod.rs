@@ -71,6 +71,9 @@ pub fn toast_key(sh: &crate::house::shell::Shell) -> Option<(String, String, u64
 
 pub fn of_toast(lang: crate::lang::Lang, t: &Toast) -> Notice {
     use crate::house::shown::said::split_raw;
+    if let Some(name) = t.detail.as_deref().filter(|n| crate::house::refusal::by_choice(n)) {
+        return Notice { head: crate::house::refusal::line(lang, name, &t.head), next: String::new(), detail: String::new(), tone: Tone::Note, copy: None };
+    }
     let tone = match t.tone {
         Tone::Bad => Tone::Bad,
         Tone::Ok | Tone::Note => Tone::Note,
@@ -124,6 +127,15 @@ mod tests {
 
     fn toast(tone: Tone, head: &str, detail: Option<&str>) -> Toast {
         Toast { tone, head: head.into(), next: String::new(), detail: detail.map(str::to_string) }
+    }
+
+    #[test]
+    fn a_send_the_person_cancelled_is_a_plain_note() {
+        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+            let n = super::of_toast(lang, &toast(Tone::Bad, "cancelled before it was handed over", Some(eravon_cli::stop::E_SEND_STOPPED)));
+            assert_eq!((n.tone, n.next.as_str(), n.detail.as_str()), (Tone::Note, "", ""), "victim: one who pressed Cancel and is shown a failure");
+            assert_eq!(n.head, crate::house::i18n::get(lang, crate::house::i18n::Key::ErrESENDSTOPPED).0);
+        }
     }
 
     #[test]

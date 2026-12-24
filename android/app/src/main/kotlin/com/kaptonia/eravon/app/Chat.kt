@@ -142,7 +142,14 @@ private fun seatWord(seat: String): String = when (seat) {
     "buyer" -> w("IdSeatGrantee")
     "seller" -> w("IdSeatAuthor")
     "judge" -> w("PlCands")
+    "other" -> w("OrdersByOther")
     else -> ""
+}
+
+private fun whoWord(o: JSONObject?): String {
+    val seat = o?.optString("seat").orEmpty()
+    val at = short(o?.optString("address").orEmpty())
+    return if (seat == "other") seatWord(seat) + " · " + at else seatWord(seat).ifEmpty { at }
 }
 
 private fun named(o: JSONObject?): String = o?.optString("label").orEmpty().ifEmpty { short(o?.optString("address").orEmpty()) }
@@ -345,7 +352,7 @@ private fun systemWord(m: JSONObject): Pair<String, Boolean> {
         "memberClosed" -> Words.fill("MsgMemberClosed", who) to false
         "judgeOn" -> w("MsgJudgeOn") to false
         "judgeSwap" -> w("MsgJudgeSwap") to false
-        "evidenceIn" -> Words.fill("MsgEvSentSys", who) to false
+        "evidenceIn" -> Words.fill("MsgEvSentSys", whoWord(m.obj("from"))) to false
         "setUpDone" -> w("MsgSetUpDone") to false
         "lockCatch" -> Words.fill("MsgLockCatch", s.optLong("n").toString()) to false
         else -> Words.fill("MsgMemberReopened", who) to false

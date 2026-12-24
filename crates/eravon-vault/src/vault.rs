@@ -83,6 +83,7 @@ pub struct Born {
     label: String,
     passcode: String,
     fresh: crate::identity::Fresh,
+    given: bool,
 }
 
 impl Drop for Born {
@@ -95,13 +96,14 @@ impl Drop for Born {
 }
 
 pub fn create(passcode: &str, seat: Seat, label: &str, phrase: Option<&str>, _now: u64) -> R<Born> {
+    let given = phrase.is_some();
     let fresh = match phrase {
         Some(p) => crate::identity::from_words(p)?,
         None => crate::identity::fresh()?,
     };
     let phrase = fresh.words().iter().map(|w| w.expose().to_string()).collect::<Vec<_>>().join(" ");
     let address = fresh.address(role_of(seat)).map(|a| a.hex()).ok_or_else(|| Fault::Vault("这一段助记词派生不出这一席的钥".into()))?;
-    Ok(Born { address, phrase, sealed_at: (crate::kdf::params(), 0), label: label.to_string(), passcode: passcode.to_string(), fresh })
+    Ok(Born { address, phrase, sealed_at: (crate::kdf::params(), 0), label: label.to_string(), passcode: passcode.to_string(), fresh, given })
 }
 
 impl Born {
@@ -122,7 +124,8 @@ impl Born {
         keybox::set_pin(&self.passcode)?;
         let ms = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX);
         let fresh = self.fresh.twin();
-        let done = crate::accounts::file(&self.label, false, |reg, checked| crate::identity::add_words(reg, &fresh, true, checked)).map(|_| ());
+        let given = self.given;
+        let done = crate::accounts::file(&self.label, false, |reg, checked| crate::identity::add_words(reg, &fresh, given, checked)).map(|_| ());
         keybox::lock();
         done?;
         self.sealed_at = (crate::kdf::params(), ms);

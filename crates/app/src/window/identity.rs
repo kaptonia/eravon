@@ -464,7 +464,6 @@ impl Win {
                             };
                             go = Some(Action::ImportIdentity { form, label: me.ux.id_new_label.clone() });
                         }
-                        close = foot_cancel(ui, true);
                         if busy {
                             busy_note(ui);
                         } else if tab == ImportTab::Key && makes_primary {
@@ -482,10 +481,12 @@ impl Win {
                 close |= back;
                 if let Some(p) = dropped.as_ref().and_then(|d| self.one_drop(d, now)) {
                     self.ux.id_ks_path = p;
+                    self.ux.id_trouble = None;
                 }
                 if let Some(p) = picked {
                     if tab == ImportTab::File {
                         self.ux.id_ks_path = p;
+                        self.ux.id_trouble = None;
                     } else {
                         self.ux.id_dir = p;
                     }
@@ -957,6 +958,7 @@ const IMPORT_PAGE_W: f32 = 520.0;
 fn import_page<T>(ctx: &egui::Context, state: &mut T, main: Option<(f32, &str, &str)>, head: impl FnOnce(&mut egui::Ui, &mut T), body: impl FnOnce(&mut egui::Ui, &mut T), foot: impl FnOnce(&mut egui::Ui, &mut T)) -> (bool, bool) {
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut back = false;
+    let mut left = false;
     let card_of = |ui: &mut egui::Ui, state: &mut T, head: Option<Box<dyn FnOnce(&mut egui::Ui, &mut T) + '_>>| {
         card::card_pad(ui, egui::vec2(24.0, 24.0), |ui| {
             if let Some(h) = head {
@@ -964,7 +966,10 @@ fn import_page<T>(ctx: &egui::Context, state: &mut T, main: Option<(f32, &str, &
             }
             body(ui, state);
             ui.add_space(tk::S3);
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), eravon_ui::tokens::KEY_H), egui::Layout::right_to_left(egui::Align::Center), |ui| foot(ui, state));
+            sheet::page_keys_here(ui, |ui| {
+                foot(ui, state);
+                left = foot_cancel(ui, true);
+            });
         });
     };
     match main {
@@ -998,7 +1003,7 @@ fn import_page<T>(ctx: &egui::Context, state: &mut T, main: Option<(f32, &str, &
             });
         }
     }
-    (esc, back)
+    (esc, back || left)
 }
 
 fn strange_words(at: &[String]) -> String {

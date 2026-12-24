@@ -82,11 +82,14 @@ pub fn posted_at(w: &shared::Wire, link: &[u8]) -> R<(Vec<u8>, u64)> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn act_of(w: &shared::Wire, p: &k3::listing::Listing, candidate: u64, buyer: &str, payout: &str, open_by: u64, prev: &str, held: Option<&str>) -> R<(a1::order::Order, Result<eravon_cands::act::Passed, eravon_cands::act::Refused>)> {
     let o = shared::order_of(p.terms_text.as_bytes(), candidate, buyer, payout, open_by, prev)?;
-    a1::precheck::not_revoked(&w.t, &w.table, &o, &w.logic)?;
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    if let Err(f) = a1::precheck::not_revoked(&w.t, &w.table, &o, &w.logic) {
+        super::standing::key_stands(&sw, &o).map_err(|(token, why)| Fault::Down { layer: "P3", token, why })?;
+        return Err(f.into());
+    }
     if let Some(why) = held {
         return Ok((o, Err(eravon_cands::act::Refused { gate: GATE_SERIES, name: E_SERIES_SAME.to_string(), why: why.to_string() })));
     }
-    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let got = eravon_watch::act::check(&sw, &o);
     Ok((o, got))
 }

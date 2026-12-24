@@ -190,7 +190,7 @@ fn every_payment_asks_the_one_stop() {
 #[test]
 fn a_hand_out_is_recorded_only_when_the_paste_would_take_it() {
     let actions = code_of("eravon-cli/src/buyer/actions.rs");
-    let confirm = body_of(&actions, "confirm");
+    let confirm = body_of(&actions, "hand_over");
     let check = confirm.find("check_pasted(").expect("the hand-out is checked");
     let record = confirm.find("record_confirm(").expect("the hand-out is recorded");
     assert!(check < record, "checked before it is recorded: {confirm}");

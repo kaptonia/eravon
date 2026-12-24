@@ -167,7 +167,7 @@ pub fn seller_sources<'a>(data: &str, me: &str, o: &eravon_watch::order::Order, 
 }
 
 pub fn buyer_sources<'a>(pack: &[u8], terms: &'a eravon_orders::detail::Terms, case_id: &str, instance: &str) -> Sources<'a> {
-    let pk = eravon_link::pack::pack(pack).ok();
+    let pk = eravon_orders::table::pack_of(pack);
     let listing = pk.as_ref().map(|p| p.listing.bytes.clone()).ok_or_else(|| not_had(&crate::house::i18n::t(crate::house::i18n::Key::CaseListingUnread)));
     let held = |hash: Option<&str>| -> Option<String> {
         let h = hash?;
@@ -184,7 +184,7 @@ pub fn buyer_sources<'a>(pack: &[u8], terms: &'a eravon_orders::detail::Terms, c
 }
 
 pub fn pack_terms(pack: Option<&[u8]>) -> eravon_orders::detail::Terms {
-    match pack.and_then(|b| eravon_link::pack::pack(b).ok()) {
+    match pack.and_then(eravon_orders::table::pack_of) {
         Some(pk) => eravon_orders::detail::Terms::Ok(pk.listing.terms_text.clone()),
         None => eravon_orders::detail::Terms::Missing,
     }

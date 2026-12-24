@@ -95,6 +95,21 @@ pub fn reopen_here(shell: &mut Shell, root: &std::path::Path) -> Result<crate::l
     open_home_at(shell, &root.display().to_string(), false)
 }
 
+pub fn pen_again(shell: &mut Shell) -> bool {
+    let reads = shell.lock.as_ref().is_some_and(|l| l.mode() == crate::lock::Mode::Reader);
+    if !reads || shell.swapping {
+        return false;
+    }
+    let Some(root) = shell.home.as_ref().filter(|h| crate::lock::turn_free(h)).map(|h| h.root().to_path_buf()) else { return false };
+    match reopen_here(shell, &root) {
+        Ok(mode) => mode.writable(),
+        Err(f) => {
+            shell.faults.push(f);
+            false
+        }
+    }
+}
+
 pub(super) fn change_home(shell: &mut Shell, root: &str) -> Result<crate::lock::Mode, crate::fault::Fault> {
     let at = crate::home::landing(root)?;
     crate::home::may_open_at(&at)?;
@@ -105,7 +120,10 @@ pub(super) fn change_home(shell: &mut Shell, root: &str) -> Result<crate::lock::
     }
     let was = follow(&id, seat, &left, &at, &at.display().to_string())?;
     match open_home_at(shell, &at.display().to_string(), true) {
-        Ok(mode) => Ok(mode),
+        Ok(mode) => {
+            reseated(shell);
+            Ok(mode)
+        }
         Err(f) => {
             if let Some(was) = was {
                 if let Err(back) = follow(&id, seat, &at, &left, &was) {
@@ -114,6 +132,13 @@ pub(super) fn change_home(shell: &mut Shell, root: &str) -> Result<crate::lock::
             }
             Err(f)
         }
+    }
+}
+
+fn reseated(shell: &mut Shell) {
+    match crate::register::view() {
+        Ok(v) => shell.seat_identities(Some(v)),
+        Err(f) => shell.faults.push(f),
     }
 }
 
@@ -136,7 +161,7 @@ pub(super) fn open_home(shell: &mut Shell, root: &str) -> Result<crate::lock::Mo
         .ok()
         .flatten()
         .and_then(|(row, seat)| row.home(seat))
-        .map(|h| h == std::path::Path::new(root.trim()))
+        .map(|h| crate::home::same_place(&h, std::path::Path::new(root.trim())))
         .unwrap_or(false);
     open_home_at(shell, root, !identity_home)
 }
@@ -294,6 +319,7 @@ pub fn migrate_landed(shell: &mut Shell, old: &std::path::Path, root: &std::path
     crate::register::change_listed(|reg| Ok(crate::identity::rehome(reg, &old, moved.root())))?;
     let at = moved.root().display().to_string();
     open_home_at(shell, &at, true)?;
+    reseated(shell);
     Ok(at)
 }
 

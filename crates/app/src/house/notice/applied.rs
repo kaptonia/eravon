@@ -25,7 +25,7 @@ pub fn of_applied(sh: &crate::shell::Shell, a: &Applied, typed: Typed<'_>) -> Op
         Applied::AutoLockSet { on: true, secs } => note(fill1(Key::SaidAutoLockOn, &(secs / 60).to_string())),
         Applied::AutoLockSet { on: false, .. } => note(t(Key::SaidAutoLockOff).to_string()),
         Applied::PrimarySet { id } => note(fill1(Key::SaidPrimarySet, &id_name(id))),
-        Applied::BackupRestored(sm) => note(backup_restored(sm)),
+        Applied::BackupRestored(done) => note(done.aside.iter().fold(backup_restored(&done.summary), |said, at| format!("{said}; {}", fill1(Key::SaidOldDataAside, &at.display().to_string())))),
         Applied::KeyboxReset => note(t(Key::SaidKeyboxReset).to_string()),
         Applied::MachineAside { to, .. } => note(fill1(Key::SaidMachineAside, to)),
         Applied::Recovered => note(t(Key::SaidRecovered).to_string()),

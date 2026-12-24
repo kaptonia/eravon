@@ -96,6 +96,7 @@ pub struct Opts {
     pub nonce: Option<u64>,
     pub l1_fee: Option<String>,
     pub via: Via,
+    pub about: Option<crate::deskops::underway::About>,
 }
 
 impl Opts {
@@ -105,7 +106,7 @@ impl Opts {
             (None, None) => None,
             _ => return Err(Fault::Arg("--max-fee 与 --priority-fee 要两个一起给".into())),
         };
-        Ok(Opts { gas_limit: f.opt_int("--gas-limit")?, fees, wait: f.opt_int("--wait")?, nonce: None, l1_fee: None, via: Via::Table })
+        Ok(Opts { gas_limit: f.opt_int("--gas-limit")?, fees, wait: f.opt_int("--wait")?, nonce: None, l1_fee: None, via: Via::Table, about: None })
     }
 }
 
@@ -321,7 +322,11 @@ fn direct_in(key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, ca
     let dir = eravon_send::sent::place(&machine, w.chain_id, &account(who)?, &account(&call.to)?, &call.data, &word(value)?);
     crate::deskops::direct::note_chain(&machine, &dir, w.chain_id).map_err(record_fault)?;
     crate::deskops::direct::note_call(&machine, &dir, &crate::deskops::direct::Call { to: call.to.clone(), data: call.data.clone(), value: value.to_string() }).map_err(record_fault)?;
-    direct_at(&dir, key_of, o, w, who, call, value, note, ours)
+    let got = direct_at(&dir, key_of, o, w, who, call, value, note, ours)?;
+    if o.nonce.is_none() {
+        crate::deskops::underway::over(&dir);
+    }
+    Ok(got)
 }
 
 fn account(a: &str) -> R<[u8; 20]> {
@@ -338,17 +343,21 @@ pub fn record_fault(said: String) -> Fault {
 
 #[allow(clippy::too_many_arguments)]
 fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str, note: &dyn Fn(&str) -> R<()>, ours: &[(u64, String)]) -> R<Delivered> {
+    use crate::deskops::underway;
     use eravon_send::sent;
     let dir = dir.to_path_buf();
     let seal = std::rc::Rc::new(sent::Seal::of(&key_of()?, &dir));
     let open = if o.nonce.is_none() { sent::records(&dir, &seal).map_err(record_fault)? } else { Vec::new() };
+    let open = if o.nonce.is_none() && open.is_empty() { underway::owed(&dir, who, &call.to).into_iter().collect() } else { open };
     let (from, to) = (who.to_ascii_lowercase(), call.to.to_ascii_lowercase());
     let record = |dir: &std::path::Path| {
         let dir = dir.to_path_buf();
         let (from, to, seal) = (from.clone(), to.clone(), seal.clone());
         move |n: u64, tx: &str, b: &eravon_watch::order::Broadcast| {
             let c = sent::Carried { max_fee: b.max_fee.clone(), priority_fee: b.priority_fee.clone(), gas_limit: b.gas_limit, from: from.clone(), to: to.clone() };
-            sent::land_carried(&dir, &seal, n, &hash_of(tx)?, &c).map_err(record_fault)?;
+            let h = hash_of(tx)?;
+            sent::land_carried(&dir, &seal, n, &h, &c).map_err(record_fault)?;
+            underway::owe(&dir, o.about.as_ref(), &sent::Rec { nonce: n, tx: h, carried: c })?;
             if let Ok(machine) = eravon_store::writer::machine_dir() {
                 crate::deskops::direct::note_tx(&machine, tx, n, &from).map_err(record_fault)?;
             }
@@ -371,6 +380,7 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
         let got = deliver_key_ours(key_of, o, w, who, call, value, &mut record(&dir), ours);
         if let (None, Err(Fault::Refused { tx_hash, used: true, .. })) = (o.nonce, &got) {
             sent::void(&dir, &seal, &[(0, hash_of(tx_hash)?)]).map_err(record_fault)?;
+            underway::drop_owed(&dir);
         }
         return closed(got);
     };
@@ -385,6 +395,8 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
         priority_fee: r.carried.priority_fee.clone(),
         closing: None,
     };
+    underway::told_of(&last.tx_hex());
+    underway::owe(&dir, o.about.as_ref(), &last)?;
     eravon_chain::read::ahead_receipts(&w.t, &w.table, &open.iter().map(|r| r.tx_hex()).collect::<Vec<_>>());
     for r in &open {
         if let Some(got) = a2send::receipt(&w.t, &w.table, &r.tx_hex()).map_err(|f| unheard(&r.tx_hex(), f))? {
@@ -416,6 +428,7 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
     match eravon_watch::send::void_check(who, &ww, &last.tx_hex(), &at).map_err(|(n, d)| Fault::Down { layer: "S4", token: n, why: d })? {
         eravon_watch::send::Voided::Void => {
             sent::void(&dir, &seal, &all).map_err(record_fault)?;
+            underway::drop_owed(&dir);
             Err(Fault::SentVoid { tx_hash: last.tx_hex(), nonce: last.nonce })
         }
         eravon_watch::send::Voided::Held(d) => Err(Fault::Down { layer: "S4", token: eravon_watch::send::NOT_VOID.to_string(), why: d }),
@@ -545,6 +558,7 @@ pub fn deliver_key_ours(
         &call.data,
     )?;
 
+    crate::stop::leave()?;
     let key = key_of()?;
     let sig_hex = shared::sign(&key, &tx.digest())?;
     let sig = a1::order::bytes_of("签名", &sig_hex)?;
@@ -554,7 +568,11 @@ pub fn deliver_key_ours(
 
     let carried = eravon_watch::order::Broadcast { nonce, max_fee: max_fee.clone(), priority_fee: priority_fee.clone(), gas_limit };
 
-    let sent = land_then_hand(land, &carried, w, &raw, &tx_hash, &o.via);
+    let mut noted = |n: u64, tx: &str, b: &eravon_watch::order::Broadcast| {
+        land(n, tx, b)?;
+        crate::deskops::underway::note(w.chain_id, who, &call.to, &call.data, value, o.about.as_ref(), n, tx)
+    };
+    let sent = land_then_hand(&mut noted, &carried, w, &raw, &tx_hash, &o.via);
     *last = Some(Handed { nonce, tx: tx_hash, nodes: w.table.list.clone() });
     drop(last);
     let sent = sent?;
@@ -633,7 +651,7 @@ pub fn bump(key_of: &dyn Fn() -> R<[u8; 32]>, w: &Wire, who: &str, call: &a1::ca
 pub fn replacement(w: &Wire, at: &Pending) -> R<Opts> {
     let f = eravon_chain::gas::suggested_fees(&w.t, &w.table)?;
     let fees = replacing((&at.max_fee, &at.priority_fee), (&f.cap, &f.tip))?;
-    Ok(Opts { gas_limit: Some(at.gas_limit), fees: Some(fees), wait: None, nonce: Some(at.nonce), l1_fee: None, via: Via::Table })
+    Ok(Opts { gas_limit: Some(at.gas_limit), fees: Some(fees), wait: None, nonce: Some(at.nonce), l1_fee: None, via: Via::Table, about: None })
 }
 
 pub fn pinned(o: &Opts, w: &Wire, who: &str, call: &a1::call::Call) -> R<(Opts, String)> {

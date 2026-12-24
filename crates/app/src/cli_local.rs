@@ -169,7 +169,7 @@ pub fn action_of(a: &Asked) -> R<Action> {
     })
 }
 
-pub(crate) fn partly_sent(o: Out) -> Out {
+pub(crate) fn partly_sent(o: Out, only: Option<&str>) -> Out {
     let text = |f: &[(&'static str, Out)], k: &str| f.iter().find(|(x, _)| *x == k).and_then(|(_, v)| match v {
         Out::S(s) => Some(s.clone()),
         _ => None,
@@ -183,6 +183,8 @@ pub(crate) fn partly_sent(o: Out) -> Out {
             _ => Vec::new(),
         })
         .filter_map(|r| match r {
+            Out::O(f) if only.is_some_and(|t| !text(&f, "address").is_some_and(|a| a.eq_ignore_ascii_case(t))) => None,
+            Out::O(f) if text(&f, "state").as_deref() == Some(eravon_casepost::post::NOT_CURRENT) => Some((text(&f, "address").unwrap_or_default(), eravon_casepost::post::E_NOT_CURRENT.to_string(), "this seat's key was handed over on chain; the message was kept here and not sent".to_string())),
             Out::O(f) if text(&f, "state").as_deref() == Some(eravon_casepost::post::FAILED) => Some((text(&f, "address").unwrap_or_default(), eravon_casepost::post::E_UNSENT.to_string(), format!("no relay took the message for this member{}", text(&f, "why").map(|w| format!(" ({w})")).unwrap_or_default()))),
             _ => None,
         })
@@ -195,7 +197,7 @@ pub(crate) fn partly_sent(o: Out) -> Out {
 
 pub(crate) fn post_out(said: Option<&Result<Out, String>>, a: &Asked) -> R<Out> {
     match said {
-        Some(Ok(o)) if matches!(bare(&a.verb), "message-send" | "message-send-file") => Ok(partly_sent(o.clone())),
+        Some(Ok(o)) if matches!(bare(&a.verb), "message-send" | "message-send-file" | "message-resend") => Ok(partly_sent(o.clone(), a.args.iter().find(|(k, _)| k == "to").map(|(_, v)| v.as_str()))),
         Some(Ok(o)) => Ok(o.clone()),
         Some(Err(e)) => {
             let (name, detail) = e.split_once(": ").unwrap_or((e.as_str(), ""));
@@ -734,16 +736,13 @@ pub(crate) fn brought(shell: &Shell, a: &Asked, own: &crate::house::landed::Land
 
 pub(crate) fn unbrought(a: &Asked) -> Cf {
     let verb = bare(&a.verb);
-    let look = match took(verb) {
-        Some(Took::Sent) => "wallet-tx",
-        Some(Took::Post) => "the order's evidence",
-        Some(Took::Paid) => "buyer-list",
-        _ => return lost(verb),
-    };
+    if !matches!(took(verb), Some(Took::Sent | Took::Post | Took::Paid)) {
+        return lost(verb);
+    }
     if arg(a, "send") != Some("true") {
         return lost(verb);
     }
-    lost(&format!("{verb}: the result did not come back and it may already have been sent; look at {look} before sending it again"))
+    lost(&format!("{verb}: the result did not come back and it may already have been sent; look at {} before sending it again", crate::own::door_look(verb)))
 }
 
 pub const E_UPDATE_NONE: &str = "E_UPDATE_NONE";
@@ -1205,16 +1204,23 @@ mod partly_sent_tests {
 
     #[test]
     fn a_message_one_member_never_got_is_refused_and_keeps_its_rows() {
-        let v = super::partly_sent(sent(&["delivered", "failed"]));
+        let v = super::partly_sent(sent(&["delivered", "failed"]), None);
         let s = said(&v);
         assert!(s.contains(r#""ok":false"#) && s.contains(r#""downToken":"E_MSG_UNSENT""#) && s.contains(r#""state":"delivered""#) && s.contains("0x1"), "victim: a script or an agent told a message went out while one member got nothing: {s}");
         assert_eq!(eravon_literals::schema::exit_of(&v), 4);
-        let v = super::partly_sent(sent(&["delivered", "failed", "failed"]));
+        let none = super::partly_sent(sent(&["failed", "failed"]), None);
+        let s = said(&none);
+        assert!(s.contains(r#""downToken":"E_MSG_UNSENT""#) && s.contains(r#""id":"m""#) && s.contains("0x0") && s.contains("0x1"), "victim: a script told a letter did not go out and not which letter, which sends a second one: {s}");
+        assert_eq!(eravon_literals::schema::exit_of(&none), 4);
+        let gone = said(&super::partly_sent(sent(&["notCurrent"]), None));
+        assert!(gone.contains(r#""downToken":"E_MSG_NOT_CURRENT""#) && gone.contains(r#""id":"m""#), "{gone}");
+        assert!(said(&super::partly_sent(sent(&["delivered", "failed"]), Some("0x0"))).contains(r#""ok":true"#), "a letter sent again to one member answers for that member");
+        let v = super::partly_sent(sent(&["delivered", "failed", "failed"]), None);
         let s = said(&v);
         assert!(s.contains(r#""downToken":"E_MSG_UNSENT""#) && s.contains("0x1:") && s.contains("0x2:"), "two members missed are the same refusal as one, each named: {s}");
         assert_eq!(eravon_literals::schema::exit_of(&v), 4);
         for fine in [&["delivered", "delivered"][..], &["delivered", "off"], &["delivered", "none"], &["sending", "sending"]] {
-            assert!(said(&super::partly_sent(sent(fine))).contains(r#""ok":true"#), "{fine:?}: a member that closed receiving, never set up, or a message only kept is not a failure");
+            assert!(said(&super::partly_sent(sent(fine), None)).contains(r#""ok":true"#), "{fine:?}: a member that closed receiving, never set up, or a message only kept is not a failure");
         }
     }
 }

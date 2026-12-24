@@ -5,7 +5,16 @@ fn seat_key(seat: &str) -> Option<Key> {
         "buyer" => Some(Key::IdSeatGrantee),
         "seller" => Some(Key::IdSeatAuthor),
         "judge" => Some(Key::PlCands),
+        "other" => Some(Key::OrdersByOther),
         _ => None,
+    }
+}
+
+pub fn who_word(seat: &str, address: &str) -> String {
+    let short = eravon_orders::table::short(address);
+    match seat {
+        "other" => format!("{} \u{b7} {short}", seat_word(seat)),
+        s => Some(seat_word(s)).filter(|w| !w.is_empty()).unwrap_or(short),
     }
 }
 
@@ -55,7 +64,7 @@ pub fn delivery_line(state: &str, why: &str) -> String {
     let failed = |cause: String| crate::fill!(Key::MsgFailed; cause);
     match state {
         "delivered" => t(Key::MsgDelivered),
-        "received" => t(Key::MsgEvReceived),
+        "received" => t(Key::MsgGot),
         "sending" | "" => t(Key::MsgSending),
         "none" => t(Key::MsgDNoneResend),
         "off" | "closed" => t(Key::MsgStateClosed),
@@ -112,15 +121,13 @@ pub fn chained(state: &str) -> bool {
     !matches!(state, "staged" | "waiting" | "")
 }
 
-pub fn agent_rows(args: &[(String, String)], goods: Option<&str>, judge: Option<&str>) -> Vec<(String, String, bool)> {
+pub fn agent_rows(args: &[(String, String)], about: &[(String, String)], judge: Option<&str>) -> Vec<(String, String, bool)> {
     use crate::house::i18n::{t, Key};
     let arg = |k: &str| args.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
     let mut rows = vec![(t(Key::DoorAskVerb), t(Key::MsgAgentVerb), false)];
-    if let Some(i) = arg("instance") {
-        rows.push(match goods {
-            Some(g) => (t(Key::OrdersOrder), g.to_string(), false),
-            None => (t(Key::OrdersOrder), i, true),
-        });
+    rows.extend(about.iter().map(|(k, v)| (k.clone(), v.clone(), false)));
+    if let Some(i) = arg("instance").filter(|_| about.iter().all(|(k, _)| *k != t(Key::OrdersOrder))) {
+        rows.push((t(Key::OrdersOrder), i, true));
     }
     let to = if arg("line").is_none_or(|l| l == "all") {
         t(Key::MsgLineAll)
@@ -143,11 +150,11 @@ mod tests {
     #[test]
     fn a_queued_message_asks_for_approval_with_its_action_order_recipients_and_words() {
         let args = |line: &str| vec![("instance".to_string(), "0x00000000000000000000000000000000000000aa".to_string()), ("line".to_string(), line.to_string()), ("text".to_string(), "请查收交付包。".to_string())];
-        let rows = super::agent_rows(&args("judge"), Some("海报设计"), Some("甲"));
+        let rows = super::agent_rows(&args("judge"), &[(crate::house::i18n::t(crate::house::i18n::Key::OrdersOrder), "海报设计".to_string())], Some("甲"));
         let say: Vec<(String, String)> = rows.iter().map(|(k, v, _)| (k.clone(), v.clone())).collect();
         use crate::house::i18n::{t, Key};
         assert_eq!(say, vec![(t(Key::DoorAskVerb), t(Key::MsgAgentVerb)), (t(Key::OrdersOrder), "海报设计".to_string()), (t(Key::MsgAgentTo), format!("{} · 甲", t(Key::PlCands))), (t(Key::DataContent), "请查收交付包。".to_string())], "victim: a person approving a message an agent queued without seeing to whom and what");
-        let all = super::agent_rows(&args("all"), None, None);
+        let all = super::agent_rows(&args("all"), &[], None);
         assert_eq!(all[2].1, t(Key::MsgLineAll));
         assert!(all[1].2, "an order without a goods name shows its address in mono");
     }

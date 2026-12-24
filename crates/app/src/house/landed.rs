@@ -168,7 +168,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Cands(c) => {
             if stale {
-                sh.land_stale(kind, act, c.got.said.clone());
+                sh.land_stale(kind, act && shown, c.got.said.clone());
                 return;
             }
             let mut c = *c;
@@ -192,7 +192,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Orders(o) => {
             if stale {
-                sh.land_stale(kind, act, o.got.said.clone());
+                sh.land_stale(kind, act && shown, o.got.said.clone());
                 return;
             }
             let mut c = *o;
@@ -222,7 +222,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                 if let Some(e) = sh.desk.sh.seller.goods.as_mut().and_then(|gd| gd.edit.as_mut()) {
                     e.leave_after = None;
                 }
-                sh.land_stale(kind, act, g.got.said.clone());
+                sh.land_stale(kind, act && shown, g.got.said.clone());
                 return;
             }
             let mut g = *g;
@@ -273,7 +273,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                 if kind != Kind::BoRead && kind.page_of() == Kind::Bo && sh.desk.bo_opening.is_some() {
                     sh.desk.bo_open_owed = true;
                 }
-                sh.land_stale(kind, act, b.got.said.clone());
+                sh.land_stale(kind, act && shown, b.got.said.clone());
                 return;
             }
             let mut b = *b;
@@ -329,7 +329,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Wallet(w) => {
             if stale {
-                sh.land_stale(kind, act, w.got.said.clone());
+                sh.land_stale(kind, act && shown, w.got.said.clone());
                 return;
             }
             let mut p = *w;
@@ -373,7 +373,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Flows(f) => {
             if stale {
-                sh.land_stale(kind, act, None);
+                sh.land_stale(kind, act && shown, None);
                 return;
             }
             let gone: Vec<u64> = sh.desk.sh.flows.as_ref().map(|old| old.live().iter().filter(|r| !f.live().iter().any(|n| n.flow.id == r.flow.id)).flat_map(|r| [r.flow.from, r.flow.to]).collect()).unwrap_or_default();
@@ -395,7 +395,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Book(b) => {
             if stale {
-                sh.land_stale(kind, act, None);
+                sh.land_stale(kind, act && shown, None);
                 return;
             }
             sh.desk.sh.addrbook = Some(*b);
@@ -404,7 +404,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Export(e) => {
             if stale {
-                sh.land_stale(kind, act, e.got.said.clone());
+                sh.land_stale(kind, act && shown, e.got.said.clone());
                 return;
             }
             let mut p = *e;
@@ -428,7 +428,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Settings(s) => {
             if stale {
-                sh.land_stale(kind, act, s.got.said.clone());
+                sh.land_stale(kind, act && shown, s.got.said.clone());
                 return;
             }
             let p = *s;
@@ -494,8 +494,9 @@ fn land_sync(sh: &mut Shell, stale: bool, got: Option<Box<crate::house::sync::Ti
         return;
     }
     if trip.is_some_and(|mut t| t.take_due()) {
-        sh.reshow();
+        sh.reshow_front();
     }
+    sh.age_gas();
     if std::mem::take(&mut sh.desk.catch_up_due) {
         sh.orders_catch_up();
     }
@@ -524,7 +525,7 @@ fn land_sync_on(sh: &mut Shell, chain: u64, name: &str, got: Option<Box<crate::h
     if fresh_book {
         match sh.desk.trip.as_mut() {
             Some(t) => t.landed(true),
-            None => sh.reshow(),
+            None => sh.reshow_front(),
         }
     }
 }
@@ -960,6 +961,27 @@ mod stale_open_tests {
             assert!(sh.page_in_flight(Kind::Bo) || sh.desk.bo_opening.is_none(), "victim: a buyer staring at a skeleton with no read behind it: one step on, a read flies or the wish ends by name");
             assert!(!door(&sh).contains("\"state\":\"loading\"") || sh.page_in_flight(Kind::Bo), "the door answers loading only with a read in the air: {}", door(&sh));
         }
+    }
+
+    #[test]
+    fn a_second_order_pressed_while_the_first_is_read_is_the_one_that_opens() {
+        use crate::house::action::Action as Step;
+        const NEXT: &str = "0x00000000000000000000000000000000000000b2";
+        let mut sh = buyer_at(Some(Page::Orders));
+        sh.desk.sh.buyer_orders = Some(BOrders::default());
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        sh.desk.acting = Some(Step::BoOpen);
+        assert!(sh.house_spawn(Kind::Bo, Site::Page, crate::house::flow::Ask::Asked, move |_| {
+            let _ = wait.recv();
+            Landed::Sync(None, None)
+        }), "the first order is being read");
+        sh.desk.acting = None;
+        let said = sh.desk.sh.toasts.len();
+        let got = crate::house::exec::run(&mut sh, &crate::house::act::Act { step: Step::BoOpen, args: vec![("instance".into(), NEXT.into())] });
+        assert!(got.is_ok(), "victim: a buyer shown a red cross for pressing another order: {got:?}");
+        assert_eq!((sh.desk.sh.toasts.len(), sh.desk.bo_opening.as_deref()), (said, Some(NEXT)), "the last press is the one kept");
+        assert!(sh.bo_waiting(), "and the page shows it is on its way");
+        let _ = go.send(());
     }
 
     #[test]

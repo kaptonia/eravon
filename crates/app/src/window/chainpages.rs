@@ -160,7 +160,11 @@ impl Win {
             for (url, in_use) in &indexes {
                 f.key(("chain-index", chain, url));
                 f.tag_next(t(Key::NetLogIndexTitle));
-                let sub = if *in_use { "" } else { t(Key::NetLogIndexIdle) };
+                let sub = match (*in_use, nodes.is_empty()) {
+                    (true, _) => "",
+                    (false, true) => t(Key::NetLogIndexNoNode),
+                    (false, false) => t(Key::NetLogIndexIdle),
+                };
                 let (row, gone) = f.line(ui, None, url, sub, false, false, c(C::Ink), |ui| eravon_ui::button::icon_key(ui, Glyph::No, 26.0, true, t(Key::KitRemove)).clicked());
                 let _ = eravon_ui::layer::tip(row, url);
                 if gone {
@@ -370,6 +374,8 @@ impl Win {
             None => judged.as_ref().and_then(|w| crate::action::chain::wallet_banner(crate::lang::lang(), w)),
         };
         let empty = self.ux.chain_empty.clone();
+        let seek = self.ux.chain_seek && !checking;
+        let mut wrong: Option<egui::Response> = None;
         let (mut go, mut close, mut picked, mut edited) = (false, false, None, false);
         let out = sheet::show(
             ctx,
@@ -383,6 +389,10 @@ impl Win {
                     ui.add_space(tk::S4);
                 }
                 if let Some(b) = banner.as_deref() {
+                    if seek {
+                        me.ux.chain_seek = false;
+                        ui.scroll_to_cursor(Some(egui::Align::Min));
+                    }
                     states::banner(ui, states::Banner::Bad, b, |_| ());
                     ui.add_space(tk::S2);
                 }
@@ -402,24 +412,32 @@ impl Win {
                         |ui, st| st.field(ui, t(Key::SetChainId), None, chain_line, |ui, w| fields::line(ui, &mut chain_cell[0], "", w, look(bad_chain, true))),
                     );
                     edited |= a.changed() || b.changed();
+                    wrong = bad_chain.then_some(b);
                     let nodes_at = cs::CELL_NODES - cs::CELL_CHAIN - 1;
                     let hint = if locked { None } else { Some(t(Key::WcNodesHint)) };
                     let nodes_line = bad_nodes.then_some(("", true));
-                    edited |= st.field(ui, t(Key::NetRpcTitle), hint, nodes_line, |ui, _| {
+                    let nodes = st.field(ui, t(Key::NetRpcTitle), hint, nodes_line, |ui, _| {
                         if locked {
                             let mut shown = rest[nodes_at].clone();
                             let lines = shown.lines().count().max(1);
-                            let _ = input::area_hint(ui, &mut shown, lines, "");
-                            false
+                            input::area_hint(ui, &mut shown, lines, "")
                         } else {
-                            input::area_hint(ui, &mut rest[nodes_at], 2, "https://\u{2026}").changed()
+                            input::area_hint(ui, &mut rest[nodes_at], 2, "https://\u{2026}")
                         }
                     });
+                    edited |= !locked && nodes.changed();
+                    wrong = wrong.take().or(bad_nodes.then_some(nodes));
                     if !locked {
                         let coins_at = cs::CELL_COINS - cs::CELL_CHAIN - 1;
-                        edited |= st.field(ui, t(Key::WcCoinAddrs), Some(t(Key::OnePerLine)), bad_coins.then_some(("", true)), |ui, _| input::area_hint(ui, &mut rest[coins_at], 2, "0x\u{2026}")).changed();
+                        let coins = st.field(ui, t(Key::WcCoinAddrs), Some(t(Key::OnePerLine)), bad_coins.then_some(("", true)), |ui, _| input::area_hint(ui, &mut rest[coins_at], 2, "0x\u{2026}"));
+                        edited |= coins.changed();
+                        wrong = wrong.take().or(bad_coins.then_some(coins));
                     }
                 });
+                if let Some(r) = wrong.take().filter(|_| seek && me.ux.chain_seek) {
+                    r.scroll_to_me(Some(egui::Align::Center));
+                    me.ux.chain_seek = false;
+                }
                 if let Some((_, _, coins)) = &preset {
                     ui.add_space(tk::S3);
                     eravon_ui::kv::kv(ui, &[(t(Key::WcPresetCoins), eravon_ui::kv::Val::Text(coins.join("\u{3001}")))]);
@@ -471,10 +489,12 @@ impl Win {
         if edited {
             self.ux.chain_trouble = None;
             self.ux.chain_empty.clear();
+            self.ux.chain_seek = false;
         }
         if close || out.esc {
             self.chain_sheet_shut();
         } else if go {
+            self.ux.chain_seek = true;
             let empty = self.own_chain_wanted(&self.typed.chain_cells);
             if !empty.is_empty() {
                 self.ux.chain_empty = empty;
@@ -592,6 +612,12 @@ impl Win {
             CellsAt::Wizard => &self.typed.wiz_cells,
         }));
         let mut out = CellsOut { changed: false, tab: None };
+        let seek = self.ux.chain_seek && !checking;
+        let mut wrong: Vec<(usize, egui::Response)> = Vec::new();
+        if seek && (said.is_some() || (trouble.is_some() && bad_at.is_none())) {
+            self.ux.chain_seek = false;
+            ui.scroll_to_cursor(Some(egui::Align::Min));
+        }
         if tabs.len() > 1 {
             let cells: Vec<seg::Cell> = tabs.iter().map(|w| seg::Cell::from(w.as_str())).collect();
             out.tab = seg::seg(ui, "chain-cells-tabs", &cells, tab).filter(|i| *i != tab);
@@ -639,8 +665,11 @@ impl Win {
                 },
             );
             changed |= a.changed() || b.changed() || from.changed();
-            changed |= st.field(ui, t(Key::NetRpcTitle), Some(t(Key::OnePerLine)), line_of(cp::NODES), |ui, _| input::area_hint(ui, nodes_cell, 2, "https://\u{2026}")).changed();
-            index_changed = st.field(ui, t(Key::NetLogIndexTitle), None, line_of(cp::INDEXES), |ui, w| fields::line(ui, index_cell, "https://\u{2026}", w, look(cp::INDEXES, true, false))).changed();
+            let nodes = st.field(ui, t(Key::NetRpcTitle), Some(t(Key::OnePerLine)), line_of(cp::NODES), |ui, _| input::area_hint(ui, nodes_cell, 2, "https://\u{2026}"));
+            changed |= nodes.changed();
+            let index = st.field(ui, t(Key::NetLogIndexTitle), None, line_of(cp::INDEXES), |ui, w| fields::line(ui, index_cell, "https://\u{2026}", w, look(cp::INDEXES, true, false)));
+            index_changed = index.changed();
+            wrong.extend([(cp::NAME, a), (cp::CHAIN, b), (cp::FROM, from), (cp::NODES, nodes), (cp::INDEXES, index)].into_iter().filter(|(i, _)| bad(*i)));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = tk::S2;
                 let label_w = contracts.iter().map(|(l, _)| eravon_ui::paint::galley(ui, l, Type::Note, c(C::Ink2)).size().x).fold(0.0_f32, f32::max).ceil() + tk::S3;
@@ -653,7 +682,11 @@ impl Win {
                     };
                     let failed = matches!(m, Some(Mark::Bad));
                     let look = fields::Look { mono: true, bad: bad(i) || failed, read_only: locked, ..Default::default() };
-                    changed |= fields::marked(ui, label, label_w, cell, "0x\u{2026}", look, m).changed();
+                    let r = fields::marked(ui, label, label_w, cell, "0x\u{2026}", look, m);
+                    changed |= r.changed();
+                    if bad(i) || failed {
+                        wrong.push((i, r));
+                    }
                 }
             });
         });
@@ -661,6 +694,10 @@ impl Win {
             *index_edited = crate::own::index_by_hand(cells, &index_before);
         } else if changed && !*index_edited {
             crate::own::index_follows(cells);
+        }
+        if let Some((_, r)) = wrong.first().filter(|_| seek && self.ux.chain_seek) {
+            r.scroll_to_me(Some(egui::Align::Center));
+            self.ux.chain_seek = false;
         }
         out.changed = changed || index_changed;
         out
@@ -714,10 +751,12 @@ impl Win {
         if edited {
             self.ux.chain_trouble = None;
             self.ux.chain_empty.clear();
+            self.ux.chain_seek = false;
         }
         if close || out.esc {
             self.chain_sheet_shut();
         } else if go {
+            self.ux.chain_seek = true;
             let empty = self.own_chain_wanted(&self.typed.chain_cells);
             if !empty.is_empty() {
                 self.ux.chain_empty = empty;

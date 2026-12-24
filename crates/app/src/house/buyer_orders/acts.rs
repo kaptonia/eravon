@@ -89,7 +89,7 @@ pub(super) fn open_case(w: &eravon_cli::shared::Wire, b: &act::By<'_>, r: &BRow)
     }
 }
 
-pub(super) fn kits_of(data: &str, me: &str, home: &str) -> Result<Vec<(String, String, u64)>, Said> {
+pub(super) fn kits_of(data: &str, me: &str, home: &str) -> Result<Vec<crate::house::settings::Kit>, Said> {
     zk_of(data, me).and_then(|(linked, manual)| crate::house::settings::zk_kits(home, &manual, linked))
 }
 
@@ -216,9 +216,22 @@ impl BOrders {
 
     pub fn take_readings(&mut self, fresh: BOrders) {
         self.me = fresh.me;
+        let old = self.rows.take();
         self.rows = fresh.rows;
+        self.keep_read(old.as_ref());
         self.unscanned = fresh.unscanned;
         self.owners = fresh.owners;
+    }
+
+    pub fn keep_read(&mut self, old: Option<&Result<Vec<BRow>, Said>>) {
+        let (Some(Ok(old)), Some(Ok(rows))) = (old, self.rows.as_mut()) else { return };
+        for r in rows.iter_mut() {
+            if let Some(o) = old.iter().find(|o| o.row.chain_id == r.row.chain_id && o.row.instance.eq_ignore_ascii_case(&r.row.instance))
+                && r.row.keeps(&o.row)
+            {
+                r.budget = o.budget.clone();
+            }
+        }
     }
 
     pub fn reread_open(&mut self, data: &str, me: &str) {
@@ -238,21 +251,16 @@ impl BOrders {
 
     pub fn reopen(&mut self, data: &str, me: &str) {
         if let Some(o) = self.open.clone() {
-            let keep = (o.offer.clone(), o.card.clone(), o.refund.clone(), o.owed.clone(), o.kits.clone(), o.first_kits.clone());
-            let sealing = (o.judge.clone(), o.judge_open, o.sealable.clone(), o.sealed.clone());
             self.open_at(data, me, &o.instance, o.tab, false);
-            if let Some(x) = self.open.as_mut() {
-                x.sweepable = o.sweepable.clone().filter(|_| x.instance.eq_ignore_ascii_case(&o.instance));
-                (x.offer, x.card, x.refund, x.owed, x.kits, x.first_kits) = keep;
-                (x.judge, x.judge_open, x.sealable, x.sealed) = sealing;
-                x.complaint = o.complaint;
+            if let Some(x) = self.open.as_mut().filter(|x| x.instance.eq_ignore_ascii_case(&o.instance)) {
+                *x = Open { instance: x.instance.clone(), chain: x.chain, detail: x.detail.take(), advance: x.advance.take(), ..o };
             }
         }
     }
 
     pub fn open_row_shape(&self) -> Option<String> {
         let o = self.open.as_ref()?;
-        self.row_of(&o.instance).map(|r| format!("{:?}{:?}", r.row, r.budget))
+        self.row_of(&o.instance).map(|r| format!("{}{:?}", r.row.shape(), r.budget))
     }
 
     pub fn open_follow(&self) -> Option<(String, Option<String>)> {
@@ -421,7 +429,7 @@ impl BOrders {
         match got {
             Some(Ok((x, r))) => {
                 let tx = [x.deploy.as_str(), x.init.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-                let kept = keep_end(data, &r, eravon_watch::order::State::Expired, now);
+                let kept = keep_end(data, &r, x.how.end(), now);
                 let amount = crate::house::coin::pair(r.row.chain_id, crate::lang::lang(), &x.amount, r.row.decimals, &x.token).0;
                 self.said = Some(match kept {
                     Ok(_) => Said::ok(crate::fill!(crate::house::i18n::Key::BoExpired; amount, eravon_orders::table::short(&x.payout), tx)),

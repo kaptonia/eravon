@@ -182,6 +182,7 @@ pub struct Done {
     pub instance: Option<String>,
     pub line: Option<String>,
     pub answer: Result<Out, String>,
+    pub undone: Option<String>,
     pub lines: Option<Result<Out, String>>,
     pub list: Option<Result<Out, String>>,
     pub inbox: Option<Result<(u64, Out), String>>,
@@ -192,7 +193,7 @@ pub struct Done {
 
 impl Done {
     pub fn of(step: Step, answer: Result<Out, String>) -> Done {
-        Done { quiet: false, step, instance: None, line: None, answer, lines: None, list: None, inbox: None, status: None, outgoing: None, seq: 0 }
+        Done { quiet: false, step, instance: None, line: None, answer, undone: None, lines: None, list: None, inbox: None, status: None, outgoing: None, seq: 0 }
     }
 }
 
@@ -231,8 +232,8 @@ impl Ask {
         }
     }
 
-    pub fn labels(&self) -> Vec<eravon_addrbook::Entry> {
-        eravon_orders::label::all(&self.data, &self.me).unwrap_or_default()
+    pub fn labels(&self) -> rows::Names {
+        rows::Names::of(&self.data, &self.me)
     }
 }
 
@@ -276,10 +277,7 @@ pub fn status(a: &Ask, check: bool) -> Result<Out, String> {
         }
         let (state, at) = checked().lock().unwrap_or_else(|e| e.into_inner()).get(url).cloned().unwrap_or_else(|| ("unknown".to_string(), 0));
         let live = relay.then(|| super::listen::live_of(url)).flatten();
-        let (state, at) = match live {
-            Some((s, t)) if !check => (s.to_string(), t),
-            _ => (state, at),
-        };
+        let (state, at) = last_answer(live.filter(|_| !check), state, at);
         Out::O(vec![("checkedAt", if at > 0 { Out::N(at) } else { Out::Null }), ("live", live.map_or(Out::Null, |(s, _)| Out::S(s.to_string()))), ("state", Out::S(state)), ("url", Out::S(url.to_string()))])
     };
     let p = set.clone().unwrap_or_else(ops::defaults);
@@ -360,10 +358,9 @@ fn chain_rows(a: &Ask, m: Option<&eravon_casepost::member::Members>, f: &super::
     let handed = eravon_dispute::view::handed_over(&evs);
     let picked: Vec<(&eravon_dispute::view::Ev, u64)> = evs.iter().zip(f.events.iter().map(|e| e.at)).filter(|(e, at)| *at > 0 && (e.name == "Seated" || (e.name == "Committed" && !handed(e)))).collect();
     let marks = seat_marks(&picked.iter().map(|(e, _)| (e.name.as_str(), e.args.as_slice())).collect::<Vec<_>>());
-    let judges = f.judges_ever();
     let mut out = Vec::new();
     for ((e, at), (event, who)) in picked.into_iter().zip(marks) {
-        let seat = m.map(|m| ops::role_word(m, &who)).filter(|w| !w.is_empty()).unwrap_or_else(|| if judges.iter().any(|j| j.eq_ignore_ascii_case(&who)) { "judge".to_string() } else { String::new() });
+        let seat = m.map(|m| ops::role_word(m, &who)).filter(|w| !w.is_empty()).unwrap_or_else(|| f.seat_of(&who).to_string());
         let mine = who.eq_ignore_ascii_case(&a.me);
         out.push((
             at,
@@ -430,7 +427,7 @@ pub fn open_order(sh: &crate::shell::Shell) -> String {
     sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).map(|o| o.instance.to_ascii_lowercase()).unwrap_or_default()
 }
 
-pub fn kept(data: &str, me: &str, c: &CaseRef, line_word: &str, labels: &[eravon_addrbook::Entry]) -> Result<(Out, Out), String> {
+pub fn kept(data: &str, me: &str, c: &CaseRef, line_word: &str, labels: &rows::Names) -> Result<(Out, Out), String> {
     let book = ops::book_of(data, me, c)?;
     let set = ops::set_of(data);
     let line = match line_word {
@@ -464,6 +461,13 @@ pub fn sender_seat(data: &str, me: &str, _seat: Seat, b: &super::keep::Book, add
         }
     }
     if f.judges_ever().iter().any(|j| j.eq_ignore_ascii_case(addr)) { "judge".to_string() } else { String::new() }
+}
+
+fn last_answer(live: Option<(&'static str, u64)>, state: String, at: u64) -> (String, u64) {
+    match live {
+        Some((s, t)) if s != super::listen::LIVE_OPENING => (s.to_string(), t),
+        _ => (state, at),
+    }
 }
 
 pub fn goods_of(sh: &crate::shell::Shell, instance: &str) -> Option<String> {
@@ -557,6 +561,9 @@ pub fn land(sh: &mut crate::shell::Shell, d: Done) {
         p.status = d.status;
     }
     if d.quiet {
+        if rereads(d.step) && !sh.desk.one_act {
+            reread(sh);
+        }
         if d.step == Step::MsgList {
             states_after(sh);
         }
@@ -575,7 +582,7 @@ pub fn land(sh: &mut crate::shell::Shell, d: Done) {
     }
     if d.step == Step::MsgResend {
         let asked = sh.desk.post.resending.take();
-        if let Ok(o) = &d.answer {
+        if let (Ok(o), None) = (&d.answer, &d.undone) {
             match resent_said(o, asked.as_ref().map(|(_, to)| to.as_str()).filter(|t| !t.is_empty())) {
                 None => sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Ok, head: crate::house::i18n::t(crate::house::i18n::Key::MsgResent), next: String::new(), detail: None }),
                 Some(why) => sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: why, next: String::new(), detail: None }),
@@ -598,7 +605,7 @@ pub fn land(sh: &mut crate::shell::Shell, d: Done) {
     }
     if let Some(o) = d.outgoing {
         answered(sh, &o, d.answer.as_ref().ok().map(|a| rows::text(a, "id")));
-        kept_words(sh, o, d.answer.as_ref().err().map(String::as_str));
+        kept_words(sh, o, d.answer.as_ref().err().or(d.undone.as_ref()).map(String::as_str));
     }
     match d.answer {
         Err(e) => {
@@ -611,7 +618,12 @@ pub fn land(sh: &mut crate::shell::Shell, d: Done) {
             if d.step == Step::MsgEvidence {
                 super::evidence::landed(sh, &o);
             }
-            sh.desk.post.said = Some(Ok(o))
+            if let Some(e) = &d.undone {
+                refused(sh, e);
+            }
+            if d.undone.is_none() || sh.desk.one_act {
+                sh.desk.post.said = Some(Ok(o))
+            }
         }
     }
     sh.desk.flush();
@@ -669,7 +681,7 @@ pub fn rail_more(p: &Page) -> usize {
 pub fn count_here(data: &str, me: &str) -> u64 {
     let Ok(books) = super::keep::books(data, me) else { return 0 };
     let active: Vec<(super::keep::Book, bool)> = books.into_iter().map(|b| (b, true)).collect();
-    rows::inbox(me, &active, &[], true, false, None, &|_, _| String::new()).0
+    rows::inbox(me, &active, &Default::default(), true, false, None, &|_, _| String::new()).0
 }
 
 pub fn muted_here(p: &Page, instance: &str) -> bool {
@@ -689,4 +701,17 @@ pub fn unread_here(p: &Page, instance: &str) -> usize {
         .and_then(|r| r.as_ref().ok())
         .map(|(_, o)| rows::list(o, "conversations").iter().filter(|c| rows::text(c, "instance").eq_ignore_ascii_case(instance)).map(|c| rows::num(c, "unread") as usize).sum())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod last_answer_tests {
+    use super::super::listen::LIVE_OPENING;
+
+    #[test]
+    fn a_station_still_being_dialled_shows_what_it_last_answered() {
+        let last = || ("ok".to_string(), 7);
+        assert_eq!(super::last_answer(Some((LIVE_OPENING, 9)), last().0, 7), last(), "victim: a person who reads a station as down every time the window dials it again");
+        assert_eq!(super::last_answer(Some(("unreachable", 9)), last().0, 7), ("unreachable".to_string(), 9), "a real answer replaces it");
+        assert_eq!(super::last_answer(None, last().0, 7), last());
+    }
 }

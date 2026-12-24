@@ -14,11 +14,56 @@ fn o(mut m: Vec<(&'static str, Out)>) -> Out {
     Out::O(m)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Names {
+    pub book: Vec<eravon_addrbook::Entry>,
+    pub cands: Vec<(String, String)>,
+}
+
+impl Names {
+    pub fn of(data: &str, me: &str) -> Names {
+        if data.is_empty() || me.is_empty() {
+            return Names::default();
+        }
+        Names { book: eravon_orders::label::all(data, me).unwrap_or_default(), cands: eravon_goods::goods::names(data, me).unwrap_or_default() }
+    }
+
+    pub fn in_book(&self, a: &str) -> bool {
+        eravon_addrbook::named(&self.book, a).is_some()
+    }
+
+    pub fn label(&self, a: &str) -> String {
+        let booked = eravon_addrbook::named(&self.book, a).map(|e| e.label.clone()).filter(|l| !l.is_empty());
+        booked.or_else(|| self.cands.iter().find(|(x, _)| x.eq_ignore_ascii_case(a)).map(|(_, l)| l.clone())).unwrap_or_default()
+    }
+
+    pub fn flat(&self) -> Vec<(String, String)> {
+        self.book.iter().filter(|e| !e.label.trim().is_empty()).map(|e| (e.address.clone(), e.label.clone())).chain(self.cands.iter().cloned()).collect()
+    }
+
+    pub fn put(&self, o: &mut Out) {
+        match o {
+            Out::A(v) => v.iter_mut().for_each(|x| self.put(x)),
+            Out::O(m) => {
+                let who = m.iter().find(|(k, _)| *k == "address").and_then(|(_, v)| if let Out::S(a) = v { Some(a.clone()) } else { None });
+                for (k, v) in m.iter_mut() {
+                    match (*k, &who, &mut *v) {
+                        ("label", Some(a), Out::S(l)) => *l = self.label(a),
+                        ("inBook", Some(a), Out::B(b)) => *b = self.in_book(a),
+                        (_, _, inner) => self.put(inner),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 pub struct Shown<'a> {
     pub me: &'a str,
     pub book: &'a Book,
     pub members: Option<&'a Members>,
-    pub labels: &'a [eravon_addrbook::Entry],
+    pub labels: &'a Names,
     pub live: bool,
     pub pulled_at: Option<u64>,
     pub outbox: &'a [eravon_dispute::outbox::Staged],
@@ -27,7 +72,7 @@ pub struct Shown<'a> {
 
 impl Shown<'_> {
     fn label(&self, a: &str) -> String {
-        eravon_addrbook::named(self.labels, a).map(|e| e.label.clone()).unwrap_or_default()
+        self.labels.label(a)
     }
 
     fn seat(&self, a: &str) -> String {
@@ -172,7 +217,8 @@ impl Shown<'_> {
             .iter()
             .filter(|r| r.instance.eq_ignore_ascii_case(&venue) && (r.letter.is_empty() || !self.book.entries.iter().any(|e| e.letter.id_hex().eq_ignore_ascii_case(&r.letter))))
             .map(|r| {
-                let files = files_of(r.plain.iter().map(|(n, _, _)| n.as_str())).max(files_of(r.sealed.iter().map(|(n, _)| n.as_str())));
+                let listed = eravon_dispute::seal::listed(&r.manifest_bytes);
+                let files = listed.unwrap_or(0).max(files_of(r.plain.iter().map(|(n, _, _)| n.as_str())).max(files_of(r.sealed.iter().map(|(n, _)| n.as_str()))));
                 o(vec![
                     ("id", s(&r.id)),
                     ("kind", s("evidence")),
@@ -216,7 +262,7 @@ impl Shown<'_> {
                 states.iter().find(|(x, _)| x == a).map(|(_, st)| st.clone()).unwrap_or_default()
             };
             let on_lines: Vec<Out> = mine.iter().filter(|l| self.members.is_some_and(|m| m.holds(l, a))).map(|l| s(&self.line_word(l))).collect();
-            members.push(o(vec![("seat", s(&self.seat(a))), ("me", Out::B(a.eq_ignore_ascii_case(self.me))), ("address", s(a)), ("label", s(&self.label(a))), ("inBook", Out::B(eravon_addrbook::named(self.labels, a).is_some())), ("state", s(&state)), ("lines", Out::A(on_lines))]));
+            members.push(o(vec![("seat", s(&self.seat(a))), ("me", Out::B(a.eq_ignore_ascii_case(self.me))), ("address", s(a)), ("label", s(&self.label(a))), ("inBook", Out::B(self.labels.in_book(a))), ("state", s(&state)), ("lines", Out::A(on_lines))]));
         }
         let mut m = vec![
             ("ok", Out::B(true)),
@@ -268,7 +314,7 @@ pub fn last_of(book: &Book) -> Option<&Stored> {
     book.entries.iter().rev().find(|e| letter::read(&e.letter).is_some_and(|l| l.kind != Type::Receipt))
 }
 
-pub fn conversation(me: &str, book: &Book, labels: &[eravon_addrbook::Entry], active: bool, seat_of: &dyn Fn(&str) -> String) -> Vec<(u64, Out)> {
+pub fn conversation(me: &str, book: &Book, labels: &Names, active: bool, seat_of: &dyn Fn(&str) -> String) -> Vec<(u64, Out)> {
     let sh = Shown { me, book, members: None, labels, live: false, pulled_at: None, outbox: &[], judges: &[] };
     let mut lines: Vec<Line> = book.entries.iter().map(|e| e.line.clone()).collect();
     lines.sort();
@@ -301,7 +347,7 @@ pub fn conversation(me: &str, book: &Book, labels: &[eravon_addrbook::Entry], ac
         .collect()
 }
 
-pub fn inbox(me: &str, books: &[(Book, bool)], labels: &[eravon_addrbook::Entry], set_up: bool, live: bool, pulled_at: Option<u64>, seat_of: &dyn Fn(&Book, &str) -> String) -> (u64, Out) {
+pub fn inbox(me: &str, books: &[(Book, bool)], labels: &Names, set_up: bool, live: bool, pulled_at: Option<u64>, seat_of: &dyn Fn(&Book, &str) -> String) -> (u64, Out) {
     let mut rows: Vec<(u64, Out, u64, bool)> = Vec::new();
     for (b, active) in books {
         for (at, r) in conversation(me, b, labels, *active, &|a| seat_of(b, a)) {

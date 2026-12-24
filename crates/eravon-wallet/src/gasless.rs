@@ -206,6 +206,7 @@ fn placed_of(f: &Flow) -> CR<api::Placed> {
 
 fn submit(w: &Wire, data: &str, me: &str, f: &Flow) -> CR<String> {
     let (at, ..) = at_of(f.from)?;
+    eravon_cli::stop::leave()?;
     let uid = said(api::place(&k7::cow_host(&at), at.net, &placed_of(f)?))?;
     let mine = f.kept(KEEP_UID).unwrap_or_default();
     if !uid.eq_ignore_ascii_case(mine) {

@@ -79,12 +79,14 @@ kinds!(
     ]
     [
         GoodsSave = Goods: PeSave | PeAsk => "goods-save",
-        GoodsPublish = Goods: PePublish | PePublishNow | PePublishGo | PePublishSend => "goods-publish",
+        GoodsPublish = Goods: PePublish | PePublishNow | PePublishGo | PePublishSend | PePublishRead => "goods-publish",
         GoodsFees = Goods: PdFeesConfirm => "goods-fees",
         GoodsPost = Goods: PdPost => "goods-post",
         GoodsRevoke = Goods: PdRevoke => "goods-revoke",
         GoodsCompany = Goods: PdCompanyCheck => "goods-company",
         GoodsAsk = Goods: TimeAsk => "goods-ask",
+        GoodsBundle = Goods: PeBundleImport | PeBundleOpen | PeBundlePublish => "goods-bundle",
+        GoodsRelist = Goods: RelistAsk | RelistSend => "goods-relist",
         OrdersPaste = Orders: OrderPaste => "orders-paste",
         OrdersOpen = Orders: OrderOpen | HomeOrder => "orders-open",
         OrdersRow = Orders: OrderRow => "orders-row",
@@ -281,7 +283,7 @@ impl Kind {
     }
 
     pub fn keeper() -> Option<std::sync::Arc<dyn eravon_chain::settled::Keep>> {
-        crate::chainx::settled_keeper()
+        crate::chainx::settled_keeper().map(|k| std::sync::Arc::new(eravon_vault::settling::Later(k)) as std::sync::Arc<dyn eravon_chain::settled::Keep>)
     }
 
     pub fn carries(self) -> bool {
@@ -363,6 +365,7 @@ impl Kind {
             Kind::GoodsSave => K::DoingSaveDraft,
             Kind::GoodsPublish | Kind::GoodsPost => K::DoingPublish,
             Kind::GoodsFees => K::DoingResign,
+            Kind::GoodsBundle | Kind::GoodsRelist => K::DoingSaveGoods,
             Kind::GoodsRevoke => K::DoingRevoke,
             Kind::GoodsCompany => K::DoingCheckRegistry,
             Kind::GoodsAsk | Kind::OrdersAsk | Kind::BoAsk | Kind::PayLinkAsk => K::DoingCarryOn,

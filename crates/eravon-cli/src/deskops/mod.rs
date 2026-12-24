@@ -24,6 +24,7 @@ pub mod seal;
 pub mod settle;
 pub mod terms;
 pub mod tokens;
+pub mod underway;
 pub mod web;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

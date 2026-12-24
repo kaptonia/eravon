@@ -24,7 +24,7 @@ pub use terms::{decode_receipt_field, pasted_rows};
 use terms::*;
 mod watch;
 pub use watch::{E_OPEN_OPENED, Held, OpenIn, Opened, act_gate_of, act_refused, deploy, expire, expire_calls, held, kept_end, open_calls};
-pub use fund::{bind_path, company_setup, CompanySetup, E_P7_AGAIN};
+pub use fund::{bind_path, company_bind, company_setup, CompanySetup, E_P7_AGAIN};
 pub(crate) use watch::two_calls;
 use watch::*;
 mod company;

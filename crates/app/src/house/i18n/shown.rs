@@ -22,6 +22,7 @@ pub const CONSTS: &[(&str, Key)] = &[
     (crate::house::seam::PL_KEY_UNOPENED, Key::PlKeyUnopened),
     (crate::house::seam::PL_KEY_FAILED, Key::PlKeyFailed),
     (crate::house::seam::PL_KEY_DUE, Key::PlDue),
+    (crate::house::seam::PL_KEY_UNREAD, Key::SetNotRead),
     (crate::house::seam::PL_KEY_NO_PICK, Key::PlKeyNoPick),
     (crate::house::seam::PL_KEY_NO_PAYOUT, Key::PlKeyNoPayout),
     (crate::house::seam::PL_KEY_PAYOUT_BAD, Key::PlKeyPayoutBad),

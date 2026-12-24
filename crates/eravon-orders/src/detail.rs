@@ -181,6 +181,10 @@ pub fn delivery(data: &str, me: &str, w: &Wire<'_>, r: &Row, o: Option<&Order>) 
     }
 }
 
+pub fn stands_for(parties: &[String], current: &[(String, String)], i: usize, by: &str) -> bool {
+    parties.get(i).is_some_and(|p| p.eq_ignore_ascii_case(by) || current.iter().any(|(a, now)| a.eq_ignore_ascii_case(p) && now.eq_ignore_ascii_case(by)))
+}
+
 pub fn dispute(data: &str, me: &str, w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Option<Dispute> {
     dispute_keyed(data, me, &[me.to_string()], w, r, o)
 }
@@ -192,11 +196,7 @@ pub fn dispute_keyed(data: &str, me: &str, keys: &[String], w: &Wire<'_>, r: &Ro
     let ours = o.map(|o| eravon_dispute::evidence::ours(data, me, o)).unwrap_or_default();
     ahead_stamps(w, std::iter::once(d.block).chain(v.events.iter().filter(|e| e.name == "Committed" || e.name == "DeliveryClaimed").map(|e| e.block)));
     let roll = eravon_dispute::view::post_read(w, &r.instance, &r.case_id).ok().flatten();
-    let is_seller = |by: &str| {
-        roll.as_ref().is_some_and(|p| {
-            p.parties.get(1).is_some_and(|s| s.eq_ignore_ascii_case(by) || p.current.iter().any(|(a, now)| a.eq_ignore_ascii_case(s) && now.eq_ignore_ascii_case(by)))
-        })
-    };
+    let party = |i: usize, by: &str| roll.as_ref().is_some_and(|p| stands_for(&p.parties, &p.current, i, by));
     let is_judge = |by: &str| by.eq_ignore_ascii_case(&v.judge) || roll.as_ref().is_some_and(|p| p.seats.iter().any(|(j, _)| j.eq_ignore_ascii_case(by)));
     let i_buy = keys.iter().any(|k| k.eq_ignore_ascii_case(&r.buyer));
     let handed = eravon_dispute::view::handed_over(&v.events);
@@ -212,14 +212,16 @@ pub fn dispute_keyed(data: &str, me: &str, keys: &[String], w: &Wire<'_>, r: &Ro
                 if i_buy { "seller" } else { "self" }
             } else if mine(&by) {
                 "self"
-            } else if by.eq_ignore_ascii_case(&r.buyer) {
+            } else if by.eq_ignore_ascii_case(&r.buyer) || party(0, &by) {
                 "buyer"
             } else if is_judge(&by) {
                 "judge"
-            } else if is_seller(&by) {
+            } else if party(1, &by) {
                 "seller"
-            } else {
+            } else if roll.is_some() {
                 "other"
+            } else {
+                "unread"
             };
             Evidence {
                 ours: mine(&by),
@@ -242,17 +244,50 @@ pub fn dispute_keyed(data: &str, me: &str, keys: &[String], w: &Wire<'_>, r: &Ro
     })
 }
 
-fn moments(w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Result<Vec<a3::Moment>, Why> {
-    if r.block.is_none() && r.chain.is_none() {
-        return Ok(Vec::new());
-    }
-    let opened = r.block.or_else(|| o.map(|o| o.opened)).unwrap_or(0);
-    a3::history(w.t, w.table, w.chain_id, r.wire(w).logic, &r.instance, eravon_chain::read::Deployed::by(opened), eravon_chain::read::instance_from(w.table, opened), eravon_chain::seam::Upto::Latest).map_err(a3w)
+fn moments(w: &Wire<'_>, r: &Row, o: Option<&Order>, signed: u64) -> Result<Vec<a3::Moment>, Why> {
+    let from = match opened_at(r, o) {
+        Some(b) => eravon_chain::read::instance_from(w.table, b),
+        None => first_block(w, signed)?,
+    };
+    a3::history(w.t, w.table, w.chain_id, r.wire(w).logic, &r.instance, eravon_chain::read::Deployed::by(opened_at(r, o).unwrap_or(0)), from, eravon_chain::seam::Upto::Latest).map_err(a3w)
 }
 
 
-pub fn record(w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Result<Vec<Moment>, Why> {
-    let moments = moments(w, r, o)?;
+pub fn opened_at(r: &Row, o: Option<&Order>) -> Option<u64> {
+    let seen = || r.chain.as_ref().and_then(|v| find(v, "Opened")).map(|e| e.block);
+    r.block.or_else(|| o.map(|o| o.opened)).filter(|b| *b > 0).or_else(seen).filter(|b| *b > 0)
+}
+
+const SIGNED_SLACK: u64 = 86_400;
+
+const FROM_STEP: u64 = 10_000;
+
+fn first_block(w: &Wire<'_>, signed: u64) -> Result<u64, Why> {
+    if signed == 0 || eravon_literals::constants::network_of(w.chain_id).is_none() {
+        return Ok(0);
+    }
+    let now = eravon_chain::clock::now(w.t, w.table).map(|(n, _)| n).map_err(|e| (e.name().to_string(), e.detail()))?;
+    let back = now.timestamp.saturating_sub(signed.saturating_sub(SIGNED_SLACK));
+    Ok(now.block.saturating_sub(eravon_literals::constants::blocks_in(w.chain_id, back.saturating_mul(1000))) / FROM_STEP * FROM_STEP)
+}
+
+pub fn signed_since(data: &str, owner: &str, r: &Row, o: Option<&Order>) -> u64 {
+    if r.record.is_empty() {
+        return 0;
+    }
+    let (open_by, window) = match o {
+        Some(o) => (o.open_by, order::part(data, owner, &o.id, &order::part_listing()).ok().and_then(|b| crate::table::listing_of(&b)).map(|l| l.order.open_window)),
+        None => {
+            let pack = eravon_vault::store::open_read(data).ok().and_then(|s| s.part(owner, eravon_store::seam::Box_::Packs, &r.record, "pack.json").ok()).and_then(|b| crate::table::pack_of(&b));
+            (pack.as_ref().map_or(0, |p| p.receipt.open_by), pack.as_ref().map(|p| p.listing.order.open_window))
+        }
+    };
+    let signed = window.map_or(0, |w| open_by.saturating_sub(w));
+    if r.placed == 0 { signed } else { signed.min(r.placed) }
+}
+
+pub fn record(w: &Wire<'_>, r: &Row, o: Option<&Order>, signed: u64) -> Result<Vec<Moment>, Why> {
+    let moments = moments(w, r, o, signed)?;
     ahead_stamps(w, moments.iter().map(|m| m.block));
     moments
         .into_iter()
@@ -298,6 +333,16 @@ pub fn order_of(data: &str, me: &str, r: &Row) -> Option<Order> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_party_is_known_by_the_key_that_opened_the_case_and_by_the_one_in_office_now() {
+        let (buyer, seller, now) = ("0x0b".to_string(), "0x05".to_string(), "0x0c".to_string());
+        let parties = [buyer.clone(), seller.clone()];
+        let current = [(buyer.clone(), now.clone()), (seller.clone(), seller.clone())];
+        assert!(stands_for(&parties, &current, 0, &buyer) && stands_for(&parties, &current, 0, "0x0C"), "victim: a seller told a stranger submitted what the buyer did after a key change");
+        assert!(stands_for(&parties, &current, 1, &seller) && !stands_for(&parties, &current, 1, &now));
+        assert!(!stands_for(&parties, &current, 0, "0x99") && !stands_for(&parties, &current, 1, "0x99"), "victim: a buyer told the other party submitted what a stranger did");
+    }
 
     #[test]
     fn only_a_missing_part_is_missing() {

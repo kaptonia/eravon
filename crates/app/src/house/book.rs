@@ -290,9 +290,50 @@ pub fn shelf_bytes(books: &[Book]) -> Vec<u8> {
     }
 }
 
+pub const HELD_MOST: std::time::Duration = std::time::Duration::from_secs(600);
+
+struct Ahead {
+    data: String,
+    book: Book,
+    substance: [u8; 32],
+    written: std::time::Instant,
+}
+
+fn ahead() -> std::sync::MutexGuard<'static, Vec<Ahead>> {
+    static HELD: std::sync::Mutex<Vec<Ahead>> = std::sync::Mutex::new(Vec::new());
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    if !eravon_vault::kept::open() {
+        held.clear();
+    }
+    held
+}
+
+fn substance(b: &Book) -> [u8; 32] {
+    let states: Vec<_> = b.states.iter().map(|s| (&s.instance, s.code, &s.columns)).collect();
+    let balances = b.balances.as_ref().map(|x| (&x.holder, &x.native, &x.coins));
+    eravon::cryptox::sha256(format!("{:?}", (&b.key, b.chain_id, &b.logic, &b.endpoints, &b.scanned, &b.cases, b.foreign, states, balances, &b.tokens)).as_bytes())
+}
+
+pub fn keep_moved(data: &str, book: &Book) -> Result<(), eravon_store::fault::Fault> {
+    let substance = substance(book);
+    let same = |a: &Ahead| a.data == data && same_book(&a.book, &book.key, book.chain_id);
+    if let Some(a) = ahead().iter_mut().find(|a| same(a) && a.substance == substance && a.written.elapsed() < HELD_MOST) {
+        a.book = book.clone();
+        return Ok(());
+    }
+    keep(data, book)?;
+    let mut held = ahead();
+    held.retain(|a| !same(a));
+    held.push(Ahead { data: data.to_string(), book: book.clone(), substance, written: std::time::Instant::now() });
+    Ok(())
+}
+
 pub fn load(data: &str, key: &str, chain_id: u64) -> Option<Book> {
     if key.is_empty() {
         return None;
+    }
+    if let Some(a) = ahead().iter().find(|a| a.data == data && same_book(&a.book, key, chain_id)) {
+        return Some(a.book.clone());
     }
     shelf_of(&eravon_vault::reading::get(data, key)?).into_iter().find(|b| same_book(b, key, chain_id))
 }
@@ -302,6 +343,7 @@ pub fn keep(data: &str, book: &Book) -> Result<(), eravon_store::fault::Fault> {
     books.retain(|b| b.key.eq_ignore_ascii_case(&book.key) && !same_book(b, &book.key, book.chain_id));
     books.push(book.clone());
     books.sort_by_key(|b| b.chain_id);
+    ahead().retain(|a| a.data != data || !same_book(&a.book, &book.key, book.chain_id));
     eravon_vault::reading::put(data, &book.key, &shelf_bytes(&books))
 }
 

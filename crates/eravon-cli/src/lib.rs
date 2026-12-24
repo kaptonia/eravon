@@ -4,6 +4,7 @@ pub const V1: &str = "V1";
 
 pub fn seam() {
     eravon::trace::mark(V1);
+    eravon_chain::fault::name_contract_errors();
 }
 
 pub mod args;
@@ -44,6 +45,8 @@ pub mod seam;
 pub mod seller;
 pub mod send;
 pub mod shared;
+pub mod stop;
+pub mod subject;
 pub mod vaultverbs;
 pub mod verbwire;
 pub mod write;

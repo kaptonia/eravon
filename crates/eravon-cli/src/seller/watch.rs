@@ -230,7 +230,7 @@ pub(super) fn watch_order(c: &Ctx, f: &Flags, id: &str) -> R<Out> {
     rows.push(("sent", Out::S(t.sent.as_ref().map(|s| s.0.to_string()).unwrap_or_default())));
     rows.push(("txs", Out::A(txs)));
     rows.extend(w.rows());
-    Ok(tick_answer(id, t.sent.is_some(), t.refused.as_ref(), missed, crate::send::asked(f), rows))
+    Ok(tick_answer(id, t.sent.is_some(), t.undone(), missed, crate::send::asked(f), rows))
 }
 
 pub(super) fn tick_answer(id: &str, sent: bool, refused: Option<&eravon_watch::Why>, missed: Undone, asked: bool, rows: Vec<(&'static str, Out)>) -> Out {
@@ -263,7 +263,7 @@ pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
     let mut txs = post.rows;
     let (taken, missed) = taken_down(c, f, &who, &mut txs);
     let relisted = if crate::send::asked(f) { super::relist::watch_round(c, f, &who) } else { None };
-    let mut undone: Vec<(String, String, String)> = s.failed.iter().map(|(id, (n, d))| (id.clone(), n.clone(), d.clone())).collect();
+    let mut undone: Vec<(String, String, String)> = s.failed.iter().chain(&s.unsure).map(|(id, (n, d))| (id.clone(), n.clone(), d.clone())).collect();
     undone.extend(relisted.as_ref().map(|(_, u)| u.clone()).unwrap_or_default());
     undone.extend(missed);
     let mut rows = vec![
@@ -482,7 +482,7 @@ pub fn expire(c: &Ctx, f: &Flags) -> R<Out> {
         ("openBy", Out::N(h.o.open_by)),
     ];
     rows.extend(two_calls(c, f, &w, &who, deploy_call.as_ref(), &init_call, None)?);
-    rows.extend(kept_end(c, f, &h, eravon_watch::order::State::Expired));
+    rows.extend(kept_end(c, f, &h, crate::deskops::buyerpage::taken_as(&h.o, c.now).end()));
     rows.extend(w.rows());
     Ok(ok(rows))
 }
@@ -642,6 +642,10 @@ mod tests {
         let s = said(&v);
         assert!(s.contains(r#""ok":false"#) && s.contains(r#""token":"E_V_DOWN""#) && s.contains(r#""downToken":"E_ACT_JUDGE_QUOTE""#) && s.contains(r#""layer":"S4""#) && s.contains(r#""state":"blocked""#), "victim: a timer or an agent watching with --send that reads ok and takes a stopped order for opened: {s}");
         assert_eq!(eravon_literals::schema::exit_of(&v), 1);
+        let gone = ("E_V_UNCONFIRMED".to_string(), "0xabc".to_string());
+        let v = super::tick_answer("o1", false, Some(&gone), Vec::new(), true, rows());
+        assert!(said(&v).contains(r#""ok":false"#) && said(&v).contains("E_V_UNCONFIRMED"), "victim: a script told an opening went through while it waits for its block: {}", said(&v));
+        assert_eq!(eravon_literals::schema::exit_of(&v), 3);
         assert!(said(&super::tick_answer("o1", false, None, Vec::new(), true, rows())).contains(r#""ok":true"#), "an order still waiting for its money is answered ok");
         assert!(said(&super::tick_answer("o1", false, Some(&stop), Vec::new(), false, rows())).contains(r#""ok":true"#), "a read without --send is answered ok");
         assert!(said(&super::tick_answer("o1", true, Some(&stop), Vec::new(), true, rows())).contains(r#""ok":true"#), "an order sent is answered ok");

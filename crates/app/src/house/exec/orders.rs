@@ -57,7 +57,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
                     (None, None) => None,
                     _ => return Err("--max-fee 与 --priority-fee 要两个一起给".to_string()),
                 };
-                Ok(eravon_cli::send::Opts { gas_limit: int("gas-limit")?, fees, wait: int("wait")?, nonce: None, l1_fee: None, via: eravon_cli::send::Via::Table })
+                Ok(eravon_cli::send::Opts { gas_limit: int("gas-limit")?, fees, wait: int("wait")?, nonce: None, l1_fee: None, via: eravon_cli::send::Via::Table, about: None })
             })();
             let ask = opts.and_then(|opts| a.arg("v").and_then(|text| match (opt("listing"), opt("terms")) {
                 (Some(l), Some(t)) => Ok(crate::house::orders::PasteAsk { text, docs: Some((l, t)), id: opt("id"), opts }),

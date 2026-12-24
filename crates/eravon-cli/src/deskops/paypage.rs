@@ -62,6 +62,7 @@ pub type Fail = (String, String);
 pub enum State {
     Pass,
     Fail(String, String),
+    Unread(String, String),
     Due,
 }
 
@@ -70,6 +71,7 @@ impl State {
         match self {
             State::Pass => "pass",
             State::Fail(..) => "fail",
+            State::Unread(..) => "unread",
             State::Due => "due",
         }
     }
@@ -77,9 +79,17 @@ impl State {
     pub fn of<T>(r: &Result<T, Fail>) -> State {
         match r {
             Ok(_) => State::Pass,
-            Err((n, d)) => State::Fail(n.clone(), d.clone()),
+            Err((n, d)) => State::bad(n, d),
         }
     }
+
+    pub fn bad(name: &str, detail: &str) -> State {
+        if unread(name) { State::Unread(name.into(), detail.into()) } else { State::Fail(name.into(), detail.into()) }
+    }
+}
+
+fn unread(name: &str) -> bool {
+    eravon_watch::act::unread(name) || name == eravon_cands::fault::Absent::Unreachable(String::new()).name()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -290,7 +300,7 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
         Ok(c) => c,
         Err(f) => {
             for s in [PL_STEP_JUDGES, PL_STEP_QUOTE, PL_STEP_STANDARD, PL_STEP_PRICE, PL_STEP_CONSENT] {
-                steps.push((s, State::Fail(f.0.clone(), f.1.clone())));
+                steps.push((s, State::bad(&f.0, &f.1)));
             }
             let notes: Vec<Note> = (0..p.candidate_count()).map(|n| (n, f.0.clone(), f.1.clone(), false)).collect();
             let quotes = vec![None; p.candidate_count()];
@@ -500,7 +510,7 @@ pub(super) fn checked(
         let state = |r: &Result<(), (String, String)>| match r {
             Ok(()) => State::Pass,
             Err((n, _)) if n == crate::buyer::E_REVOKED => State::Fail(n.clone(), h.words.revoked.to_string()),
-            Err((n, d)) => State::Fail(n.clone(), d.clone()),
+            Err((n, d)) => State::bad(n, d),
         };
         steps.push((PL_STEP_BOOK, state(&s.book)));
         steps.push((PL_STEP_PLACE, state(&s.place)));
@@ -600,7 +610,7 @@ pub fn balance_unread(o: &mut Opened, f: Fail) {
     o.steps.retain(|(s, _)| *s != PL_STEP_BALANCE);
     o.balance = None;
     o.gap = None;
-    o.steps.push((PL_STEP_BALANCE, State::Fail(f.0, f.1)));
+    o.steps.push((PL_STEP_BALANCE, State::bad(&f.0, &f.1)));
 }
 
 pub fn reread_balance(c: &PayChain, o: &mut Opened, h: &PayHooks) -> Result<(), Said> {
@@ -645,6 +655,9 @@ fn hidden_among(among: &[usize], notes: &[Note], token: &str, why: &str) -> Stat
     let firsts: Vec<&Note> = among.iter().filter_map(|n| notes.iter().find(|(m, ..)| m == n)).collect();
     if firsts.len() < among.len() {
         return State::Pass;
+    }
+    if let Some((_, name, detail, _)) = firsts.iter().find(|(_, name, ..)| unread(name)) {
+        return State::Unread(name.clone(), detail.clone());
     }
     match firsts.first() {
         Some((_, name, detail, _)) if !name.is_empty() && firsts.iter().all(|(_, x, ..)| x == name) => State::Fail(name.clone(), detail.clone()),
@@ -746,7 +759,7 @@ pub fn opened_rows(o: &Opened) -> Out {
         .iter()
         .map(|(name, s)| {
             let mut r = vec![("name", Out::S((*name).into())), ("state", Out::S(s.word().into()))];
-            if let State::Fail(t, d) = s {
+            if let State::Fail(t, d) | State::Unread(t, d) = s {
                 r.push(("token", Out::S(t.clone())));
                 r.push(("why", Out::S(d.clone())));
             }

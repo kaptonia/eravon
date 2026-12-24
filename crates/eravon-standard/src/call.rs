@@ -303,6 +303,18 @@ pub fn merged(steps: &[&Call]) -> R<Call> {
     Ok(Call { to: (*to).to_string(), data: with(sol::AGGREGATE3, &[Val::Arr(items)])? })
 }
 
+pub fn steps_of(c: &Call) -> Vec<Call> {
+    let read = || -> R<Vec<Call>> {
+        let sig = sol::AGGREGATE3.sig;
+        let vals = crate::abi::decode(&crate::abi::args_of(sig)?, c.data.get(4..).unwrap_or_default())?;
+        vals.first().ok_or_else(|| Fault::Abi("aggregate3".into()))?.items()?.iter().map(|v| {
+            let t = v.items()?;
+            Ok(Call { to: order::hex_of(&t[0].addr()?), data: t[2].bytes()?.to_vec() })
+        }).collect()
+    };
+    if c.data.get(..4) == Some(&sol::AGGREGATE3.selector()[..]) { read().unwrap_or_default() } else { vec![c.clone()] }
+}
+
 pub fn is_init(data: &[u8]) -> bool {
     data.len() >= 4 && (data[..4] == sol::INIT.selector() || data[..4] == sol::TRIAL_INIT.selector())
 }

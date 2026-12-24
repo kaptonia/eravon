@@ -161,7 +161,7 @@ fn a_keys_file_the_window_starts_with_keys_a_row_left_without_one() {
             shell.commit_settings(|s| s.put_write(11155111, app::key::Address([0x36; 20]), 0, Vec::new())).expect("a chain");
             assert_eq!(app::chainx::keys_file(), None, "the file reads");
             assert_eq!(app::chainx::keys_file_said(), None);
-            assert_eq!(refused(apply(&mut shell, Action::AddRest { chain: "11155111".into(), base: "https://other.example.test/api".into(), key: Secret::of("") })), "SETTINGS_SHAPE", "a service the file gives nothing for");
+            assert_eq!(refused(apply(&mut shell, Action::AddRest { chain: "11155111".into(), base: ETHERSCAN.into(), key: Secret::of("") })), "SETTINGS_SHAPE", "a service the file gives nothing for");
             match apply(&mut shell, Action::AddRest { chain: "11155111".into(), base: base.into(), key: Secret::of("") }) {
                 Applied::RestAdded { base: b } => assert_eq!(b, base),
                 other => panic!("{other:?}"),
@@ -194,7 +194,7 @@ fn a_keys_file_the_window_starts_with_keys_a_row_left_without_one() {
             let said = app::chainx::keys_file_said().expect("said");
             assert!(said.contains(app::chainx::REST_KEYS_ENV) && !said.contains(FILE_KEY), "by the variable and its reason alone: {said}");
             assert_eq!(eravon_chain::rest::key_of("rest.example.test"), None, "none of it taken");
-            assert_eq!(refused(apply(&mut shell, Action::AddRest { chain: "11155111".into(), base: base.into(), key: Secret::of("") })), "SETTINGS_SHAPE", "{form}");
+            assert_eq!(refused(apply(&mut shell, Action::AddRest { chain: "11155111".into(), base: ETHERSCAN.into(), key: Secret::of("") })), "SETTINGS_SHAPE", "{form}");
             let _ = std::fs::remove_dir_all(&dir);
         }
         Err(_) => {

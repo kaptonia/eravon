@@ -94,6 +94,9 @@ impl Session {
     }
 
     fn relay(&mut self, url: &str) -> Option<&mut Relay> {
+        if !self.open.contains_key(url) && crate::resting::stands_aside(url, &self.urls) {
+            self.drop_relay(url, Refusal::new(refuse::RELAY_DOWN, format!("{url}: no answer a moment ago")));
+        }
         if !self.open.contains_key(url) {
             let r = match Relay::open_as(url, self.role) {
                 Ok(r) => Some(r),
@@ -112,6 +115,11 @@ impl Session {
         self.down.push((url.to_string(), e));
     }
 
+    fn silent(&mut self, url: &str, e: Refusal) {
+        relay::unanswered(url, &e);
+        self.drop_relay(url, e);
+    }
+
     pub fn closing(&self) -> bool {
         self.down.iter().any(|(_, e)| relay::closing(e))
     }
@@ -122,7 +130,7 @@ impl Session {
         match r.query(filter.clone(), keys, now, QUERY_WITHIN) {
             Ok(x) => Some(x),
             Err(e) if e.name == refuse::RELAY_DOWN => {
-                self.drop_relay(url, e);
+                self.silent(url, e);
                 None
             }
             Err(e) => {
@@ -149,7 +157,7 @@ impl Session {
                         }
                     }
                 }
-                Err(e) if e.name == refuse::RELAY_DOWN => self.drop_relay(&url, e),
+                Err(e) if e.name == refuse::RELAY_DOWN => self.silent(&url, e),
                 Err(e) => self.down.push((url, e)),
             }
         }
@@ -161,7 +169,7 @@ impl Session {
         for url in self.urls.clone() {
             let now = self.now;
             let r = match self.relay(&url) {
-                Some(r) => r.publish(e, auth, now),
+                Some(r) => r.publish(e, auth, now).inspect_err(|e| relay::unanswered(&url, e)),
                 None => Err(self.down.iter().rev().find(|(u, _)| *u == url).map(|(_, e)| e.clone()).unwrap_or_else(|| Refusal::new(refuse::RELAY_DOWN, url.clone()))),
             };
             if let Err(err) = &r

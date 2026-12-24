@@ -12,6 +12,7 @@ pub const SELLER_LOCAL: [&str; 5] = ["wallet-balance", "wallet-tx", "order-label
 
 pub const BUYER_LOCAL: [&str; 6] = ["wallet-balance", "wallet-tx", "wallet-send", "withdraw-to", "order-label", "link-pay"];
 
+pub const E_PAY_COUNT_MAX: &str = "E_PAY_COUNT_MAX";
 pub const E_PAY_COUNT_STAGED: &str = "E_PAY_COUNT_STAGED";
 pub const E_PAY_COUNT_SHORT: &str = "E_PAY_COUNT_SHORT";
 pub const E_PAY_COUNT_WAIT: &str = "E_PAY_COUNT_WAIT";

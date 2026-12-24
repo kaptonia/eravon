@@ -5,6 +5,24 @@ pub fn home_follows(from: &Path, to: &Path) -> Result<(), crate::fault::Fault> {
     Ok(())
 }
 
+pub fn door_look(verb: &str) -> &'static str {
+    match verb {
+        "link-pay" => "buyer-list",
+        "message-evidence" => "the order's evidence",
+        _ => "wallet-tx",
+    }
+}
+
+pub fn door_cut(verb: &str, args: &[(String, String)]) -> crate::door::Cut {
+    let Some((seat, bare)) = eravon_cli::verbwire::split(verb) else { return crate::door::Cut::default() };
+    let given = |f: &str| args.iter().any(|(k, v)| k == f && !v.is_empty());
+    let on = |f: &str| args.iter().any(|(k, v)| k == f && v == "true");
+    let signs = eravon_cli::schema::signs(seat, bare, args);
+    let reads = eravon_cli::schema::door_takes(seat, bare) && !signs && !eravon_cli::schema::writes(seat, bare) && !given("out");
+    let look = on("send").then(|| crate::lang::both_of(|| crate::lang::fill1(crate::lang::Key::DoorLookWith, door_look(bare))));
+    crate::door::Cut { reads, look, tx: None }
+}
+
 pub use eravon_vault::chains::{index_by_hand, index_follows, index_prefilled};
 
 pub type OwnStep = crate::nav::SeatStep;

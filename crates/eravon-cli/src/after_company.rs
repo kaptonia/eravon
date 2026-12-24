@@ -108,7 +108,7 @@ pub fn payout_of(chain: Option<&eravon_dispute::view::CaseView>, pack: Option<&[
     if let Some(p) = chain.map(|v| v.buyer_payout.clone()).filter(|p| !p.is_empty() && p.trim_start_matches("0x").chars().any(|x| x != '0')) {
         return Ok(p);
     }
-    let pk = pack.and_then(|b| k3::pack::pack(b).ok()).ok_or_else(|| ("E_P6_NO_PAYOUT".to_string(), "无法读取退款地址".to_string()))?;
+    let pk = pack.and_then(eravon_orders::table::pack_of).ok_or_else(|| ("E_P6_NO_PAYOUT".to_string(), "无法读取退款地址".to_string()))?;
     Ok(pk.receipt.buyer_payout.to_ascii_lowercase())
 }
 

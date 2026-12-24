@@ -63,10 +63,13 @@ impl PayLink {
         if let Some(why) = one.filter(|_| q.count > 1) {
             return Err(Cf::Down { layer: "P3", token: eravon_cli::deskport::E_PAY_COUNT_STAGED.into(), why: format!("this product takes one order at a time ({why})") });
         }
+        if let Some(cap) = self.cap.filter(|cap| q.count > *cap) {
+            return Err(Cf::Down { layer: "P3", token: eravon_cli::deskport::E_PAY_COUNT_MAX.into(), why: format!("this link takes at most {cap} in one payment") });
+        }
         self.set_count(q.count, q.now).map_err(|e| crate::cli_local::step_refused(&format!("{e}: {}", q.count)))?;
         if !q.send {
             let (af, _, token) = (till.afford)(self, q.count).map_err(|e| down(&e))?;
-            return Ok(quoted(&af, token, q.count, if one.is_some() { 1 } else { eravon_literals::literals::COUNT_MAX }));
+            return Ok(quoted(&af, token, q.count, if one.is_some() { 1 } else { self.count_top() }));
         }
         crate::house::asked(self.pay_plan()).and_then(|()| q.held_back.clone().map_or(Ok(()), Err)).map_err(|e| refused(&e))?;
         (till.pay)(self);

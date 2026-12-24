@@ -57,6 +57,30 @@ impl Fault {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProxyLack {
+    Unreachable,
+    Asks,
+    Refuses,
+}
+
+const PROXY_STARTS: [&str; 5] = ["proxy ", "proxy-credentials ", "PROXY ", crate::rpc::PROXY_ASKS, crate::rpc::PROXY_REFUSES];
+
+pub fn proxy_of(f: &Fault) -> Option<ProxyLack> {
+    let Fault::Transport(d) = f else { return None };
+    let by_proxy = |s: &str| PROXY_STARTS.iter().any(|p| s.starts_with(p));
+    let (lead, each) = d.split_once(crate::ask::NONE_ANSWERED).unwrap_or((d.as_str(), ""));
+    let other = each.split(" E_CHAIN_").skip(1).any(|x| !x.split_once(':').is_some_and(|(n, why)| n == "TRANSPORT" && by_proxy(why)));
+    if !by_proxy(lead) || other {
+        return None;
+    }
+    Some(match crate::rpc::proxy_credentials_of(lead) {
+        Some(true) => ProxyLack::Refuses,
+        Some(false) => ProxyLack::Asks,
+        None => ProxyLack::Unreachable,
+    })
+}
+
 pub type R<T> = Result<T, Fault>;
 
 pub fn word(r: &Refusal) -> &'static str {
@@ -138,6 +162,10 @@ fn revert_bytes(err: &str) -> Option<Vec<u8>> {
     let data = w.member("data")?;
     let text = data.as_str().or_else(|| data.member("data").and_then(|d| d.as_str()))?;
     eravon::hexfmt::decode(text.trim())
+}
+
+pub fn name_contract_errors() {
+    crate::said::name_errors_by(|sel| eravon_literals::contract::name_of(&sel));
 }
 
 pub fn contract_error_in(b: &[u8]) -> Option<&'static str> {

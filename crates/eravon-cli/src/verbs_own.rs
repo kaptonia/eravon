@@ -63,13 +63,13 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
     ("seller-redraw", crate::verbwire::SENDING, &["address", "amanah", "instance", "member", "desktop"], &[]),
     ("seller-zikaron-status", crate::verbwire::SHARED, &["home", "machine", "desktop"], &[]),
     ("seller-zikaron-kits", crate::verbwire::SHARED, &["home", "machine", "desktop"], &[]),
-    ("seller-product-new", crate::verbwire::SHARED, &["address", "auto-open", "auto-relist", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
-    ("seller-product-edit", crate::verbwire::SHARED, &["address", "auto-open", "auto-relist", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
-    ("seller-product-save", crate::verbwire::SHARED, &["address", "auto-open", "auto-relist", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
+    ("seller-product-new", crate::verbwire::SHARED, &["address", "auto-open", "auto-relist", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-count", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
+    ("seller-product-edit", crate::verbwire::SHARED, &["address", "auto-open", "auto-relist", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-count", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
+    ("seller-product-save", crate::verbwire::SHARED, &["address", "auto-open", "auto-relist", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-count", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
     ("seller-product-import", crate::verbwire::SHARED, &["address", "dry-run", "file", "registry", "reimport", "desktop"], &[]),
     ("seller-product-updates", crate::verbwire::SHARED, &["address", "candidate", "id", "reason", "registry", "desktop"], &[]),
     ("seller-product-refresh", crate::verbwire::SENDING, &["address", "candidate", "fees-seen", "id", "reason", "registry", "desktop"], &[]),
-    ("seller-product-publish", crate::verbwire::SENDING, &["address", "auto-open", "auto-relist", "bundle", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
+    ("seller-product-publish", crate::verbwire::SENDING, &["address", "auto-open", "auto-relist", "bundle", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-count", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
     ("seller-product-list", crate::verbwire::SHARED, &["address", "draft", "desktop"], &[]),
     ("seller-product-show", crate::verbwire::SHARED, &["address", "id", "desktop"], &[]),
     ("seller-product-left", crate::verbwire::SHARED, &["address", "id", "orders-left", "desktop"], &[]),
@@ -215,7 +215,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
     ("buyer-address-prove", crate::verbwire::WEB, &["link", "wait", "desktop"], &[Need::Flag("link")]),
     ("buyer-login-sign", crate::verbwire::WEB, &["address", "link", "wait", "desktop"], &[Need::Flag("link")]),
     ("buyer-complaint-write", crate::verbwire::SHARED, &["address", "attach", "guild", "instance", "out", "registry", "text", "wait", "desktop"], &[]),
-    ("buyer-confirm", crate::verbwire::SENDING, &["address", "company", "export-proposal", "instance", "time-check", "desktop"], &[]),
+    ("buyer-confirm", crate::verbwire::SENDING, &["address", "company", "export-proposal", "hand-over", "instance", "time-check", "desktop"], &[]),
     ("buyer-cancel", crate::verbwire::SENDING, &["address", "id", "desktop"], &[]),
     ("buyer-attach", crate::verbwire::SHARED, &["address", "file", "id", "link", "segment", "desktop"], &[]),
     ("buyer-offers", crate::verbwire::SHARED, &["address", "instance", "desktop"], &[]),
@@ -345,13 +345,13 @@ pub fn at_desk(verb: &str) -> bool {
 
 pub const RETIRED: [(&str, &str); 2] = [("seller-settings-network", "seller-chain-add"), ("buyer-settings-network", "buyer-chain-add")];
 
-pub(crate) const ALL_FLAGS: [&str; 169] = [
+pub(crate) const ALL_FLAGS: [&str; 171] = [
     "address", "advance", "again", "amanah", "amount", "amount-text", "asks", "attach", "auto-open", "base", "block", "buyer", "buyer-bps",
     "buyer-key", "buyer-may-open", "buyer-payout", "bundle", "by-call", "candidate", "case", "chain", "chain-kind", "chain-token", "coins", "company", "continue", "data",
     "decimals", "draft", "draft-file", "dry-run", "endpoint", "every-chain", "expiry", "expiry-word", "export-proposal", "file", "file-passcode",
-    "deadline-mins", "flow", "former", "from", "from-block", "from-chain", "from-token", "fund", "fund-own", "gas-limit", "gasless", "guild", "guild-panel", "guild-seq", "guild-sig", "home", "id", "identity",
+    "deadline-mins", "flow", "former", "from", "from-block", "from-chain", "from-token", "fund", "fund-own", "gas-limit", "gasless", "guild", "guild-panel", "guild-seq", "guild-sig", "hand-over", "home", "id", "identity",
     "instance", "judge-sig", "key", "kind", "kit", "label", "leave-coins", "let-expire", "limit-orders", "link", "listing", "log-index", "logic", "machine", "manifest",
-    "manifest-dir", "manifest-file", "max-fee", "max-orders", "media-type", "member", "mnemonic-out", "new-home", "new-passcode", "nodes", "note", "now", "on", "once-more",
+    "manifest-dir", "manifest-file", "max-count", "max-fee", "max-orders", "media-type", "member", "mnemonic-out", "new-home", "new-passcode", "nodes", "note", "now", "on", "once-more",
     "open-by", "open-window", "orders-left", "out", "out-pack", "out-receipt", "own", "pack", "passcode", "payout", "phrase", "price",
     "preset", "price-feed", "priority-fee", "proxy", "publish-chain", "pull", "rest-keys", "q", "queue", "receipt", "registry", "reminder", "rest-key-file", "role", "roots", "scan",
     "seat", "segment", "seller", "send", "slippage-bps", "series-id", "settle", "sig", "sig-buyer", "sig-seller", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m",

@@ -113,8 +113,8 @@ fn amount_in(k: &Keep<'_>, w: &Wire, a: &BridgeAsk<'_>) -> CR<U256> {
 
 pub(crate) fn post(k: &Keep<'_>, w: &Wire, me: &str, key: &dyn Fn() -> CR<[u8; 32]>, o: &Opts, call: &a1::call::Call, tag: &Tag, note: &dyn Fn(&str) -> CR<()>) -> CR<eravon_cli::send::Delivered> {
     eravon_store::mirror::need_writable(k.data)?;
-    let d = eravon_cli::send::direct_noted(key, o, w, me, call, "0", note)?;
-    let _ = tx::keep(k, w, me, &call.to, &d.tx_hash, tag);
+    let d = eravon_cli::send::direct_noted(key, &tx::named(k, o, call, tag), w, me, call, "0", note)?;
+    let _ = tx::keep(k, w, me, &call, &d.tx_hash, tag);
     Ok(d)
 }
 

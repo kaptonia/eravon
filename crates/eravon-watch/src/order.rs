@@ -61,8 +61,8 @@ impl State {
         match self {
             State::Awaiting => "待到账",
             State::Short => "差额",
-            State::Ready => "待部署",
-            State::PendingConsent => "待部署 · 等买家同意",
+            State::Ready => "待开案",
+            State::PendingConsent => "待开案 · 等买家同意",
             State::PriceStale => "价源陈旧",
             State::DepositShort => "卖家押金不足",
             State::Blocked => "开案前校验未通过",

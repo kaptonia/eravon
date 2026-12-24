@@ -264,7 +264,10 @@ impl Win {
         use crate::task::Kind;
         let syncing = self.shell.house_in_flight(Kind::Sync);
         let wall = crate::house::desk::wall_now();
-        let sync = if self.shell.chain_reading() {
+        let asked = self.shell.desk.sync_asked || self.shell.desk.sync_said_at.is_some();
+        let sync = if !asked {
+            rail::Sync::Idle
+        } else if self.shell.chain_reading() {
             rail::Sync::Busy
         } else if let Some(at) = self.shell.desk.sync_done_at.filter(|at| wall.saturating_sub(*at) <= 1) {
             rail::Sync::Done { at: self.ux.now - (wall.saturating_sub(at)) as f64 }

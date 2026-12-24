@@ -8,10 +8,24 @@ pub struct Said {
     pub detail: Option<String>,
 }
 
+pub fn next_key(f: &eravon_chain::fault::Fault) -> Key {
+    use eravon_chain::fault::ProxyLack;
+    match eravon_chain::fault::proxy_of(f) {
+        Some(ProxyLack::Unreachable) => Key::FaultNextProxyUnreachable,
+        Some(ProxyLack::Asks) => Key::FaultNextProxyCredentialsMissing,
+        Some(ProxyLack::Refuses) => Key::FaultNextProxyCredentialsRefused,
+        None => Key::HomeToastNext,
+    }
+}
+
+fn next_of(e: &Why) -> Key {
+    if e.0 == "E_CHAIN_TRANSPORT" { next_key(&eravon_chain::fault::Fault::Transport(e.1.clone())) } else { Key::HomeToastNext }
+}
+
 pub fn of(e: &Why, endpoints: &[String]) -> Said {
     Said {
         head: t(Key::HomeToastHead).to_string(),
-        next: t(Key::HomeToastNext).to_string(),
+        next: t(next_of(e)).to_string(),
         detail: Some(fill3(Key::HomeToastDetail, &e.0, &e.1, &endpoints.join(t(Key::ListJoin)))),
     }
 }

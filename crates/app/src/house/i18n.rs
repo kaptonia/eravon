@@ -192,7 +192,7 @@ pub fn joined(head: &str, tail: &str) -> String {
     if is_phone() || tail.is_empty() { head.to_string() } else { format!("{head} · {tail}") }
 }
 
-pub const PHONE_WORDS: [(Key, Key); 107] = [
+pub const PHONE_WORDS: [(Key, Key); 106] = [
     (Key::BoNoWallet, Key::PhoneBoNoWallet),
     (Key::FaultNextHandedOver, Key::PhoneFaultNextHandedOver),
     (Key::FaultNextKeyboxShape, Key::PhoneFaultNextKeyboxShape),
@@ -280,7 +280,6 @@ pub const PHONE_WORDS: [(Key, Key); 107] = [
     (Key::BoCancelled, Key::OrdersStateCancelled),
     (Key::BoConfirmSaid, Key::PhoneBoConfirmSaid),
     (Key::BoDisputeSaid, Key::PhoneBoDisputeSaid),
-    (Key::OrdersSentCommit, Key::PhoneOrdersSentCommit),
     (Key::BoSettleNone, Key::PhoneBoSettleNone),
     (Key::BoSweepSaid, Key::PhoneBoSweepSaid),
     (Key::WlFormerMoved, Key::PhoneWlFormerMoved),

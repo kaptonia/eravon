@@ -61,6 +61,10 @@ pub fn have_need(chain: u64, lang: Lang, have: &str, need: &str, recorded: Optio
     if d.is_some() { format!("{} / {} {name}", fig(have), fig(need)) } else { format!("{} / {} · {name}", fig(have), fig(need)) }
 }
 
+pub fn known_decimals(chain: u64, token: &str) -> Option<u64> {
+    eravon_vault::tokens::on_chain(&eravon_vault::tokens::current(), chain).into_iter().find(|r| r.address.eq_ignore_ascii_case(token)).and_then(|r| r.decimals).map(u64::from)
+}
+
 pub fn decimals_read(w: &eravon_cli::shared::Wire, token: &str) -> Option<u64> {
     tokens::decimals_of(&rows(), w.table.on, token, None).map(u64::from).or_else(|| eravon_standard::chain::side_decimals(&w.t, &w.table, token))
 }

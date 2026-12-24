@@ -170,11 +170,11 @@ fun WalletPage(host: Host, act: MainActivity) {
                 Head(w("WlFormerHead"))
                 for (f in formers) {
                     Item(f.optString("head"), sub = f.optString("held"), lead = Sym.key, wrap = true, trailing = {
-                        SmallKey(w("WlFormerMove"), s.optBoolean("formerBusy"), enabled = f.optBoolean("sendable")) { host.step("wl-former-move", "a" to f.optString("address"), "chain" to "${f.optLong("chainId")}", face = "wallet") }
+                        SmallKey(w("WlFormerMove"), s.optBoolean("formerBusy"), enabled = f.optBoolean("sendable")) { host.step("wl-former-move", "a" to f.optString("address"), "chain" to "${f.optLong("chainId")}", "ask" to "true", face = "wallet") }
                     })
                 }
             }
-            s.obj("said")?.takeIf { s.obj("sheet") == null }?.let { Gap(16); SaidNote(it) }
+            s.obj("said")?.takeIf { s.obj("sheet") == null && s.obj("formerSheet") == null }?.let { Gap(16); SaidNote(it) }
             Head(w("ExRows"))
             val txs = s.optJSONArray("txs")
             if (txs == null) s.obj("txsSection")?.let { Section(it) {} }
@@ -189,6 +189,7 @@ fun WalletPage(host: Host, act: MainActivity) {
     s?.obj("txsSheet")?.let { TxsSheet(host, it) }
     s?.obj("openTx")?.let { TxSheet(host, act, it) }
     s?.obj("sheet")?.let { SendSheet(host, act, it) }
+    s?.obj("formerSheet")?.let { FormerSheet(host, it) }
     if (ui.receive) s?.obj("receive")?.let { ReceiveSheet(host, act, it, s.arr("chains").length()) }
     if (ui.findTx) s?.obj("more")?.obj("find")?.let { FindDialog(host, it) { ui.findTx = false } }
 }
@@ -241,6 +242,18 @@ private fun TxSheet(host: Host, act: MainActivity, t: JSONObject) {
         Box(Modifier.padding(top = 20.dp)) {
             FilledTonalButton(onClick = { act.copy(t.optString("hash")) }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text(w("WlCopyHash"), fontSize = 16.sp) }
         }
+    }
+}
+
+@Composable
+private fun FormerSheet(host: Host, f: JSONObject) {
+    val busy = f.optBoolean("busy")
+    val leave = { host.step("wl-former-move", "ask" to "false"); Unit }
+    BottomSheet(leave, f.optString("title")) {
+        val rows = f.arr("rows")
+        for (i in 0 until rows.length()) rows.optJSONArray(i)?.let { SheetKv(it.optString(0), it.optString(1)) }
+        f.obj("said")?.let { SaidNote(it) }
+        SheetKeys(f.optString("key"), { host.step("wl-former-move", "a" to f.optString("address"), "chain" to "${f.optLong("chainId")}", face = "wallet") }, enabled = f.optBoolean("ready") && !busy, busy = busy, back = w("CfBack"), onBack = leave)
     }
 }
 

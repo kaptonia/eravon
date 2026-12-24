@@ -31,6 +31,7 @@ pub fn step_rows(o: &Opened, lang: Lang) -> Vec<StepRow> {
             match st {
                 State::Pass => StepRow { name, title, word: w(lang, Key::PlPass), pass: true, due: false, code: String::new(), why: String::new() },
                 State::Due => StepRow { name, title, word: w(lang, Key::PlDue), pass: false, due: true, code: String::new(), why: String::new() },
+                State::Unread(n, d) => StepRow { name, title, word: w(lang, Key::SetNotRead), pass: false, due: true, code: super::said::raw_of(n, d), why: super::case::step_why(lang, name, n, d, None) },
                 State::Fail(n, d) => StepRow { name, title, word: w(lang, Key::PlFail), pass: false, due: false, code: super::said::raw_of(n, d), why: super::case::step_why(lang, name, n, d, o.series_held.as_deref().map(|h| (o.chain_id, h))) },
             }
         })
@@ -42,6 +43,7 @@ pub fn steps_summary(o: &Opened, lang: Lang) -> String {
         crate::house::paylink::Checks::Pass => Key::PlAllPass,
         crate::house::paylink::Checks::Due => Key::PlDue,
         crate::house::paylink::Checks::Fail => Key::PlNotPass,
+        crate::house::paylink::Checks::Unread => Key::SetNotRead,
     })
 }
 
@@ -391,7 +393,7 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
     let confirm = picked.as_ref().map_or(Out::Null, |c| {
         let n = if pl.one_only(sh.desk.now()).is_some() { pl.count_now().min(1) } else { pl.count_now() };
         let shown = |v: &str| crate::house::coin::pair(o.chain_id, lang, v, o.decimals, &o.token).0;
-        let mut rows = vec![(w(lang, Key::PlTitle), o.title.clone())];
+        let mut rows = vec![(w(lang, Key::PlTitle), item_name(o, lang))];
         if n > 1 {
             let total = eravon_pay::pay::times(&eravon_terms::u256::U256::from_dec(&o.amount).unwrap_or(eravon_terms::u256::U256::ZERO), n).to_dec();
             rows.extend([(w(lang, Key::PlQuantity), n.to_string()), (w(lang, Key::PlPerOrder), shown(&o.amount)), (w(lang, Key::TrTotal), shown(&total))]);
@@ -434,7 +436,7 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ("payOrder", Out::N(sh.desk.pay_order.load(std::sync::atomic::Ordering::SeqCst) + 1)),
         ("payHalting", Out::B(sh.desk.pay_halt.load(std::sync::atomic::Ordering::SeqCst))),
         ("countBad", Out::B(pl.count_bad)),
-        ("countMax", Out::N(if pl.one_only(sh.desk.now()).is_some() { 1 } else { eravon_literals::literals::COUNT_MAX })),
+        ("countMax", Out::N(if pl.one_only(sh.desk.now()).is_some() { 1 } else { pl.count_top() })),
         ("total", s(money(o, lang, &eravon_pay::pay::times(&eravon_terms::u256::U256::from_dec(&o.amount).unwrap_or(eravon_terms::u256::U256::ZERO), pl.count_now()).to_dec()))),
         ("cands", Out::A(cands)),
         ("chainId", Out::N(o.chain_id)),
@@ -448,7 +450,8 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ("covenant", covenant),
         ("described", described),
         ("followed", opt(followed_line(o, lang))),
-        ("oldHeld", opt(pl.old_held.as_ref().map(|(n, full)| filln_in(lang, if *full { Key::PlOldPaidFull } else { Key::PlOldHeld }, &[n])))),
+        ("oldHeld", opt(pl.old_held.as_ref().map(|x| filln_in(lang, x.said(), &[&x.number])))),
+        ("oldHeldOrder", pl.old_held.as_ref().map_or(Out::Null, |x| obj(vec![("instance", s(x.instance.clone())), ("label", s(w(lang, Key::HomeGoOrder)))]))),
         ("heldUnread", pl.held_said.as_ref().map_or(Out::Null, |e| obj(vec![("detail", s(crate::house::refusal::line(lang, &e.name, &e.detail))), ("head", s(w(lang, Key::PlHeldUnread)))]))),
         ("gap", opt(pl.gap_now(o, sh.desk.now()).map(|g| gap_line(o, lang, &g, o.chain_id, &eravon_orders::table::short(&o.source))))),
         ("histories", Out::A(o.cands.iter().map(|c| obj(vec![("address", s(c.address.clone())), ("label", s(c.label()))])).collect())),
@@ -469,9 +472,14 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ("t1", s(super::figure::span_text(o.t1))),
         ("t2", s(super::figure::span_text(o.t2))),
         ("terms", o.terms_text.as_ref().map_or(Out::Null, |md| obj(vec![("human", s(crate::house::text::human(md))), ("text", s(md.clone()))]))),
-        ("title", s(o.title.clone())),
+        ("title", s(item_name(o, lang))),
         ("write", opt(write)),
     ])
+}
+
+pub fn item_name(o: &crate::house::paylink::Opened, lang: Lang) -> String {
+    let title = if o.title.is_empty() { w(lang, Key::BoUntitled) } else { o.title.clone() };
+    super::order::staged(title, eravon_link::listing::listing(&o.listing).ok().and_then(|l| l.terms.series).as_ref(), lang)
 }
 
 fn err_box_said(lang: Lang, head: Key, e: &Said) -> Out {
@@ -498,7 +506,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     if let Some(o) = &o {
         m.push(("opened", opened_out(sh, pl, o, lang)));
         if let Some(inner) = &pl.inner {
-            let item = if o.title.is_empty() { w(lang, Key::BoUntitled) } else { o.title.clone() };
+            let item = item_name(o, lang);
             let x = match inner {
                 crate::house::paylink::PlInner::Doc(goods) => {
                     let seg = pl.segment(*goods);

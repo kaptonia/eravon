@@ -28,7 +28,6 @@ impl Bench {
         let home = root.join("h");
         let machine = app::home::machine_dir().expect("machine");
         std::fs::create_dir_all(&machine).expect("machine");
-        let machine = std::fs::canonicalize(&machine).expect("machine");
         let mut shell = boot();
         answers!(apply(&mut shell, Action::SetCliDesktop { on: true }), Applied::CliDesktopSet(true));
         let address = super::seated(&mut shell, &home).hex();

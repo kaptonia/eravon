@@ -364,7 +364,7 @@ pub enum Applied {
     PinChanged,
     AutoLockSet { on: bool, secs: u64 },
     PrimarySet { id: String },
-    BackupRestored(crate::backup::Summary),
+    BackupRestored(crate::backup::Restored),
     Recovered,
     WordsShown,
     WordsHidden,
@@ -499,11 +499,11 @@ pub fn vault_landed(shell: &mut Shell, got: Result<crate::task::Vault, crate::fa
             shell.after_unlock();
             Applied::PrimarySet { id }
         }
-        Ok(Vault::Restored { summary }) => {
+        Ok(Vault::Restored(done)) => {
             shell.rekeying = false;
             shell.unload();
             shell.after_unlock();
-            Applied::BackupRestored(summary)
+            Applied::BackupRestored(done)
         }
         Ok(Vault::Identity { row, restored, made, was, lands, unwritten }) => identity_landed(shell, row, restored, made, was, lands, unwritten),
         Err(f) => {
@@ -753,10 +753,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 {
                     let (n, at) = crate::local::set_aside_sealed()?;
                     if n > 0 {
-                        crate::local::note_trouble(crate::fault::Fault::known(
-                            crate::fault::Known::LocalSetAside,
-                            format!("{n} · {}", at.map(|p| p.display().to_string()).unwrap_or_default()),
-                        ));
+                        crate::local::note_trouble(crate::local::set_aside_said(n, at.as_deref()));
                     }
                 }
                 crate::keybox::set_pin(pin.expose()).map(|_| crate::task::Vault::Opened)
@@ -887,7 +884,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                     }
                     RestoreHow::Locked { pin, .. } => crate::backup::restore(at, password.expose(), crate::backup::From::Locked(pin.expose()))?,
                 };
-                Ok(crate::task::Vault::Restored { summary: done.summary })
+                Ok(crate::task::Vault::Restored(done))
             });
             shell.rekeying = started == Applied::Started(Kind::Vault);
             started

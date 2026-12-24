@@ -48,7 +48,7 @@ fn a_former_keys_token_goes_whole_to_the_key_in_office_its_fee_paid_in_by_the_ke
         });
         Ok(format!("0x{:064x}", posted.len()))
     };
-    let m = eravon_cli::former::run(&w, FORMER, OFFICE, &[TOKEN.to_string()], true, &eravon_cli::send::Opts::default(), &mut post, &|| true);
+    let m = eravon_cli::former::run(&w, FORMER, OFFICE, &[eravon_cli::former::Take::all(TOKEN)], true, &eravon_cli::send::Opts::default(), &mut post, &|| true);
     assert!(m.stop.is_none(), "nothing stops it: {:?}", m.stop);
     assert_eq!(posted.len(), 2, "a fee paid in, then the token: {posted:?}");
     let (fee, tok) = (&posted[0], &posted[1]);
@@ -68,6 +68,28 @@ fn a_former_keys_token_goes_whole_to_the_key_in_office_its_fee_paid_in_by_the_ke
 }
 
 #[test]
+fn what_paid_orders_need_stays_on_the_former_key_and_the_sheet_says_what_will_go() {
+    let n = eravon_terms::u256::U256::from_u64;
+    let (_a, _b, w) = wire(Scene { natives: vec![(FORMER.to_string(), "\"0x0\"".to_string())], ..Scene::default() });
+    let take = |keep: u64| [eravon_cli::former::Take { token: TOKEN.to_string(), keep: n(keep) }];
+    let q = eravon_cli::former::quote(&w, FORMER, OFFICE, &take(400_000), &eravon_cli::send::Opts::default()).expect("priced");
+    assert_eq!(q.legs, vec![(TOKEN.to_string(), "600000".to_string())], "victim: a buyer who paid, whose order cannot open because its deposit was moved away");
+    assert!(q.fee.parse::<u128>().is_ok_and(|f| f > 0), "{q:?}");
+    let mut sent: Vec<Vec<u8>> = Vec::new();
+    let mut post = |p: &eravon_cli::former::Post<'_>| -> eravon_cli::fault::R<String> {
+        sent.push(p.call.data.clone());
+        Ok(format!("0x{:064x}", sent.len()))
+    };
+    let m = eravon_cli::former::run(&w, FORMER, OFFICE, &take(400_000), false, &eravon_cli::send::Opts::default(), &mut post, &|| true);
+    assert_eq!(m.moved.iter().map(|l| l.amount.as_str()).collect::<Vec<_>>(), ["600000"], "what goes is what the sheet said");
+    assert_eq!(sent.last(), Some(&eravon_standard::call::erc20_transfer(TOKEN, OFFICE, &n(600_000).to_be()).expect("a transfer").data));
+    let mut none = |_: &eravon_cli::former::Post<'_>| -> eravon_cli::fault::R<String> { panic!("nothing to send") };
+    let m = eravon_cli::former::run(&w, FORMER, OFFICE, &take(1_000_000), false, &eravon_cli::send::Opts::default(), &mut none, &|| true);
+    assert!(m.stop.is_none() && m.moved.is_empty(), "{m:?}");
+    assert!(eravon_cli::former::quote(&w, FORMER, OFFICE, &take(1_000_000), &eravon_cli::send::Opts::default()).is_err(), "all of it is kept: nothing to press");
+}
+
+#[test]
 fn a_refused_token_stops_the_move_and_nothing_after_it_goes() {
     let (_a, _b, w) = wire(Scene { natives: vec![(FORMER.to_string(), "\"0x0\"".to_string())], ..Scene::default() });
     let mut asked = 0usize;
@@ -75,7 +97,7 @@ fn a_refused_token_stops_the_move_and_nothing_after_it_goes() {
         asked += 1;
         Err(eravon_cli::fault::Fault::Reverted { tx_hash: "0x01".into() })
     };
-    let m = eravon_cli::former::run(&w, FORMER, OFFICE, &[TOKEN.to_string()], true, &eravon_cli::send::Opts::default(), &mut post, &|| true);
+    let m = eravon_cli::former::run(&w, FORMER, OFFICE, &[eravon_cli::former::Take::all(TOKEN)], true, &eravon_cli::send::Opts::default(), &mut post, &|| true);
     assert_eq!(asked, 1, "the fee's refusal stops it before the token and the ETH");
     assert!(matches!(m.stop, Some(eravon_cli::former::Stop::Token(eravon_cli::fault::Fault::Reverted { .. }))), "{:?}", m.stop);
     assert!(m.moved.is_empty() && m.sent.is_empty());

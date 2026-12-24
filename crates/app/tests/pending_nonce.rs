@@ -150,7 +150,7 @@ fn an_order_send_in_flight_is_judged_held_lost_or_void_and_a_send_over_a_nonce_g
     let (a, b) = (node(), node());
     on(&a, &b, (5, 5), (6, 5), (true, false));
     let r = deploy(&h, "held", &a, &b);
-    assert_eq!(r.code, 0, "{} {}", r.text, r.err);
+    assert_eq!((r.code, r.get("downToken")), (3, "E_V_UNCONFIRMED".to_string()), "victim: a seller told the case is open while the send is in no block yet: {} {}", r.text, r.err);
     assert_eq!((a.broadcasts(), b.broadcasts()), (0, 0), "victim: a seller whose deploy sits in one node's pool and who gets a second deploy at the next nonce, leaving a gap: {}", r.text);
     assert_eq!(pending(&h, "held"), Some((H0.to_string(), 5)), "held: the send in flight and its nonce stay: {}", r.text);
 

@@ -1,6 +1,6 @@
 use crate::house::i18n::{self, Lang};
 
-pub const NAMES: [&str; 386] = [
+pub const NAMES: [&str; 389] = [
     "E_FLOW_CLAIM_FAILS",
     "E_FLOW_L1_CODE",
     "E_GL_CHAIN",
@@ -84,6 +84,7 @@ pub const NAMES: [&str; 386] = [
     "E_V_SENT_VOID",
     "E_SEND_REFUSED",
     "E_WATCH_ORDER_BUSY",
+    "E_SEND_STOPPED",
     "E_UNREACHABLE",
     "E_SWAP_NO_CONTRACT",
     "E_SWAP_NO_WETH",
@@ -101,6 +102,7 @@ pub const NAMES: [&str; 386] = [
     "E_P7_NO_ETH",
     "E_P7_FORMER_FEE",
     "E_P7_NO_TOKEN",
+    "E_P7_DEPOSITS_ONLY",
     "E_PAYWAYS_CHANNEL",
     "E_PAYWAYS_ID_FORM",
     "E_PAYWAYS_MIRROR_SCHEME",
@@ -383,6 +385,7 @@ pub const NAMES: [&str; 386] = [
     "E_BUNDLE_CANDS_UNREAD",
     "E_BUNDLE_PREV_STAGE",
     "E_RECEIPTS_FORM",
+    "E_PAY_COUNT_MAX",
     "E_PAY_COUNT_STAGED",
     "E_PAY_COUNT_SHORT",
     "E_PAY_COUNT_WAIT",
@@ -458,6 +461,10 @@ fn form_of(name: &str) -> Option<&'static str> {
     }
     let of = |c: &str| FORMS.iter().filter(|(k, ..)| *k == c).find(|(_, p, _)| p.is_empty() || name == *p || name.strip_prefix(p).is_some_and(|r| r.starts_with('_'))).map(|(.., f)| *f);
     of(crate_of(name)).or_else(|| of(""))
+}
+
+pub fn by_choice(name: &str) -> bool {
+    name == eravon_cli::stop::E_SEND_STOPPED
 }
 
 pub fn what(lang: Lang, name: &str) -> Option<String> {

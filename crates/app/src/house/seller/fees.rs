@@ -62,6 +62,30 @@ fn priced_pairs(chain: u64, lang: Lang, f: &eravon_goods::resolve::Fee, q: &erav
     [m(&q.premium), m(&q.lf), m(&q.deposit)]
 }
 
+fn unread_said(lang: Lang, u: &eravon_cands::judge::Unread) -> String {
+    match u {
+        eravon_cands::judge::Unread::GuildTrack => why(lang, eravon_cands::judge::E_GUILD_TRACK, ""),
+        _ => format!("{} · {}", get(lang, Key::CandsLawUnread).0, unread_word(lang, u)),
+    }
+}
+
+pub fn unread_word(lang: crate::lang::Lang, u: &eravon_cands::judge::Unread) -> String {
+    use eravon_cands::judge::Unread;
+    crate::house::i18n::get(
+        lang,
+        match u {
+            Unread::Ledger(_) => crate::house::i18n::Key::CandsUnreadLedger,
+            Unread::Stranger => crate::house::i18n::Key::CandsUnreadStranger,
+            Unread::Undecided => crate::house::i18n::Key::CandsUnreadNotIn,
+            Unread::Broken => crate::house::i18n::Key::CandsUnreadBroken,
+            Unread::Discarded => crate::house::i18n::Key::CandsUnreadDiscarded,
+            Unread::GuildTrack => crate::house::i18n::Key::ErrEACTGUILDTRACK,
+            Unread::NoVersion => crate::house::i18n::Key::CandsUnreadNoVersion,
+        },
+    )
+    .0
+}
+
 pub fn said(e: &GoodsEdit, chain: u64, lang: Lang, price: &str, token: &str, address: &str, brief: Option<&Brief>) -> Said {
     if let Some(Ok(sv)) = e.saved_on(chain) {
         if let Some(x) = sv.resolved.excluded.iter().find(|x| x.address.eq_ignore_ascii_case(address)) {
@@ -79,6 +103,9 @@ pub fn said(e: &GoodsEdit, chain: u64, lang: Lang, price: &str, token: &str, add
         }
     }
     let Some(b) = brief else { return Err(why(lang, "E_GOODS_NOT_IN_TABLE", "")) };
+    if let Some(u) = b.on.iter().find(|o| o.chain == chain).and_then(|o| o.state.unread.as_ref()) {
+        return Err(unread_said(lang, u));
+    }
     let rows: Vec<&eravon_cands::quote::Row> = b.on.iter().filter(|o| o.chain == chain).flat_map(|o| o.quotes.iter()).filter(|r| r.token.eq_ignore_ascii_case(token)).collect();
     if rows.is_empty() {
         return Err(why(lang, if b.row.kind == "guild" { "E_POOL_NO_QUOTE" } else { "E_GOODS_NO_QUOTE" }, ""));
@@ -228,10 +255,14 @@ mod tests {
         e
     }
 
+    fn summary() -> eravon_cands::view::Summary {
+        eravon_cands::view::Summary { version: Some(1), unread: None, accepting: true, selectable: true, unpaced: false, unlaned: false, needs_resign: false, resign_items: Vec::new(), members: 0, pool: false, lapses: Vec::new(), current: String::new() }
+    }
+
     fn brief(on: &[u64]) -> eravon_cands::view::Brief {
         let row = eravon_store::record::Candidate { kind: "judge".into(), address: "0x00000000000000000000000000000000000000b1".into(), label: "甲".into(), added_at: 0, seen: String::new(), from: None };
         let quotes = |chain: u64| vec![eravon_cands::quote::Row { token: OP_USDC.into(), spelling: String::new(), quote: Ok(quote()), usable: true, paced: true, laned: true, chain }];
-        eravon_cands::view::Brief { row, state: Err(eravon_cands::fault::Absent::NoDocument), warn: None, flaw: None, on: on.iter().map(|c| eravon_cands::view::On { chain: *c, quotes: quotes(*c) }).collect() }
+        eravon_cands::view::Brief { row, state: Err(eravon_cands::fault::Absent::NoDocument), warn: None, flaw: None, on: on.iter().map(|c| eravon_cands::view::On { chain: *c, quotes: quotes(*c), state: summary() }).collect() }
     }
 
     #[test]
@@ -287,6 +318,23 @@ mod tests {
         assert_eq!(after[0].judges[0].said.as_ref().err(), Some(&crate::house::refusal::line(lang, "E_GOODS_NOT_ACCEPTING", "暂停接单")), "victim: a seller whose save left a judge out and who sees fees for it as if it were in");
         e.dirty = true;
         assert!(super::chosen(&e, &data, &[brief(&[10])], lang)[0].judges[0].said.is_ok(), "an edit since the save: the save's verdict no longer stands and the fees are figured now");
+    }
+
+    #[test]
+    fn a_judge_with_no_covenant_of_its_own_on_a_chain_is_said_so_on_that_chains_row() {
+        let lang = crate::house::i18n::Lang::Zh;
+        let data = std::env::temp_dir().join(format!("ev-fees-law-{}", std::process::id())).display().to_string();
+        let mut b = brief(&[10, 1]);
+        b.on[1].quotes.clear();
+        b.on[1].state = eravon_cands::view::Summary { version: None, unread: Some(eravon_cands::judge::Unread::GuildTrack), selectable: false, ..summary() };
+        let mut e = edit_on(&[10, 1]);
+        let picks = super::pick(&e, &data, std::slice::from_ref(&b), lang);
+        assert!(picks[0].judges[0].said.is_ok());
+        assert_eq!(picks[1].judges[0].said.as_ref().err(), Some(&crate::house::refusal::line(lang, "E_ACT_GUILD_TRACK", "")), "victim: a seller told the judge does not take this coin, who changes the coin and still cannot pick them");
+        b.on[1].state.unread = Some(eravon_cands::judge::Unread::NoVersion);
+        e.dirty = true;
+        let said = super::pick(&e, &data, &[b], lang)[1].judges[0].said.clone().err().expect("unread");
+        assert!(said.contains(&super::get(lang, super::Key::CandsUnreadNoVersion).0), "{said}");
     }
 
     fn cells(price: &str, chain: u64, token: &str) -> [super::Pair; 3] {

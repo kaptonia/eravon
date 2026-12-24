@@ -179,7 +179,7 @@ pub fn judge_with(
     let mut wire = None;
     if let Some(tok) = &token {
         match eravon_cands::wire::Wire::on(&c.route, c.registries, c.now)
-            .and_then(|w| eravon_cands::registry::logs_of(&w, &d.cands).map(|l| (w, l)))
+            .and_then(|w| crate::round::logs_of(&w, &d.cands).map(|l| (w, l)))
         {
             Err(a) => {
                 v.miss("cands", a.name(), a.detail());
@@ -289,7 +289,7 @@ pub fn judge_with(
 pub fn terms_fees(c: &Ctx<'_>, w: &eravon_cands::wire::Wire, bytes: &[u8]) -> Result<Vec<resolve::Fee>, (String, String)> {
     let t = eravon_terms::doc::terms(bytes).map_err(|f| (f.token.name().to_string(), "条款读不成".to_string()))?;
     let picks: Vec<String> = t.judges.iter().map(|j| j.judge.to_ascii_lowercase()).chain(t.guilds.iter().map(|g| g.address.to_ascii_lowercase())).collect();
-    let logs = eravon_cands::registry::logs_of(w, &picks).map_err(|a| (a.name().to_string(), a.detail()))?;
+    let logs = crate::round::logs_of(w, &picks).map_err(|a| (a.name().to_string(), a.detail()))?;
     let row = |kind: &str, address: &String| eravon_store::record::Candidate { kind: kind.into(), address: address.clone(), label: String::new(), added_at: 0, seen: String::new(), from: None };
     let table: Vec<_> = picks.iter().take(t.judges.len()).map(|a| row("judge", a)).chain(picks.iter().skip(t.judges.len()).map(|a| row("guild", a))).collect();
     let r = resolve::resolve(w, &logs, c.me, &table, &picks, &t.token);

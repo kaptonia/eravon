@@ -222,7 +222,16 @@ pub fn all_events() -> Vec<Ev> {
 }
 
 pub fn event_by_topic(t0: &[u8; 32]) -> Option<Ev> {
-    all_events().into_iter().chain([POSTED, BOOK_ENGAGED]).chain(REGISTRY_EVENTS).chain(TRIAL_EVENTS).find(|e| &e.topic0() == t0)
+    static BY: std::sync::OnceLock<std::collections::BTreeMap<[u8; 32], Ev>> = std::sync::OnceLock::new();
+    BY.get_or_init(|| {
+        let mut by = std::collections::BTreeMap::new();
+        for e in all_events().into_iter().chain([POSTED, BOOK_ENGAGED]).chain(REGISTRY_EVENTS).chain(TRIAL_EVENTS) {
+            by.entry(e.topic0()).or_insert(e);
+        }
+        by
+    })
+    .get(t0)
+    .copied()
 }
 
 pub const TRIAL_EVENTS: [Ev; 3] = [TRIAL_PANEL_FROZEN, TRIAL_LAPSED, TRIAL_ENGAGED];

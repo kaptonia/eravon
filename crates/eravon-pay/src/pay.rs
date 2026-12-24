@@ -374,20 +374,12 @@ fn still_mine(have: &Offer, want: &Offer, open_by: u64, now: u64) -> bool {
     same_hex(have.terms, want.terms) && have.chain == want.chain && same_hex(have.seller, want.seller) && same_hex(have.buyer, want.buyer) && open_by > now
 }
 
-pub fn held(c: &Chain, p: &k3::listing::Listing) -> R<Option<Taken>> {
-    Ok(open_orders(c, p)?.into_iter().find(|(_, full)| !full).map(|(t, _)| t))
-}
-
 pub fn begun(c: &eravon_cli::deskops::paypage::PayChain, p: &k3::listing::Listing) -> bool {
     let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
     unpaid_on(&sw, c.data, c.buyer, c.now, p).is_ok_and(|v| v.iter().any(|(_, at)| !at.is_zero()))
 }
 
-pub fn unsettled(c: &Chain, p: &k3::listing::Listing) -> R<Option<(Taken, bool)>> {
-    Ok(open_orders(c, p)?.into_iter().next())
-}
-
-fn open_orders(c: &Chain, p: &k3::listing::Listing) -> R<Vec<(Taken, bool)>> {
+pub fn unsettled(c: &Chain, p: &k3::listing::Listing) -> R<Vec<(Taken, bool)>> {
     let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
     Ok(unpaid_on(&sw, &c.data, &c.buyer, c.now, p)?.into_iter().map(|(t, at)| (t, at.cmp_u(&p.order.amount) != std::cmp::Ordering::Less)).collect())
 }

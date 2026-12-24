@@ -163,8 +163,9 @@ pub struct PayLink {
     pub page: u64,
     pub count: u64,
     pub count_bad: bool,
+    pub cap: Option<u64>,
     pub batch: Option<Batch>,
-    pub old_held: Option<(String, bool)>,
+    pub old_held: Option<OldOrder>,
     pub answer: Option<Result<Out, eravon_cli::fault::Fault>>,
 }
 
@@ -386,10 +387,28 @@ pub struct CoView {
     pub time_short: bool,
 }
 
-fn held_of(o: &Opened, c: &eravon_pay::check::Chain) -> Result<Option<eravon_pay::pay::Taken>, Said> {
-    let Ok(p) = k3::listing::listing(&o.listing) else { return Ok(None) };
-    let held = eravon_pay::pay::held(c, &p).map_err(|f| Said::bad(f.name(), f.detail()))?;
-    Ok(held.filter(|t| o.cands.iter().any(|x| x.n == t.candidate && x.choosable)))
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OldOrder {
+    pub number: String,
+    pub instance: String,
+    pub full: bool,
+    pub former_link: bool,
+}
+
+impl OldOrder {
+    pub fn said(&self) -> crate::house::i18n::Key {
+        use crate::house::i18n::Key;
+        match (self.former_link, self.full) {
+            (true, true) => Key::PlOldPaidFull,
+            (true, false) => Key::PlOldHeld,
+            (false, _) => Key::PlHerePaidFull,
+        }
+    }
+}
+
+fn unsettled_of(listing: &[u8], c: &eravon_pay::check::Chain) -> Result<Vec<(eravon_pay::pay::Taken, bool)>, Said> {
+    let Ok(p) = k3::listing::listing(listing) else { return Ok(Vec::new()) };
+    eravon_pay::pay::unsettled(c, &p).map_err(|f| Said::bad(f.name(), f.detail()))
 }
 
 pub fn link_chain(text: &str) -> Option<u64> {
@@ -447,7 +466,12 @@ impl PayLink {
     }
 
     pub fn count_now(&self) -> u64 {
-        self.open_batch().map_or_else(|| self.count.clamp(1, eravon_literals::literals::COUNT_MAX), Batch::left)
+        self.open_batch().map_or_else(|| self.count.clamp(1, self.count_top()), Batch::left)
+    }
+
+    pub fn count_top(&self) -> u64 {
+        let Some(cap) = self.cap else { return eravon_literals::literals::COUNT_MAX };
+        cap.saturating_sub(self.open_batch().map_or(0, Batch::placed)).max(1)
     }
 
     fn open_batch(&self) -> Option<&Batch> {
@@ -477,6 +501,9 @@ impl PayLink {
         }
         if !(1..=eravon_literals::literals::COUNT_MAX).contains(&n) {
             return Err(eravon_cli::deskops::launch::E_COUNT_FORM);
+        }
+        if n > self.count_top() {
+            return Err(eravon_cli::deskport::E_PAY_COUNT_MAX);
         }
         self.count = n;
         self.batch.take_if(|b| !b.open());
@@ -589,7 +616,11 @@ impl PayLink {
             _ if again => self.count,
             _ => 1,
         };
-        self.count_bad = matches!(s.count, Some(Err(_)));
+        self.count_bad = matches!(s.count, Some(Err(_))) || matches!(s.max, Some(Err(_)));
+        self.cap = match s.max {
+            Some(m) => Some(m.unwrap_or(1)),
+            None => self.cap.filter(|_| again),
+        };
         self.batch = None;
         let kept = self.back.take().filter(|b| again && b.link == s.link);
         self.back = match s.back {
@@ -619,20 +650,25 @@ impl PayLink {
         let chain = self.chain_for(buyer, data, registries, now);
         self.opened = Some(verify(&self.link, buyer, chain.as_ref(), land));
         self.opened_for = self.link.clone();
-        self.old_held = match (&self.opened, chain.as_ref()) {
-            (Some(Ok(o)), Ok(c)) => o.followed.as_ref().and_then(|f| k3::listing::listing(&f.from_listing).ok()).and_then(|p| eravon_pay::pay::unsettled(c, &p).ok().flatten()).map(|(t, full)| (eravon_literals::constants::order_number(o.chain_id, &t.signed.instance), full)),
-            _ => None,
-        };
+        self.old_held = None;
         if let (Some(Ok(o)), Ok(c)) = (&self.opened, chain.as_ref()) {
-            match held_of(o, c) {
-                Ok(Some(t)) => {
-                    self.pick = Some(t.candidate);
-                    self.payout = t.payout.clone();
-                    self.again = Some(t.signed.instance.clone());
-                    self.taken = Some((self.opened_for.clone(), t));
+            let named = |t: &eravon_pay::pay::Taken, full: bool, former_link: bool| OldOrder { number: eravon_literals::constants::order_number(o.chain_id, &t.signed.instance), instance: t.signed.instance.clone(), full, former_link };
+            let former = o.followed.as_ref().and_then(|f| unsettled_of(&f.from_listing, c).ok()).and_then(|v| v.first().map(|(t, full)| named(t, *full, true)));
+            match unsettled_of(&o.listing, c) {
+                Ok(here) => {
+                    self.old_held = former.or_else(|| here.iter().find(|(_, full)| *full).map(|(t, _)| named(t, true, false)));
+                    let left = here.into_iter().find(|(_, full)| !full).map(|(t, _)| t).filter(|t| o.cands.iter().any(|x| x.n == t.candidate && x.choosable));
+                    if let Some(t) = left {
+                        self.pick = Some(t.candidate);
+                        self.payout = t.payout.clone();
+                        self.again = Some(t.signed.instance.clone());
+                        self.taken = Some((self.opened_for.clone(), t));
+                    }
                 }
-                Ok(None) => {}
-                Err(s) => self.held_said = Some(s),
+                Err(s) => {
+                    self.old_held = former;
+                    self.held_said = Some(s);
+                }
             }
         }
         self.pick_alone();
@@ -725,6 +761,7 @@ impl PayLink {
         match checks_of(&o.steps) {
             Checks::Pass => {}
             Checks::Fail => return Err(crate::house::seam::PL_KEY_FAILED),
+            Checks::Unread => return Err(crate::house::seam::PL_KEY_UNREAD),
             Checks::Due => return Err(crate::house::seam::PL_KEY_DUE),
         }
         let Some(n) = self.pick else { return Err(crate::house::seam::PL_KEY_NO_PICK) };
@@ -1206,7 +1243,7 @@ pub fn after_pay(pl: &PayLink) -> Option<(String, crate::house::i18n::Key)> {
 }
 
 pub fn receipt_pops(v: &PaidView, called: bool) -> bool {
-    !called && !v.receipt.is_empty() && matches!(v.stop, "awaitSeller" | "openMissed")
+    !called && !v.receipt.is_empty() && v.stop != "opened" && BACK_LANDS.contains(&v.stop)
 }
 
 
@@ -1259,6 +1296,7 @@ pub enum Checks {
     Pass,
     Due,
     Fail,
+    Unread,
 }
 
 impl Checks {
@@ -1267,6 +1305,7 @@ impl Checks {
             Checks::Pass => "pass",
             Checks::Due => "due",
             Checks::Fail => "fail",
+            Checks::Unread => "unread",
         }
     }
 }
@@ -1274,6 +1313,8 @@ impl Checks {
 pub fn checks_of(steps: &[(&'static str, State)]) -> Checks {
     if steps.iter().any(|(_, s)| matches!(s, State::Fail(..))) {
         Checks::Fail
+    } else if steps.iter().any(|(_, s)| matches!(s, State::Unread(..))) {
+        Checks::Unread
     } else if steps.is_empty() || steps.iter().any(|(_, s)| matches!(s, State::Due)) {
         Checks::Due
     } else {
@@ -1293,6 +1334,7 @@ mod checks_tests {
     fn the_checks_read_as_all_passed_or_not_passed() {
         assert!(checks_pass(&[("a", State::Pass), ("b", State::Pass)]));
         assert!(!checks_pass(&[("a", State::Pass), ("b", State::Fail("E_X".into(), "x".into()))]));
+        assert_eq!(super::checks_of(&[("a", State::Pass), ("b", State::Unread("E_CHAIN_TRANSPORT".into(), "x".into()))]), super::Checks::Unread, "victim: a buyer told an honest seller failed because a node was down");
         assert!(!checks_pass(&[]), "victim: a buyer shown the pay key before a single check has landed");
         assert!(!checks_pass(&[("a", State::Pass), ("b", State::Due)]), "victim: a buyer paying while a check is still on its way");
     }
@@ -1336,7 +1378,7 @@ mod refused_refund {
 crate::house::merge::lands!(PayLink {
     whole: [owner, page],
     data: [ticket, opened, opened_for, key_for, paid, form, company, company_on, co_open, ask, export_why, held, checked, payout_said, import, chain, back, taken, again, held_said, paid_gen, batch, old_held],
-    page: [tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for, count, count_bad, answer],
+    page: [tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for, count, count_bad, cap, answer],
     keyed(|_: &PayLink| ()): [],
     nested: [],
     said: [],
@@ -1399,7 +1441,7 @@ mod reread_tests {
         p.reread("", "", &[], 0);
         let Some(Ok(o)) = &p.opened else { panic!("the order stays opened") };
         assert_eq!((o.balance.as_deref(), o.gap.as_deref()), (None, None), "victim: a buyer shown an old balance as if it were read now");
-        assert!(o.steps.iter().any(|(s, st)| *s == eravon_cli::deskops::paypage::PL_STEP_BALANCE && matches!(st, State::Fail(..))), "the balance that could not be read is named");
+        assert!(o.steps.iter().any(|(s, st)| *s == eravon_cli::deskops::paypage::PL_STEP_BALANCE && matches!(st, State::Fail(..) | State::Unread(..))), "the balance that could not be read is named");
         assert_eq!((p.pick, p.payout.as_str()), (Some(1), "0x00000000000000000000000000000000000000aa"), "victim: a buyer whose chosen judge and refund address are wiped by pulling down");
         p.reread("", "", &[], 0);
         let Some(Ok(o)) = &p.opened else { panic!() };
@@ -1897,12 +1939,12 @@ mod onward_tests {
 
     #[test]
     fn a_payment_stopped_short_of_its_case_with_a_receipt_pops_the_receipt_and_nothing_else_does() {
-        for stop in ["awaitSeller", "openMissed"] {
+        for stop in ["awaitSeller", "awaitStage", "openMissed"] {
             assert!(super::receipt_pops(&view(stop, "eravon-receipt:AA"), false), "victim: a buyer who paid and never learnt the seller needs the receipt to open the case ({stop})");
             assert!(!super::receipt_pops(&view(stop, ""), false), "no receipt kept: no sheet to pop ({stop})");
             assert!(!super::receipt_pops(&view(stop, "eravon-receipt:AA"), true), "a call from another app goes back to it ({stop})");
         }
-        for stop in ["opened", "awaitStage", "short", "locked", "stale"] {
+        for stop in ["opened", "short", "locked", "unsure", "stale"] {
             assert!(!super::receipt_pops(&view(stop, "eravon-receipt:AA"), false), "the case opened or nothing was paid ({stop})");
         }
     }
@@ -1944,3 +1986,6 @@ mod batch_more_tests {
         assert_eq!(gap_times("12500000", "40000000", 3), None);
     }
 }
+
+#[cfg(test)]
+mod cap_tests;

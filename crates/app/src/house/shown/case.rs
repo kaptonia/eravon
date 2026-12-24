@@ -404,6 +404,7 @@ mod bench_pill_tests {
             past: false,
             logic: String::new(),
             series: None,
+            unread: None,
         }
     }
 

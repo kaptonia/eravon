@@ -473,8 +473,8 @@ pub fn resumable(f: &eravon_store::settings::Flow, pay: Option<&str>) -> bool {
 
 fn post(k: &Keep<'_>, w: &Wire, me: &str, key: &dyn Fn() -> CR<[u8; 32]>, o: &Opts, call: &a1::call::Call, value: &str, tag: &Tag, note: &dyn Fn(&str) -> CR<()>) -> CR<eravon_cli::send::Delivered> {
     eravon_store::mirror::need_writable(k.data)?;
-    let d = eravon_cli::send::direct_noted(key, o, w, me, call, value, note)?;
-    let _ = tx::keep(k, w, me, &call.to, &d.tx_hash, tag);
+    let d = eravon_cli::send::direct_noted(key, &tx::named(k, o, call, tag), w, me, call, value, note)?;
+    let _ = tx::keep(k, w, me, &call, &d.tx_hash, tag);
     Ok(d)
 }
 
@@ -708,12 +708,12 @@ pub fn wrap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
         return Err(eravon_cli::former::p7(eravon_cli::former::STALE, "状态已变化,操作未执行"));
     }
     let key = || s.own_key(me, me).map_err(|e| Cf::Arg(format!("{}:{}", e.name(), e.detail())));
-    let mut d = eravon_cli::send::deliver_key(&key, &o, w, me, &call, &value)?;
+    let tag = Tag::moving(if unwrap { Kind::Unwrap } else { Kind::Wrap }, "", &weth, &amount.to_dec());
+    let mut d = eravon_cli::send::deliver_key(&key, &tx::named(k, &o, &call, &tag), w, me, &call, &value)?;
     if let Some(x) = source {
         d.fee_source = x;
     }
-    let tag = Tag::moving(if unwrap { Kind::Unwrap } else { Kind::Wrap }, "", &weth, &amount.to_dec());
-    let unkept = tx::keep(k, w, me, &call.to, &d.tx_hash, &tag).err();
+    let unkept = tx::keep(k, w, me, &call, &d.tx_hash, &tag).err();
     let verdict = d.verdict();
     rows.extend(d.rows());
     if let eravon_cli::send::Verdict::Reverted = verdict {
@@ -781,8 +781,9 @@ pub fn revoke_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me
         return Err(eravon_cli::former::p7(eravon_cli::former::STALE, "状态已变化,操作未执行"));
     }
     let key = || s.own_key(&signer, &signer).map_err(|e| Cf::Arg(format!("{}:{}", e.name(), e.detail())));
-    let d = eravon_cli::send::deliver_key(&key, &Opts::of(f)?, w, &signer, &call, "0")?;
-    let unkept = tx::keep(k, w, &signer, &call.to, &d.tx_hash, &Tag::moving(Kind::Revoke, "", &token, "0")).err();
+    let tag = Tag::moving(Kind::Revoke, "", &token, "0");
+    let d = eravon_cli::send::deliver_key(&key, &tx::named(k, &Opts::of(f)?, &call, &tag), w, &signer, &call, "0")?;
+    let unkept = tx::keep(k, w, &signer, &call, &d.tx_hash, &tag).err();
     let verdict = d.verdict();
     rows.extend(d.rows());
     if let eravon_cli::send::Verdict::Reverted = verdict {
@@ -819,7 +820,7 @@ pub fn all_of(w: &Wire, me: &str, pay: Option<&str>, get: Option<&str>, held: &U
             (call, gas)
         }
     };
-    Ok(eravon_cli::former::eth_room(w, &call, gas, &have, None)?.avail)
+    Ok(eravon_cli::former::eth_room(w, &call, gas, &have, None)?.all(0))
 }
 
 pub fn lift(f: Cf) -> Fault {

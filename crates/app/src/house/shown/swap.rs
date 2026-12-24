@@ -105,14 +105,25 @@ pub fn held(w: &Wallet, chain: u64, pay: Option<&str>, seller: bool) -> U256 {
     if !seller {
         return U256::ZERO;
     }
-    let Some(Ok(v)) = w.vaults.iter().find(|(c, _)| *c == chain).map(|(_, v)| v) else { return U256::ZERO };
-    if !v.own {
-        return U256::ZERO;
-    }
-    match &v.in_flight {
-        Some(Ok(rows)) => rows.iter().filter(|(x, _)| x.eq_ignore_ascii_case(t)).fold(U256::ZERO, |a, (_, n)| a.overflowing_add(n).0),
-        _ => U256::ZERO,
-    }
+    kept_on(w, chain, t).iter().filter_map(|k| k.deposit.as_ref().ok()).fold(U256::ZERO, |a, d| a.overflowing_add(d).0)
+}
+
+pub fn kept_on<'a>(w: &'a Wallet, chain: u64, token: &str) -> Vec<&'a eravon_watch::kept::Kept> {
+    w.vaults.iter().filter(|(c, _)| *c == chain).filter_map(|(_, v)| v.as_ref().ok()).flat_map(|v| &v.kept).filter(|k| k.token.eq_ignore_ascii_case(token)).collect()
+}
+
+const ORDERS_NAMED: usize = 3;
+
+pub fn orders_said(lang: Lang, kept: &[eravon_watch::kept::Kept]) -> (String, String) {
+    let numbers: Vec<String> = kept.iter().map(|k| k7::order_number(k.chain, &k.instance)).collect();
+    let join = get(lang, Key::ListJoin).0;
+    let whole = numbers.join(&join);
+    let said = if numbers.len() > ORDERS_NAMED { format!("{}…", numbers[..ORDERS_NAMED].join(&join)) } else { whole.clone() };
+    (said, whole)
+}
+
+pub fn free(w: &Wallet, chain: u64, coin: Option<&str>, raw: &str, seller: bool) -> String {
+    U256::from_dec(raw).map_or_else(|| raw.to_string(), |h| eravon_wallet::send::spendable(&h, &held(w, chain, coin, seller)).to_dec())
 }
 
 pub fn have(w: &Wallet, chain: u64, coin: Option<&str>, seller: bool) -> Option<String> {
@@ -121,9 +132,7 @@ pub fn have(w: &Wallet, chain: u64, coin: Option<&str>, seller: bool) -> Option<
         None => b.native.as_ref().ok()?.clone(),
         Some(t) => b.coin(t)?.have.as_ref().ok()?.clone(),
     };
-    let have = U256::from_dec(&raw)?;
-    let (left, under) = have.overflowing_sub(&held(w, chain, coin, seller));
-    Some(if under { "0".to_string() } else { left.to_dec() })
+    Some(free(w, chain, coin, &raw, seller))
 }
 
 fn coin(w: &Wallet, chain: u64, lang: Lang, c: Option<&str>, seller: bool) -> Coin {
@@ -354,19 +363,21 @@ mod have_tests {
 
     const USDC: &str = "0x0b2c639c533813f4aa9d7837caf62653d097ff85";
 
-    fn wallet(own: bool) -> Wallet {
+    fn wallet(waiting: bool) -> Wallet {
         let coin = eravon_wallet::balance::Coin { token: USDC.into(), symbol: "USDC".into(), decimals: Some(6), have: Ok("500000000".into()), worth: None };
         let b = eravon_wallet::balance::Balances { address: "0xa1".into(), native: Ok("0".into()), coins: vec![coin], fee_unread: false };
-        let held = vec![(USDC.to_ascii_uppercase().replacen("0X", "0x", 1), U256::from_dec("120000000").expect("a number"))];
-        let v = crate::house::wallet::Vault { chain: 10, own, in_flight: Some(Ok(held)), ..Default::default() };
+        let n = |x: &str| U256::from_dec(x).expect("a number");
+        let opened = vec![(USDC.to_string(), n("50000000"))];
+        let kept = vec![eravon_watch::kept::Kept { id: "o-1".into(), instance: format!("0x{:040x}", 0xab), chain: 10, token: USDC.into(), deposit: Ok(n("120000000")) }];
+        let v = crate::house::wallet::Vault { chain: 10, own: true, in_flight: Some(Ok(opened)), kept: if waiting { kept } else { Vec::new() }, ..Default::default() };
         Wallet { purses: vec![crate::house::wallet::Purse { chain: 10, balances: Ok(b), formers: Vec::new() }], vaults: vec![(10, Ok(v))], ..Default::default() }
     }
 
     #[test]
-    fn a_seller_own_vault_offers_its_balance_less_the_deposits_of_orders_in_flight() {
-        assert_eq!(have(&wallet(true), 10, Some(USDC), true).as_deref(), Some("380000000"), "victim: a seller who swaps away the coin backing an order in flight");
+    fn a_seller_is_offered_the_balance_less_what_paid_orders_still_need_and_not_less_what_opened_ones_took() {
+        assert_eq!(have(&wallet(true), 10, Some(USDC), true).as_deref(), Some("380000000"), "victim: a seller who swaps away the deposit a paid order is still to be opened with");
         assert_eq!(have(&wallet(true), 10, Some(USDC), false).as_deref(), Some("500000000"), "a buyer's key backs no order");
-        assert_eq!(have(&wallet(false), 10, Some(USDC), true).as_deref(), Some("500000000"), "a vault that is not this key holds the deposits itself");
+        assert_eq!(have(&wallet(false), 10, Some(USDC), true).as_deref(), Some("500000000"), "victim: a seller with a case under way, offered less than the key holds: its deposit left the key when the case was opened");
         let c = coin(&wallet(true), 10, Lang::Zh, Some(USDC), true);
         assert_eq!(c.said.as_deref(), Some("可用 380 USDC"), "the sheet's available line names the coin in the wallet page's figure");
     }

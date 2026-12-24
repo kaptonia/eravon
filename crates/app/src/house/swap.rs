@@ -333,16 +333,18 @@ impl Wallet {
 }
 
 pub(crate) fn held_on(data: &str, me: &str, chain: u64, pay: Option<&str>, seller: bool) -> Result<U256, Said> {
-    let Some(token) = pay else { return Ok(U256::ZERO) };
-    if !seller || !crate::house::wallet::own_vault(data, me) {
-        return Ok(U256::ZERO);
+    held_with(data, me, chain, pay, seller).map(|h| h.sum)
+}
+
+pub(crate) fn held_with(data: &str, me: &str, chain: u64, pay: Option<&str>, seller: bool) -> Result<eravon_wallet::send::Held, Said> {
+    let Some(token) = pay else { return Ok(Default::default()) };
+    if !seller {
+        return Ok(Default::default());
     }
-    let v = crate::house::wallet::vault_read(data, me, chain)?;
-    match v.in_flight {
-        Some(Ok(rows)) => Ok(rows.iter().filter(|(t, _)| t.eq_ignore_ascii_case(token)).fold(U256::ZERO, |a, (_, x)| a.overflowing_add(x).0)),
-        Some(Err(e)) => Err(e),
-        None => Ok(U256::ZERO),
-    }
+    let w = crate::house::orders::wire_on(data, me, chain)?;
+    let kept = crate::house::wallet::kept_from(data, me, me, &w)?;
+    let sum = eravon_watch::kept::sum(&kept, token).map_err(|(n, d)| Said::bad(&n, d))?;
+    Ok(eravon_wallet::send::Held { sum, orders: kept.into_iter().filter(|k| k.token.eq_ignore_ascii_case(token)).map(|k| k.id).collect() })
 }
 
 pub struct Ask {

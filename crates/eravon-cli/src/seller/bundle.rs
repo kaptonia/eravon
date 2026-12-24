@@ -133,6 +133,7 @@ pub(super) fn bundle_publish(c: &Ctx, f: &Flags, fingerprint: &str) -> R<Out> {
             }
             Ok(mut sv) => {
                 let mut posted = false;
+                let mut gone = None;
                 if sv.pending.iter().any(|p| p == eravon_goods::goods::POST) {
                     let w = shared::wire_on(f, c, Some(&who), s.chain)?;
                     let g = make(s.chain);
@@ -145,6 +146,8 @@ pub(super) fn bundle_publish(c: &Ctx, f: &Flags, fingerprint: &str) -> R<Out> {
                         }
                         Err(eravon_goods::goods::Fault::Unsent { name, .. }) if name == eravon_goods::goods::HELD => {}
                         Err(e) => {
+                            gone = k.gone(&e, &sv.id);
+                            m.extend(gone.clone().map(|tx| ("tx", Out::S(tx))));
                             let (token, why) = e.said();
                             m.push(("why", Out::O(vec![("detail", Out::S(why.clone())), ("token", Out::S(token.clone()))])));
                             stopped.get_or_insert(Fault::Down { layer: "S1", token, why });
@@ -154,7 +157,7 @@ pub(super) fn bundle_publish(c: &Ctx, f: &Flags, fingerprint: &str) -> R<Out> {
                     m.extend(super::goods::vault_said(c, &w, &who));
                 }
                 m.push(("link", sv.link.clone().map_or(Out::Null, Out::S)));
-                m.push(("sent", Out::B(posted || !sending && sv.link.is_some())));
+                m.push(("sent", Out::B(posted || gone.is_some() || !sending && sv.link.is_some())));
             }
         }
         m.sort_by(|a, b| a.0.cmp(b.0));

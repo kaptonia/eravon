@@ -3,7 +3,7 @@ use eravon_literals::schema::{T_ARR, T_BOOL, T_INT, T_PATH, T_STR};
 
 use crate::seam;
 
-const TYPES: [(&str, &str); 167] = [
+const TYPES: [(&str, &str); 169] = [
     ("--address", T_STR),
     ("--advance", T_STR),
     ("--after", T_INT),
@@ -65,6 +65,7 @@ const TYPES: [(&str, &str); 167] = [
     ("--home", T_PATH),
     ("--id", T_STR),
     ("--identity", T_STR),
+    ("--hand-over", T_BOOL),
     ("--instance", T_STR),
     ("--judge-sig", T_ARR),
     ("--key", T_STR),
@@ -83,6 +84,7 @@ const TYPES: [(&str, &str); 167] = [
     ("--manifest-dir", T_PATH),
     ("--manifest-file", T_PATH),
     ("--max-fee", T_STR),
+    ("--max-count", T_INT),
     ("--max-orders", T_INT),
     ("--media-type", T_STR),
     ("--member", T_ARR),
@@ -274,13 +276,14 @@ pub fn door_reads(seat: &str, verb: &str) -> bool {
     door_takes(seat, verb) && !counts_write(seat, verb)
 }
 
-const SIGNING: [&str; 16] = ["address-prove", "login-sign", "offer-sign", "order-sign", "product-publish", "product-resign", "settle-offer", "confirm", "dispute", "settle-sign", "complaint-write", "message-send", "message-send-file", "message-resend", "message-receiving", "settings-messages"];
+const SIGNING: [&str; 15] = ["address-prove", "login-sign", "offer-sign", "order-sign", "product-publish", "product-resign", "settle-offer", "dispute", "settle-sign", "complaint-write", "message-send", "message-send-file", "message-resend", "message-receiving", "settings-messages"];
 
 pub fn signs(seat: &str, verb: &str, args: &[(String, String)]) -> bool {
     let ours = (seat == seam::SEAT_SELLER || seat == seam::SEAT_BUYER) && args_at(seat, verb).is_some();
     let flag = |name: &str| args.iter().any(|(k, v)| k.trim_start_matches('-') == name && v == "true");
     let countersigns = seat == seam::SEAT_BUYER && verb == "settle" && !flag("by-call");
-    ours && (SIGNING.contains(&verb) || countersigns || (sends(seat, verb) && flag("send")))
+    let hands_over = seat == seam::SEAT_BUYER && verb == "confirm" && flag("hand-over");
+    ours && (SIGNING.contains(&verb) || countersigns || hands_over || (sends(seat, verb) && flag("send")))
 }
 
 const OPENS: [&str; 1] = ["receipt-paste"];
@@ -502,13 +505,16 @@ mod tests {
         let send = vec![("--send".to_string(), "true".to_string())];
         let bare = vec![("send".to_string(), "true".to_string())];
         let dry = vec![("--send".to_string(), "false".to_string())];
+        let hand = vec![("--hand-over".to_string(), "true".to_string())];
         let none: Vec<(String, String)> = Vec::new();
         for (seat, verb, args, asks) in [
             (seam::SEAT_SELLER, "offer-sign", &none, true),
             (seam::SEAT_SELLER, "settle-offer", &none, true),
             (seam::SEAT_SELLER, "product-publish", &none, true),
             (seam::SEAT_BUYER, "order-sign", &none, true),
-            (seam::SEAT_BUYER, "confirm", &none, true),
+            (seam::SEAT_BUYER, "confirm", &none, false),
+            (seam::SEAT_BUYER, "confirm", &hand, true),
+            (seam::SEAT_BUYER, "confirm", &send, true),
             (seam::SEAT_BUYER, "dispute", &dry, true),
             (seam::SEAT_SELLER, "claim", &send, true),
             (seam::SEAT_SELLER, "claim", &bare, true),

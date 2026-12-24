@@ -49,7 +49,7 @@ const TOAST: OnOk = OnOk::Toast;
 const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
-pub const TABLE: [Landing; 133] = [
+pub const TABLE: [Landing; 135] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     row(Kind::Keystore, TOAST, SAID),
@@ -97,6 +97,8 @@ pub const TABLE: [Landing; 133] = [
     row(Kind::GoodsRevoke, QUIET, SAID),
     row(Kind::GoodsCompany, QUIET, SAID),
     row(Kind::GoodsAsk, QUIET, SAID),
+    row(Kind::GoodsBundle, QUIET, SAID),
+    row(Kind::GoodsRelist, QUIET, SAID),
     row(Kind::OrdersPaste, QUIET, SAID),
     row(Kind::OrdersOpen, QUIET, SAID),
     row(Kind::OrdersRow, QUIET, SAID),

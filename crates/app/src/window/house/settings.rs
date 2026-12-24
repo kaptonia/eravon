@@ -271,7 +271,10 @@ impl Win {
                                 let refs: Vec<(&str, kv::Val)> = top.iter().map(|(k, x)| (k.as_str(), x.clone())).collect();
                                 kv::kv(ui, &refs);
                             }
-                            for (_, name, rows) in v.seat_groups(lang, *keep) {
+                            for (i, (_, name, rows)) in v.seat_groups(lang, *keep).into_iter().enumerate() {
+                                if i > 0 {
+                                    ui.add_space(eravon_ui::metrics::CARD_GAP);
+                                }
                                 card::group_title(ui, &name);
                                 let vals: Vec<(String, kv::Val)> = rows.into_iter().map(|(k, x)| (k, rot_val(x))).collect();
                                 let refs: Vec<(&str, kv::Val)> = vals.iter().map(|(k, x)| (k.as_str(), x.clone())).collect();

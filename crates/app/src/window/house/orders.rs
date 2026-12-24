@@ -419,19 +419,20 @@ impl Win {
             }
         });
         if second_hit {
-            self.step(Step::OrderAdvance, &[]);
+            self.advance_asked(true);
         }
         if main_hit {
             match main {
                 Main::Deliver => self.step(Step::DeliverOpen, &[]),
                 Main::Refund => self.step(Step::RefundOpen, &[]),
-                Main::Advance => self.step(Step::OrderAdvance, &[]),
+                Main::Advance => self.advance_asked(true),
                 Main::Evidence => self.step(Step::EvidenceOpen, &[]),
                 Main::Export => self.step(Step::OrderExport, &[]),
                 Main::Open => self.step(Step::OrderDeploy, &[]),
                 Main::Nothing => {}
             }
         }
+        self.advance_sheet(ui.ctx(), os, r, can);
         let explorer = eravon_literals::constants::explorer_of(r.chain_id, &r.instance);
         let (mut rename, mut goods_doc, mut bench, mut history, mut browse) = (false, false, false, false, false);
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
@@ -593,7 +594,7 @@ impl Win {
                 if ready && main != Main::Open && f.go(ui, &t(crate::house::i18n::Key::OrdersOpenKey), "", free(Step::OrderDeploy), &why).clicked() {
                     go = Some(Step::OrderDeploy);
                 }
-                if main != Main::Advance && !head_advance && (has(eravon_orders::status::Act::Advance) || d.advance.as_ref().is_some_and(|a| a.as_ref().is_ok_and(|x| x.ran_out()))) && f.go(ui, &t(crate::house::i18n::Key::BoActAdvance), "", free(Step::OrderAdvance), &why).clicked() {
+                if main != Main::Advance && !head_advance && (has(eravon_orders::status::Act::Advance) || d.advance.as_ref().is_some_and(|a| a.as_ref().is_ok_and(|x| x.due.ran_out()))) && f.go(ui, &t(crate::house::i18n::Key::BoActAdvance), "", free(Step::OrderAdvance), &why).clicked() {
                     go = Some(Step::OrderAdvance);
                 }
                 if done && main != Main::Export && f.go(ui, &t(crate::house::i18n::Key::IdExportGroup), "", true, "").clicked() {
@@ -601,6 +602,10 @@ impl Win {
                 }
                 if has(eravon_orders::status::Act::Deliver) && main != Main::Deliver && f.go(ui, &t(crate::house::i18n::Key::OrdersDeliverKey), "", can, &why).clicked() {
                     go = Some(Step::DeliverOpen);
+                }
+                let case_open = r.status.as_ref().is_ok_and(|s| s.word.case_open());
+                if case_open && main != Main::Evidence && f.go(ui, &t(crate::house::i18n::Key::OrdersEvidenceKey), "", free(Step::EvidenceOpen), &why).clicked() {
+                    go = Some(Step::EvidenceOpen);
                 }
                 let signed = os.order.as_ref().filter(|_| os.open.co_err.is_none()).map(|_| Ok(os.open.co.clone()));
                 if crate::house::complaint::seller_may(r, signed).is_ok() && f.go(ui, &t(crate::house::i18n::Key::OrdersComplain), "", true, "").clicked() {
@@ -620,6 +625,7 @@ impl Win {
         match go {
             Some(Step::ComplaintOpen) => self.complaint_start(),
             Some(Step::TermsExport) => {}
+            Some(Step::OrderAdvance) => self.advance_asked(true),
             Some(s) => self.step(s, &[]),
             None => {}
         }
@@ -631,6 +637,38 @@ impl Win {
             self.entries_area(ui, os);
         }
         self.overview_tail(ui, os, r);
+    }
+
+    fn advance_asked(&mut self, on: bool) {
+        if let Some(x) = self.shell.desk.sh.seller.orders.as_mut() {
+            x.advance_ask = on;
+        }
+    }
+
+    fn advance_sheet(&mut self, ctx: &egui::Context, os: &crate::house::orders::Orders, r: &eravon_orders::table::Row, can: bool) {
+        if !os.advance_ask {
+            return;
+        }
+        let lang = crate::lang::lang();
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let name = t(crate::house::i18n::Key::BoActAdvance);
+        let money = |x: &str| crate::house::coin::amount(r.chain_id, lang, x, r.decimals, &r.token, crate::house::coin::Form::Full);
+        let mut rows = vec![(t(crate::house::i18n::Key::OrdersAmount), money(&r.amount)), (t(crate::house::i18n::Key::SetZkState), crate::house::shown::order::state_say(r, lang))];
+        if let Some(Ok(c)) = os.open.detail.as_ref().and_then(|d| d.advance.as_ref()) {
+            rows.extend(crate::house::shown::bo::received_rows(c, lang, money));
+        }
+        let (_, go, back) = Self::sheet_with(ctx, "orders-advance", eravon_ui::metrics::MODAL_W, |ui, keys| {
+            Self::sheet_head(ui, &name, "");
+            let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), kv::Val::Text(v.clone()))).collect();
+            kv::kv(ui, &refs);
+            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&name, Role::Commit, can)));
+        });
+        if go || back {
+            self.advance_asked(false);
+        }
+        if go {
+            self.step(Step::OrderAdvance, &[]);
+        }
     }
 
     fn pending_sheet(&mut self, ctx: &egui::Context, os: &crate::house::orders::Orders, can: bool) {
@@ -849,7 +887,7 @@ impl Win {
         });
         card::section(ui, &t(crate::house::i18n::Key::OrdersEvidence), "", |ui| {
             if x.evidence.is_empty() {
-                card::form(ui, |ui, f| f.info(ui, &t(crate::house::i18n::Key::OrdersEvidence), card::Show::Empty(&t(crate::house::i18n::Key::OrdersNoEvidence))));
+                card::form(ui, |ui, f| f.info(ui, "", card::Show::Empty(&t(crate::house::i18n::Key::OrdersNoEvidence))));
                 return;
             }
             let copied = card::form(ui, |ui, f| {
@@ -859,7 +897,7 @@ impl Win {
                 for (k, e) in x.evidence.iter().enumerate() {
                     let who = match e.who {
                         "self" => t(crate::house::i18n::Key::OrdersBySelf),
-                        seat => Some(crate::house::post::words::seat_word(seat)).filter(|w| !w.is_empty()).unwrap_or_else(|| t(crate::house::i18n::Key::OrdersByOther)),
+                        seat => crate::house::post::words::who_word(seat, &e.by),
                     };
                     let title = if e.kind == "delivery" { format!("{who} · {} · {}", t(crate::house::i18n::Key::MsgKindDelivery), eravon_orders::when::minute(e.at)) } else { format!("{who} · {}", eravon_orders::when::minute(e.at)) };
                     let sub = match &e.files {
@@ -1005,32 +1043,34 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let Some(d) = &os.open.detail else { return };
-        let mut open_tx: Option<Vec<(String, String, bool)>> = None;
         match &d.record {
             Ok(rows) => {
-                let heads = [t(crate::house::i18n::Key::WlColTime), t(crate::house::i18n::Key::BoEvent)];
-                let cols = [table::col(&heads[0], table::Col::Px(eravon_ui::house::COL_WHEN)), table::col(&heads[1], eravon_ui::house::REST), table::CHEV];
-                let at_of = |at: u64| if at == 0 { String::new() } else { eravon_orders::when::minute(at) };
-                let make = |i: usize| {
-                    let m = &rows[i];
-                    table::Row { cells: vec![table::Cell::Mono(at_of(m.at)), table::Cell::Text(crate::house::i18n::library(lang, &m.say)), table::Cell::Chev], click: true, gone: false, on: false }
-                };
-                let none = t(crate::house::i18n::Key::HomeNone);
-                if let Some(i) = table::table_with(ui, "order-record", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&none), rows.len(), make).clicked {
-                    let m = &rows[i];
-                    open_tx = Some(vec![(t(crate::house::i18n::Key::WlColTime), at_of(m.at), true), (t(crate::house::i18n::Key::BoEvent), crate::house::i18n::library(lang, &m.say), false), (t(crate::house::i18n::Key::SendTx), m.tx.clone(), true)]);
-                }
+                let rows: Vec<(u64, String, String)> = rows.iter().map(|m| (m.at, crate::house::i18n::library(lang, &m.say), m.tx.clone())).collect();
+                self.record_table(ui, "order-record", &rows, &t(crate::house::i18n::Key::HomeNone));
             }
             Err(s) => states::err_box(ui, "orders-record", &t(crate::house::i18n::Key::BoListFailed), &t(crate::house::sync::unsynced_next(s)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
         }
         if let Some(n) = os.order.as_ref().and_then(|o| o.extra("sweepNote")) {
             states::banner(ui, states::Banner::Note, &crate::house::i18n::library(lang, n), |_| ());
         }
-        if let Some(rows) = open_tx {
-            self.shell.desk.info = Some(("orders.txSheet", rows));
-            self.shell.desk.tr.push(crate::house::action::Action::OrderInfo, eravon_orders::mark::FEATURE, "交易".into());
-            self.shell.desk.flush();
-        }
+    }
+
+    pub(super) fn record_table(&mut self, ui: &mut egui::Ui, id: &str, rows: &[(u64, String, String)], none: &str) {
+        let lang = crate::lang::lang();
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let heads = [t(crate::house::i18n::Key::WlColTime), t(crate::house::i18n::Key::BoEvent)];
+        let cols = [table::col(&heads[0], table::Col::Px(eravon_ui::house::COL_WHEN)), table::col(&heads[1], eravon_ui::house::REST), table::CHEV];
+        let at_of = |at: u64| if at == 0 { String::new() } else { eravon_orders::when::minute(at) };
+        let make = |i: usize| {
+            let (at, say, tx) = &rows[i];
+            let opens = !tx.is_empty();
+            table::Row { cells: vec![table::Cell::Mono(at_of(*at)), table::Cell::Text(say.clone()), if opens { table::Cell::Chev } else { table::Cell::Empty }], click: opens, gone: false, on: false }
+        };
+        let Some(i) = table::table_with(ui, id, table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(none), rows.len(), make).clicked else { return };
+        let (at, say, tx) = &rows[i];
+        self.shell.desk.info = Some(("orders.txSheet", vec![(heads[0].clone(), at_of(*at), true), (heads[1].clone(), say.clone(), false), (t(crate::house::i18n::Key::SendTx), tx.clone(), true)]));
+        self.shell.desk.tr.push(crate::house::action::Action::OrderInfo, eravon_orders::mark::FEATURE, "交易".into());
+        self.shell.desk.flush();
     }
 
     pub(super) fn fee_tab(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders, r: &eravon_orders::table::Row) {

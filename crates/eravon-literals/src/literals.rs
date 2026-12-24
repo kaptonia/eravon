@@ -53,6 +53,7 @@ pub const TRANSPORT_PREFIXES: [&str; 2] = [PREFIX_LINK_SCHEME, PREFIX_RECEIPT];
 pub const PREFIX_LAUNCH: &str = "eravon://launch?e=";
 pub const LAUNCH_BACK: &str = "&back=";
 pub const LAUNCH_COUNT: &str = "&n=";
+pub const LAUNCH_MAX: &str = "&max=";
 
 pub const PREFIX_ORDER: &str = "eravon://order?";
 pub const PREFIX_PROVE: &str = "eravon://prove?";

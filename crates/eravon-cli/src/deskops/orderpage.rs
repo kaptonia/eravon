@@ -72,7 +72,7 @@ pub type Route = fn(&str, &str, Option<&str>, &mut dyn FnMut() -> Option<String>
 
 pub fn listed_seller(data: &str, addr: &str, o: &eravon_watch::order::Order) -> Option<String> {
     use eravon_watch::order as od;
-    od::part(data, addr, &o.id, &od::part_listing()).ok().and_then(|b| eravon_link::listing::listing(&b).ok()).map(|p| p.order.seller_key.to_ascii_lowercase())
+    od::part(data, addr, &o.id, &od::part_listing()).ok().and_then(|b| eravon_orders::table::listing_of(&b)).map(|p| p.order.seller_key.to_ascii_lowercase())
 }
 
 pub fn chain_seller(w: &crate::shared::Wire, o: &eravon_watch::order::Order) -> Option<String> {
@@ -106,7 +106,7 @@ pub struct Detail {
     pub record: Result<Vec<eravon_orders::detail::Moment>, Said>,
     pub fee: eravon_orders::detail::Fee,
     pub chosen: Option<String>,
-    pub advance: Option<Result<eravon_watch::pool::Due, Said>>,
+    pub advance: Option<Result<eravon_dispute::refund::Settling, Said>>,
 }
 
 pub fn read_detail(data: &str, addr: &str, w: &eravon_watch::Wire<'_>, r: &Row) -> (Detail, Option<Said>) {
@@ -125,7 +125,7 @@ pub fn read_detail(data: &str, addr: &str, w: &eravon_watch::Wire<'_>, r: &Row) 
     };
     let record = {
         let c = ctx.clone();
-        move || eravon_orders::detail::record(&c.0.wire(), &c.3, c.4.as_ref()).map_err(|(n, d)| Said::bad(&n, d))
+        move || eravon_orders::detail::record(&c.0.wire(), &c.3, c.4.as_ref(), eravon_orders::detail::signed_since(&c.1, &c.2, &c.3, c.4.as_ref())).map_err(|(n, d)| Said::bad(&n, d))
     };
     let (delivery, ((dispute, refused), record)) = if eravon_chain::recall::current().is_none() {
         eravon_chain::read::both(delivery, move || eravon_chain::read::both(dispute, record))
@@ -166,6 +166,7 @@ pub fn page_row(r: &Row, tokens: &[eravon_store::settings::TokenRow]) -> Out {
         ("say", Out::S(say)),
         ("token", s(&eravon_vault::tokens::name(tokens, r.chain_id, &r.token, &eravon_vault::tokens::ZH))),
     ]);
+    m.extend(r.unread.as_ref().map(|(n, _)| ("unread", s(n))));
     Out::O(m)
 }
 
@@ -202,7 +203,7 @@ pub fn detail_out(d: &Detail, r: &Row, order: Option<&eravon_watch::order::Order
         }
     }
     if let Some(a) = &d.advance {
-        o.push(("advance", a.as_ref().map_or_else(Said::out, |due| s(due_word(due)))));
+        o.push(("advance", a.as_ref().map_or_else(Said::out, |x| s(due_word(&x.due)))));
     }
     let dl = &d.delivery;
     let files = |f: &[(String, u64, String)]| Out::A(f.iter().map(|(n, b, h)| Out::O(vec![("bytes", Out::N(*b)), ("name", s(n)), ("sha256", s(h))])).collect());
@@ -313,7 +314,7 @@ mod unrecorded_tests {
             decimals: None,
             past: false,
             logic: String::new(),
-            series: None,
+            series: None, unread: None,
         };
         assert!(super::shown_acts(&r).is_empty(), "no record: no write");
         r.record = "rec-a".into();

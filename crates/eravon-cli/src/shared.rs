@@ -141,7 +141,7 @@ fn token_chains(c: &Ctx, token: &str) -> Vec<u64> {
     c.chains.iter().copied().filter(|ch| eravon_vault::tokens::find(&rows, *ch, token).is_some()).collect()
 }
 
-fn link_chain(text: &str) -> R<u64> {
+pub(crate) fn link_chain(text: &str) -> R<u64> {
     let bytes = match home::read_bounded(text) {
         Ok(b) => match k3::settle::settle(&b) {
             Ok(st) => return Ok(st.chain_id),

@@ -77,6 +77,7 @@ fn record_in(dir: &Path) -> R<Option<(PathBuf, Record)>> {
     let stands = crate::kept::of(dir);
     let Some((path, d)) = file_in(dir, records::RECORD)? else { return Ok(None) };
     let sealed = crate::kept::of(&path);
+    crate::round::opened();
     let rec = Record::open(&get_file(&path, d)?)?;
     if records::of_record(rec.kind) != d {
         return Err(Fault::Kind(format!("{} 封作 {},信封里是 {}", shown(&path), d.tag(), rec.kind.word())));
@@ -290,9 +291,14 @@ impl Store {
     pub fn list(&self, addr: &str, b: Box_) -> R<Vec<Record>> {
         seam::need_address(addr)?;
         let dir = records::box_dir(addr, b).map_err(sf)?;
+        crate::round::once_in("list", &dir, || self.list_in(&dir, b))
+    }
+
+    fn list_in(&self, dir: &Path, b: Box_) -> R<Vec<Record>> {
         crate::reads::listed();
+        crate::round::listed();
         let mut out = Vec::new();
-        for tok in atomic::strict_entries(&shown(&dir), seam::token_ok)? {
+        for tok in atomic::strict_entries(&shown(dir), seam::token_ok)? {
             let Some((path, rec)) = record_in(&dir.join(&tok))? else { continue };
             if records::record_name(b, &rec.id).map_err(sf)? != tok {
                 return Err(Fault::Sealed(format!("swapped · {}: 里住的是 {},目录名不是它的名", shown(&path), rec.id)));
@@ -314,7 +320,9 @@ impl Store {
         }
         let dir = records::record_dir(addr, b, id).map_err(sf)?;
         crate::kept::forget(&dir);
-        atomic::retire_dir(&shown(&dir), id)
+        let gone = atomic::retire_dir(&shown(&dir), id);
+        crate::kept::forget(&dir);
+        gone
     }
 
     pub fn put_candidates(
@@ -392,7 +400,7 @@ impl Store {
 
 pub fn identity_table(data: &str) -> R<Vec<String>> {
     records::bind(data).map_err(sf)?;
-    let reg = crate::register::read().map_err(sf)?.unwrap_or_default();
+    let reg = crate::kept::register().map_err(sf)?;
     let mut out = Vec::new();
     for row in &reg.rows {
         for seat in Role::ALL {
@@ -460,7 +468,7 @@ pub fn keys_of(data: &str, me: &str) -> Result<Vec<String>, Fault> {
     for f in former {
         add(f);
     }
-    if let (Some(a), Ok(Some(reg))) = (crate::key::Address::parse(&me), crate::register::read()) {
+    if let (Some(a), Ok(reg)) = (crate::key::Address::parse(&me), crate::kept::register()) {
         if let Some((row, seat)) = records::row_of_key(&reg, a) {
             if let (Some(root), Some(o)) = (row.address(seat), row.office(seat)) {
                 add(root.hex());
@@ -475,7 +483,7 @@ pub fn keys_of(data: &str, me: &str) -> Result<Vec<String>, Fault> {
 
 pub fn archive_of(data: &str, me: &str) -> Result<Vec<String>, Fault> {
     let keys = keys_of(data, me)?;
-    let reg = crate::register::read().ok().flatten().unwrap_or_default();
+    let reg = crate::kept::register().unwrap_or_default();
     let mut homes: Vec<std::path::PathBuf> = Vec::new();
     let mut out = Vec::new();
     for k in keys {
@@ -652,7 +660,12 @@ pub fn home_settings(data: &str, addr: &str) -> R<Option<crate::settings::Settin
         return Ok(None);
     }
     let home = crate::home::Home::open(&at).map_err(sf)?;
-    Ok(Some(filled(crate::settings::Settings::read(&home).map_err(sf)?)))
+    Ok(Some(filled(settings_in(&home)?)))
+}
+
+fn settings_in(home: &crate::home::Home) -> R<crate::settings::Settings> {
+    let at = home.dir(crate::home::Slot::Settings).join(crate::settings::FILE);
+    crate::kept::standing("settings", &at, || crate::settings::Settings::read(home)).map(|s| (*s).clone()).map_err(sf)
 }
 
 pub fn written_settings(data: &str, addr: &str) -> R<Option<crate::settings::Settings>> {
@@ -679,7 +692,7 @@ pub fn network(data: &str, addr: &str) -> R<u64> {
         return Ok(eravon_literals::constants::default_network().chain_id);
     }
     let home = crate::home::Home::open(&at).map_err(sf)?;
-    Ok(crate::chains::home_chain(&crate::settings::Settings::read(&home).map_err(sf)?))
+    Ok(crate::chains::home_chain(&settings_in(&home)?))
 }
 
 pub fn found_home(data: &str, addr: &str, chain: u64, testing: bool) -> R<()> {

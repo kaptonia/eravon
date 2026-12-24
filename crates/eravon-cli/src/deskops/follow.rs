@@ -64,8 +64,8 @@ pub fn after(o: &Opened, w: &crate::shared::Wire, listing: &[u8], at: u64, now: 
 }
 
 pub fn payable(o: &Opened, now: u64) -> bool {
-    let failed = |step: &str| o.steps.iter().any(|(n, s)| *n == step && matches!(s, State::Fail(..)));
-    !failed(PL_STEP_REVOKED) && !failed(PL_STEP_EXPIRY) && !(o.expiry != 0 && o.expiry <= now) && o.cands.iter().any(|c| c.choosable)
+    let short = |step: &str| o.steps.iter().any(|(n, s)| *n == step && *s != State::Pass);
+    !short(PL_STEP_REVOKED) && !short(PL_STEP_EXPIRY) && !(o.expiry != 0 && o.expiry <= now) && o.cands.iter().any(|c| c.choosable)
 }
 
 pub fn chosen<'a>(old: &'a Opened, tried: &'a [Opened], now: u64) -> Option<usize> {

@@ -27,6 +27,14 @@ pub fn post_call(terms_hash: &[u8; 32], listing: &[u8]) -> Result<eravon_standar
     eravon_standard::call::post(eravon_literals::constants::BOARD, terms_hash, listing).map_err(|f| (f.name(), f.detail()))
 }
 
+pub fn given(link: &str, max: Option<u64>) -> String {
+    use eravon_literals::literals as lit;
+    match (max.filter(|n| *n < lit::COUNT_MAX), link.strip_prefix(lit::PREFIX_LINK_SCHEME)) {
+        (Some(n), Some(e)) => format!("{}{e}{}{n}", lit::PREFIX_LAUNCH, lit::LAUNCH_MAX),
+        _ => link.to_string(),
+    }
+}
+
 pub fn link_of(chain_id: u64, tx: &str, document: &[u8]) -> Result<String, Why> {
     let doc = eravon_galeed::Value::Obj(vec![
         ("chainId".into(), eravon_galeed::Value::Int(chain_id)),

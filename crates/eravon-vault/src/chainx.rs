@@ -258,6 +258,16 @@ fn plain_lines(w: &Why) -> Vec<String> {
     }
 }
 
+fn headed(key: crate::lang::Key, node: &str) -> String {
+    let said = crate::lang::filln(key, &[node]);
+    if !eravon_net::withheld(node) {
+        return said;
+    }
+    let rest = said.strip_prefix(node).map(|r| r.trim_start_matches(':').trim_start()).unwrap_or(&said);
+    let mut from = rest.chars();
+    from.next().map(|c| c.to_uppercase().chain(from).collect()).unwrap_or_default()
+}
+
 pub fn said_of(w: &Why) -> String {
     use crate::lang::{filln, t, Key};
     match w {
@@ -266,9 +276,9 @@ pub fn said_of(w: &Why) -> String {
         Why::Node { node, trouble } => node_words(node, trouble),
         Why::Unreadable { node } => filln(Key::Tail094, &[node]),
         Why::Differs { node } => filln(Key::TailDiffers, &[node]),
-        Why::Scheme { node } => filln(Key::Tail093, &[node]),
-        Why::Port { node } => filln(Key::TailNodePort, &[node]),
-        Why::NotAddress { node } => filln(Key::TailNodeAddress, &[node]),
+        Why::Scheme { node } => headed(Key::Tail093, node),
+        Why::Port { node } => headed(Key::TailNodePort, node),
+        Why::NotAddress { node } => headed(Key::TailNodeAddress, node),
         Why::NotSpec { node } => filln(Key::Tail008, &[node]),
         Why::AtChain { chain, why } => format!("{chain}={}", said_of(why)),
         Why::NoHeadNode { chain } => filln(Key::Tail095, &[&chain.to_string()]),
@@ -298,6 +308,7 @@ pub fn trouble_said(url: &str, t: &rpc::Trouble) -> String {
 
 fn node_words(url: &str, t: &rpc::Trouble) -> String {
     let (what, inner) = match t {
+        rpc::Trouble::Transport(rpc::Broke::OtherChain { serves, chain, .. }) => return crate::lang::filln(crate::lang::Key::TailWrongChainNode, &[url, &serves.to_string(), &chain.to_string()]),
         rpc::Trouble::Node(e) => (crate::lang::t(crate::lang::Key::Tail089), e.clone()),
         rpc::Trouble::Transport(b @ rpc::Broke::Status { .. }) => (crate::lang::t(crate::lang::Key::Tail089), b.evidence()),
         rpc::Trouble::Transport(b @ rpc::Broke::NoKey { .. }) => (crate::lang::t(crate::lang::Key::TailRestNoKey), b.evidence()),

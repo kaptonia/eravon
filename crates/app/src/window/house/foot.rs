@@ -23,8 +23,39 @@ fn go_key(ui: &mut egui::Ui, label: &str, tone: Role, on: bool, first: bool, act
     key::show(ui, key::Key::new(label, tone).enabled(on).phase(if busy { key::Phase::Busy { frac: None } } else { key::Phase::Idle }))
 }
 
-fn foot(ui: &mut egui::Ui, k: &Keys, acting: bool) -> Pressed {
+pub(super) const SENT_FROM: [(&str, &[&str]); 22] = [
+    ("goods-gas", &["goods-save"]),
+    ("goods-leave", &["goods-leave"]),
+    ("goods-confirm", &["goods-confirm"]),
+    ("relist-ask", &["relist"]),
+    ("set-card", &["settings"]),
+    ("wl-send", &["wallet-send"]),
+    ("wl-former", &[crate::house::wallet::FORMER_SHEET]),
+    ("wl-swap", &[crate::house::swap::SWAP_SHEET]),
+    ("wl-cross", &[crate::house::cross::X_SHEET]),
+    ("flow-bridge", &[crate::house::wallet::BRIDGE_SHEET]),
+    ("wl-vault", &[crate::house::wallet::VAULT_SEND]),
+    ("bo-confirm", &["bo-act"]),
+    ("bo-dispute", &["bo-act"]),
+    ("bo-evidence", &["bo-act"]),
+    ("bo-settle", &["bo-act"]),
+    ("bo-timeout", &["bo-act"]),
+    ("bo-sweep", &["bo-act"]),
+    ("orders-refund", &["refund"]),
+    ("orders-deliver", &["deliver"]),
+    ("orders-evidence", &["evidence"]),
+    ("orders-settle", &["settle"]),
+    ("chat-evidence", &[crate::house::post::evidence::SHEET]),
+];
+
+pub(super) fn sent_from(sheet: &str) -> &'static [&'static str] {
+    SENT_FROM.iter().find(|(id, _)| *id == sheet).map_or(&[], |(_, s)| s)
+}
+
+fn foot(ui: &mut egui::Ui, k: &Keys, stands: Acting) -> Pressed {
     let mut p = Pressed::default();
+    let acting = stands != Acting::No;
+    let leaves = stands == Acting::Gone;
     for (i, (label, tone, on)) in k.go.iter().enumerate() {
         if go_key(ui, label, *tone, *on, i == 0, acting).clicked() {
             p.hit = Some(i);
@@ -34,7 +65,8 @@ fn foot(ui: &mut egui::Ui, k: &Keys, acting: bool) -> Pressed {
         p.back = foot_key(ui, &k.finish);
     }
     if !k.cancel.is_empty() {
-        p.back |= foot_leave(ui, &k.cancel, true);
+        let close = crate::house::i18n::t(crate::house::i18n::Key::ToastClose);
+        p.back |= foot_leave(ui, if leaves { &close } else { &k.cancel }, true);
     }
     let leaving = k.cancel.is_empty() && k.finish.is_empty();
     for (i, (label, tone, on)) in k.left.iter().enumerate() {
@@ -46,7 +78,10 @@ fn foot(ui: &mut egui::Ui, k: &Keys, acting: bool) -> Pressed {
         p.picked = foot_pick(ui, salt, *kind);
         picked_beside(ui, &k.picked);
     }
-    if !k.note.0.is_empty() {
+    if leaves {
+        let said = crate::house::i18n::t(crate::house::i18n::Key::SheetLeavingNote);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| eravon_ui::house::foot_line(ui, &said, false));
+    } else if !k.note.0.is_empty() {
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| eravon_ui::house::foot_line(ui, &k.note.0, k.note.1));
     }
     p
@@ -76,6 +111,13 @@ impl Win {
         keys.pick = pick.map(|(s, k)| (s.to_string(), k));
     }
 
+    pub(super) fn page_foot(ui: &mut egui::Ui, leave: (&str, Role, bool), doing: impl FnOnce(&mut egui::Ui)) -> bool {
+        eravon_ui::formparts::page_bar(ui, |ui| {
+            doing(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, leave.0, leave.1, leave.2).clicked()).inner
+        })
+    }
+
     pub(super) fn sheet_pick_as<B>(ctx: &egui::Context, spec: sheet::Spec<'_>, body: impl FnOnce(&mut egui::Ui, &mut Keys) -> B) -> (B, Option<usize>, bool) {
         let (body, p, esc) = Self::sheet_footed(ctx, spec, None, body);
         if let Some((salt, path)) = p.picked {
@@ -92,8 +134,8 @@ impl Win {
 
     fn sheet_footed<B>(ctx: &egui::Context, spec: sheet::Spec<'_>, take: Option<crate::platform::Pick>, body: impl FnOnce(&mut egui::Ui, &mut Keys) -> B) -> (B, Footed, bool) {
         let mut keys = Keys::default();
-        let acting = sheet_acting(ctx);
         let id = spec.id.to_string();
+        let (acting, sheet) = (sheet_acting(ctx, &id), id.clone());
         let out = sheet::show(ctx, spec, &mut keys, body, |ui, k| {
             if let Some(kind) = take {
                 k.pick = Some((id, kind));
@@ -101,6 +143,9 @@ impl Win {
             let p = foot(ui, k, acting);
             Footed { hit: p.hit, back: p.back, picked: p.picked.and_then(|path| k.pick.as_ref().map(|(salt, _)| (salt.clone(), path))) }
         });
+        if (out.foot.back || out.esc) && !sent_from(&sheet).is_empty() {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new(SHEET_LEFT), sheet));
+        }
         (out.body, out.foot, out.esc)
     }
 }
@@ -167,6 +212,23 @@ mod tests {
     }
 
     #[test]
+    fn once_its_send_has_left_a_sheet_offers_close_and_says_so_and_no_other_sheet_does() {
+        let shown = |id: &'static str| {
+            let l = laid(id, |ctx| {
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new(super::super::SHEET_GONE), vec!["goods-save"]));
+                let _ = Win::sheet_pick(ctx, id, eravon_ui::metrics::MODAL_W, |ui, keys| {
+                    Win::sheet_head(ui, "a sheet", "");
+                    Win::sheet_keys(keys, &w(Lang::En, K::CfBack), Some((&w(Lang::En, K::GoodsPublish), Role::Primary, true)));
+                });
+            });
+            l.keys[0].0.clone()
+        };
+        crate::house::i18n::set(Lang::En);
+        assert_eq!(shown("goods-gas"), w(Lang::En, K::ToastClose), "victim: one who presses Cancel on a send that has left and believes it stopped");
+        assert_eq!(shown("wl-send"), w(Lang::En, K::CfBack), "another sheet's own Cancel is its own");
+    }
+
+    #[test]
     fn cancel_stands_alone_at_the_lower_left_of_every_sheet() {
         use crate::platform::Pick;
         type Fill = fn(&mut Keys, Lang);
@@ -222,6 +284,25 @@ mod tests {
             });
         });
         stands_alone(lang, "own keys", &l, 3);
+    }
+
+    #[test]
+    fn the_foot_of_a_whole_page_keeps_its_leaving_key_at_the_left() {
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        let mut said = Vec::new();
+        for _ in 0..3 {
+            let out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let _ = Win::page_foot(ui, ("leave", Role::Secondary, true), |ui| {
+                    let _ = key::key(ui, "publish", Role::Primary, true);
+                });
+            });
+            said.clear();
+            out.shapes.iter().for_each(|c| words(&c.shape, &mut said));
+        }
+        let x = |w: &str| said.iter().find(|(t, _)| t == w).map(|(_, at)| at.x).expect("drawn");
+        assert!(x("leave") < 120.0 && x("publish") > 780.0, "victim: one who reaches for Publish and leaves the page: {} {}", x("leave"), x("publish"));
     }
 
     #[test]

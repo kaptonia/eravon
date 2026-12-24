@@ -21,6 +21,13 @@ pub(super) struct KeySend<'a> {
     pub last: Option<String>,
 }
 
+impl KeySend<'_> {
+    pub fn gone(&self, e: &eravon_goods::goods::Fault, id: &str) -> Option<String> {
+        let kept = || eravon_goods::goods::sent_tx(&self.c.data, self.who, id);
+        self.last.clone().or_else(|| if e.said().0 == eravon_goods::goods::E_SENT_UNREAD { kept() } else { None })
+    }
+}
+
 impl eravon_goods::goods::Sender for KeySend<'_> {
     fn send(&mut self, call: &a1::call::Call) -> Result<String, (String, String)> {
         if !crate::send::asked(self.f) {
@@ -105,14 +112,19 @@ fn sent_each(c: &Ctx, f: &Flags, how: Sending) -> R<Out> {
             let mut s = KeySend { c, f, w: &w, who: &who, rows: Vec::new(), held: None, last: None };
             let mut rows: Vec<(&'static str, Out)> = Vec::new();
             let r2 = match how {
-                Sending::Post => eravon_goods::goods::post(&g, &r.id, &mut s).map(|p| vec![("expiry", Out::N(p.expiry)), ("link", Out::S(p.link)), ("postedHash", Out::S(p.hash)), ("postedTx", Out::S(p.tx)), ("sent", Out::B(true))]),
+                Sending::Post => eravon_goods::goods::post(&g, &r.id, &mut s).map(|p| {
+                    let max = eravon_goods::goods::load(&c.data, &who, &r.id).ok().and_then(|d| d.max_count);
+                    let mut x = call_rows(Some(&p.link), max);
+                    x.extend([("expiry", Out::N(p.expiry)), ("link", Out::S(p.link)), ("postedHash", Out::S(p.hash)), ("postedTx", Out::S(p.tx)), ("sent", Out::B(true))]);
+                    x
+                }),
                 Sending::Revoke => eravon_goods::goods::revoke(&g, &r.id, &mut s).map(|tx| vec![("revoked", Out::S(tx)), ("sent", Out::B(true))]),
             };
             match r2 {
                 Ok(x) => rows.extend(x),
                 Err(eravon_goods::goods::Fault::Unsent { name, .. }) if name == NOT_SENT => rows.extend(held_rows(&s.held)),
                 Err(e) => {
-                    out = s.last.clone();
+                    out = s.gone(&e, &r.id);
                     return Err(goods_down(e));
                 }
             }
@@ -277,6 +289,14 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
             set(&c.data, &c.writer, &who, c.now, i, on).map_err(goods_down)?;
         }
     }
+    if let Some(v) = f.one("--max-count") {
+        if !d.set(eravon_goods::draft::MAX_COUNT, v) {
+            return Err(Fault::Down { layer: "S1", token: crate::deskops::launch::E_COUNT_FORM.into(), why: format!("--max-count is 1 to {}: {v}", eravon_literals::literals::COUNT_MAX) });
+        }
+        if let Some(i) = id.as_deref().filter(|i| eravon_goods::goods::on_disk(&c.data, &who, i)) {
+            eravon_goods::opening::set_max_count(&c.data, &c.writer, &who, c.now, i, d.max_count).map_err(goods_down)?;
+        }
+    }
     let limit_down = |(token, why): eravon_watch::Why| Fault::Down { layer: "S1", token, why };
     if let Some(v) = f.one("--limit-orders") {
         if !d.set(eravon_goods::draft::LIMIT_ORDERS, v) {
@@ -335,7 +355,7 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
                                 Err(eravon_goods::goods::Fault::Unsent { name, .. }) if name == NOT_SENT => post_rows.extend(held_rows(&s.held)),
                                 Err(eravon_goods::goods::Fault::Proposes(_)) => proposed = true,
                                 Err(e) => {
-                                    gone.extend(s.last.clone().map(|tx| (x.chain, tx)));
+                                    gone.extend(s.gone(&e, &sv.id).map(|tx| (x.chain, tx)));
                                     out = Err(goods_down(e));
                                 }
                             }
@@ -448,7 +468,7 @@ fn sent_cells(post_rows: &[(&'static str, Out)]) -> Vec<(&'static str, Out)> {
 fn saved_rows(sv: &eravon_goods::goods::Saved, d: &eravon_goods::draft::Draft) -> Vec<(&'static str, Out)> {
     let (state, state_detail) = sv.link_state.clone().unwrap_or_default();
     let (refused, refused_detail) = sv.company_refused.clone().unwrap_or_default();
-    vec![
+    let mut rows = vec![
         ("companyRefused", Out::S(refused)),
         ("companyRefusedDetail", Out::S(refused_detail)),
         ("draft", Out::B(sv.draft)),
@@ -466,7 +486,15 @@ fn saved_rows(sv: &eravon_goods::goods::Saved, d: &eravon_goods::draft::Draft) -
         })),
         ("termsHash", Out::S(sv.terms_hash.clone().unwrap_or_default())),
         ("version", Out::N(sv.version)),
-    ]
+    ];
+    rows.extend(call_rows(sv.link.as_deref(), d.max_count));
+    rows
+}
+
+fn call_rows(link: Option<&str>, max: Option<u64>) -> Vec<(&'static str, Out)> {
+    let Some(n) = max else { return Vec::new() };
+    let call = link.map(|l| ("call", Out::S(eravon_goods::link::given(l, max))));
+    call.into_iter().chain([(eravon_goods::draft::MAX_COUNT, Out::N(n))]).collect()
 }
 
 pub(super) fn fee_out(f: &eravon_goods::resolve::Fee) -> Out {
@@ -511,10 +539,11 @@ pub(super) fn product_qr(c: &Ctx, f: &Flags) -> R<Out> {
         };
         return Err(Fault::Down { layer: "S1", token: name.to_string(), why });
     };
-    let side = eravon_goods::link::qr_png(&link.link, &out)
+    let given = eravon_goods::link::given(&link.link, v.draft.max_count);
+    let side = eravon_goods::link::qr_png(&given, &out)
         .map_err(|(n, d)| Fault::Down { layer: "S1", token: n, why: d })?;
     Ok(ok(vec![
-        ("bytes", Out::N(link.link.len() as u64)),
+        ("bytes", Out::N(given.len() as u64)),
         ("budget", Out::N(eravon_literals::constants::QR_BYTE_BUDGET as u64)),
         ("chainId", Out::N(piece.chain)),
         ("id", Out::S(id)),
@@ -609,6 +638,7 @@ pub(super) fn product_show(c: &Ctx, f: &Flags) -> R<Out> {
                 }
                 if let Ok(v) = eravon_goods::goods::view(&c.data, &who, &x.id, c.now) {
                     m.push(("link", Out::S(v.current_link().map(|l| l.link.clone()).unwrap_or_default())));
+                    m.extend(call_rows(v.current_link().map(|l| l.link.as_str()), v.draft.max_count));
                     m.push(("linkState", Out::S(v.link_state.clone())));
                     m.push(("linksEnded", Out::N(v.rekeyed as u64)));
                 }

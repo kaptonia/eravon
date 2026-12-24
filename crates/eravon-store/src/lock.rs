@@ -133,6 +133,10 @@ pub fn writer_path(held: Option<&Lock>) -> Option<&std::path::Path> {
     held.filter(|l| l.mode().writable()).map(|l| l.path())
 }
 
+pub fn turn_free(home: &Home) -> bool {
+    take(home).is_ok_and(|l| l.mode() != Mode::Reader)
+}
+
 pub fn take(home: &Home) -> Result<Lock, Fault> {
     let path = path_of(home);
     let t = writer::take(home.root(), &crate::writer::machine_dir()?)?;

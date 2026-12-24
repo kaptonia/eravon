@@ -457,26 +457,24 @@ fn summary(t: &Auto, table: &Table, p: &Plan, side: Side, keys: &[String]) -> Re
 fn build(t: &Auto, table: &Table, p: &Plan, side: Side, keys: &[String]) -> Result<Summary, a2::fault::Fault> {
     match p.seat {
         Seat::Seller => {
+            let mut rows = Vec::new();
             if !p.wallet {
                 let _ = crate::house::home::Home::open_on(&p.data, &p.me, table.on);
                 let _ = crate::house::seller::Goods::read_on(&p.data, &p.me, table.on, p.now);
                 let _ = eravon_cands::view::list_on(&p.data, &p.me, &eravon_watch::wire_parts(&p.data, &p.me, table.on), &[], p.now, &[]);
-                let _ = crate::house::orders::Orders::table_only_on(&p.data, &p.me, table.on);
-                let _ = crate::house::export::Export::open(&p.session, &p.data, &p.me, false);
+                rows = crate::house::orders::Orders::table_only_on(&p.data, &p.me, table.on).table.and_then(Result::ok).unwrap_or_default();
                 let _ = crate::house::settings::gas_on(&p.data, &p.me, table.on);
             }
-            let mut w = crate::house::wallet::Wallet::open(&p.session, &p.data, &p.me, true);
+            let mut w = crate::house::wallet::Wallet::open_on(&p.session, &p.data, &p.me, table.on, crate::house::wallet::pairs_of(rows.iter()));
             if !p.wallet {
-                w.read_vault(&p.data, &p.me);
+                w.read_vaults(&p.data, &p.me, &[table.on]);
             }
         }
         Seat::Buyer => {
-            let _ = crate::house::buyer_home::BHome::open_on(&p.session, &p.data, &p.me, table.on);
-            if !p.wallet {
-                let _ = crate::house::buyer_orders::BOrders::load(&p.session, &p.data, &p.me);
-                let _ = crate::house::export::Export::open(&p.session, &p.data, &p.me, true);
-            }
-            let _ = crate::house::wallet::Wallet::open(&p.session, &p.data, &p.me, false);
+            let bo = (!p.wallet).then(|| crate::house::buyer_orders::BOrders::load_on(&p.session, &p.data, &p.me, table.on));
+            let pairs = crate::house::wallet::pairs_of(bo.iter().flat_map(|b| b.rows.iter().flatten().flatten()).map(|r| &r.row));
+            let _ = crate::house::buyer_home::BHome::open_with(&p.session, &p.data, &p.me, table.on, bo);
+            let _ = crate::house::wallet::Wallet::open_on(&p.session, &p.data, &p.me, table.on, pairs);
         }
     }
     summary(t, table, p, side, keys)
@@ -598,7 +596,7 @@ fn run_in(table: &Table, p: &Plan, prior: Option<Book>) -> Pass {
         return fail(out, void());
     }
     let mine_only = |x: &&a2::recall::Track| only.as_ref().is_none_or(|i| x.rest.to_ascii_lowercase().contains(i));
-    out.from = store.tracks.iter().filter(mine_only).map(|x| x.next_from(from_of)).min();
+    out.from = store.tracks.iter().filter(mine_only).map(|x| x.next_from(chain_id, h, from_of)).min();
     let carried = match &only {
         None => store.extend(&t, table, from_of),
         Some(i) => {
@@ -728,18 +726,29 @@ pub const SYNC_SAID_SECS: u64 = 3;
 pub struct Trip {
     pub started: u64,
     due: bool,
+    since: Option<std::time::Instant>,
 }
+
+pub const DRAW_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Trip {
     pub fn begun(at: u64) -> Trip {
-        Trip { started: at, due: false }
+        Trip { started: at, due: false, since: None }
     }
 
     pub fn landed(&mut self, fresh: bool) {
         self.due |= fresh;
+        if self.due {
+            self.since.get_or_insert_with(std::time::Instant::now);
+        }
+    }
+
+    pub fn take_waited(&mut self, wait: std::time::Duration) -> bool {
+        self.since.is_some_and(|at| at.elapsed() >= wait) && self.take_due()
     }
 
     pub fn take_due(&mut self) -> bool {
+        self.since = None;
         std::mem::take(&mut self.due)
     }
 }
@@ -773,7 +782,7 @@ pub(crate) fn start_carrying(name: &str, work: impl FnOnce() + Send + 'static) -
     crate::task::start_named(name, move || eravon_chain::action::within(held, work))
 }
 
-fn leg_off(leg: Leg, within: std::time::Duration, reading: Arc<std::sync::Mutex<Vec<(String, u64)>>>, me: String, tx: std::sync::mpsc::Sender<Back>) -> bool {
+fn leg_off(leg: Leg, within: std::time::Duration, reading: Arc<std::sync::Mutex<Vec<(String, u64)>>>, me: String, round: Arc<eravon_vault::round::Round>, tx: std::sync::mpsc::Sender<Back>) -> bool {
     let (chain, name) = (leg.table.on, leg.name.clone());
     let started = start_carrying("sync-leg", move || {
         let each = vec![eravon_chain::endpoints::Each::new(chain, leg, Some(within))];
@@ -784,7 +793,7 @@ fn leg_off(leg: Leg, within: std::time::Duration, reading: Arc<std::sync::Mutex<
                     r.push((me.clone(), chain));
                 }
                 let _done = InRead(reading.clone(), me.clone(), chain);
-                Ok::<_, ()>(crate::house::sync::read(leg.table, leg.refresh))
+                Ok::<_, ()>(eravon_vault::round::within(&round, || crate::house::sync::read(leg.table, leg.refresh)))
             },
             |_, _| {},
         );
@@ -796,10 +805,11 @@ fn leg_off(leg: Leg, within: std::time::Duration, reading: Arc<std::sync::Mutex<
 
 fn trip_in(legs: Vec<Leg>, within: std::time::Duration, reading: Arc<std::sync::Mutex<Vec<(String, u64)>>>, me: String, more: More, live: &dyn Fn() -> bool, land: &mut Landing<'_>) {
     let (tx, rx) = std::sync::mpsc::channel::<Back>();
+    let round = eravon_vault::round::Round::begin();
     let mut out = 0usize;
     let off = |leg: Leg, out: &mut usize, land: &mut Landing<'_>| {
         let (chain, name) = (leg.table.on, leg.name.clone());
-        if leg_off(leg, within, reading.clone(), me.clone(), tx.clone()) {
+        if leg_off(leg, within, reading.clone(), me.clone(), round.clone(), tx.clone()) {
             *out += 1;
         } else {
             land(chain, name, None, Some(a2::fault::Fault::Unread(format!("链 {chain} 那一趟读起不了线程"))), false);
@@ -892,7 +902,7 @@ pub fn unlanded(sh: &mut crate::house::shell::Shell, chain: u64, cause: Cause, o
 
 pub fn land(sh: &mut crate::house::shell::Shell, chain: u64, data: &str, mut p: Pass) {
     if p.keep && let Some(b) = &p.book {
-        p.stored = crate::house::book::keep(data, b).is_ok();
+        p.stored = crate::house::book::keep_moved(data, b).is_ok();
     }
     let o = sh.on_mut(chain);
     if let Some(b) = p.book {
@@ -998,5 +1008,9 @@ mod trip_tests {
         assert!(!t.take_due(), "a chain that brought nothing new does not redraw");
         t.landed(true);
         assert!(t.take_due(), "a later chain draws on its own landing");
+        t.landed(true);
+        assert!(!t.take_waited(std::time::Duration::from_secs(60)), "victim: a window left open that rereads its pages once for every chain of every round");
+        assert!(t.take_waited(std::time::Duration::ZERO), "one whose orders on a quick chain wait behind a chain that cannot be read: drawn once the wait is over");
+        assert!(!t.take_waited(std::time::Duration::ZERO) && !t.take_due(), "and not again at the end of the round");
     }
 }

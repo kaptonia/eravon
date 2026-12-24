@@ -16,6 +16,9 @@
         inherit system;
         overlays = [ rust-overlay.overlays.default ];
       }));
+      three = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
+      small = nixpkgs.lib.fileContents ./crates/eravon-os/small-version;
+      version = three + (if small == "0" then "" else ".${small}");
     in {
       packages = forAll (pkgs:
         let
@@ -28,7 +31,7 @@
         in rec {
           eravon = rustPlatform.buildRustPackage {
             pname = "eravon";
-            version = "0.1.5";
+            inherit version;
             src = self;
             cargoLock.lockFile = ./Cargo.lock;
             # The same build as packaging/linux/build.sh: both shipped crates, with the system notifier.

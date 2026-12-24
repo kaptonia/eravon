@@ -5,6 +5,8 @@ use eravon_casepost::letter::{self, Type};
 use eravon_casepost::transcript::{Paper, Params, Person};
 use eravon_literals::json::Out;
 
+pub const SHEET: &str = "chat-evidence";
+
 fn words(line: &eravon_casepost::letter::Line, title: &str) -> Vec<(String, String)> {
     use crate::house::i18n::{t, Key};
     let line_name = if *line == eravon_casepost::letter::Line::Group { t(Key::MsgLineAll) } else { t(Key::PlCands) };
@@ -377,19 +379,13 @@ fn listed_at(files: &[(String, Vec<u8>)], at: &At<'_>) -> Result<eravon_dispute:
 }
 
 fn lodged(x: &super::page::Ask, ctx: &eravon_cli::home::Ctx, flags: &eravon_cli::shared::Flags, w: &eravon_cli::shared::Wire, lodge: &eravon_cli::shared::Lodge<'_>) -> Result<Out, String> {
-    match x.seat {
-        eravon_store::vault::Seat::Buyer => {
-            let opts = eravon_cli::send::Opts::of(flags).map_err(fault_of)?;
-            let k = eravon_wallet::tx::Keep { data: &x.data, writer: crate::house::seam::WRITER, owner: &x.me };
-            let key = || x.s.own_key(&x.me, &x.me).map_err(|e| eravon_cli::fault::Fault::Arg(format!("{}:{}", e.name(), e.detail())));
-            let tag = eravon_wallet::tx::Tag::of(eravon_wallet::tx::Kind::Commit, lodge.instance);
-            let still = || true;
-            let mut send = buyer_sender(&k, w, &x.me, &key, &opts, &tag, &still);
-            eravon_cli::shared::evidence_commit(ctx, flags, w, lodge, eravon_cli::shared::Via::Given(&mut send))
-        }
-        eravon_store::vault::Seat::Seller => eravon_cli::shared::evidence_commit(ctx, flags, w, lodge, eravon_cli::shared::Via::Cli),
-    }
-    .map_err(fault_of)
+    let opts = eravon_cli::send::Opts::of(flags).map_err(fault_of)?;
+    let k = eravon_wallet::tx::Keep { data: &x.data, writer: crate::house::seam::WRITER, owner: &x.me };
+    let key = || x.s.own_key(&x.me, &x.me).map_err(|e| eravon_cli::fault::Fault::Arg(format!("{}:{}", e.name(), e.detail())));
+    let tag = eravon_wallet::tx::Tag::of(eravon_wallet::tx::Kind::Commit, lodge.instance);
+    let still = || true;
+    let mut send = buyer_sender(&k, w, &x.me, &key, &opts, &tag, &still);
+    eravon_cli::shared::evidence_commit(ctx, flags, w, lodge, eravon_cli::shared::Via::Given(&mut send)).map_err(fault_of)
 }
 
 

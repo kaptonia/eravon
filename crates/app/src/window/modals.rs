@@ -91,6 +91,7 @@ impl Win {
         self.id_sheets(ctx, now);
         self.cli_sheet(ctx, now);
         self.pass_sheet(ctx, now);
+        self.pass_drop_sheet(ctx, now);
         self.pick_which_sheet(ctx);
     }
 

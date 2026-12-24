@@ -67,6 +67,16 @@ fn once_the_seller_changed_the_key_no_link_sent_before_takes_a_new_order_on_any_
         let shown = opened(&buyer, &s, link);
         assert_eq!(shown.out.member("choosable").and_then(|c| c.as_arr()).map(Vec::len), Some(0), "{what}: {}", shown.text);
     }
+    let (v, link) = &rows[0].1;
+    s.board.lock().unwrap().revoked.push(hex(&eravon_terms::doc::terms_hash(&v.terms)));
+    let fresh = Home::new("rekeyed-later-buyer");
+    let ran = fresh.run(&["buyer-open", "--data", fresh.data_s(), "--writer", "t", "--now", LATER, "--passcode", PIN, "--chain", "1", "--endpoint", &s.url, "--log-index", &s.url, "--link", link], |_| {});
+    let text = format!("{}{}", ran.text, ran.err);
+    assert!(ran.code != 0 && text.contains(RETIRED) && !text.contains("E_V_PRECHECK"), "victim: a buyer told only that the terms are withdrawn, who does not know to ask for the new link: {text}");
+    s.board.lock().unwrap().current.clear();
+    let ran = fresh.run(&["buyer-open", "--data", fresh.data_s(), "--writer", "t", "--now", LATER, "--passcode", PIN, "--chain", "1", "--endpoint", &s.url, "--log-index", &s.url, "--link", link], |_| {});
+    assert!(ran.code != 0 && ran.text.contains("revoked"), "with the key in office, withdrawn is what it is: {}", ran.text);
+    s.board.lock().unwrap().revoked.clear();
     let by_next = |d: &[u8; 32]| eravon_terms::sig::sign_secp256k1(&THIEF, d).expect("signs");
     let next = by_next(&[1; 32]).1.to_ascii_lowercase();
     s.board.lock().unwrap().current = vec![(me.clone(), next.clone())];

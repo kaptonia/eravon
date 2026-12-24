@@ -19,6 +19,8 @@ mod evidence_live;
 #[cfg(test)]
 mod door_live;
 #[cfg(test)]
+mod door_told;
+#[cfg(test)]
 mod seat_live;
 
 use eravon_casepost::letter::Case;

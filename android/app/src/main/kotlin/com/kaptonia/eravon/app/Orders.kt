@@ -228,7 +228,7 @@ private fun OrderHead(ui: Ui, o: JSONObject, card: JSONObject?, budget: JSONObje
     val amount = h.optString("amount")
     val meta2 = h.optString("placed")
     val meta = budget?.optString("sub") ?: card?.optString("deadline") ?: ""
-    val warn = budget?.optString("form") in setOf("lapsed", "short")
+    val warn = budget?.optString("form") in setOf("lapsed", "short", "stageOff")
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp)) {
         Text(h.optString("title"), fontSize = 22.sp, lineHeight = 28.sp)
         TagLine(listOf(h.optString("say") to h.optString("shade"), (card?.text("past") ?: "") to "grey"), Modifier.padding(top = 4.dp))
@@ -350,8 +350,10 @@ private fun DisputeTab(host: Host, act: MainActivity, o: JSONObject) {
         Empty(w("BoNoDispute"))
         return
     }
-    Head(w("OrdersClaimSection"))
-    KvList(d.arr("rows"))
+    if (d.has("rows")) {
+        Head(w("OrdersClaimSection"))
+        KvList(d.arr("rows"))
+    } else Empty(w("BoNoDispute"))
     val seal = d.obj("seal") ?: JSONObject()
     Head(w("SealSection"))
     val ui = host.ui
@@ -411,6 +413,7 @@ private fun OrderSheets(host: Host, act: MainActivity, o: JSONObject) {
         FaceOwns(ui, "order:sheet")
         BottomSheet(onClose, title) {
             body()
+            if (sheet != "receipt") SaidNote(o.obj("said"))
             Trouble(ui.troubleOn("order:sheet"), inset = false)
         }
     }
@@ -433,7 +436,7 @@ private fun OrderSheets(host: Host, act: MainActivity, o: JSONObject) {
             SaidNote(k.obj("said"))
             val kits = k.arr("list").objects()
             if (kits.isEmpty() && k.has("none")) Text(k.optString("none"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
-            for (kit in kits) Item(kit.optString("id"), sub = kit.optString("sub"), onClick = { ui.evKit = if (ui.evKit == kit.optString("id")) null else kit.optString("id") }, leading = { RadioButton(selected = ui.evKit == kit.optString("id"), onClick = null) })
+            for (kit in kits) Item(kit.optString("name"), sub = kit.optString("sub"), onClick = { ui.evKit = if (ui.evKit == kit.optString("id")) null else kit.optString("id") }, leading = { RadioButton(selected = ui.evKit == kit.optString("id"), onClick = null) })
             Item(w("PickFile"), sub = ui.evPath?.name ?: "", lead = Sym.attachFile, onClick = { act.pick { p -> if (p != null) ui.evPath = p } })
             Item(w("PhonePickFolder"), lead = Sym.folderOpen, onClick = { act.pickFolder { p -> if (p != null) ui.evPath = p } })
             Line(w("BoNote"), ui.evNote, { ui.evNote = it }, modifier = Modifier.padding(top = 8.dp))
@@ -468,9 +471,9 @@ private fun OrderSheets(host: Host, act: MainActivity, o: JSONObject) {
     }
     o.obj("handed")?.let { h ->
         Sheet(w("BoHandedTitle"), { close("handed") }) {
-            SheetKv("to", h.optString("to"), mono = true)
-            SheetKv("data", h.optString("data"), mono = true)
-            SheetKeys(w("OrdersCopy"), { act.copy(h.optString("data")) })
+            SheetKv(w("OrdersSigHint"), h.optString("sig"), mono = true)
+            Text(h.optString("how"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SheetKeys(w("BoCopySig"), { act.copy(h.optString("sig")) }, back = w("ToastClose"), onBack = { close("handed") })
         }
     }
     if (sheet == "receipt") {

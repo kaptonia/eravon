@@ -115,7 +115,11 @@ impl Win {
                 let by_key_file = |me: &mut Self, ui: &mut egui::Ui, first_pin: &mut bool, act: &mut Option<Action>| {
                     let title = t(if me.ux.pin_again.is_empty() { Key::WizPinTitle } else { Key::PinAgain });
                     let again = me.ux.row_turn(now);
+                    let was = me.ux.pin_ks_path.clone();
                     let row = file_way(ui, &mut me.ux.pin_ks_path, &mut me.ux.pin_ks_pw, &mut me.ux.gate_file_ready, &mut me.ux.pin, len, me.ux.pin_shake, t(Key::GateDropKeyFile), t(Key::GateFilePassword), title, busy, again);
+                    if me.ux.pin_ks_path != was {
+                        me.ux.gate_trouble = None;
+                    }
                     if row.full && me.ux.pin_again.is_empty() {
                         *first_pin = true;
                     } else if row.full && !busy {
@@ -135,10 +139,10 @@ impl Win {
                     fold::fold(ui, "gate-keystore", t(Key::PinByFile), |ui| by_key_file(self, ui, &mut first_pin, &mut act));
                 }
                 gate_keys(ui, around, |ui| {
-                    if !locked_out && key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked() {
+                    if !locked_out && foot_cancel(ui, true) {
                         self.ux.gate_back();
                     }
-                    from_backup = lead_key(ui, t(Key::BackupRestoreTitle), Role::Plain, !busy);
+                    from_backup = key::key(ui, t(Key::BackupRestoreTitle), Role::Plain, !busy).clicked();
                 });
             });
         });
@@ -215,14 +219,7 @@ fn gate_head(ui: &mut egui::Ui, title: &str) -> f32 {
 
 fn gate_keys(ui: &mut egui::Ui, gap: f32, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(gap);
-    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), tk::KEY_H), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = tk::S2;
-        add(ui)
-    });
-}
-
-fn lead_key(ui: &mut egui::Ui, text: &str, role: Role, enabled: bool) -> bool {
-    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, text, role, enabled).clicked()).inner
+    sheet::page_keys_here(ui, add);
 }
 
 fn words_way(ui: &mut egui::Ui, words: &mut [crate::secret::Secret; 12], was_full: &mut bool, pin: &mut crate::secret::Secret, len: usize, shake: Option<f64>, title: &str, row_on: bool, again: bool) -> Option<pin::PinRow> {

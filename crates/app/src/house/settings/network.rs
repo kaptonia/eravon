@@ -31,13 +31,22 @@ pub fn zk_state(home: &str, manual: &str) -> ZkState {
     }
 }
 
-pub fn zk_kits(home: &str, manual: &str, on: bool) -> Result<Vec<(String, String, u64)>, crate::house::seller::Said> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kit {
+    pub id: String,
+    pub note: String,
+    pub count: u64,
+    pub created: u64,
+    pub path: String,
+}
+
+pub fn zk_kits(home: &str, manual: &str, on: bool) -> Result<Vec<Kit>, crate::house::seller::Said> {
     use crate::house::seller::Said;
     if !on {
         return Err(Said::bad(crate::house::orders::ZK_OFF, String::new()));
     }
     match eravon_zikaron::survey(home, Some(manual)) {
-        Ok(s) => Ok(s.kits.into_iter().map(|k| (k.id, k.note_md, k.contents.len() as u64)).collect()),
+        Ok(s) => Ok(s.kits.into_iter().map(|k| Kit { id: k.id, note: k.note_md, count: k.contents.len() as u64, created: k.created, path: k.path }).collect()),
         Err(e) => Err(match zk_fold(e) {
             ZkState::Absent { name, detail } => Said { tone: crate::house::seller::Tone::Note, name, detail },
             ZkState::Bad { name, detail } => Said::bad(&name, detail),

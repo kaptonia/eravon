@@ -137,6 +137,10 @@ pub struct Sealed {
     pub files: Vec<String>,
 }
 
+pub fn listed(manifest: &[u8]) -> Option<u64> {
+    k6::sheet::check(manifest).ok().map(|m| m.files.len() as u64)
+}
+
 pub fn export(o: &Origins, manifest: &[u8], seats: &[Pick], dir: &str) -> Result<Sealed, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     let to = recipient(seats)?;

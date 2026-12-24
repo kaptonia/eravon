@@ -17,7 +17,7 @@ pub fn of_landed(o: &crate::task::Outcome) -> Option<Notice> {
 
 pub fn quiet(o: &crate::task::Outcome) -> bool {
     use crate::landing::OnOk;
-    o.result.is_ok() && (crate::landing::of(o.kind).ok == OnOk::Quiet || o.stale)
+    (o.stale && o.cut_short) || o.result.is_ok() && (crate::landing::of(o.kind).ok == OnOk::Quiet || o.stale)
 }
 
 pub fn self_checked(r: &crate::probe::Report) -> Notice {
@@ -30,6 +30,14 @@ pub fn self_checked(r: &crate::probe::Report) -> Notice {
 
 #[cfg(test)]
 mod self_check {
+    #[test]
+    fn a_reading_cut_short_for_a_lock_or_another_home_is_told_as_nothing_and_one_that_failed_still_is() {
+        use crate::fault::{Fault, Known};
+        let landed = |stale: bool, cut_short: bool| super::quiet(&crate::task::Outcome { kind: crate::task::Kind::Home, serial: 1, result: Err(Fault::known(Known::Unreachable, String::new())), epoch: 0, stale, earlier: stale, nodes: 0, renoded: false, cut_short, part: false });
+        assert!(landed(true, true), "victim: one who locked the window and is told a node did not answer");
+        assert!(!landed(true, false) && !landed(false, false) && !landed(false, true));
+    }
+
     #[test]
     fn the_self_check_says_all_good_only_when_nothing_is_missing() {
         let report = |missing: Vec<&'static str>| crate::probe::Report { faces: Vec::new(), missing, sink: String::new(), trace_lines: None, marks: 0 };

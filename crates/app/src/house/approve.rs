@@ -8,6 +8,7 @@ pub struct Held {
     pub open_until: Option<u64>,
     pub home: Option<std::path::PathBuf>,
     pub approved: bool,
+    pub about: Vec<(String, String)>,
 }
 
 pub struct Told {
@@ -16,7 +17,10 @@ pub struct Told {
     pub answer: std::sync::mpsc::Receiver<Reply>,
     pub req: Request,
     pub home: Option<std::path::PathBuf>,
+    pub about: Vec<(String, String)>,
     pub back: Option<std::sync::mpsc::Sender<Reply>>,
+    pub waited: bool,
+    pub(crate) asker: crate::door::Asker,
 }
 
 fn home_of(shell: &Shell) -> Option<std::path::PathBuf> {
@@ -58,10 +62,24 @@ fn queue(shell: &mut Shell, a: Asked) {
     }
     let home = home_of(shell);
     let ask = card_quote(&a.req);
-    shell.desk.door_held.push_back(Held { asked: a, open_until, home, approved: false });
+    let about = about(shell, &a.req);
+    shell.desk.door_held.push_back(Held { asked: a, open_until, home, approved: false, about });
     if let Some(ask) = ask {
         let _ = crate::house::exec::run(shell, &ask);
     }
+}
+
+fn about(shell: &Shell, q: &Request) -> Vec<(String, String)> {
+    use crate::house::i18n::{t, Key};
+    let Some((seat, verb)) = eravon_cli::verbwire::split(&q.verb) else { return Vec::new() };
+    let seat = if seat == eravon_cli::seam::SEAT_BUYER { eravon_store::vault::Seat::Buyer } else { eravon_store::vault::Seat::Seller };
+    let got = eravon_cli::subject::of(&shell.desk.data, seat, verb, &q.args);
+    let chain = got.chains.iter().map(|c| crate::house::coin::chain_name(*c, shell.settings.chain(*c).and_then(|x| x.name.as_deref()))).collect::<Vec<_>>().join(" → ");
+    [(Key::PlTitle, got.product), (Key::OrdersOrder, got.order), (Key::SetChain, Some(chain).filter(|c| !c.is_empty()))].into_iter().filter_map(|(k, v)| v.map(|v| (t(k), v))).collect()
+}
+
+pub fn awaiting_about(shell: &Shell) -> &[(String, String)] {
+    front(shell).map_or(&[], |i| shell.desk.door_held[i].about.as_slice())
 }
 
 fn card_quote(q: &Request) -> Option<crate::house::act::Act> {
@@ -135,13 +153,14 @@ fn run_approved(shell: &mut Shell) {
     let (tx, rx) = std::sync::mpsc::channel();
     let req = h.asked.req.clone();
     shell.desk.door_cleared = true;
-    shell.door_do(Asked { req: h.asked.req, answer: tx });
+    let asker = h.asked.asker.clone();
+    shell.door_do(Asked { req: h.asked.req, answer: tx, asker: h.asked.asker });
     shell.desk.door_cleared = false;
     let serial = match &shell.door_doing {
         Some(crate::door::Doing::Verb { serial, .. }) => Some(*serial),
         None => None,
     };
-    shell.desk.door_told.push(Told { verb: req.verb.clone(), serial, answer: rx, req, home: h.home, back });
+    shell.desk.door_told.push(Told { verb: req.verb.clone(), serial, answer: rx, req, home: h.home, about: h.about, waited: back.is_some(), back, asker });
 }
 
 pub fn told(shell: &mut Shell, landed: &[crate::task::Outcome]) {
@@ -151,9 +170,9 @@ pub fn told(shell: &mut Shell, landed: &[crate::task::Outcome]) {
             Some(serial) => match landed.iter().find(|o| o.serial == serial) {
                 Some(o) => Some(match &o.result {
                     Ok(crate::task::Done::Door(r)) => r.clone(),
-                    Err(f) if t.back.is_none() && f.which() == Some(Known::VaultLocked) && !shell.unlocked() => {
+                    Err(f) if !t.waited && f.which() == Some(Known::VaultLocked) && !shell.unlocked() => {
                         let (answer, _) = std::sync::mpsc::channel();
-                        shell.desk.door_held.push_front(Held { asked: Asked { req: t.req, answer }, open_until: None, home: t.home, approved: true });
+                        shell.desk.door_held.push_front(Held { asked: Asked { req: t.req, answer, asker: t.asker }, open_until: None, home: t.home, approved: true, about: t.about });
                         continue;
                     }
                     Err(f) => crate::door::refused(f),
@@ -172,6 +191,8 @@ pub fn told(shell: &mut Shell, landed: &[crate::task::Outcome]) {
             Some(r) => {
                 if let Some(back) = &t.back {
                     let _ = back.send(r.clone());
+                } else {
+                    crate::door::heard(&t.asker, &r);
                 }
                 crate::house::remeasure(shell);
                 let (tone, head, detail) = outcome(&t.verb, &r);
@@ -261,7 +282,20 @@ fn dropped_said(shell: &mut Shell, n: usize) {
 }
 
 pub fn next_due(shell: &Shell) -> Option<u64> {
-    shell.desk.door_held.iter().filter_map(|h| h.open_until).min()
+    shell.desk.door_held.iter().filter(|h| !h.approved).filter_map(|h| h.open_until).min()
+}
+
+pub fn closing(shell: &mut Shell) {
+    for t in &mut shell.desk.door_told {
+        let Some(back) = t.back.take() else { continue };
+        let own = if t.serial.is_none() { t.answer.try_recv().ok() } else { None };
+        if let Some(r) = &own {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = tx.send(r.clone());
+            t.answer = rx;
+        }
+        let _ = back.send(own.unwrap_or_else(|| crate::door::cut_reply(&t.req.verb, crate::door::Cut { tx: t.asker.last(), ..crate::own::door_cut(&t.req.verb, &t.req.args) })));
+    }
 }
 
 pub fn closed(shell: &mut Shell) {

@@ -41,11 +41,18 @@ pub struct Seg {
     pub agreement: Agreement,
     pub endpoints: usize,
     pub left: Vec<(crate::seam::NodeAt, String)>,
+    pub tried: u64,
 }
 
+pub const OWED_AGAIN_MS: u64 = 600_000;
+
 impl Seg {
-    fn of(lo: u64, r: &Reading) -> Seg {
-        Seg { lo, agreement: r.agreement, endpoints: r.endpoints, left: r.left.clone() }
+    fn of(lo: u64, r: &Reading, tried: u64) -> Seg {
+        Seg { lo, agreement: r.agreement, endpoints: r.endpoints, left: r.left.clone(), tried }
+    }
+
+    fn due(&self, chain: u64, head: u64) -> bool {
+        self.tried == 0 || head >= self.tried.saturating_add(crate::deploy::blocks_in(chain, OWED_AGAIN_MS))
     }
 
     pub fn read(&self) -> bool {
@@ -54,13 +61,13 @@ impl Seg {
 }
 
 impl Track {
-    pub fn next_from(&self, from_of: impl Fn(u64) -> u64) -> u64 {
+    pub fn next_from(&self, chain: u64, head: u64, from_of: impl Fn(u64) -> u64) -> u64 {
         let tail = from_of(self.hi);
-        self.owed(tail).map_or(tail, |(a, _)| a.min(tail))
+        self.owed(chain, head, tail).map_or(tail, |(a, _)| a.min(tail))
     }
 
-    pub fn owed(&self, tail: u64) -> Option<(u64, u64)> {
-        let i = self.segs.iter().position(|s| !s.read() && s.lo < tail)?;
+    pub fn owed(&self, chain: u64, head: u64, tail: u64) -> Option<(u64, u64)> {
+        let i = self.segs.iter().position(|s| !s.read() && s.lo < tail && s.due(chain, head))?;
         let a = self.segs[i].lo;
         Some((a, self.segs.get(i + 1).map_or(self.hi, |n| n.lo.saturating_sub(1)).min(tail.saturating_sub(1))))
     }
@@ -93,7 +100,7 @@ impl Track {
 
     fn read_on(&mut self, from: u64, hi: u64, r: &Reading) {
         self.segs.retain(|s| s.lo < from);
-        self.segs.push(Seg::of(from, r));
+        self.segs.push(Seg::of(from, r, 0));
         self.segs.dedup_by(|b, a| a.agreement == b.agreement && a.endpoints == b.endpoints && a.left == b.left);
         self.lo = self.lo.min(from);
         self.hi = hi;
@@ -102,11 +109,11 @@ impl Track {
         }
     }
 
-    fn read_span(&mut self, a: u64, b: u64, r: &Reading) {
+    fn read_span(&mut self, a: u64, b: u64, r: &Reading, head: u64) {
         let at = |x: u64| self.segs.iter().rev().find(|s| s.lo <= x).cloned();
         let after = if b < self.hi { at(b + 1) } else { None };
         let mut segs: Vec<Seg> = self.segs.iter().filter(|s| s.lo < a).cloned().collect();
-        segs.push(Seg::of(a, r));
+        segs.push(Seg::of(a, r, head));
         if let Some(mut s) = after {
             s.lo = b + 1;
             segs.push(s);
@@ -117,7 +124,7 @@ impl Track {
     }
 
     fn void(&mut self) {
-        self.segs = vec![Seg { lo: self.lo, agreement: Agreement::Single, endpoints: 0, left: Vec::new() }];
+        self.segs = vec![Seg { lo: self.lo, agreement: Agreement::Single, endpoints: 0, left: Vec::new(), tried: 0 }];
     }
 }
 
@@ -286,6 +293,39 @@ pub(crate) fn params_text(params: &[Out]) -> String {
     String::from_utf8(eravon_literals::json::write(&Out::A(params.to_vec()))).unwrap_or_default()
 }
 
+const ROWS_MOST: usize = 16 << 20;
+
+#[derive(Default)]
+struct Rows {
+    by: std::collections::HashMap<String, (Option<u64>, Arc<In>)>,
+    bytes: usize,
+}
+
+static ROWS: Mutex<Option<Rows>> = Mutex::new(None);
+
+pub fn let_go() {
+    *ROWS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn row_of(held: &mut Rows, text: &str) -> R<(Option<u64>, Arc<In>)> {
+    if let Some(got) = held.by.get(text) {
+        return Ok(got.clone());
+    }
+    let row = parse(text)?;
+    let got = (block_of(&row), Arc::new(row));
+    if held.bytes + text.len() > ROWS_MOST {
+        *held = Rows::default();
+    }
+    held.bytes += text.len();
+    held.by.insert(text.to_string(), got.clone());
+    Ok(got)
+}
+
+fn block_at(text: &str) -> Option<u64> {
+    let mut held = ROWS.lock().unwrap_or_else(|e| e.into_inner());
+    row_of(held.get_or_insert_default(), text).ok().and_then(|(b, _)| b)
+}
+
 fn block_of(row: &In) -> Option<u64> {
     row.get("blockNumber").and_then(In::as_str).and_then(|h| seam::read_quantity(h).ok())
 }
@@ -302,15 +342,18 @@ pub(crate) fn logs(chain: u64, rest: &str, from: u64, to: seam::Upto) -> Option<
         seam::Upto::Latest => tr.hi,
     };
     let mut list = Vec::new();
+    let mut held = ROWS.lock().unwrap_or_else(|e| e.into_inner());
+    let rows = held.get_or_insert_default();
     for text in &tr.rows {
-        let row = match parse(text) {
+        let (block, row) = match row_of(rows, text) {
             Ok(x) => x,
             Err(e) => return Some(Err(e)),
         };
-        if block_of(&row).is_some_and(|b| b >= from && b <= hi) {
-            list.push(row);
+        if block.is_some_and(|b| b >= from && b <= hi) {
+            list.push((*row).clone());
         }
     }
+    drop(held);
     let (agreement, endpoints, left) = tr.provenance(from, hi);
     let reading = Reading { value: In::Arr(list.clone()), agreement, endpoints, left };
     Some(Ok((list, reading)))
@@ -615,7 +658,7 @@ impl Store {
     pub fn extend<T: Transport>(&mut self, t: &T, table: &Table, from_of: impl Fn(u64) -> u64) -> R<usize> {
         let head = self.head;
         let filters: Vec<Option<Filter>> = self.tracks.iter().map(|x| Filter::of(&x.rest)).collect();
-        let owed: Vec<(usize, u64, u64)> = (0..self.tracks.len()).filter_map(|i| self.tracks[i].owed(from_of(self.tracks[i].hi)).map(|(a, b)| (i, a, b))).collect();
+        let owed: Vec<(usize, u64, u64)> = (0..self.tracks.len()).filter_map(|i| self.tracks[i].owed(self.chain, head, from_of(self.tracks[i].hi)).map(|(a, b)| (i, a, b))).collect();
         let froms: Vec<u64> = self.tracks.iter().map(|x| from_of(x.hi)).collect();
         let groups = join_groups(&filters, &froms, u64::MAX);
         let mut asks: Vec<(String, u64, seam::Upto)> = owed.iter().map(|&(i, a, b)| (self.tracks[i].rest.clone(), a, seam::Upto::Block(b))).collect();
@@ -630,10 +673,10 @@ impl Store {
         for &(i, a, b) in &owed {
             let (rows, r) = got.next().ok_or_else(|| Fault::Usage("欠读的段少答了一段".into()))??;
             let tr = &mut self.tracks[i];
-            tr.rows.retain(|x| eravon_literals::json::read(x.as_bytes()).ok().and_then(|v| block_of(&v)).is_none_or(|n| n < a || n > b));
+            tr.rows.retain(|x| block_at(x).is_none_or(|n| n < a || n > b));
             tr.rows.extend(rows.iter().map(fingerprint));
             sort_rows(&mut tr.rows);
-            tr.read_span(a, b, &r);
+            tr.read_span(a, b, &r, head);
             paid += 1;
         }
         let asked = groups.len();
@@ -642,7 +685,7 @@ impl Store {
             for &i in members {
                 let f = filters[i].clone();
                 let tr = &mut self.tracks[i];
-                tr.rows.retain(|x| eravon_literals::json::read(x.as_bytes()).ok().and_then(|v| block_of(&v)).is_some_and(|b| b < *from));
+                tr.rows.retain(|x| block_at(x).is_some_and(|b| b < *from));
                 for row in &rows {
                     if f.as_ref().is_none_or(|f| f.admits(row)) {
                         tr.rows.push(fingerprint(row));
@@ -682,7 +725,7 @@ impl Store {
     pub fn keep_logs(&mut self, rest: &str, from: u64, got: R<(Vec<In>, Reading)>) -> R<()> {
         let (rows, r) = got?;
         self.tracks.retain(|x| x.rest != rest);
-        self.tracks.push(Track { rest: rest.to_string(), lo: from, hi: self.head, rows: rows.iter().map(fingerprint).collect(), segs: vec![Seg::of(from, &r)] });
+        self.tracks.push(Track { rest: rest.to_string(), lo: from, hi: self.head, rows: rows.iter().map(fingerprint).collect(), segs: vec![Seg::of(from, &r, self.head)] });
         Ok(())
     }
 }
@@ -805,7 +848,7 @@ impl Store {
             let mut segs = Vec::new();
             for g in arr(&t, "segs") {
                 let left = arr(&g, "left").iter().map(|p| Some((crate::seam::NodeAt::new(p.as_arr()?.first()?.as_str()?), p.as_arr()?.get(1)?.as_str()?.to_string()))).collect::<Option<Vec<_>>>()?;
-                segs.push(Seg { lo: n(&g, "lo")?, agreement: agreement_of(&s(&g, "agreement")?), endpoints: n(&g, "endpoints")? as usize, left });
+                segs.push(Seg { lo: n(&g, "lo")?, agreement: agreement_of(&s(&g, "agreement")?), endpoints: n(&g, "endpoints")? as usize, left, tried: 0 });
             }
             let rows = arr(&t, "rows").iter().map(|r| r.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?;
             let (lo, hi) = (n(&t, "lo")?, n(&t, "hi")?);
@@ -877,7 +920,7 @@ mod tests {
     #[test]
     fn a_kept_log_query_answers_within_the_blocks_it_covers() {
         let mut s = Store::fresh(1);
-        s.tracks.push(Track { rest: ",\"address\":\"0xaa\"".into(), lo: 10, hi: 50, rows: vec![fingerprint(&log("0xaa", &[], 12)), fingerprint(&log("0xaa", &[], 40))], segs: vec![Seg { lo: 10, agreement: Agreement::Single, endpoints: 1, left: Vec::new() }] });
+        s.tracks.push(Track { rest: ",\"address\":\"0xaa\"".into(), lo: 10, hi: 50, rows: vec![fingerprint(&log("0xaa", &[], 12)), fingerprint(&log("0xaa", &[], 40))], segs: vec![Seg { lo: 10, agreement: Agreement::Single, endpoints: 1, left: Vec::new(), tried: 0 }] });
         let r = Recall::over(Arc::new(s));
         within(&r, || {
             let (rows, _) = logs(1, ",\"address\":\"0xaa\"", 20, seam::Upto::Latest).unwrap().unwrap();
@@ -935,7 +978,7 @@ mod tests {
         let mut s = Store::fresh(31337);
         s.set_head(9, 100, Some(7), Agreement::Agreed, 2);
         s.put(key(seam::M_CALL, "[{\"data\":\"0x01\",\"to\":\"0xa\"},\"latest\"]"), Kept { value: Err(Refused::Reverted("reverted".into())), agreement: Agreement::Single, endpoints: 1 });
-        s.tracks.push(Track { rest: ",\"address\":\"0xaa\"".into(), lo: 0, hi: 9, rows: vec![fingerprint(&log("0xaa", &["0x01"], 3))], segs: vec![Seg { lo: 0, agreement: Agreement::Single, endpoints: 1, left: vec![("http://x".into(), "限流".into())] }, Seg { lo: 5, agreement: Agreement::Agreed, endpoints: 2, left: Vec::new() }] });
+        s.tracks.push(Track { rest: ",\"address\":\"0xaa\"".into(), lo: 0, hi: 9, rows: vec![fingerprint(&log("0xaa", &["0x01"], 3))], segs: vec![Seg { lo: 0, agreement: Agreement::Single, endpoints: 1, left: vec![("http://x".into(), "限流".into())], tried: 0 }, Seg { lo: 5, agreement: Agreement::Agreed, endpoints: 2, left: Vec::new(), tried: 0 }] });
         s.traces.insert("0x1 0xa 0x12345678".into(), Traced::Found { call: crate::trace::Call { from: "0xb".into(), input: "0x12345678".into() }, agreement: Agreement::Agreed, endpoints: 2 });
         s.traces.insert("0x2 0xa 0x12345678".into(), Traced::Untraced);
         let text = eravon_literals::json::write(&s.to_out());
@@ -947,16 +990,16 @@ mod tests {
     fn a_stretch_read_with_an_endpoint_gone_keeps_its_provenance_and_is_read_again() {
         let rd = |agreement, endpoints, left: Vec<(crate::seam::NodeAt, String)>| Reading { value: In::Arr(Vec::new()), agreement, endpoints, left };
         let gone = vec![(crate::seam::NodeAt::from("http://a"), format!("{}E_CHAIN_TRANSPORT:connect refused", crate::read::UNANSWERED))];
-        let mut t = Track { rest: ",\"address\":\"0xaa\"".into(), lo: 100, hi: 500, rows: Vec::new(), segs: vec![Seg::of(100, &rd(Agreement::Single, 1, gone.clone()))] };
+        let mut t = Track { rest: ",\"address\":\"0xaa\"".into(), lo: 100, hi: 500, rows: Vec::new(), segs: vec![Seg::of(100, &rd(Agreement::Single, 1, gone.clone()), 0)] };
         let from_of = |hi: u64| hi - 10;
-        assert_eq!(t.next_from(from_of), 100, "出列那一段从它的首块重读");
+        assert_eq!(t.next_from(1, 9_000, from_of), 100, "出列那一段从它的首块重读");
         t.read_on(490, 600, &rd(Agreement::Agreed, 2, Vec::new()));
-        assert_eq!(t.next_from(from_of), 100);
+        assert_eq!(t.next_from(1, 9_000, from_of), 100);
         assert_eq!(t.provenance(100, 600), (Agreement::Single, 1, gone.clone()), "整条的来路取最弱的一段");
         assert_eq!(t.provenance(495, 600), (Agreement::Agreed, 2, Vec::new()), "只问近端即近端那一段的来路");
         t.read_on(100, 610, &rd(Agreement::Agreed, 2, Vec::new()));
         assert_eq!(t.segs.len(), 1);
-        assert_eq!(t.next_from(from_of), 600);
+        assert_eq!(t.next_from(1, 9_000, from_of), 600);
         assert_eq!(t.provenance(100, 610), (Agreement::Agreed, 2, Vec::new()));
     }
 
@@ -965,15 +1008,18 @@ mod tests {
         let rd = |agreement, endpoints, left: Vec<(crate::seam::NodeAt, String)>| Reading { value: In::Arr(Vec::new()), agreement, endpoints, left };
         let gone = vec![(crate::seam::NodeAt::from("http://a"), format!("{}E_CHAIN_TRANSPORT:connect refused", crate::read::UNANSWERED))];
         let w = seam::LOG_WINDOW;
-        let mut t = Track { rest: ",\"address\":\"0xaa\"".into(), lo: 0, hi: 3 * w, rows: Vec::new(), segs: vec![Seg::of(0, &rd(Agreement::Single, 1, gone.clone()))] };
+        let mut t = Track { rest: ",\"address\":\"0xaa\"".into(), lo: 0, hi: 0, rows: Vec::new(), segs: Vec::new() };
+        t.read_on(0, 3 * w, &rd(Agreement::Single, 1, gone.clone()));
         let tail = 3 * w - 64;
-        assert_eq!(t.owed(tail), Some((0, tail - 1)), "欠的整段一趟问");
-        t.read_span(0, tail - 1, &rd(Agreement::Single, 1, gone.clone()));
-        assert_eq!(t.owed(tail), Some((0, tail - 1)));
+        let head = 3 * w + 1;
+        assert_eq!(t.owed(1, head, tail), Some((0, tail - 1)), "欠的整段一趟问");
+        t.read_span(0, tail - 1, &rd(Agreement::Single, 1, gone.clone()), head);
+        assert_eq!(t.owed(1, head + 5, tail), None, "victim: a person whose window asks the whole history over again every minute because one node was busy the first time");
+        assert_eq!(t.owed(1, head + crate::deploy::blocks_in(1, OWED_AGAIN_MS), tail), Some((0, tail - 1)), "a second source is still looked for, ten minutes on");
         assert_eq!(t.provenance(0, w), (Agreement::Single, 1, gone.clone()));
-        t.read_span(0, tail - 1, &rd(Agreement::Agreed, 2, Vec::new()));
-        assert_eq!(t.owed(tail), None);
-        assert_eq!(t.next_from(|hi| hi - 64), tail);
+        t.read_span(0, tail - 1, &rd(Agreement::Agreed, 2, Vec::new()), head);
+        assert_eq!(t.owed(1, 10 * w, tail), None);
+        assert_eq!(t.next_from(1, 9_000, |hi| hi - 64), tail);
         assert_eq!(t.provenance(0, 3 * w), (Agreement::Single, 1, gone.clone()), "末段那一段仍按读它那一趟的来路");
     }
 
@@ -983,13 +1029,13 @@ mod tests {
         s.head = 1000;
         let rk = key(seam::M_GET_RECEIPT, "[\"0x1\"]");
         s.put(rk.clone(), Kept { value: Ok("{\"blockNumber\":\"0x10\"}".into()), agreement: Agreement::Agreed, endpoints: 2 });
-        s.tracks.push(Track { rest: ",\"address\":\"0xaa\"".into(), lo: 10, hi: 900, rows: Vec::new(), segs: vec![Seg { lo: 10, agreement: Agreement::Agreed, endpoints: 2, left: Vec::new() }] });
+        s.tracks.push(Track { rest: ",\"address\":\"0xaa\"".into(), lo: 10, hi: 900, rows: Vec::new(), segs: vec![Seg { lo: 10, agreement: Agreement::Agreed, endpoints: 2, left: Vec::new(), tried: 0 }] });
         s.traces.insert("0x1 0xa 0x12345678".into(), Traced::NotFound { agreement: Agreement::Agreed, endpoints: 2 });
         s.traces.insert("0x2 0xa 0x12345678".into(), Traced::Untraced);
         assert!(s.again().is_empty());
         s.void();
         assert_eq!(age(1, &rk, &s.answers[&rk], 1000), Age::Again);
-        assert_eq!(s.tracks[0].next_from(|hi| hi), 10, "扫链记录整条重读");
+        assert_eq!(s.tracks[0].next_from(1, 1000, |hi| hi), 10, "扫链记录整条重读");
         assert_eq!(s.tracks[0].provenance(10, 900).1, 0);
         assert_eq!(
             s.again(),

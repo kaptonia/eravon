@@ -180,6 +180,7 @@ fn a_seat_that_did_not_move_costs_no_question_more_than_an_order_whose_case_is_n
         return;
     }
     let mut s = opened("seat-still", Seat::Buyer);
+    settles(&mut s, "the case is read from the chain once", |s| kept(s).read > NOW);
     read_round(&mut s);
     let read = kept(&s).read;
     let round = |s: &mut Door| {

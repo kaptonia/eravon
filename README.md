@@ -4,7 +4,7 @@
 
 版本 0.1.5。`main` 是开发中的，稳定版在 `stable` 分支与[发布页](https://github.com/kaptonia/eravon/releases)。
 
-最新预览版 [0.1.5.1](https://github.com/kaptonia/eravon/releases/tag/v0.1.5.1)（未锚定）。
+最新预览版 [0.1.5.2](https://github.com/kaptonia/eravon/releases/tag/v0.1.5.2)（未锚定），桌面各包与安卓 APK 都有。
 
 Eravon 让卖家经付款链接出售商品：货款在链上托管到订单完结，条款里写明的一位判官或一个判官行会在发生争议时裁决。卖家在桌面客户端里发布商品、跟进订单；买家在同一个桌面客户端或安卓手机版里打开付款链接，逐项核验后付款；手机版只有买家端。每笔订单由它自己的一个 Eravon 标准合约实例结算，这个合约没有所有者，也没有任何特权地址；买卖双方之间不经任何服务器或账户。
 
@@ -37,19 +37,22 @@ Eravon 让卖家经付款链接出售商品：货款在链上托管到订单完�
 
 ## 网络
 
-一次构建认得三条预置的链:以太坊主网、OP Mainnet 与 Sepolia,各链一视同仁。Eravon 标准合约的逻辑合约 `Eravon` 经公共的无钥 CREATE2 部署器部署，各链上地址相同；每笔订单是它的一个 EIP-1167 最小代理实例（运行时 codeHash `0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f`）。
+一次构建认得六条预置的交易链:以太坊主网、OP Mainnet、Base,与三条测试网 Ethereum Sepolia、OP Sepolia、Base Sepolia,各链一视同仁。Eravon 标准合约的逻辑合约 `Eravon` 经公共的无钥 CREATE2 部署器部署，各链上地址相同；每笔订单是它的一个 EIP-1167 最小代理实例（运行时 codeHash `0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f`）。
 
 | 链 | 链号 | 标准合约（逻辑） | 起始区块 | 判官登记簿 |
 |---|---|---|---|---|
-| 以太坊主网（默认） | 1 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 26496124 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| 以太坊主网（家链） | 1 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 26496124 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
 | OP Mainnet | 10 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 160086565 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
-| Sepolia 测试网 | 11155111 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 12010682 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Base | 8453 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 70877549 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Ethereum Sepolia 测试网 | 11155111 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 12010682 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| OP Sepolia 测试网 | 11155420 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 52436783 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Base Sepolia 测试网 | 84532 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 74004600 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
 
-每个家记着自己的链集合：家建在哪条链,建家时选定（首次启动向导的「网络」一步选以太坊主网或自定义,或打开「测试模式」钉在 Sepolia;新建与导入身份的单上同样;命令行 `seller-vault-init` 与 `buyer-vault-init` 的 `--chain`；不选即以太坊主网），之后在「设置 > 网络」里添链（预置 OP Mainnet,或填自定义链,九枚必要合约检测过了才存）与移除（以太坊主网不能移除;还有没走完的订单、在售的商品或没领回的钱的链也不能移除）。添过的链同时在线,各读各的节点；节点答的是别的链，即具名拒绝。测试模式的家不能添链。不论家添了几条链，都只有一份安装、一个数据目录（`ERAVON`）。
+每个家记着自己的链集合：家建在哪几条链,建家时选定（首次启动向导的「网络」一步选「以太坊主网 / OP Mainnet / Base」或自定义,或打开「测试模式」建在三条测试网上;新建与导入身份的单上同样;命令行 `seller-vault-init` 与 `buyer-vault-init` 用 `--chain` 只建在一条链上、用 `--test-mode on` 建在三条测试网上；不选即以太坊主网、OP Mainnet 与 Base 三条），之后在「设置 > 网络」里添链（还没添的预置链,或填自定义链,九枚必要合约检测过了才存）与移除（只剩一条交易链时不能移除;还有没走完的订单、在售的商品或没领回的钱的链也不能移除）。新商品默认发布在 OP Mainnet（家里有它时）。添过的链同时在线,各读各的节点；节点答的是别的链，即具名拒绝。测试模式的家可以添自定义网络,不能添正式网络,也不能移除那三条测试网。不论家添了几条链，都只有一份安装、一个数据目录（`ERAVON`）。
 
-首次启动时，家那条链已填好出厂节点（每条预置链三家，运营方各不相同）；「设置 > 网络」里每条链一组,可以逐台增删 RPC 节点，打开「REST API 模式」添加 Etherscan、Blockscout 一类的服务，并设置代理。
+首次启动时，家的各条链已填好出厂节点（每条预置链两家以上，运营方各不相同）；「设置 > 网络」里每条链一组,可以逐台增删 RPC 节点，打开「REST API 模式」添加 Etherscan、Blockscout 一类的服务，并设置代理。
 
-在主网上发布商品、付款与开案都要花真实的 ETH 付 Gas，结算用真实的代币。内置的结算币：主网为 USDT、USDC、USDS、DAI、PYUSD、FDUSD、EURC、USDe、WETH、WBTC；OP Mainnet 为 USDC、USDT、DAI、WETH、WBTC;Sepolia 为 USDC、EURC、USDT、WETH、RPT。想不花真钱先试用，建家时打开「测试模式」。
+在主网上发布商品、付款与开案都要花真实的 ETH 付 Gas，结算用真实的代币。内置的结算币：主网为 USDT、USDC、USDS、DAI、PYUSD、FDUSD、EURC、USDe、WETH、WBTC；OP Mainnet 为 USDC、USDT、DAI、WETH；Base 为 USDC、USDT、DAI、EURC、WETH；Ethereum Sepolia 为 USDC、EURC、USDT、WETH、RPT；OP Sepolia 与 Base Sepolia 为 USDC、WETH。想不花真钱先试用，建家时打开「测试模式」。
 
 ## 安装
 

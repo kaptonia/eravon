@@ -79,6 +79,14 @@ pub fn set_auto_open(data: &str, writer: &str, me: &str, now: u64, id: &str, on:
     })
 }
 
+pub fn set_max_count(data: &str, writer: &str, me: &str, now: u64, id: &str, n: Option<u64>) -> Result<usize, Fault> {
+    set_own(data, writer, me, now, id, &|d| {
+        let was = d.max_count;
+        d.max_count = n;
+        was != n
+    })
+}
+
 fn set_own(data: &str, writer: &str, me: &str, now: u64, id: &str, turn: &dyn Fn(&mut Draft) -> bool) -> Result<usize, Fault> {
     let pieces = crate::goods::pieces_of(data, me, id)?;
     let s = eravon_vault::store::open_write(data, writer, now)?;

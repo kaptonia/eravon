@@ -121,7 +121,7 @@ pub fn hit_out(h: &Hit) -> Out {
 }
 
 pub fn seats_here() -> Vec<(String, String, eravon_vault::roles::Role)> {
-    let reg = eravon_vault::register::read().ok().flatten().unwrap_or_default();
+    let reg = eravon_vault::kept::register().unwrap_or_default();
     let mut out: Vec<(String, String, eravon_vault::roles::Role)> = Vec::new();
     for row in &reg.rows {
         for role in row.seats() {

@@ -270,7 +270,9 @@ fn may_send(x: &Sending, c: &CaseRef) -> Done<()> {
     if crate::house::shell::current_key(x.data, house_seat(c.seat)).is_ok_and(|k| !k.eq_ignore_ascii_case(x.me)) {
         return Err(no(E_NOT_CURRENT, format!("{} is no longer this seat's key here", x.me)));
     }
-    card_out(&h, x.me);
+    if x.inline || !post::need_on(&h).is_ok_and(|set| post::told_anywhere(&h, x.me, &set)) {
+        card_out(&h, x.me);
+    }
     Ok(())
 }
 
@@ -429,7 +431,7 @@ pub fn kept_sent(x: &Sending, c: &CaseRef, id: &str, path: &str) -> Done<()> {
     b.save(&h).map_err(said)
 }
 
-pub fn resend(x: &Sending, c: &CaseRef, id: &str, only: Option<&str>) -> Done<post::Sent> {
+pub fn resend(x: &Sending, c: &CaseRef, id: &str, only: Option<&str>) -> Done<(post::Sent, Option<String>)> {
     may_send(x, c)?;
     if let Known::No(e) = super::facts::fact_of(x.data, x.me, &c.case, super::facts::stamp(), true) {
         return Err(said(e));
@@ -437,12 +439,11 @@ pub fn resend(x: &Sending, c: &CaseRef, id: &str, only: Option<&str>) -> Done<po
     let picked = |d: &post::Delivery| only.is_none_or(|t| named_by(d, t));
     let open: Vec<String> = book_of(x.data, x.me, c).map(|b| b.deliveries(id).iter().filter(|d| !d.done() && picked(d)).map(|d| d.address.to_ascii_lowercase()).collect()).unwrap_or_default();
     let s = post::resend(&x.home(), x.me, &c.kept(), id, only, &Threads).map_err(said)?;
-    if let post::Sent::Done(o) = &s
-        && let Some(e) = unsent_among(o, &|d| if open.is_empty() { picked(d) } else { open.contains(&d.address.to_ascii_lowercase()) })
-    {
-        return Err(e);
-    }
-    Ok(s)
+    let undone = match &s {
+        post::Sent::Done(o) => unsent_among(o, &|d| if open.is_empty() { picked(d) } else { open.contains(&d.address.to_ascii_lowercase()) }),
+        post::Sent::Pending(_) => None,
+    };
+    Ok((s, undone))
 }
 
 pub fn write_set(data: &str, now: u64, f: impl FnOnce(&mut PostSet) -> Done<()>) -> Done<PostSet> {

@@ -129,6 +129,8 @@ fn the_judging_table_names_one_rule_per_method() {
     assert_eq!(judge::rule_of("eth_feeHistory", &no_params()), Rule::Middle(judge::Statistic::PaidTip));
     assert_eq!(judge::rule_of("eth_getTransactionByHash", &no_params()), Rule::Facts(&judge::TX_FACTS));
     assert_eq!(judge::rule_of("eth_getTransactionReceipt", &no_params()), Rule::Facts(&judge::RECEIPT_FACTS));
+    assert_eq!(judge::maybe_of("eth_getTransactionReceipt"), judge::RECEIPT_MAYBE);
+    assert_eq!(judge::facts_of("eth_feeHistory", &no_params()), Some(&judge::FEE_HISTORY_FACTS[..]));
     assert_eq!(judge::rule_of("eth_getBalance", &no_params()), Rule::Same);
     assert_eq!(judge::rule_of("eth_chainId", &no_params()), Rule::Same);
 }

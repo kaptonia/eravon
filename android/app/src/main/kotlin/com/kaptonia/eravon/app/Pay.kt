@@ -135,6 +135,11 @@ private fun PayOpen(host: Host, act: MainActivity, o: JSONObject) {
                 if (o.optBoolean("backRefused")) Note(w("PlBackRefused"), Sym.warning)
                 o.text("followed")?.let { Note(it, Sym.info) }
                 o.text("oldHeld")?.let { Note(it, Sym.warning) }
+                o.obj("oldHeldOrder")?.let { g ->
+                    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        OutlinedButton(onClick = { host.step("home-order", "i" to g.optString("instance")) }, enabled = !paying) { Text(g.optString("label")) }
+                    }
+                }
                 if (o.optBoolean("countBad")) Note(w("PlCountBad"), Sym.warning)
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp)) {
                     Text(o.optString("title"), fontSize = 22.sp, lineHeight = 28.sp)
@@ -231,7 +236,7 @@ private fun Verify(o: JSONObject) {
     var open by remember { mutableStateOf(false) }
     val state = o.optString("stepsState")
     val pass = state == "pass"
-    val due = state == "due"
+    val due = state == "due" || state == "unread"
     val steps = o.arr("steps").objects()
     val c = MaterialTheme.colorScheme
     Item(o.optString("stepsSummary"), lead = if (pass) Sym.verifiedUser else if (due) Sym.schedule else Sym.gppBad, onClick = { open = !open }, trailing = { Icon(if (open) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = c.onSurfaceVariant) })

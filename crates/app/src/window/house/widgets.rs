@@ -12,6 +12,21 @@ pub(in crate::window) fn card_keys<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut e
     keys_row(ui, add)
 }
 
+pub(in crate::window) fn pick_row(ui: &mut egui::Ui, f: &mut card::Form, on: bool, open: bool, head: &str, sub: (&str, eravon_ui::palette::C)) -> egui::Response {
+    use eravon_ui::tokens::Type;
+    let ink = c(if open { C::Ink } else { C::Ink3 });
+    let rows = [(head, Type::Body, ink), (sub.0, Type::Small, c(sub.1))];
+    let rows = if sub.0.is_empty() { &rows[..1] } else { &rows[..] };
+    let mut whole = true;
+    f.trail_height(paint::lines_height(ui, rows, 2.0));
+    let (r, _) = f.choice(ui, open, on, |ui| {
+        let w = ui.available_width();
+        whole = rows.iter().all(|(s, t, _)| width::elide_to(ui, s, t.font(), w) == *s);
+        paint::lines(ui, rows, 2.0, w);
+    }, |_| ());
+    if whole { r } else { eravon_ui::layer::tip(r, rows.iter().map(|(s, ..)| *s).collect::<Vec<_>>().join("\n")) }
+}
+
 fn said_more(ui: &mut egui::Ui, id: &str, name: &str, detail: &str, first: &str) {
     if detail.is_empty() || first == detail {
         return;
@@ -342,4 +357,43 @@ pub(in crate::window) fn rows_section(ui: &mut egui::Ui, title: &str, rows: &[(&
         let copied = card::form(ui, |ui, f| info_rows(ui, f, rows));
         tell_copied(ui.ctx(), copied);
     });
+}
+
+#[cfg(test)]
+mod pick_row_tests {
+    use super::*;
+
+    fn drawn(w: f32, head: &str, sub: &str) -> (Vec<egui::Rect>, egui::Rect) {
+        fn texts(s: &egui::Shape, out: &mut Vec<egui::Rect>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|x| texts(x, out)),
+                egui::Shape::Text(t) if !t.galley.job.text.is_empty() => out.push(t.visual_bounding_rect()),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let (mut words, mut row) = (Vec::new(), egui::Rect::NOTHING);
+        for _ in 0..2 {
+            let out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))), ..Default::default() }, |ui| {
+                ui.set_max_width(w);
+                card::form(ui, |ui, f| row = pick_row(ui, f, true, true, head, (sub, C::Ink3)).rect);
+            });
+            words.clear();
+            out.shapes.iter().for_each(|c| texts(&c.shape, &mut words));
+        }
+        (words, row)
+    }
+
+    #[test]
+    fn a_row_to_choose_from_keeps_its_words_inside_and_clear_of_its_tick() {
+        for (head, sub) in [("一件名字很长很长的商品".repeat(6), "0x1234…abcd · 2026-12-20 10:00".repeat(3)), ("短".to_string(), String::new())] {
+            let (words, row) = drawn(420.0, &head, &sub);
+            assert_eq!(words.len(), if sub.is_empty() { 1 } else { 2 }, "each line drawn once");
+            for r in &words {
+                assert!(r.left() >= row.left() && r.right() <= row.right() - 18.0, "victim: a person choosing an order whose counterparty runs off the card: {r:?} in {row:?}");
+                assert!(r.top() >= row.top() && r.bottom() <= row.bottom(), "{r:?} in {row:?}");
+            }
+        }
+    }
 }

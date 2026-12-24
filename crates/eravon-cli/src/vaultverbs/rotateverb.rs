@@ -100,6 +100,14 @@ pub fn owed(v: &[eravon_store::settings::HandOn]) -> Out {
     Out::A(v.iter().map(|h| Out::O(vec![("chainId", Out::N(h.chain)), ("how", Out::S(h.how.clone())), ("id", Out::S(h.id.clone())), ("kind", Out::S(h.kind.clone()))])).collect())
 }
 
+fn kept_row(k: &eravon_watch::kept::Kept) -> Vec<(&'static str, Out)> {
+    vec![("chainId", Out::N(k.chain)), ("deposit", k.deposit.as_ref().map_or(Out::Null, |d| Out::S(d.to_dec()))), ("id", Out::S(k.id.clone())), ("token", Out::S(k.token.clone()))]
+}
+
+pub fn kept(rows: &[eravon_watch::kept::Kept]) -> Out {
+    Out::A(rows.iter().map(|k| Out::O(kept_row(k))).collect())
+}
+
 fn list_rows(l: &Checklist) -> Vec<(&'static str, Out)> {
     let seat = |s: &eravon_store::vault::Seat| ("seat", Out::S(s.word().to_string()));
     let items = |v: &[(String, u64, [u8; 32], eravon_store::vault::Seat)]| Out::A(v.iter().map(|(id, c, d, st)| Out::O(vec![("chainId", Out::N(*c)), ("digest", Out::S(hex(d))), ("id", Out::S(id.clone())), seat(st)])).collect());
@@ -116,7 +124,7 @@ fn list_rows(l: &Checklist) -> Vec<(&'static str, Out)> {
         ("kept", Out::A(l.kept.iter().map(|(id, c, h, st)| Out::O(vec![("chainId", Out::N(*c)), ("id", Out::S(id.clone())), seat(st), ("termsHash", Out::S(hex(h)))])).collect())),
         ("offers", items(&l.offers)),
         ("orders", items(&l.orders)),
-        ("refunds", Out::A(l.refunds.iter().map(|(id, st)| Out::O(vec![("id", Out::S(id.clone())), seat(st)])).collect())),
+        ("refunds", Out::A(l.refunds.iter().map(|(k, st)| Out::O(kept_row(k).into_iter().chain([seat(st)]).collect())).collect())),
         ("refused", Out::A(l.refused.iter().map(|(st, n, w)| Out::O(vec![("name", Out::S(n.clone())), seat(st), ("why", Out::S(w.clone()))])).collect())),
         ("usedOnChain", judged(&l.judged)),
         ("vaultsToRegister", Out::A(l.vaults.iter().map(|(c, f)| Out::O(vec![("chainId", Out::N(*c)), ("fund", Out::S(f.clone()))])).collect())),

@@ -10,12 +10,21 @@ pub struct Slip {
     asked: Arc<Asked>,
     page: Option<Kind>,
     back: Sender<R<Out>>,
+    asker: crate::door::Asker,
 }
 
 impl Slip {
     pub fn new(asked: Asked, page: Option<Kind>) -> (Slip, Receiver<R<Out>>) {
+        Slip::of(asked, page, Default::default())
+    }
+
+    pub(crate) fn of(asked: Asked, page: Option<Kind>, asker: crate::door::Asker) -> (Slip, Receiver<R<Out>>) {
         let (back, got) = channel();
-        (Slip { asked: Arc::new(asked), page, back }, got)
+        (Slip { asked: Arc::new(asked), page, back, asker }, got)
+    }
+
+    pub(crate) fn asker(&self) -> crate::door::Asker {
+        self.asker.clone()
     }
 
     pub fn asked(&self) -> &Asked {

@@ -101,7 +101,8 @@ enum Away {
 
 fn none_took(each: &[(NodeAt, Fault, Away)]) -> bool {
     let used = read::places(each.iter().filter(|(_, _, a)| *a == Away::Used).map(|(n, _, _)| n)) >= 2;
-    !each.is_empty() && each.iter().all(|(_, _, a)| matches!(a, Away::Outright | Away::Used) || (used && *a == Away::Limited))
+    let turned_down = used || each.iter().any(|(_, _, a)| *a == Away::Outright);
+    !each.is_empty() && each.iter().all(|(_, _, a)| matches!(a, Away::Outright | Away::Used) || (turned_down && *a == Away::Limited))
 }
 
 fn hand<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> Handed {

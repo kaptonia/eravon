@@ -103,7 +103,7 @@ fn system_item(m: &Out, from: &Out) -> chatcard::Item {
         "judgeAdded" => (t(Key::MsgJudgeAdded), false, chatcard::SysMark::Judge),
         "judgeOn" => (t(Key::MsgJudgeOn), false, chatcard::SysMark::Judge),
         "judgeSwap" => (t(Key::MsgJudgeSwap), false, chatcard::SysMark::Judge),
-        "evidenceIn" => (crate::fill!(Key::MsgEvSentSys; seat_word(&text(from, "seat"))), false, chatcard::SysMark::Judge),
+        "evidenceIn" => (crate::fill!(Key::MsgEvSentSys; crate::house::post::words::who_word(&text(from, "seat"), &text(from, "address"))), false, chatcard::SysMark::Judge),
         "selfClosed" => (t(Key::MsgSelfClosed), false, chatcard::SysMark::None),
         "selfReopened" => (t(Key::MsgSelfReopened), false, chatcard::SysMark::None),
         "memberClosed" => (crate::fill!(Key::MsgMemberClosed; seat_word(&text(from, "seat"))), true, chatcard::SysMark::None),
@@ -472,7 +472,9 @@ impl Win {
         if let Some(id) = ui.ctx().data(|d| d.get_temp::<String>(del_id)) {
             self.delivery_sheet(ui.ctx(), instance, &id, &rows, del_id);
         }
-        if let Some(seq) = seen {
+        let told_id = egui::Id::new(("chat-read-told", instance, line.as_str()));
+        if let Some(seq) = seen.filter(|seq| ui.ctx().data(|d| d.get_temp::<u64>(told_id)).is_none_or(|told| told < *seq)) {
+            ui.ctx().data_mut(|d| d.insert_temp(told_id, seq));
             let _ = self.step(Step::MsgRead, &[("instance", instance), ("line", &line), ("through", &seq.to_string()), (crate::house::post::page::QUIET, "true")]);
         }
     }
@@ -521,7 +523,7 @@ impl Win {
                 }
             });
             if already {
-                states::banner(ui, states::Banner::Ok, &t(Key::PhoneOrdersSentCommit), |_| ());
+                states::banner(ui, states::Banner::Ok, &t(Key::OrdersSentCommit), |_| ());
             }
             if let Some(s) = &short {
                 states::banner(ui, states::Banner::Bad, s, |_| ());
@@ -568,7 +570,7 @@ impl Win {
                         chatcard::badge_in(ui, count as usize, false);
                     }
                 });
-                chatcard::lead_tile(ui.painter(), chatcard::lead_at(r.rect));
+                chatcard::lead_tile(ui.painter(), chatcard::lead_at(ui.ctx(), r.rect));
                 hit = r.clicked();
             });
             if hit {
@@ -610,7 +612,7 @@ impl Win {
                         chatcard::badge_in(ui, n, muted);
                         ui.label(egui::RichText::new(eravon_orders::when::clock_or_day(at, now)).font(eravon_ui::tokens::Type::Tiny.font()).family(egui::FontFamily::Monospace).color(eravon_ui::palette::c(eravon_ui::palette::C::Ink3)));
                     });
-                    chatcard::lead_avatar(ui.painter(), chatcard::lead_at(r.rect), if line == "all" { me } else { chatcard::Seat::Judge });
+                    chatcard::lead_avatar(ui.painter(), chatcard::lead_at(ui.ctx(), r.rect), if line == "all" { me } else { chatcard::Seat::Judge });
                     if r.clicked() {
                         go = Some((text(c, "instance"), line));
                     }
@@ -660,7 +662,7 @@ impl Win {
                             }
                             _ => {}
                         });
-                        chatcard::lead_small_avatar(ui.painter(), chatcard::lead_at(r.rect), chatcard::Seat::of(&text(o, "seat")));
+                        chatcard::lead_small_avatar(ui.painter(), chatcard::lead_at(ui.ctx(), r.rect), chatcard::Seat::of(&text(o, "seat")));
                     }
                 });
             });
@@ -719,7 +721,7 @@ mod quote_tests {
     fn evidence_already_submitted_is_said_before_the_key_is_pressed_and_shows_no_fee() {
         let l: Lang = lang();
         let has = |v: &[String], w: &str| v.iter().any(|t| t.contains(w));
-        let (done, fee) = (get(l, Key::PhoneOrdersSentCommit).0, get(l, Key::WlFee).0);
+        let (done, fee) = (get(l, Key::OrdersSentCommit).0, get(l, Key::WlFee).0);
         let (first, again) = (drawn(false), drawn(true));
         assert!(!has(&first, &done) && has(&first, &fee) && has(&first, "not enough for the fee"), "{first:?}");
         assert!(has(&again, &done) && !has(&again, &fee) && !has(&again, "not enough for the fee"), "victim: a party asked to pay for evidence already given: {again:?}");

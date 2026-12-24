@@ -217,17 +217,17 @@ pub fn pay_gate(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> Gate {
 
 pub fn pay_gate_seat(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> (Gate, Option<eravon_cands::act::Seat>) {
     let refused = |(name, why): Why| (Gate::Refused(eravon_cands::act::Refused { gate: GATE_OFFICE, name, why }), None);
-    if let Err(why) = office(w, &o.offer.seller_key, &Money::None) {
-        if why.0 != E_OFFER_RETIRED {
-            return refused(why);
-        }
-        match holds_money(w, o) {
-            Ok(true) => {}
-            Ok(false) => return refused(why),
-            Err(unread) => return refused(unread),
-        }
+    match key_stands(w, o) {
+        Ok(()) => act_gate(w, o),
+        Err(why) => refused(why),
     }
-    act_gate(w, o)
+}
+
+pub fn key_stands(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> Result<(), Why> {
+    match office(w, &o.offer.seller_key, &Money::None) {
+        Err(why) if why.0 == E_OFFER_RETIRED => if holds_money(w, o)? { Ok(()) } else { Err(why) },
+        other => other.map(|_| ()),
+    }
 }
 
 pub const GATE_OFFICE: &str = "seller";

@@ -21,6 +21,7 @@ pub mod outbox;
 pub mod post;
 pub mod refuse;
 pub mod relay;
+pub mod resting;
 pub mod sha1;
 pub mod table;
 #[cfg(test)]

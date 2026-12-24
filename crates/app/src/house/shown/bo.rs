@@ -16,10 +16,8 @@ pub fn goods(r: &BRow, lang: Lang) -> String {
 }
 
 pub fn list_name(r: &BRow, lang: Lang) -> String {
-    let mut name = if r.product.is_empty() { super::figure::short(&r.row.instance) } else { r.product.clone() };
-    if let Some(x) = &r.row.series {
-        name = crate::fill_in!(lang, Key::OrdersSeriesStage; name, x.stage.to_string(), x.stages.to_string());
-    }
+    let name = if r.product.is_empty() { super::figure::short(&r.row.instance) } else { r.product.clone() };
+    let mut name = super::order::staged(name, r.row.series.as_ref(), lang);
     if r.access == eravon_after::act::Access::ByCall {
         name = format!("{name} · {}", w(lang, Key::BoReadOnly));
     }
@@ -53,8 +51,12 @@ pub fn head_cells(r: &BRow, lang: Lang) -> HeadCells {
 pub fn head(r: &BRow, lang: Lang) -> (String, String, String, Shade) {
     let c = head_cells(r, lang);
     let sub = [Some(c.number), Some(c.amount), Some(c.placed), c.why].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let (say, shade) = pre_state(r, lang).unwrap_or_else(|| (state_say(&r.row, lang), state_shade(&r.row)));
+    let (say, shade) = state(r, lang);
     (goods(r, lang), sub, say, shade)
+}
+
+pub fn state(r: &BRow, lang: Lang) -> (String, Shade) {
+    pre_state(r, lang).unwrap_or_else(|| (state_say(&r.row, lang), state_shade(&r.row)))
 }
 
 pub fn judge_say(r: &BRow, d: &Out, named: &str, lang: Lang) -> String {
@@ -74,6 +76,7 @@ pub struct Acts {
 
 pub fn overview_acts(r: &BRow, advance: Option<&Result<eravon_after::act::AdvanceCard, Said>>, sweepable: Option<&Result<Vec<crate::house::buyer_orders::Owing>, Said>>) -> Acts {
     let redraw = r.row.status.as_ref().is_ok_and(|s| s.word == eravon_orders::status::Word::AwaitRedraw);
+    let disputed = r.row.status.as_ref().is_ok_and(|s| s.word == eravon_orders::status::Word::Disputed);
     let ran_out = r.row.status.as_ref().is_ok_and(|s| s.ran_out.is_some());
     let due_now = advance.is_some_and(|c| c.as_ref().is_ok_and(|c| c.due.ran_out()));
     let ruled = r.row.status.as_ref().ok().and_then(|s| s.buyer_lead(r.access == eravon_after::act::Access::Company));
@@ -89,7 +92,7 @@ pub fn overview_acts(r: &BRow, advance: Option<&Result<eravon_after::act::Advanc
         vec![a]
     } else if due_now && has("advance") {
         vec!["advance"]
-    } else if has("commit") {
+    } else if disputed && has("commit") {
         vec!["commit"]
     } else if has("dispute") && has("confirm") {
         vec!["dispute", "confirm"]
@@ -148,6 +151,7 @@ pub fn detail_rows(r: &BRow, judge: &str, lang: Lang) -> Vec<(String, String)> {
 pub enum Budget {
     Lapsed { sub: String },
     Ended { title: String },
+    StageOff { sub: String },
     Short { sub: String },
     Pay { sub: String, uri: String, waiting: String },
     Wait { sub: String, open: bool },
@@ -161,6 +165,9 @@ pub fn budget_of(r: &BRow, b: &eravon_cli::deskops::buyerpage::Budget, lang: Lan
     }
     if b.emptied.is_some() {
         return Budget::Ended { title: crate::house::i18n::order_word(lang, eravon_cli::deskops::buyerpage::ended_word(b)) };
+    }
+    if let Some(bps) = b.stage_off {
+        return Budget::StageOff { sub: super::order::stage_off_why(&r.row, u64::from(bps), lang) };
     }
     if !b.paid() && b.deposit_short {
         return Budget::Short { sub: filln(Key::BhNoteDepositShort, &[&r.product]) };
@@ -176,7 +183,7 @@ pub fn buyer_opens(buyer_may_open: bool, access: eravon_after::act::Access) -> b
 }
 
 pub fn row_buyer_opens(r: &BRow) -> bool {
-    let may = r.pack.as_ref().and_then(|b| eravon_link::pack::pack(b).ok()).is_some_and(|pk| pk.listing.order.buyer_may_open);
+    let may = r.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b)).is_some_and(|pk| pk.listing.order.buyer_may_open);
     buyer_opens(may, r.access)
 }
 
@@ -211,10 +218,10 @@ pub fn dispute_rows(r: Option<&BRow>, d: &Out, lang: Lang) -> Option<Vec<(String
     ])
 }
 
-pub fn record_rows(d: &Out) -> (Vec<(String, String)>, String) {
-    let marks: Vec<(String, String)> = match d {
+pub fn record_rows(d: &Out) -> (Vec<(u64, String, String)>, String) {
+    let marks: Vec<(u64, String, String)> = match d {
         Out::O(m) => match m.iter().find(|(k, _)| *k == "record").map(|(_, v)| v) {
-            Some(Out::A(v)) => v.iter().map(|x| (super::figure::short_at(pick(x, &["at"]).parse::<u64>().unwrap_or(0)), pick(x, &["say"]))).collect(),
+            Some(Out::A(v)) => v.iter().map(|x| (pick(x, &["at"]).parse::<u64>().unwrap_or(0), pick(x, &["say"]), pick(x, &["tx"]))).collect(),
             _ => Vec::new(),
         },
         _ => Vec::new(),
@@ -283,10 +290,22 @@ pub fn offer_rows(of: &eravon_after::act::Offer, lang: Lang) -> Vec<(String, Str
     vec![(w(lang, Key::BoBuyerBps), super::figure::pct(u64::from(of.st.buyer_bps))), (w(lang, Key::BoExpiry), super::figure::day_or(of.st.expiry)), (w(lang, Key::BoOfferSeller), seller)]
 }
 
+pub fn received_rows(c: &eravon_dispute::refund::Settling, lang: Lang, money: impl Fn(&str) -> String) -> Vec<(String, String)> {
+    let Some(x) = &c.received else { return Vec::new() };
+    [(Key::OrdersSplitBuyer, &x.buyer), (Key::OrdersSplitSeller, &x.seller), (Key::OrdersSplitJudge, &x.judge)].into_iter().map(|(k, v)| (w(lang, k), money(&v.to_dec()))).collect()
+}
+
+pub fn handed_copy(h: &eravon_after::act::Handed) -> &str {
+    &h.sig
+}
+
 pub fn timeout_rows(r: &BRow, o: &Open, a: &str, lang: Lang) -> (Vec<(String, String)>, Shade) {
     let goods = if r.product.is_empty() { w(lang, Key::BoTermsMissing) } else { r.product.clone() };
     let (say, shade) = pre_state(r, lang).unwrap_or_else(|| (state_say(&r.row, lang), state_shade(&r.row)));
     let mut v = vec![(w(lang, Key::PlTitle), goods), (w(lang, Key::OrdersAmount), money(r, lang, &r.row.amount)), (w(lang, Key::SetZkState), say)];
+    if let (Some(Ok(bg)), "openCase") = (&r.budget, a) {
+        v[1] = (w(lang, Key::BoArrived), money(r, lang, &bg.have));
+    }
     if let (Some(Ok(bg)), "cancel" | "expire") = (&r.budget, a) {
         v.push((w(lang, Key::BoArrived), money(r, lang, &bg.have)));
         v.push((w(lang, Key::BoRefundTo), bg.payout.clone()));
@@ -297,11 +316,7 @@ pub fn timeout_rows(r: &BRow, o: &Open, a: &str, lang: Lang) -> (Vec<(String, St
         v.push((crate::house::i18n::filln_in(lang, Key::BoCoinNow, &[&coin]), now));
     }
     if let (Some(Ok(c)), "advance") = (&o.advance, a) {
-        if let Some((b, s_, j)) = &c.shares {
-            v.push((w(lang, Key::OrdersSplitBuyer), money(r, lang, b)));
-            v.push((w(lang, Key::OrdersSplitSeller), money(r, lang, s_)));
-            v.push((w(lang, Key::OrdersSplitJudge), money(r, lang, j)));
-        }
+        v.extend(received_rows(c, lang, |x| money(r, lang, x)));
     }
     (v, shade)
 }
@@ -310,8 +325,21 @@ fn coin_of(chain: u64, lang: Lang) -> String {
     eravon_literals::constants::native_of(chain).map_or_else(|| w(lang, Key::WlNative), str::to_string)
 }
 
+pub fn sheet_up(o: &Open, named: Option<&str>) -> bool {
+    named.is_some_and(|n| n != "receipt") || matches!(o.card, Some(Ok(_))) || matches!(o.refund, Some(Ok(_))) || o.kits.is_some() || o.offer.is_some()
+}
+
+pub fn barred(e: &Said) -> bool {
+    let token = if e.name == "E_V_DOWN" { eravon_cli::fault::down_of(&e.detail).map_or("", |(_, token, _)| token) } else { e.name.as_str() };
+    matches!(token, "E_V_PRECHECK" | "E_A1_PRECHECK" | "E_CANCEL_OPENED")
+}
+
 pub fn cancel_line(r: &BRow, o: &Open, lang: Lang) -> (String, bool) {
     let chain = r.row.chain_id;
+    if let Some(e) = o.gas.as_ref().and_then(|g| g.as_ref().err()).filter(|e| barred(e)) {
+        let held = eravon_literals::contract::names().into_iter().find(|n| e.detail.contains(n)).and_then(|n| crate::house::i18n::contract::said(lang, n));
+        return (held.map_or_else(|| crate::house::refusal::line(lang, &e.name, &e.detail), str::to_string), true);
+    }
     let short = match &o.gas {
         Some(Ok(c)) if !c.covered() => crate::house::refusal::fee_line(lang, &eravon_cli::send::fee_short(chain, &c.balance, &c.need).detail()),
         _ => None,
@@ -458,6 +486,13 @@ fn budget_out(r: &BRow, lang: Lang, can: bool, why: &str) -> Out {
             m.push(("sub", s(w(lang, Key::BoNothingLeft))));
             m.push(("facts", Out::A(vec![one(&w(lang, Key::BoArrived), have), one(&w(lang, Key::BoRefundTo), payout)])));
         }
+        Budget::StageOff { sub } => {
+            m.push(("form", s("stageOff")));
+            m.push(("title", s(w(lang, Key::BoStateStageOff))));
+            m.push(("sub", s(sub)));
+            m.push(("keys", Out::A(vec![cancel])));
+            m.push(("facts", Out::A(vec![one(&w(lang, Key::BoArrived), have), one(&w(lang, Key::BoRefundTo), payout)])));
+        }
         Budget::Short { sub } => {
             m.push(("form", s("short")));
             m.push(("title", s(w(lang, Key::PlTabPay))));
@@ -574,7 +609,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
         m.push(("details", rows_out(&detail_rows(r, &judge, lang))));
         if let Some(a @ ("advance" | "expire" | "cancel" | "openCase" | "confirmHand")) = sh.desk.bo_sheet {
             let (rows, _) = timeout_rows(r, o, a, lang);
-            let (line, short) = if a == "cancel" { let (l, sh) = cancel_line(r, o, lang); (Out::S(l), sh) } else { (Out::Null, false) };
+            let (line, short) = if a == "cancel" { let (l, sh) = cancel_line(r, o, lang); (Out::S(l), sh) } else if a == "confirmHand" { (s(w(lang, Key::BoHandNote)), false) } else { (Out::Null, false) };
             m.push(("timeout", obj(vec![("act", s(a)), ("line", line), ("rows", rows_out(&rows)), ("send", s(get_named(lang, &format!("bo.act.{a}")).0)), ("short", Out::B(short)), ("tag", s(match a {
                 "advance" => "advanceSend",
                 "cancel" => "cancelSend",
@@ -587,7 +622,8 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
     let (done, drows) = delivery_rows(&d, lang);
     m.push(("delivery", obj(vec![("done", Out::B(done)), ("rows", rows_out(&drows)), ("state", s(w(lang, if done { Key::BoDelivered } else { Key::BoNotDelivered })))])));
     m.push(("dispute", match dispute_rows(r, &d, lang) {
-        None => Out::Null,
+        None if o.sealable.is_none() && o.sealed.is_none() => Out::Null,
+        None => obj(vec![("seal", seal_face(lang, o.judge.as_ref(), o.sealable.is_some()))]),
         Some(v) => obj(vec![("rows", rows_out(&v)), ("seal", seal_face(lang, o.judge.as_ref(), o.sealable.is_some()))]),
     }));
     m.push(("sealed", match &o.sealed {
@@ -596,6 +632,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
         None => Out::Null,
     }));
     let (rec, failed) = record_rows(&d);
+    let rec: Vec<(String, String)> = rec.into_iter().map(|(at, say, _)| (super::figure::short_at(at), say)).collect();
     m.push(("record", obj(vec![("empty", s(if failed.is_empty() { w(lang, Key::BoRecordNone) } else { failed })), ("rows", rows_out(&rec))])));
     let (fee, split) = fee_rows(r, &d, lang);
     let mine = pick(&d, &["fee", "mineFee"]);
@@ -624,7 +661,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
     }));
     m.push(("kits", match &o.kits {
         None => Out::Null,
-        Some(Ok(ks)) => obj(vec![("list", Out::A(ks.iter().map(|(id, note, n)| obj(vec![("id", s(id.clone())), ("sub", s(format!("{note} · {n}")))])).collect())), ("none", s(w(lang, Key::BoKitsNone)))]),
+        Some(Ok(ks)) => obj(vec![("list", Out::A(ks.iter().map(|k| { let (name, sub) = super::order::kit_lines(k, lang); obj(vec![("id", s(k.id.clone())), ("name", s(name)), ("sub", s(sub))]) }).collect())), ("none", s(w(lang, Key::BoKitsNone)))]),
         Some(Err(e)) => match crate::house::settings::zk_away(e) {
             Some(line) => obj(vec![("away", s(line))]),
             None => obj(vec![("said", said(lang, e))]),
@@ -639,7 +676,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
     } else {
         Out::Null
     }));
-    m.push(("handed", o.handed.as_ref().map_or(Out::Null, |h| obj(vec![("data", s(h.data.clone())), ("to", s(h.to.clone()))]))));
+    m.push(("handed", o.handed.as_ref().map_or(Out::Null, |h| obj(vec![("how", s(w(lang, Key::BoHandedHow))), ("sig", s(handed_copy(h)))]))));
     m.push(("sweep", if sh.desk.bo_sheet == Some("sweep") {
         obj(vec![
             ("nothing", opt(sweep_nothing(o.sweepable.as_ref(), lang))),
@@ -718,6 +755,38 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
 pub(crate) mod tests {
     use eravon_orders::status::{Status, Word};
 
+    #[test]
+    fn what_the_buyer_copies_after_signing_is_what_the_sellers_box_takes() {
+        let (key, instance) = ([0x31u8; 32], "0x00000000000000000000000000000000000000c1");
+        let buyer = eravon_cli::shared::address_of(&key).expect("a key");
+        let digest = eravon_terms::derive::digest(1, instance, &eravon_terms::derive::Action::Confirm.struct_hash());
+        let sig = eravon_cli::shared::sign(&key, &digest).expect("signed");
+        let call = eravon_standard::call::BySig::Confirm { sig: eravon_standard::order::bytes_of("sig", &sig).expect("bytes") }.call(instance).expect("a call");
+        let h = eravon_after::act::Handed { to: call.to.clone(), data: call.hex(), sig, recorded: true };
+        let copied = super::handed_copy(&h);
+        let check = |x: &str| eravon_dispute::settle::check(1, instance, &buyer, eravon_dispute::settle::Paste::Confirm, x, &[]);
+        assert_eq!(check(copied), Ok(()), "victim: a buyer who can ask for no refund any more, whose seller's box refuses what the buyer copied");
+        assert!(check(&h.data).is_err(), "the whole call is not what that box takes");
+        let sent = eravon_standard::call::BySig::Confirm { sig: eravon_standard::order::bytes_of("sig", copied).expect("bytes") }.call(instance).expect("a call");
+        assert_eq!((sent.to.clone(), sent.hex()), (h.to.clone(), h.data.clone()), "the seller submits the very call the buyer signed for");
+    }
+
+    #[test]
+    fn a_step_that_opens_the_case_says_what_arrived_and_not_what_was_asked() {
+        let mut r = row(Word::PaidAwaitOpen, 1);
+        r.row.amount = "5000000".into();
+        r.budget = Some(Ok(eravon_cli::deskops::buyerpage::Budget { have: "7000000".into(), need: "5000000".into(), owe: "0".into(), until: 0, lapsed: false, revoked: false, emptied: None, stage_off: None, buyer_may_open: true, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false }));
+        let lang = crate::lang::Lang::Zh;
+        let figure = |a: &str| {
+            let (rows, _) = super::timeout_rows(&r, &super::Open::default(), a, lang);
+            let at = |k| rows.iter().find(|(n, _)| *n == super::w(lang, k)).map(|(_, v)| v.clone());
+            (at(super::Key::OrdersAmount), at(super::Key::BoArrived))
+        };
+        let (asked, arrived) = figure("openCase");
+        assert!(asked.is_none() && arrived.is_some_and(|x| x.starts_with('7')), "victim: a buyer who paid more than the price and opens the case reading the price as what goes in");
+        assert!(figure("advance").0.is_some_and(|x| x.starts_with('5')), "a step that moves nothing of the buyer's still names the order's amount");
+    }
+
     pub(crate) fn row(word: Word, chain_id: u64) -> super::BRow {
         super::BRow {
             row: eravon_orders::table::Row {
@@ -746,6 +815,7 @@ pub(crate) mod tests {
                 past: false,
                 logic: String::new(),
                 series: None,
+                unread: None,
             },
             owner: String::new(),
             record: "kept".into(),
@@ -777,6 +847,15 @@ pub(crate) mod tests {
             o.gas = Some(Ok(cost("0", "2500000000000000")));
             let (gap, short) = super::cancel_line(&r, &o, lang);
             assert!(short && gap != line && gap.contains("0.0025"), "victim: a buyer sent to confirm a cancel the fee cannot cover: {gap}");
+            let refused = |f: eravon_cli::fault::Fault| {
+                let f = eravon_after::fault::Fault::from(f);
+                Some(Err(crate::house::seller::Said::bad(&f.token, f.detail)))
+            };
+            o.gas = refused(eravon_standard::fault::Fault::Precheck { gate: eravon_standard::precheck::GATE_STAGE, why: "StageHeld:前段 0xprev 还没结束,这一段撤不了".into() }.into());
+            let (held, short) = super::cancel_line(&r, &o, lang);
+            assert!(short && held != line && !held.contains("StageHeld"), "victim: a buyer whose Cancel key is lit for an installment that cannot be cancelled: {held}");
+            o.gas = refused(eravon_cli::fault::Fault::Down { layer: "V2", token: "E_CANCEL_OPENED".into(), why: "x".into() });
+            assert!(super::cancel_line(&r, &o, lang).1, "a case already open is not cancelled either");
             o.gas = Some(Err(crate::house::seller::Said::bad("E_V_DOWN", "x")));
             assert_eq!(super::cancel_line(&r, &o, lang), (line.clone(), false), "an unread balance leaves the send-time check to judge");
         }
@@ -790,12 +869,12 @@ pub(crate) mod tests {
         let one = super::overview_acts(&row(Word::Completed, 1), None, None);
         assert_eq!(one.lead, one.main.first().copied(), "one main key leads itself");
         let mut late = row(Word::ConfirmPassed, 1);
-        late.row.status = Ok(eravon_orders::status::Status { word: Word::ConfirmPassed, reason: String::new(), ran_out: Some(eravon_standard::precheck::Clock::Confirm) });
+        late.row.status = Ok(eravon_orders::status::Status { word: Word::ConfirmPassed, reason: String::new(), ran_out: Some(eravon_standard::precheck::Clock::Confirm), cleared: false });
         let a = super::overview_acts(&late, None, None);
         assert_eq!(a.main, vec!["confirm"], "victim: a buyer past the confirm window steered to settle at deadline before confirming receipt");
         assert!(a.all.contains(&"advance") && !a.all.contains(&"dispute"), "settle at deadline stays under the actions, a refund is gone: {:?}", a.all);
         let mut gone = row(Word::DeliveryOverdue, 1);
-        gone.row.status = Ok(eravon_orders::status::Status { word: Word::DeliveryOverdue, reason: String::new(), ran_out: Some(eravon_standard::precheck::Clock::Delivery) });
+        gone.row.status = Ok(eravon_orders::status::Status { word: Word::DeliveryOverdue, reason: String::new(), ran_out: Some(eravon_standard::precheck::Clock::Delivery), cleared: false });
         assert_eq!(super::overview_acts(&gone, None, None).main, vec!["advance"]);
     }
 
@@ -815,6 +894,16 @@ pub(crate) mod tests {
         assert!(unread.all.contains(&"sweep"), "victim: a buyer with money truly left whose reading failed this time");
         let unasked = super::overview_acts(&done, None, None);
         assert!(unasked.all.contains(&"sweep"), "no reading yet leaves the list as the state says");
+    }
+
+    #[test]
+    fn evidence_is_the_main_key_only_in_a_dispute_and_confirming_receipt_keeps_its_place() {
+        let acts = |w: Word| super::overview_acts(&row(w, 2), None, None);
+        let open = acts(Word::AwaitConfirm);
+        assert_eq!((open.main.clone(), open.lead), (vec!["dispute", "confirm"], Some("confirm")), "victim: a buyer whose Confirm receipt gives way to a key few need");
+        assert!(open.all.contains(&"commit"), "and evidence may be submitted before any dispute");
+        assert!(acts(Word::AwaitDelivery).main.is_empty() && acts(Word::AwaitDelivery).all.contains(&"commit"));
+        assert_eq!(acts(Word::Disputed).main, vec!["commit"]);
     }
 
     #[test]

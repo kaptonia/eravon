@@ -14,7 +14,7 @@ mod account;
 pub use account::{gas_of, gas_on};
 pub(crate) use account::{payout_land, payout_own_land};
 mod network;
-pub use network::{asked, nodes_of, verbs, zk_away, zk_kits, zk_state};
+pub use network::{asked, nodes_of, verbs, zk_away, zk_kits, zk_state, Kit};
 use network::*;
 mod company;
 pub use company::{CompanyCard, CompanyOpen, company_gate, company_label, company_plan, kind_key};

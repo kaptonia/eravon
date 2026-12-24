@@ -184,9 +184,11 @@ pub(super) fn alone(name: &str, flag: &str) -> bool {
     if std::env::var(flag).is_ok() {
         return true;
     }
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let nth = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let me = std::env::current_exe().expect("this test binary");
     let short = if cfg!(windows) || std::env::temp_dir().as_os_str().len() <= 20 { std::env::temp_dir() } else { std::path::PathBuf::from("/tmp") };
-    let out = std::process::Command::new(me).args([name.to_string(), format!("--{}", "exact"), "--test-threads=1".to_string()]).env(flag, "1").env(eravon_os::DATA_VAR, short.join(format!("eravon-door-{}", std::process::id()))).env("TMPDIR", &short).output().expect("the child runs");
+    let out = std::process::Command::new(me).args([name.to_string(), format!("--{}", "exact"), "--test-threads=1".to_string()]).env(flag, "1").env(eravon_os::DATA_VAR, short.join(format!("eravon-door-{}-{nth}", std::process::id()))).env("TMPDIR", &short).output().expect("the child runs");
     assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     false
 }
@@ -497,6 +499,35 @@ fn the_lines_of_an_order_of_others_are_refused_as_not_this_seats_and_not_as_not_
     }
 }
 
+#[test]
+fn a_window_left_alone_is_woken_only_for_a_read_that_may_start() {
+    if !alone(&name("a_window_left_alone_is_woken_only_for_a_read_that_may_start"), FLAG) {
+        return;
+    }
+    use eravon_orders::status::Word;
+    let mut s = Door::open("door-wake", Seat::Buyer);
+    s.quiet();
+    let soon = |s: &Door| s.sh.house_wake_in().is_some_and(|d| d.as_secs() <= 1);
+    let now = s.sh.desk.pace_now();
+    (s.sh.desk.focused, s.sh.desk.sync_said_at) = (true, None);
+    (s.sh.desk.sh.refresh_every, s.sh.desk.sh.refresh_at, s.sh.desk.period_at) = (60, Some(now - 3_600), Some(now - 3_600));
+    assert!(soon(&s), "what is due and may start is started on time");
+    s.sh.desk.wizard_up = Some("network");
+    assert!(!soon(&s), "victim: a person who left the set-up open, whose window is drawn every second for a read that never starts");
+    s.sh.desk.wizard_up = None;
+    (s.sh.desk.sh.refresh_at, s.sh.desk.period_at) = (Some(now), Some(now));
+    for (word, wakes) in [(Word::AwaitConfirm, true), (Word::Completed, false)] {
+        let r = crate::house::shown::bo::tests::row(word, 1);
+        let b = s.sh.desk.sh.buyer_orders.get_or_insert_with(Default::default);
+        b.open = Some(crate::house::buyer_orders::Open { instance: r.row.instance.clone(), ..Default::default() });
+        s.sh.desk.watch = Some(crate::house::desk::Watch { instance: r.row.instance.clone(), word: String::new(), at: now - 3_600, asked: false, said: None });
+        if let Some(b) = s.sh.desk.sh.buyer_orders.as_mut() {
+            b.rows = Some(Ok(vec![r]));
+        }
+        assert_eq!(soon(&s), wakes, "victim: a buyer with a finished order left open, whose window is drawn every second for good: {word:?}");
+    }
+}
+
 const OTHERS: &str = "0x00000000000000000000000000000000000000ee";
 
 #[test]
@@ -602,7 +633,7 @@ impl Door {
         assert!(self.sh.desk.door_local.is_some(), "the request stands at the door");
     }
 
-    fn sent_out(&mut self, n: usize, told: &Told) {
+    pub(super) fn sent_out(&mut self, n: usize, told: &Told) {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while self.d.chain.sent() < n && !told.done() && std::time::Instant::now() < end {
             self.frame();
@@ -610,7 +641,7 @@ impl Door {
         assert_eq!(self.d.chain.sent(), n, "it left");
     }
 
-    fn lock(&mut self) {
+    pub(super) fn lock(&mut self) {
         assert_eq!(crate::action::apply(&mut self.sh, crate::action::Action::Lock), crate::action::Applied::LockedUp);
     }
 
@@ -640,7 +671,7 @@ impl Door {
     }
 }
 
-const PAY: [(&str, &str); 4] = [("to", TO), ("chain", "1"), ("amount", "5"), ("send", "true")];
+pub(super) const PAY: [(&str, &str); 4] = [("to", TO), ("chain", "1"), ("amount", "5"), ("send", "true")];
 
 #[test]
 fn a_balance_asked_through_the_door_leaves_the_quote_and_the_search_the_person_has_open() {

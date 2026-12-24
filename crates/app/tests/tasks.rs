@@ -62,6 +62,70 @@ fn a_reading_nobody_waits_for_any_more_stops_asking_and_one_that_may_send_asks_t
     assert_eq!(ends.recv_timeout(wait).expect("it ended"), ASKS, "a round still wanted asks to its end");
 }
 
+#[derive(Clone, Default)]
+struct Batching(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl eravon_chain::rpc::Endpoint for Batching {
+    fn call(&mut self, _: &str, _: &eravon::json::Value) -> Result<eravon_chain::wire::W, eravon_chain::rpc::Trouble> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(eravon_chain::wire::parse(b"\"0x1\"").expect("json"))
+    }
+    fn call_batch(&mut self, asks: &[eravon_chain::rpc::Ask<'_>]) -> Option<Result<eravon_chain::rpc::Batched, eravon_chain::rpc::Trouble>> {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        Some(Ok(asks.iter().map(|(m, p)| Some(self.call(m, p))).collect()))
+    }
+    fn name(&self) -> String {
+        "batching".into()
+    }
+    fn place(&self) -> String {
+        "batching".into()
+    }
+}
+
+#[test]
+fn a_reading_nobody_waits_for_any_more_sends_no_batch_either_and_lands_as_cut_short() {
+    use app::fault::{Fault, Known};
+    use app::task::{Kind, Tasks};
+    for (kind, cut) in [(Kind::Home, true), (Kind::Sync, true), (Kind::Orders, false), (Kind::PayLinkPay, false)] {
+        let mut t = Tasks::new();
+        let node = Batching::default();
+        let (asked, (done, ends)) = (node.0.clone(), std::sync::mpsc::channel());
+        let _ = t.spawn(kind, move || {
+            let mut ep = eravon_chain::endpoints::remembering("batching", Box::new(node));
+            let two = |n: usize| [2 * n, 2 * n + 1].map(|i| ("eth_getTransactionReceipt", eravon::json::Value::Arr(vec![eravon::json::Value::Str(format!("0x{i:x}"))])));
+            let n = (0..ASKS).take_while(|n| matches!(ep.call_batch(&two(*n)), Some(Ok(_)))).count();
+            let _ = done.send(n);
+            Err(Fault::known(Known::Unreachable, String::new()))
+        });
+        while asked.load(std::sync::atomic::Ordering::SeqCst) < 6 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        t.new_epoch();
+        let n = ends.recv_timeout(std::time::Duration::from_secs(60)).expect("it ended");
+        let o = loop {
+            if let Some(o) = t.drain().into_iter().next() {
+                break o;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        if cut {
+            assert!(n < ASKS && o.stale && o.cut_short, "{}: victim: one who changed the nodes or locked, whose old node is still asked every receipt: {n}", kind.as_str());
+        } else {
+            assert!(n == ASKS && !o.cut_short, "{}: victim: one whose payment went out and whose receipt nobody waited for: {n}", kind.as_str());
+        }
+    }
+    let mut t = Tasks::new();
+    let _ = t.spawn(Kind::Home, || Err(Fault::known(Known::Unreachable, String::new())));
+    t.new_epoch();
+    let o = loop {
+        if let Some(o) = t.drain().into_iter().next() {
+            break o;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    assert!(o.stale && !o.cut_short, "one that failed of itself is told as before");
+}
+
 #[test]
 fn a_window_that_is_woken_by_what_lands_is_not_drawn_on_a_clock_while_it_waits() {
     use app::task::{Done, Kind, Tasks};

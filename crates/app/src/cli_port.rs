@@ -223,6 +223,10 @@ fn body(r: R<Out>) -> eravon_cli::door::Reply {
     eravon_cli::door::Reply::Answered { body: String::from_utf8_lossy(&eravon_literals::json::write(&v)).into_owned() }
 }
 
+fn own_answer(shell: &Shell, r: R<Out>) -> eravon_cli::door::Reply {
+    body(r.map_err(|f| eravon_cli::deskops::underway::said_with(f, &shell.door_asker)))
+}
+
 pub fn at_desk(shell: &mut Shell, req: &eravon_cli::door::Request, answer: &std::sync::mpsc::Sender<eravon_cli::door::Reply>) -> bool {
     if !eravon_cli::deskport::local_seated(&req.verb) {
         return false;
@@ -264,12 +268,22 @@ const PAGE_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn unopened(shell: &Shell, step: &crate::house::act::Act) -> Option<&'static str> {
     step.step.opens().filter(|p| match crate::house::seller::Page::of(p) {
-        Some(Some(crate::house::seller::Page::Wallet)) => shell.desk.sh.wallet.is_none(),
+        Some(Some(crate::house::seller::Page::Wallet)) => shell.desk.sh.wallet.is_none() || shell.aged(crate::task::Kind::Wallet),
         Some(Some(crate::house::seller::Page::Addrbook)) => shell.desk.sh.addrbook.is_none(),
         Some(None) if shell.desk.seat() == crate::house::shell::Seat::Buyer => shell.desk.sh.buyer_home.is_none(),
         Some(None) => shell.desk.sh.seller.home.is_none(),
         _ => false,
     })
+}
+
+fn load(shell: &mut Shell, page: &str) {
+    match (crate::house::seller::Page::of(page), shell.desk.seat()) {
+        (Some(Some(crate::house::seller::Page::Wallet)), _) => shell.load_wallet(),
+        (Some(Some(crate::house::seller::Page::Addrbook)), _) => shell.load_book(),
+        (Some(None), crate::house::shell::Seat::Buyer) => shell.spawn_bhome(),
+        (Some(None), crate::house::shell::Seat::Seller) => shell.spawn_home(),
+        _ => {}
+    }
 }
 
 fn first_read_owed(shell: &Shell) -> bool {
@@ -282,11 +296,8 @@ fn house_at_desk(shell: &mut Shell, answer: &std::sync::mpsc::Sender<eravon_cli:
         return;
     }
     let (kind, also, plan) = door_plan(wait_kinds(shell, &step), unopened(shell, &step), first_read_owed(shell));
-    if let Plan::PageFirst(page) = plan {
-        if let Err(why) = crate::house::drive::house_said(shell, page_said(page)) {
-            shell.door_send(answer, body(Err(crate::cli_local::step_refused(&why))));
-            return;
-        }
+    if let Plan::LoadFirst(page) = plan {
+        load(shell, page);
     }
     match kind {
         Some(kind) if plan != Plan::Now || (crate::cli_local::page_read(&a) && page_held(shell, kind, &also)) => {
@@ -303,12 +314,15 @@ fn begin(shell: &mut Shell, answer: &std::sync::mpsc::Sender<eravon_cli::door::R
         return;
     }
     let again = (first && crate::cli_local::page_read(&a)).then(|| step.clone());
-    let (slip, got) = crate::house::slip::Slip::new(a.clone(), kind);
+    let (slip, got) = crate::house::slip::Slip::of(a.clone(), kind, shell.door_asker.clone());
     shell.desk.slip = Some(slip);
     let said = crate::house::drive::house_said(shell, step);
     let unridden = shell.desk.slip.take().is_some();
     match (got.try_recv(), said) {
-        (Ok(r), _) => shell.door_send(answer, body(r)),
+        (Ok(r), _) => {
+            let r = own_answer(shell, r);
+            shell.door_send(answer, r);
+        }
         (Err(_), Err(why)) => shell.door_send(answer, body(Err(crate::cli_local::step_refused(&why)))),
         (Err(_), Ok(_)) if unridden => shell.door_send(answer, body(Err(crate::cli_local::unstarted(&a)))),
         (Err(_), Ok(_)) => shell.desk.door_local = Some(DoorLocal { answer: answer.clone(), asked: a, waits: Waits::Own { kind, got, again } }),
@@ -322,7 +336,7 @@ fn page_held(shell: &Shell, kind: crate::task::Kind, also: &[crate::task::Kind])
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Plan {
     Hold,
-    PageFirst(&'static str),
+    LoadFirst(&'static str),
     Now,
 }
 
@@ -334,7 +348,7 @@ fn door_plan(kinds: Vec<crate::task::Kind>, unopened: Option<&'static str>, firs
         also.push(crate::task::Kind::Sync);
     }
     let plan = match (unopened, kind) {
-        (Some(page), _) => Plan::PageFirst(page),
+        (Some(page), _) => Plan::LoadFirst(page),
         (None, Some(_)) if first_owed => Plan::Hold,
         (None, _) => Plan::Now,
     };
@@ -385,7 +399,13 @@ pub fn door_turn(shell: &mut Shell) {
             if shell.tasks.landings(kind) > since { crate::cli_local::answer(shell, &asked, &Applied::Started(kind)) } else { Err(crate::cli_local::unbrought(&asked)) }
         }
     };
-    shell.door_send(&answer, body(r));
+    let r = own_answer(shell, r);
+    shell.door_send(&answer, r);
+}
+
+pub(crate) fn closing(shell: &mut Shell) {
+    locking(shell);
+    crate::house::approve::closing(shell);
 }
 
 pub(crate) fn locking(shell: &mut Shell) {
@@ -401,7 +421,8 @@ pub(crate) fn locking(shell: &mut Shell) {
         Waits::Landing { kind, since } if shell.tasks.landings(kind) > since => crate::cli_local::answer(shell, &asked, &Applied::Started(kind)),
         Waits::Landing { .. } => Err(crate::cli_local::unbrought(&asked)),
     };
-    shell.door_send(&answer, body(r));
+    let r = own_answer(shell, r);
+    shell.door_send(&answer, r);
 }
 
 pub(crate) fn run(shell: &mut Shell, req: eravon_cli::door::Request, answer: std::sync::mpsc::Sender<eravon_cli::door::Reply>) {
@@ -411,10 +432,11 @@ pub(crate) fn run(shell: &mut Shell, req: eravon_cli::door::Request, answer: std
     use eravon_cli::door::Reply;
     eravon_cli::home::in_the_window();
     let data = req.home.clone();
+    let asker = shell.door_asker.clone();
     let started = crate::action::spawn_for(shell, Kind::Door, move || {
         let session = eravon_vault::session::Session::borrowed(&data).map_err(Fault::from)?;
         let lent = eravon_cli::deskwire::Lent { session };
-        Ok(Done::Door(match eravon_cli::deskwire::run_for_desktop(&req, lent) {
+        Ok(Done::Door(match eravon_cli::deskops::underway::under(Some(asker), || eravon_cli::deskwire::run_for_desktop(&req, lent)) {
             Some(body) => Reply::Answered { body },
             None => refused(&Fault::known(Known::DoorUnread, req.verb.clone())),
         }))
@@ -442,7 +464,7 @@ mod door_first_read_tests {
         assert!(!door_held(Kind::Wallet, &also, |_| false), "done once it lands");
 
         let (kind, also, plan) = door_plan(vec![Kind::Wallet], Some("wallet"), true);
-        assert_eq!((kind, plan), (Some(Kind::Wallet), Plan::PageFirst("wallet")), "a page to open first is opened first");
+        assert_eq!((kind, plan), (Some(Kind::Wallet), Plan::LoadFirst("wallet")), "what has not been read yet is read first, and no page is turned");
         assert!(also.contains(&Kind::Sync), "the step after the page also waits for the first read");
         assert!(door_held(Kind::Wallet, &also, |k| k == Kind::Sync));
 

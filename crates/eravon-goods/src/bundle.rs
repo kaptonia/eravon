@@ -27,7 +27,7 @@ pub const E_BUNDLE_CANDS_FULL: &str = "E_BUNDLE_CANDS_FULL";
 pub const NAMES: [&str; 10] = [E_BUNDLE_SHAPE, E_BUNDLE_MEMBER, E_BUNDLE_FILE, E_BUNDLE_IMAGE, E_BUNDLE_REFS, E_BUNDLE_DRAFT, E_BUNDLE_NO_CHAIN, E_BUNDLE_CR, E_BUNDLE_TOO_LARGE, E_BUNDLE_CANDS_FULL];
 
 pub const TOP: [&str; 7] = ["candidates", "chains", "drafts", "files", "from", "token", "v"];
-pub const TAKEN: [&str; 20] = [
+pub const TAKEN: [&str; 21] = [
     "buyerMayOpen",
     "deliveryNote",
     "deliveryPrivate",
@@ -35,6 +35,7 @@ pub const TAKEN: [&str; 20] = [
     "goodsPrivate",
     "ladder",
     "limitOrders",
+    "maxCount",
     "maxOrders",
     "name",
     "openWindow",
@@ -447,6 +448,9 @@ fn typed(d: &Value, i: usize) -> R<()> {
     }
     if d.get("maxOrders").is_some_and(|x| x.as_int().is_none_or(|n| n == 0)) {
         return Err(draft_cell(i, "maxOrders", format!("drafts[{i}].maxOrders is not a whole number from 1")));
+    }
+    if d.get("maxCount").is_some_and(|x| x.as_int().is_none_or(|n| !(1..=eravon_literals::literals::COUNT_MAX).contains(&n))) {
+        return Err(draft_cell(i, "maxCount", format!("drafts[{i}].maxCount is not a whole number from 1 to {}", eravon_literals::literals::COUNT_MAX)));
     }
     match d.get("openWindow") {
         None => {}

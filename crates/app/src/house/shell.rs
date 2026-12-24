@@ -299,6 +299,17 @@ impl Default for Shell {
 
 pub struct Door(());
 
+fn titled(t: Toast) -> Toast {
+    if !t.head.trim().is_empty() {
+        return t;
+    }
+    use crate::house::i18n::{get, Key};
+    let lang = crate::lang::lang();
+    let ok = t.tone != crate::house::seller::Tone::Bad;
+    let head = t.detail.as_deref().and_then(|n| crate::house::refusal::what(lang, n)).unwrap_or_else(|| get(lang, if ok { Key::Done } else { Key::FirstFailed }).0);
+    Toast { head, ..t }
+}
+
 impl Shell {
     pub fn sync(&self) -> Sync {
         self.on.first().map(|o| o.sync.clone()).unwrap_or_default()
@@ -439,6 +450,7 @@ impl Shell {
     }
 
     pub fn toast(&mut self, t: Toast) {
+        let t = titled(t);
         if self.toasts.first().is_some_and(|x| x.head == t.head && x.next == t.next) {
             if t.tone != crate::house::seller::Tone::Bad {
                 self.toast_bumps = self.toast_bumps.saturating_add(1);

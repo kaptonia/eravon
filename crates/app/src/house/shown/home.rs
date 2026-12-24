@@ -4,9 +4,10 @@ use super::face::{amount, obj, opt, s, section};
 use crate::house::buyer_home::BHome;
 use crate::house::buyer_orders::BRow;
 use crate::house::i18n::{filln, get, library, Key, Lang};
+use crate::house::orders::Tab;
 
 pub enum NoteGo {
-    Order(String),
+    Order(String, Tab),
     Goods,
     Relist(String, Option<String>),
     Identity(String),
@@ -23,7 +24,7 @@ pub fn note_go(n: &eravon_home::notes::Note) -> Option<(&'static str, NoteGo)> {
         }
         Kind::Identity => n.key.strip_prefix(crate::house::buyer_home::OTHER_KEY).map(|id| ("home.goIdentity", NoteGo::Identity(id.to_string()))),
         Kind::Claim => Some(("home.goWallet", NoteGo::Flow(n.flow.clone()))),
-        _ if !n.instance.is_empty() => Some(("home.goOrder", NoteGo::Order(n.instance.clone()))),
+        _ if !n.instance.is_empty() => Some(("home.goOrder", NoteGo::Order(n.instance.clone(), if n.kind == Kind::Todo { Tab::Delivery } else { Tab::Overview }))),
         _ => None,
     }
 }
@@ -156,7 +157,7 @@ fn order_row(r: &BRow, lang: Lang) -> Out {
 
 fn note_row(lang: Lang, n: &eravon_home::notes::Note) -> Out {
     let go = match note_go(n).map(|(_, g)| g) {
-        Some(NoteGo::Order(i)) => obj(vec![("instance", s(i)), ("to", s("order"))]),
+        Some(NoteGo::Order(i, _)) => obj(vec![("instance", s(i)), ("to", s("order"))]),
         Some(NoteGo::Identity(id)) => obj(vec![("identity", s(id)), ("to", s("identity"))]),
         Some(NoteGo::Flow(id)) => obj(vec![("flow", s(id)), ("to", s("wallet"))]),
         Some(NoteGo::Relist(reason, cand)) => obj(vec![("candidate", opt(cand)), ("reason", s(reason)), ("to", s("relist"))]),
@@ -230,5 +231,22 @@ mod act_item_tests {
         assert_eq!(super::act_item(&act("  ", "SEP-202612-001")), "SEP-202612-001", "no product name: the order number stands in");
         let line = super::act_phone_line(crate::house::i18n::Lang::Zh, &act("耳机", "SEP-202612-001"));
         assert!(line.starts_with("\u{201c}耳机\u{201d} ") && !line.contains("SEP-202612-001"), "victim: a phone buyer reading a string of order numbers instead of what was bought: {line}");
+    }
+}
+
+#[cfg(test)]
+mod note_go_tests {
+    use super::{note_go, NoteGo};
+    use crate::house::orders::Tab;
+
+    #[test]
+    fn the_reminder_to_register_a_grant_opens_where_its_values_stand() {
+        let note = |kind| eravon_home::notes::Note { kind, ..eravon_home::notes::unread(1, "x", "0xa1", "t", "d", |_, _| String::new()) };
+        let tab = |kind| match note_go(&note(kind)) {
+            Some((_, NoteGo::Order(_, t))) => Some(t),
+            _ => None,
+        };
+        assert_eq!(tab(eravon_home::notes::Kind::Todo), Some(Tab::Delivery), "victim: a seller sent to a tab without the grantee, the work and the terms to copy");
+        assert_eq!(tab(eravon_home::notes::Kind::Disputed), Some(Tab::Overview));
     }
 }

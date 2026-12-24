@@ -180,17 +180,28 @@ fn what_the_service_does_not_serve_is_named_and_the_read_goes_on() {
 fn a_row_with_no_key_here_asks_nothing_and_is_named() {
     let _t = turn();
     let t = setup();
-    let (port, asked, _) = rest_service();
     eravon_chain::rest::hold_keys(Vec::new());
-    let table = Table::new(1, vec![rpc_node(), lane(port)]).expect("a table with a REST row");
+    let row = eravon_chain::rest::lane("https://api.etherscan.io/v2/api", 31337);
+    let table = Table::new(1, vec![rpc_node(), row.clone()]).expect("a table with a REST row");
     let (_, r) = read::transaction(&t, &table, TX).expect("the transaction from the JSON-RPC node");
     assert_eq!((r.agreement, r.endpoints), (Agreement::Single, 1));
     assert!(r.left.len() == 1 && r.left[0].1.contains("NO_KEY_HERE"), "{:?}", r.left);
-    let alone = Table::new(1, vec![lane(port)]).expect("a table of the row alone");
+    let alone = Table::new(1, vec![row]).expect("a table of the row alone");
     let f = read::transaction(&t, &alone, TX).expect_err("no node answers");
     assert_eq!(f.name(), "E_CHAIN_ENDPOINT", "{}", f.detail());
     assert!(f.detail().contains("NO_KEY_HERE"), "{}", f.detail());
-    assert_eq!(asked.load(Ordering::SeqCst), 0, "nothing was asked of the service");
+}
+
+#[test]
+fn a_row_of_a_service_that_needs_no_key_is_asked_without_one() {
+    let _t = turn();
+    let t = setup();
+    let (port, asked, keys) = rest_service();
+    eravon_chain::rest::hold_keys(Vec::new());
+    let table = Table::new(1, vec![rpc_node(), lane(port)]).expect("a table with a REST row");
+    let (_, r) = read::transaction(&t, &table, TX).expect("the transaction");
+    assert_eq!((r.agreement, r.endpoints), (Agreement::Agreed, 2), "victim: one whose explorer asks for no key and whose row was never asked: {:?}", r.left);
+    assert!(asked.load(Ordering::SeqCst) > 0 && keys.lock().unwrap_or_else(|e| e.into_inner()).iter().all(String::is_empty), "no key is made up for it");
 }
 
 macro_rules! log_at {

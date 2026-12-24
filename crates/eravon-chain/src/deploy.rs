@@ -33,6 +33,12 @@ pub fn preset_registry(chain_id: u64, registry: &[u8; 20]) -> bool {
     k7::network_of(chain_id).is_some() && k7::STANDARD_TABLE.logic.eq_ignore_ascii_case(&hex)
 }
 
+pub fn preset_index(chain_id: u64, registry: &[u8; 20], url: &str) -> Option<&'static str> {
+    let place = |u: &str| eravon_net::place_key(u).trim_end_matches('/').to_string();
+    let rows = Some(log_indexes_of(chain_id)).filter(|_| preset_registry(chain_id, registry))?;
+    rows.iter().copied().find(|u| place(u) == place(url))
+}
+
 pub fn keeps_its_nodes(chain_id: u64, registry: &[u8; 20], kept: &[String]) -> bool {
     preset_registry(chain_id, registry) && kept.iter().any(|n| public_node(n))
 }

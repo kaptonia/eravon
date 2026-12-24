@@ -51,7 +51,7 @@ impl Win {
             self.shell.desk.sh.open_back(&crate::house::platform::open_url);
         }
         if self.shell.house_busy() {
-            ctx.request_repaint_after(if self.shell.tasks.flying().is_empty() || self.shell.tasks.polled() { std::time::Duration::from_millis(100) } else { BUSY_BEAT });
+            ctx.request_repaint_after(if self.shell.desk.door_local.is_some() || self.shell.tasks.polled() { std::time::Duration::from_millis(100) } else { BUSY_BEAT });
         }
         if let Some(d) = self.shell.house_wake_in() {
             ctx.request_repaint_after(d);

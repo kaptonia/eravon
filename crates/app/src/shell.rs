@@ -17,6 +17,8 @@ pub enum CliAloneNow {
     Keyed(usize),
 }
 
+pub const FAULTS_HELD: usize = 512;
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Banner {
     None,
@@ -164,6 +166,8 @@ pub struct Shell {
     pub refresh_every: u64,
     pub door: Option<crate::door::Door>,
     pub door_doing: Option<crate::door::Doing>,
+    pub door_asked: Option<(String, Vec<(String, String)>)>,
+    pub(crate) door_asker: crate::door::Asker,
     pub door_told: Vec<crate::action::Applied>,
     pub door_waker: Option<crate::door::Waker>,
     pub door_shut: Option<(std::path::PathBuf, Fault)>,
@@ -197,6 +201,7 @@ impl Shell {
 
         trace::open();
         crate::chainx::speak();
+        eravon_chain::fault::name_contract_errors();
         let _ = crate::chainx::keys_file();
         let mut faults: Vec<Fault> = Vec::new();
         if let Some(f) = trace::trouble() {
@@ -257,6 +262,8 @@ impl Shell {
             desk: crate::house::desk::Desk::default(),
             door: None,
             door_doing: None,
+            door_asked: None,
+            door_asker: Default::default(),
             door_told: Vec::new(),
             door_waker: None,
             door_shut: None,
@@ -408,8 +415,10 @@ impl Shell {
     }
 
     pub fn take_measure_due(&mut self) -> bool {
-        let due = self.home.is_some() && self.archive.is_none() && !self.archive_asked && !self.tasks.in_flight(crate::task::Kind::Archive);
+        let first = self.archive.is_none() && !self.archive_asked;
+        let due = self.home.is_some() && (first || self.desk.measure_owed) && !self.tasks.in_flight(crate::task::Kind::Archive);
         if due {
+            self.desk.measure_owed = false;
             self.archive_asked = true;
         }
         due
@@ -607,6 +616,8 @@ impl Shell {
             desk: _,
             door: _,
             door_doing: _,
+            door_asked: _,
+            door_asker: _,
             door_told: _,
             door_waker: _,
             door_shut: _,
@@ -708,6 +719,18 @@ impl Shell {
         self.kept(&out);
     }
 
+    fn dropped(&mut self, o: &Outcome) {
+        if let Some(f) = o.result.as_ref().err().filter(|_| !o.cut_short) {
+            self.faults.push(f.clone());
+        }
+    }
+
+    pub fn bound_faults(&mut self, told: usize) -> usize {
+        let over = self.faults.len().saturating_sub(FAULTS_HELD);
+        self.faults.drain(..over);
+        if told == usize::MAX { told } else { told.saturating_sub(over) }
+    }
+
     pub fn drain_at(&mut self, now: f64) -> Vec<Outcome> {
         if let Some(f) = trace::take_full() {
             self.faults.push(f);
@@ -734,9 +757,7 @@ impl Shell {
             }
             if crate::action::lands_said(o.kind) {
                 if o.stale {
-                    if let Err(f) = &o.result {
-                        self.faults.push(f.clone());
-                    }
+                    self.dropped(o);
                 } else {
                     let said = crate::action::landed(self, o.kind, o.result.clone());
                     self.said.insert(o.kind, said);
@@ -757,9 +778,7 @@ impl Shell {
                 continue;
             }
             if o.stale {
-                if let Err(f) = &o.result {
-                    self.faults.push(f.clone());
-                }
+                self.dropped(o);
                 continue;
             }
             match &o.result {

@@ -20,11 +20,21 @@ pub struct Brief {
 pub struct On {
     pub chain: u64,
     pub quotes: Vec<crate::quote::Row>,
+    pub state: Summary,
 }
 
 impl Brief {
     pub fn practices(&self, chain: u64) -> bool {
         self.on.iter().any(|o| o.chain == chain)
+    }
+
+    pub fn here(&self, chain: u64) -> Brief {
+        let state = match (self.on.iter().find(|o| o.chain == chain), &self.state) {
+            (Some(o), _) => Ok(o.state.clone()),
+            (None, Err(a)) => Err(a.clone()),
+            (None, Ok(_)) => Err(Absent::NoDocument),
+        };
+        Brief { state, ..self.clone() }
     }
 
     pub fn quote_on(&self, chain: u64, token: &str) -> Option<&eravon_terms::quote::Quote> {
@@ -212,7 +222,7 @@ fn list_over(data: &str, me: &str, wire: impl FnOnce() -> Result<Wire, Absent>, 
             Ok(d) => Ok(d)
                 .map(|d| settle(d, signed, &row.address))
                 .inspect(|d| warn = writer.and_then(|w| baseline(data, w, now, me, &row, d)))
-                .inspect(|d| on.extend(chain.map(|c| On { chain: c, quotes: quotes_of(d) })))
+                .inspect(|d| on.extend(chain.map(|c| On { chain: c, quotes: quotes_of(d), state: summary_of(d) })))
                 .map(|d| summary_of(&d)),
         };
         out.push(Brief { row, state, warn, flaw, on });
@@ -376,7 +386,7 @@ mod chain_tests {
     #[test]
     fn the_chains_a_candidate_practises_on_are_every_chain_it_was_read_on() {
         let a = "0x00000000000000000000000000000000000000a1";
-        let on = |chain: u64, state: Result<Summary, Absent>| Brief { on: if state.is_ok() { vec![super::On { chain, quotes: Vec::new() }] } else { Vec::new() }, ..read(a, state) };
+        let on = |chain: u64, state: Result<Summary, Absent>| Brief { on: state.iter().map(|s| super::On { chain, quotes: Vec::new(), state: s.clone() }).collect(), ..read(a, state) };
         let mut best = Vec::new();
         for x in [on(1, ok("first")), on(10, Err(Absent::NoDocument)), on(137, ok("third"))] {
             keep(&mut best, x);
@@ -384,5 +394,7 @@ mod chain_tests {
         assert_eq!(best.len(), 1);
         assert_eq!(best[0].on.iter().map(|o| o.chain).collect::<Vec<_>>(), vec![1, 137], "victim: a seller choosing a judge per network sees it offered only where it practises");
         assert!(best[0].practices(137) && !best[0].practices(10));
+        let here = |chain: u64| best[0].here(chain).state.map(|s| s.current).map_err(|e| e.name());
+        assert_eq!((here(1), here(10), here(137)), (Ok("first".to_string()), Err(Absent::NoDocument.name()), Ok("third".to_string())), "victim: a seller listing on two networks who reads the first one's terms on both rows");
     }
 }

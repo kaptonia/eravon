@@ -137,6 +137,7 @@ fn write(sh: &mut Shell, a: &Act, c: Change<'_>) -> Said {
             let wrote = sh.desk.book_wrote.clone();
             sh.desk.hand(|a| crate::cli_local::wrote_out(wrote.as_ref(), a));
             relabel(sh, &writes);
+            sh.desk.rows_gen += 1;
             let kept = writes.last().is_some_and(|(_, l)| !l.is_empty());
             let head = t(if kept { Key::BookSaved } else { Key::BookRemoved });
             sh.desk.sh.toast(Toast { tone: Tone::Ok, head: head.clone(), next: String::new(), detail: None });

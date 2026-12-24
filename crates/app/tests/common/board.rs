@@ -31,6 +31,36 @@ pub struct Board {
     pub current: Vec<(String, String)>,
     pub held: Vec<(String, u128)>,
     pub consented: Vec<String>,
+    pub revoked: Vec<String>,
+    pub case: Option<Case>,
+    pub registered: bool,
+}
+
+pub struct Case {
+    pub seller: String,
+    pub buyer: String,
+    pub phase: u64,
+}
+
+const SALT: [u8; 32] = [0x5a; 32];
+
+pub fn instance() -> String {
+    let logic = eravon_literals::constants::STANDARD_TABLE.logic;
+    eravon_terms::derive::create2(eravon_literals::constants::PUBLIC_DEPLOYER, &SALT, &eravon_terms::derive::keccak(&eravon_terms::derive::initcode(logic))).to_ascii_lowercase()
+}
+
+fn case_view(c: &Case, data: &[u8]) -> Option<String> {
+    use eravon_standard::{call, sol};
+    let is = |d: Vec<u8>| data.get(..4) == d.get(..4);
+    let word = |n: u64| format!("{n:064x}");
+    let addr = |a: &str| format!("{:0>64}", a.trim_start_matches("0x").to_ascii_lowercase());
+    if is(call::view(sol::STATUS).expect("status")) {
+        return Some([word(c.phase), word(1)].into_iter().chain((2..16).map(|_| word(0))).collect());
+    }
+    if is(call::view(sol::STAGE).expect("stage")) {
+        return Some([addr(&c.seller), addr(&c.buyer), word(0), word(0), word(0), hex(&SALT)[2..].to_string()].concat());
+    }
+    None
 }
 
 pub fn hex(b: &[u8]) -> String {
@@ -105,12 +135,23 @@ pub fn view(b: &Board, data: &[u8]) -> String {
     let balance = eravon_standard::call::erc20_balance_of(&[0u8; 20]).expect("a balance");
     let consented = eravon_standard::call::consented(&[0u8; 20], &[0u8; 32]).expect("a consent");
     let asked = hex(data.get(16..36).unwrap_or(&[0; 20]));
+    let funds = eravon_standard::call::funds(&[0u8; 20], &[0u8; 20]).expect("funds");
+    if data.get(..4) == funds.get(..4) {
+        return format!("{:064x}", u8::from(b.registered));
+    }
+    if let Some(out) = b.case.as_ref().and_then(|c| case_view(c, data)) {
+        return out;
+    }
     if data.get(..4) == current.get(..4) {
         let now = b.current.iter().find(|(k, _)| k.eq_ignore_ascii_case(&asked)).map_or(asked, |(_, n)| n.clone());
         return format!("{:0>64}", now.trim_start_matches("0x"));
     }
     if data.get(..4) == balance.get(..4) {
         return format!("{:064x}", b.held.iter().find(|(k, _)| k.eq_ignore_ascii_case(&asked)).map_or(0, |(_, n)| *n));
+    }
+    let revoked = eravon_standard::sol::REVOKED.selector();
+    if data.get(..4) == Some(&revoked[..]) {
+        return format!("{:064x}", u8::from(b.revoked.contains(&hex(data.get(36..68).unwrap_or(&[0; 32])))));
     }
     if data.get(..4) == consented.get(..4) {
         return format!("{:064x}", u8::from(b.consented.contains(&hex(data.get(36..68).unwrap_or(&[0; 32])))));
@@ -172,6 +213,7 @@ pub fn answer(body: &str, board: &Mutex<Board>) -> String {
         "eth_getBlockByNumber" | "eth_getBlockByHash" => format!("{{\"baseFeePerGas\":\"0x3b9aca00\",\"hash\":\"0x{head:064x}\",\"number\":\"0x{head:x}\",\"parentHash\":\"0x{:064x}\",\"timestamp\":\"0x68cf4980\"}}", head - 1),
         "eth_feeHistory" => "{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".to_string(),
         "eth_getCode" if first.eq_ignore_ascii_case(eravon_literals::constants::BOARD) => format!("\"0x{BOARD_RUNTIME}\""),
+        "eth_getCode" if b.case.is_some() && first.eq_ignore_ascii_case(&instance()) => format!("\"{}\"", hex(&eravon_terms::derive::runtime(eravon_literals::constants::STANDARD_TABLE.logic))),
         "eth_getCode" => "\"0x\"".to_string(),
         "eth_getLogs" => b.logs(body),
         "eth_call" => {

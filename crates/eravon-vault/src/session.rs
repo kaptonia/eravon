@@ -108,10 +108,14 @@ impl Session {
     }
 
     pub fn derive_for(&self, address: &str, info: &str) -> R<[u8; 32]> {
-        let mut k = self.key_for(address)?;
-        let made = derived(&k, info);
-        k.iter_mut().for_each(|b| *b = 0);
-        made.ok_or_else(|| crate::vfault::Fault::NoIdentity(format!("{address}: the key could not be expanded")))
+        need_open(self)?;
+        let machine = crate::records::bind(&self.data)?;
+        crate::kept::derived(&machine, address, info, || {
+            let mut k = self.key_for(address)?;
+            let made = derived(&k, info);
+            k.iter_mut().for_each(|b| *b = 0);
+            made.ok_or_else(|| crate::vfault::Fault::NoIdentity(format!("{address}: the key could not be expanded")))
+        })
     }
 
     pub fn sign_text_for(&self, address: &str, text: &str) -> R<[u8; 65]> {

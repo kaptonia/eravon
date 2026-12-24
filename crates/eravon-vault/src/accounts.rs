@@ -75,7 +75,7 @@ pub fn new_words(s: &Session, seat: Seat, label: &str, now: u64) -> R<(String, S
 pub fn new_words_as(s: &Session, seat: Seat, label: &str, named: bool, _now: u64) -> R<(String, String)> {
     let f = crate::identity::fresh()?;
     let phrase = f.words().iter().map(|w| w.expose().to_string()).collect::<Vec<_>>().join(" ");
-    let address = add_words(s, seat, label, named, &f)?;
+    let address = add_words(s, seat, label, named, &f, false)?;
     Ok((address, phrase))
 }
 
@@ -85,10 +85,10 @@ pub fn import_words(s: &Session, seat: Seat, label: &str, phrase: &str, now: u64
 
 pub fn import_words_as(s: &Session, seat: Seat, label: &str, named: bool, phrase: &str, _now: u64) -> R<String> {
     let f = crate::identity::from_words(phrase)?;
-    add_words(s, seat, label, named, &f)
+    add_words(s, seat, label, named, &f, true)
 }
 
-fn add_words(s: &Session, seat: Seat, label: &str, named: bool, f: &crate::identity::Fresh) -> R<String> {
+fn add_words(s: &Session, seat: Seat, label: &str, named: bool, f: &crate::identity::Fresh, given: bool) -> R<String> {
     let v = s.vault()?;
     let address = f.address(role_of(seat)).map(|a| a.hex()).ok_or_else(|| Fault::Vault("这一段助记词派生不出这一席的钥".into()))?;
     if let Some(had) = v.identities.iter().find(|i| i.address.eq_ignore_ascii_case(&address)) {
@@ -97,7 +97,7 @@ fn add_words(s: &Session, seat: Seat, label: &str, named: bool, f: &crate::ident
     if named {
         label_free(&v, seat, label, None)?;
     }
-    file(label, named, |reg, checked| crate::identity::add_words(reg, f, true, checked))?;
+    file(label, named, |reg, checked| crate::identity::add_words(reg, f, given, checked))?;
     adopt(s.data(), seat, &address)?;
     crate::firstseat::mark(s.data(), &address)?;
     Ok(address)
@@ -610,8 +610,15 @@ mod tests {
         let (d, s, primary) = family();
         assert_eq!(remove(&s, &primary).unwrap_err().name(), "PRIMARY_DELETE");
         let (second, _) = new_words_as(&s, Seat::Seller, "二号", true, 901).expect("a second identity");
+        let row = |a: &str| records::seat_of(a).expect("on this machine").0;
+        assert!(!row(&second).backed_words, "victim: one whose new identity is said to be written down while nobody was asked for a word of it");
+        assert_eq!(remove(&s, &second).unwrap_err().name(), "DELETE_UNBACKED", "victim: one who deletes the only copy of a key");
+        let typed = import_words_as(&s, Seat::Seller, "三号", true, "legal winner thank year wave sausage worth useful legal winner thank yellow", 901).expect("an identity from words given");
+        assert!(row(&typed).backed_words, "words a person typed in are a copy they hold");
         assert_eq!(switch(&d, Seat::Seller, &second).expect("switched"), second);
         assert_eq!(active(&d, Seat::Seller).unwrap().as_deref(), Some(second.as_str()));
+        let id = row(&second).id;
+        crate::register::change(|reg| crate::identity::mark(reg, &id, true, false, None)).expect("its words written down");
         remove(&s, &second).expect("a secondary identity goes");
         assert!(find(&s.vault().unwrap(), &second).is_err());
     }

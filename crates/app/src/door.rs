@@ -18,6 +18,17 @@ pub fn verbs() -> Vec<(&'static str, Vec<&'static str>)> {
 pub struct Asked {
     pub req: Request,
     pub(crate) answer: Sender<Reply>,
+    pub(crate) asker: Asker,
+}
+
+pub(crate) type Asker = std::sync::Arc<eravon_cli::deskops::underway::Asker>;
+
+pub(crate) fn heard(asker: &Asker, r: &Reply) {
+    let Reply::Answered { body } = r else { return };
+    let lost = eravon_literals::json::read_raw(body.as_bytes()).ok().is_some_and(|v| v.get("downToken") == Some(&eravon_literals::json::Raw::Str(eravon_cli::deskops::underway::OUTCOME_LOST.into())));
+    if !lost {
+        asker.answered();
+    }
 }
 
 pub struct Door {
@@ -38,11 +49,11 @@ impl Drop for Door {
 }
 
 impl Door {
-    fn close(&mut self, doing: Option<Doing>) -> usize {
+    fn close(&mut self, doing: Option<(Doing, Reply)>) -> usize {
         self.closer.close();
         let mut told = 0;
-        if let Some(d) = doing {
-            let _ = d.answer().send(Reply::Closed);
+        if let Some((d, said)) = doing {
+            let _ = d.answer().send(said);
             told += 1;
         }
         let taken = std::mem::replace(&mut self.asked, std::sync::mpsc::channel().1);
@@ -71,6 +82,33 @@ impl Door {
 
 pub enum Doing {
     Verb { answer: Sender<Reply>, serial: u64 },
+}
+
+impl Doing {
+    fn begun(&self) -> bool {
+        matches!(self, Doing::Verb { .. })
+    }
+
+    fn ends_by_itself(&self) -> bool {
+        self.begun()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cut {
+    pub reads: bool,
+    pub look: Option<crate::lang::Words>,
+    pub tx: Option<String>,
+}
+
+pub fn cut_reply(verb: &str, cut: Cut) -> Reply {
+    if cut.reads {
+        return Reply::Closed;
+    }
+    let (zh, en) = crate::lang::both(crate::lang::Key::DoorCutOff);
+    let look = cut.look.unwrap_or_else(|| crate::lang::both_of(|| crate::lang::t(crate::lang::Key::DoorLookHere).to_string()));
+    let with = |said: String| cut.tx.as_deref().map_or(said.clone(), |tx| eravon_cli::deskops::underway::with_tx(&said, tx));
+    eravon_cli::deskwire::refusal(Known::OutcomeLost.as_str().to_string(), with(format!("{verb}: {}", look.en)), with(format!("{zh}{}", look.zh)), with(format!("{en} {}", look.en)))
 }
 
 pub enum Turn {
@@ -116,21 +154,27 @@ fn with_evidence(said: &str, evidence: &str, zh: bool) -> String {
     }
 }
 
+const ACCEPT_AGAIN: std::time::Duration = std::time::Duration::from_millis(100);
+
 fn wait_at(door: eravon_os::door::Listener, asked: Sender<Asked>, wake: Option<Waker>, came: std::sync::Arc<std::sync::atomic::AtomicUsize>, in_hand: InHand) {
     use eravon_cli::door::{put, take, Unread};
     loop {
         let mut s = match door.accept() {
             Ok(Some(s)) => s,
             Ok(None) => return,
-            Err(_) => continue,
+            Err(_) => {
+                std::thread::sleep(ACCEPT_AGAIN);
+                continue;
+            }
         };
         let _ = s.set_read_deadline(Some(REQUEST_WAIT));
+        let asker = Asker::default();
         let reply = match take(&mut s) {
             Ok(bytes) => match Request::of_bytes(&bytes) {
                 Some(req) => {
                     let (tx, rx) = std::sync::mpsc::channel();
                     *in_hand.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx.clone());
-                    let reply = if asked.send(Asked { req, answer: tx }).is_err() {
+                    let reply = if asked.send(Asked { req, answer: tx, asker: asker.clone() }).is_err() {
                         Reply::Closed
                     } else {
                         came.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -148,14 +192,17 @@ fn wait_at(door: eravon_os::door::Listener, asked: Sender<Asked>, wake: Option<W
             Err(Unread::Short) | Err(Unread::Io(_)) => continue,
         };
         let _ = s.set_write_deadline(Some(ANSWER_WAIT));
-        let _ = put(&mut s, &reply.to_bytes());
+        if put(&mut s, &reply.to_bytes()).is_ok() {
+            heard(&asker, &reply);
+        }
     }
 }
 
 impl Drop for Shell {
     fn drop(&mut self) {
         if let Some(mut d) = self.door.take() {
-            d.close(self.door_doing.take());
+            let doing = self.door_cut();
+            d.close(doing);
         }
     }
 }
@@ -195,8 +242,13 @@ impl Shell {
             }
             return;
         }
+        let waits = |d: &Doing| self.unlocked() && d.ends_by_itself();
+        if !self.door_off && (self.door_doing.as_ref().is_some_and(waits) || (self.unlocked() && self.desk.door_local.is_some())) {
+            return;
+        }
         if let Some(mut d) = self.door.take() {
-            self.door_answered += d.close(self.door_doing.take());
+            let doing = self.door_cut();
+            self.door_answered += d.close(doing);
             crate::house::approve::closed(self);
             self.tasks.carry(None);
         }
@@ -215,6 +267,18 @@ impl Shell {
                 self.door_too_long = long;
             }
         }
+    }
+
+    fn door_cut(&mut self) -> Option<(Doing, Reply)> {
+        crate::cli_port::closing(self);
+        let doing = self.door_doing.take()?;
+        let said = if doing.begun() { self.door_unsure() } else { Reply::Closed };
+        Some((doing, said))
+    }
+
+    fn door_unsure(&self) -> Reply {
+        let (verb, args) = self.door_asked.as_ref().map(|(v, a)| (v.as_str(), a.as_slice())).unwrap_or_default();
+        cut_reply(verb, Cut { tx: self.door_asker.last(), ..crate::own::door_cut(verb, args) })
     }
 
     fn door_place_for(&mut self, home: &std::path::Path) -> Result<std::path::PathBuf, Fault> {
@@ -264,7 +328,9 @@ impl Shell {
     }
 
     pub(crate) fn door_do(&mut self, a: Asked) {
-        let Asked { req, answer } = a;
+        let Asked { req, answer, asker } = a;
+        self.door_asker = asker.clone();
+        self.door_asked = Some((req.verb.clone(), req.args.clone()));
         let Turn::Verb(req) = match turn_of(self, &req) {
             Ok(t) => t,
             Err(f) => {
@@ -280,7 +346,7 @@ impl Shell {
             self.door_send(&answer, refused(&Fault::known(Known::Locked, String::new())));
             return;
         }
-        let Some(Asked { req, answer }) = crate::house::approve::gate(self, Asked { req, answer }) else { return };
+        let Some(Asked { req, answer, .. }) = crate::house::approve::gate(self, Asked { req, answer, asker }) else { return };
         if crate::cli_port::at_desk(self, &req, &answer) {
             return;
         }

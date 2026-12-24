@@ -2,6 +2,121 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.5.2
+
+Since 0.1.5.1.
+
+Preview: not on chain; after downloading, only the checksum is checked.
+
+From this version on, product links a seller sent out before a key rotation can no longer be paid; a payment made through the desktop and cut off by a lock or a quit can be looked up and is not paid twice; an idle window uses much less power; a seller can limit how many a buyer buys at once; evidence can be submitted before a dispute. The Android package comes with this version.
+
+### Not verified yet
+
+- **Android**: the phone screens changed in this version (see "Android") have not been looked at on a phone; scanning is still checked only with a picture chosen from the album, not with the camera.
+- **Back to mainnet**: on mainnet only the receipts of two public withdrawals were read; no withdrawal has been started for real. Depositing to an L2 was walked through on test networks.
+- **Nix**: building and installing with it has not been run.
+- **Upgrading from 0.1.5.1**: that old data reads was checked in the code, place by place; no upgrade was installed over real data to test it. Export a whole-machine backup in "Settings › Local data" before upgrading.
+
+### Installing
+
+- A 0.1.5.1 with "Receive preview releases" on lists this version when it checks for updates; 0.1.5 does not announce it, so download it from the release page. Check it against `SHA256SUMS.txt` and install over the old one.
+- **Build and install with Nix** (Linux on x86_64 and aarch64): `nix run github:kaptonia/eravon`. From an outside pull request to this repository (<https://github.com/kaptonia/eravon/pull/9>, by [@SakuraRainn](https://github.com/SakuraRainn)); thank you.
+
+### Key rotation
+
+- **Every old link ends**: from this version on, the client no longer pays the old links of a seller whose key changed; the pay page says "The seller has changed the key, so this link no longer works", on the desktop, on Android and on the command line alike. The notes of 0.1.5.1 said old links end, but in that version an old link could still be paid. A rotation takes every version on sale down on chain; publish the products again with the new key and share the new links.
+- **Paid orders go on**: an order paid and not opened yet can still be topped up, opened or refunded at its deadline after the rotation, and the version it was bought from is not taken down. The deposit its opening needs stays on the old key; the rotation card names the orders and the amount, and transferring the old key's balance leaves that part alone.
+- **Installment products**: after a rotation, installments the buyer has not paid can no longer be paid; those paid go on as before.
+- **An identity never used on chain** takes its new key on this machine, with no transaction and no fee. One that published a product, signed an order, signed in to a website or proved its address counts as used.
+- **Not read means not rotated**: when the key's record on a chain cannot be read, no key is changed and nothing is sent; try again later or change that chain's nodes.
+- **Finishing an interrupted rotation**: what it has to do is settled when it starts, so when a chain drops out midway and products change meanwhile, it still goes on as first settled. For a rotation 0.1.5.1 left half done, products it was to register again are taken down instead.
+- **Not enough for the fee**: it names the seat, the address and how much is missing.
+- **A deposit vault of your own**: the rotation card and the publish confirmation name the chains where the vault has to register the new key; until it does, buyers cannot pay for newly published products.
+- **Transferring an old key's balance** first shows a sheet with the old key, the chain, each amount and the most the fees can be, and sends only once confirmed. ETH too little to cover its own fee is no longer listed.
+
+### Paying and sending
+
+- **Locked or quit while paying through the desktop**: when the desktop locks or quits while the command line or an AI app pays through it, that transaction shows in the transaction records at once, and the answer carries its hash and says where to look first; running the same transfer again within a day answers with that transaction and pays nothing more. Swaps are not covered: once the first one has settled, running it again is a new swap.
+- **Cancel means nothing was sent**: on the desktop's sheets, pressing **Cancel** before the first transaction goes out always means nothing was sent; after that the key becomes **Close**, with "Sending now; closing does not stop it".
+- **Sending everything**: with orders paid and not opened yet, **All** leaves the deposits their openings need and says how much and for which orders; an order already opened no longer has a second share held back. A later installment, a price source that is out of date for the moment and a judge who has paused taking orders are not counted yet: in those cases keep enough back yourself before sending everything. Sending all ETH on an L2 leaves room for a moving fee, and is no longer refused for being a hair short.
+- **Too little balance** is now said as such, not as a connection failure.
+- **Transactions of one key** go out one after another, and two things under way no longer take the same nonce. When two nodes say the nonce is already used, it says nothing was sent, and it can be sent again at once.
+
+### Buying
+
+- **Maximum quantity per purchase**: a seller can set 1 to 10 for each product, and the buyer's **Quantity** stops there. It holds at once, with no new publish; links already sent out do not carry it, so send buyers the new one. On the command line it is `--max-count`; for websites see section 5.13 of the user manual. Suggested by [@SakuraRainn](https://github.com/SakuraRainn); thank you.
+- **Opening a payment link again** points to the order already paid under it and waiting to be opened, with a key to open it.
+- **Not read is no longer called failed**: when a node or a lookup service does not answer, a check says it was not read.
+- **Installment products**: after an earlier installment is refunded in full, the next one says "This installment will not open" and can be cancelled for a refund right away; the pay page says which installment it is.
+
+### Orders
+
+- **Evidence without a dispute**: evidence can be submitted from the opening of a case until it ends. Disclosure packages are told apart by file name and date.
+- **Sign to confirm receipt; seller submits** (it used to say hand over the confirmation): it says that it only signs, sends no transaction, and that signing agrees to release the payment; then **Copy signature** and send it to the seller. One already signed can be shown again.
+- **Settling at the deadline** first lists what the buyer, the seller and the judge each receive.
+- **The seller's transaction records**: the seller's wallet now has them, and a transfer shows who was paid and on which chain.
+- **A name lands on the address you pressed**: a name given to a judge from an order used to be saved on the other party instead. Names already saved wrongly are not changed back; please go through your address book once.
+- **Transfers after an order closed**: what strangers send to a closed order, and transfers of zero, are no longer listed in its dossier and no longer make the dossier check read as incomplete.
+- **A program that quit while opening a case**: the order can be worked on at once, not after ten minutes.
+
+### Products
+
+- Taking a product down first says how many transactions each chain needs and about what they cost; old versions that have expired are not paid for any more.
+- A product sent to the board and not read back yet says so, and publishing again reads that one back instead of paying for another.
+- A judge who changes only how orders are taken or the ruling window, with the fees unchanged, no longer stops automatic updates; the same content is not signed again and again.
+- A product published again after being taken down is on sale again.
+- The product description and the delivery note are a card each; the tabs and **Publish** stay in place while the edit page scrolls.
+- **Publish** and **Save** no longer turn grey every minute.
+
+### Messages
+
+- With one relay down, sending a message no longer waits long for it.
+- A member who closed receiving stays shown as closed in the member list.
+- Command line: while the members are not read yet, `message-lines` and `message-list` say `membersRead: false`; an order the window has not opened is read from the chain on the spot.
+
+### Window, nodes and proxy
+
+- **Less power**: an idle window with nothing new reads no order again and writes nothing to the disk, and asks the nodes far less.
+- **Proxy**: changing the proxy in Settings works again after the command line or an AI app has gone through the desktop. In 0.1.5.1 the window could then keep its earlier way out (a direct connection, for example) with nothing on screen to show it; if you use a proxy to hide your IP address, please upgrade.
+- **Factory nodes**: on OP Mainnet, Ethereum Sepolia and OP Sepolia one node is now dRPC's, in place of one that refused requests or did not keep older receipts. A home still on its factory nodes takes it when opened; remove it in "Settings › Network" and it is not put back. Nodes you changed yourself stay as they are.
+- When one node does not keep an older receipt, orders and records still read, and it is named.
+- **A custom network entered at the first run** is there for both the buyer and the seller seat.
+- **Block explorer services** other than Etherscan can be added without a key.
+- An identity or seat another window is writing cannot be switched to, and it says why; once that window is closed, a read-only window goes on writing at one press.
+- A new identity says **Not backed up** until its recovery words are checked.
+- Deleting a program key asks first.
+- When the command line asks for a signature, the approval card names the product, the order and the chain.
+- A website's sign-in or address proof link is no longer held up by the finished card of the one before.
+
+### Android
+
+- Pay page: the quantity stops at the seller's limit; an order already paid under the link and waiting to be opened is named, with **View order**; checks can say not read; a link from before the seller's key rotation says it no longer works.
+- Order page: signing to confirm receipt shows only the buyer's signature, and **Copy signature** is what you send to the seller; evidence can be submitted before a dispute, with packages shown by file name and date; "This installment will not open" says why; when something in a sheet cannot be done, the reason is written in the sheet.
+- Key rotation: whether a fee is due is said at the top of the card; transferring an old key's balance first shows a sheet and sends only once confirmed.
+- Messages: it says who submitted the evidence; when a relay you add is refused, the reason no longer vanishes.
+- The signing certificate is the one of 0.1.5.1: install over the old version and your data is used as it is.
+
+### Other
+
+- The base of specifications carried with the source is at its current version, with `galeed.payout/1` and its split contract added; Eravon does not use them.
+
+### Answers and usage that changed
+
+Scripts that read these need a change:
+
+- **`buyer-confirm`**: only `--hand-over true` signs a confirmation for the seller (answered in `bySig`); `--send true` only sends; with neither, it answers only the transaction it would send.
+- **`<seat>-vault-rotate`**: `--revoke` is gone; the versions on sale are in `terms` and those left up in `kept`; the answer adds `usedOnChain` and `vaultsToRegister`. Run again with nothing left to finish, it answers `E_V_ROTATE_NOTHING_LEFT`; add `--once-more true` to rotate once more. When only a balance is left to transfer, it answers `ok:true` with `unswept` and `unsweptWhy`. New refusals: `E_V_ROTATE_FEE`, `E_V_ROTATE_UNSURE`.
+- **Sent and in no block yet**: `seller-deploy`, `seller-pending-bump`, `seller-product-publish` and `seller-product-post` answer `E_V_UNCONFIRMED` (exit code 3) with the transaction hash.
+- **`seller-wallet-send`**: without `--amount` it keeps the deposits back and says so in `depositsKept`; an amount that takes some of them names the orders in `depositsMoved`; when the balance is deposits only, `E_P7_DEPOSITS_ONLY`.
+- **`<seat>-wallet-former-move`**: adds `feeAtMost` and `kept`; when the fee cannot be paid it answers `E_P7_FORMER_FEE`, and still `E_P7_AMOUNT` when the key holds nothing.
+- **`seller-watch --send true`**: `E_WATCH_ORDER_BUSY`, nothing sent, while another program is working on the order.
+- **`--desktop`**: when the desktop locks or quits midway, a request that signs, sends or writes answers `E_OUTCOME_LOST` (exit code 4) and may already have been sent; one that only reads answers `CLOSED`.
+- **`<seat>-message-lines`, `<seat>-message-list`**: an order that is not this seat's answers `E_MSG_NO_CASE`, no longer `E_MSG_CHAIN_UNREAD`. When a member did not get a `message-send`, the answer keeps `id`, `seq` and `to`: resend that `id`.
+- **`seller-product-show`, `seller-product-qr`**: links from before a rotation are no longer listed (`linksEnded` says how many); with a quantity limit set, `maxCount` and `call` are added.
+- **`<seat>-order-label`**: `--to` names the address.
+- **`<seat>-wallet-tx`**: a transaction is listed from before it goes out; an empty `status` means it is not seen on chain yet, `lost` that it is not on chain.
+- **`ERAVON_ASKS_OUT`**: at 8 MiB the file is moved to `<file>.1` and a new one is started, instead of stopping.
+
 ## 0.1.5.1
 
 Since 0.1.5.

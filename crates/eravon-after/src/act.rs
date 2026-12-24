@@ -143,6 +143,12 @@ pub fn confirm_hand_out(w: &Wire, b: &By<'_>, c: &Case, now: u64) -> R<Handed> {
     if !(b.still)() {
         return Err(Fault::new("E_P6_STALE", "状态已变化,操作未执行"));
     }
+    let owners = eravon_vault::keyset::buyer(b.s, b.me).map_err(|e| Fault::new(e.name(), e.detail()))?.owners;
+    let given = |sig: &str| a1::call::BySig::Confirm { sig: a1::order::bytes_of("buyerKey 签名", sig)? }.call(&c.instance);
+    if let Some(sig) = eravon_cli::buyer::kept_confirm(b.s.data(), &owners, &c.instance)?.filter(|_| c.handed) {
+        let call = given(&sig)?;
+        return Ok(Handed { to: call.to.clone(), data: call.hex(), sig, recorded: true });
+    }
     let d = k2::derive::digest(w.chain_id, &c.instance, &k2::derive::Action::Confirm.struct_hash());
     acting(w, b, c)?;
     let mut k = b.s.own_key(b.me, b.me)?;
@@ -152,9 +158,8 @@ pub fn confirm_hand_out(w: &Wire, b: &By<'_>, c: &Case, now: u64) -> R<Handed> {
     }
     let _ = std::hint::black_box(&k);
     let sig = sig?;
-    let call = a1::call::BySig::Confirm { sig: a1::order::bytes_of("buyerKey 签名", &sig)? }.call(&c.instance)?;
+    let call = given(&sig)?;
     let store = eravon_vault::store::open_write(b.s.data(), b.writer, now).map_err(eravon_cli::fault::Fault::from)?;
-    let owners = eravon_vault::keyset::buyer(b.s, b.me).map_err(|e| Fault::new(e.name(), e.detail()))?.owners;
     let recorded = eravon_cli::buyer::record_confirm_in(&store, &owners, b.me, &c.instance, &sig, now)?;
     Ok(Handed { to: call.to.clone(), data: call.hex(), sig, recorded })
 }
@@ -416,32 +421,13 @@ pub fn due(w: &Wire, instance: &str, case_id: &[u8; 32], seat: u64) -> R<eravon_
     eravon_watch::pool::advance_due(&ww, instance, case_id, seat).map_err(|(n, d)| Fault::new(n, d))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AdvanceCard {
-    pub due: eravon_watch::pool::Due,
-    pub shares: Option<(String, String, String)>,
-}
+pub use eravon_dispute::refund::Settling as AdvanceCard;
 
 pub fn advance_card(w: &Wire, c: &Case) -> R<AdvanceCard> {
     let v = chain(c)?;
     let case_id = a1::order::b32_of("案号", &c.case_id)?;
     let d = due(w, &c.instance, &case_id, v.seats.saturating_sub(1))?;
-    let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    let closed = |buyer_bps: u16| -> R<(String, String, String)> {
-        let [buyer, seller, judge, _, _] = eravon_dispute::refund::split(&dw, &v.amount, buyer_bps, &v.premium, &v.deposit, &v.lf_held, false, false, 0).map_err(|(n, d)| Fault::new(n, d))?;
-        Ok((buyer.to_dec(), seller.to_dec(), judge.to_dec()))
-    };
-    let shares = match &d {
-        eravon_watch::pool::Due::Seat(o) => {
-            let word = |i: usize| o.shares.get(i).map(|b| U256::from_be(b)).unwrap_or(U256::ZERO);
-            let judge = U256::from_be(&o.standby_fee).overflowing_add(&U256::from_be(&o.ruling_fee)).0;
-            Some((word(0).to_dec(), word(1).to_dec(), judge.to_dec()))
-        }
-        eravon_watch::pool::Due::Resigned => Some(closed(0)?),
-        eravon_watch::pool::Due::Draw => Some(closed(10_000)?),
-        eravon_watch::pool::Due::No | eravon_watch::pool::Due::Past => None,
-    };
-    Ok(AdvanceCard { due: d, shares })
+    eravon_dispute::refund::settling(&dw(w), &c.instance, &v.token, &v.amount, d).map_err(|(n, d)| Fault::new(n, d))
 }
 
 #[derive(Clone, Debug)]
@@ -561,6 +547,7 @@ pub struct Expired {
     pub amount: String,
     pub token: String,
     pub payout: String,
+    pub how: Take,
 }
 
 pub fn expire(w: &Wire, b: &By<'_>, c: &Case) -> R<Expired> {
@@ -588,7 +575,7 @@ pub fn expire(w: &Wire, b: &By<'_>, c: &Case) -> R<Expired> {
         }
     };
     let t2 = then(&mut done, expire_init(w, b, &init, &c.instance))?;
-    Ok(Expired { deploy: t1, init: t2, amount: k2::u256::U256::from_be(&held).to_dec(), token: c.token.clone(), payout: pk.receipt.buyer_payout.to_ascii_lowercase() })
+    Ok(Expired { deploy: t1, init: t2, amount: k2::u256::U256::from_be(&held).to_dec(), token: c.token.clone(), payout: pk.receipt.buyer_payout.to_ascii_lowercase(), how: eravon_cli::deskops::buyerpage::taken_as(&o, now) })
 }
 
 fn company_proposes(c: &Case) -> R<()> {

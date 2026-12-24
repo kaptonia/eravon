@@ -178,7 +178,8 @@ pub fn withdraw_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::S
     if !still() {
         return Err(eravon_cli::former::p7(eravon_cli::former::STALE, "the state changed; nothing was sent"));
     }
-    let o = Opts::of(f)?;
+    let tag = Tag::moving(Kind::Withdraw, "", coin.unwrap_or_default(), &amount);
+    let o = tx::named(k, &Opts::of(f)?, &call, &tag);
     let id = fl::id_of(me, now, &amount);
     let key = crate::cross::key_of(s, me);
     let sender = crate::send::Direct { key: &key, o: &o, w: &l2, me };
@@ -189,7 +190,7 @@ pub fn withdraw_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::S
         Err(eravon_ethbridge::deposit::Failed::Unsaved((n, d))) => return Err(p9(&n, d)),
         Err(eravon_ethbridge::deposit::Failed::Send(e)) => return Err(e),
     };
-    let unkept = tx::keep(k, &l2, me, &call.to, &d.tx_hash, &Tag::moving(Kind::Withdraw, "", coin.unwrap_or_default(), &amount)).err();
+    let unkept = tx::keep(k, &l2, me, &call, &d.tx_hash, &tag).err();
     rows.extend(d.rows());
     rows.push(("flow", Out::S(id.clone())));
     if let eravon_cli::send::Verdict::Reverted = d.verdict() {

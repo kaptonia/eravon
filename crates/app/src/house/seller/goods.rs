@@ -372,8 +372,8 @@ impl Shown {
 
 fn link_of(view: &Result<g1::View, Said>) -> Result<String, Said> {
         let v = view.as_ref().map_err(Clone::clone)?;
-        if let Some(l) = v.current_link() {
-            return Ok(l.link.clone());
+        if let Some(l) = v.given_link() {
+            return Ok(l);
         }
         if v.row.draft {
             return Err(Said::bad("E_GOODS_DRAFT", crate::house::i18n::t(crate::house::i18n::Key::GoodsDraftNoLink)));
@@ -408,6 +408,7 @@ pub struct Goods {
     pub ask: Option<crate::house::ask::TimeAsk>,
     pub me: String,
     pub pass: Option<Pass>,
+    pub revoke_gas: Option<Vec<GasRow>>,
     pub bundle: Option<super::bundle::View>,
     pub bundle_again: Option<super::bundle::Again>,
     pub bundle_refused: Option<(String, Vec<String>)>,
@@ -591,9 +592,11 @@ fn first_bad(all: &[(u64, Result<(), Said>)]) -> Option<Said> {
     all.iter().find_map(|(c, r)| r.as_ref().err().map(|e| if all.len() > 1 { piece_word(e, *c) } else { e.clone() }))
 }
 
+pub const SWEPT_MARK_SECS: u64 = 600;
+
 impl Goods {
     pub fn blank(addr: &str) -> Goods {
-        Goods { rows: Ok(Vec::new()), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: addr.to_string(), pass: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None }
+        Goods { rows: Ok(Vec::new()), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: addr.to_string(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None }
     }
 
     pub fn open(data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer) -> Goods {
@@ -657,7 +660,10 @@ impl Goods {
                 Err(e) => self.said = Some(piece_word(&Said::bad(e.name(), e.detail()), chain)),
             }
         }
-        let _ = eravon_payways::ways::mark_swept(data, crate::house::seam::WRITER, now, addr);
+        let marked = eravon_payways::ways::read(data, addr).ok().and_then(|w| w.swept_at);
+        if marked.is_none_or(|at| now < at || now - at >= SWEPT_MARK_SECS) {
+            let _ = eravon_payways::ways::mark_swept(data, crate::house::seam::WRITER, now, addr);
+        }
         self.reload(data, addr);
         self.refresh(data, addr, now);
     }
@@ -1221,7 +1227,7 @@ impl Goods {
         let c = ctx(data, addr, f, now, signer, chain);
         let got = crate::house::orders::wire_on(data, addr, chain).and_then(|w| {
             let live = || signer.live();
-            let mut send = crate::house::orders::GoodsSend { key, addr, w: &w, live: &live, last: None };
+            let mut send = crate::house::orders::GoodsSend { data, key, addr, w: &w, live: &live, last: None };
             g1::post(&c, id, &mut send).map_err(|e| { let (n, d) = e.said(); Said::bad(&n, d) })
         });
         self.said = Some(match got {
@@ -1255,6 +1261,31 @@ impl Goods {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn revoke_ask(&mut self, data: &str, addr: &str, now: u64) {
+        let each: Vec<(u64, String)> = self.shown.as_ref().map(revocable).unwrap_or_default().into_iter().filter(|(_, id)| !g1::company_version(data, addr, id)).collect();
+        let mut rows = Vec::new();
+        for (chain, id) in each {
+            let row = |got| GasRow { chain, id: id.clone(), got, vault: None };
+            let calls = match g1::revoke_calls(data, addr, &id, now) {
+                Ok(c) => c,
+                Err(e) => {
+                    let (n, d) = e.said();
+                    rows.push(row(Err(Said::bad(&n, d))));
+                    continue;
+                }
+            };
+            let w = crate::house::orders::wire_on(data, addr, chain);
+            if let Ok(w) = &w {
+                crate::house::gasusd::read_on(w, now);
+            }
+            for call in &calls {
+                rows.push(row(w.clone().and_then(|w| eravon_cli::send::cost(&w, addr, call, "0", &eravon_cli::send::Opts::default()).map_err(|e| Said::bad(e.name(), e.detail())))));
+            }
+        }
+        self.revoke_gas = Some(rows);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn revoke(&mut self, data: &str, addr: &str, now: u64, key: &crate::house::orders::Key, live: &dyn Fn() -> bool, word: &str, dir: Result<String, Said>, at_word: &str, blocked: &[(u64, String)]) {
         let k = eravon_goods::sign::Signer::locked();
@@ -1566,7 +1597,7 @@ pub(super) fn ctx<'a>(data: &'a str, addr: &'a str, f: &'a Field, now: u64, sign
 
 pub(crate) fn revoke_piece(c: &g1::Ctx<'_>, key: &crate::house::orders::Key, live: &dyn Fn() -> bool, id: &str) -> Result<String, Said> {
     crate::house::orders::wire_on(c.data, c.me, c.chain).and_then(|w| {
-        let mut send = crate::house::orders::GoodsSend { key, addr: c.me, w: &w, live, last: None };
+        let mut send = crate::house::orders::GoodsSend { data: c.data, key, addr: c.me, w: &w, live, last: None };
         g1::revoke(c, id, &mut send).map_err(|e| {
             let (n, d) = e.said();
             Said::bad(&n, d)
@@ -1779,6 +1810,7 @@ pub(crate) fn draft_out(d: &Draft) -> Out {
         (eravon_goods::draft::OPEN_WINDOW, d.open_window.map(Out::N)),
         (eravon_goods::draft::LIMIT_ORDERS, d.limit_orders.then_some(Out::B(true))),
         (eravon_goods::draft::MAX_ORDERS, d.max_orders.map(Out::N)),
+        (eravon_goods::draft::MAX_COUNT, d.max_count.map(Out::N)),
     ];
     let mut m = vec![
         ("cands", Out::A(d.cands.iter().map(|c| st(c)).collect())),
@@ -1978,7 +2010,7 @@ mod qr_way_out {
 crate::house::merge::lands!(Goods {
     whole: [me],
     data: [rows, groups, order, names, stages, swept, ask],
-    page: [query, shown, pass, bundle, bundle_again, bundle_refused, updates],
+    page: [query, shown, pass, revoke_gas, bundle, bundle_again, bundle_refused, updates],
     keyed(|_: &Goods| ()): [],
     nested: [edit],
     said: [said],

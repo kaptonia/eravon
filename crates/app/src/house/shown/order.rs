@@ -5,7 +5,7 @@ pub fn state_shade(r: &eravon_orders::table::Row) -> Shade {
     match &r.status {
         Err(e) if crate::house::shell::not_read_yet(&e.0) => Shade::Grey,
         Err(_) => Shade::Bad,
-        Ok(s) if s.word.done() => Shade::Grey,
+        Ok(s) if s.done() => Shade::Grey,
         Ok(s) if matches!(s.word, eravon_orders::status::Word::Disputed | eravon_orders::status::Word::AwaitRedraw) || overdue(s.word) => Shade::Warn,
         Ok(s) if matches!(s.word, eravon_orders::status::Word::Reading | eravon_orders::status::Word::AwaitPay) => Shade::Grey,
         Ok(s) if s.word == eravon_orders::status::Word::Opening => Shade::Blue,
@@ -35,6 +35,22 @@ pub fn outcome(r: &eravon_orders::table::Row, terms: &eravon_orders::detail::Ter
     let (buyer, seller, _, _) = eravon_orders::detail::fee(r).split?;
     let money = |x: &str| crate::house::coin::amount(r.chain_id, lang, x, r.decimals, &r.token, crate::house::coin::Form::Full);
     Some(crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersOutcome, &[&super::figure::pct(bps), &money(&buyer), &money(&seller)]))
+}
+
+pub fn staged(name: String, series: Option<&eravon_terms::doc::Series>, lang: crate::lang::Lang) -> String {
+    match series {
+        Some(x) => crate::fill_in!(lang, crate::house::i18n::Key::OrdersSeriesStage; name, x.stage.to_string(), x.stages.to_string()),
+        None => name,
+    }
+}
+
+pub fn kit_lines(k: &crate::house::settings::Kit, lang: crate::lang::Lang) -> (String, String) {
+    let name = std::path::Path::new(&k.path).file_name().map_or_else(|| k.id.clone(), |n| n.to_string_lossy().into_owned());
+    let mut sub = vec![eravon_orders::when::day(k.created), crate::house::i18n::filln_in(lang, crate::house::i18n::Key::BoFilesN, &[&k.count.to_string()])];
+    if let Some(note) = k.note.lines().map(str::trim).find(|l| !l.is_empty()) {
+        sub.push(note.to_string());
+    }
+    (name, sub.join(" · "))
 }
 
 pub fn product_name(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> String {
@@ -92,16 +108,24 @@ pub fn state_why(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> Opti
         L::PendingConsent => t(K::OrdersWhyConsent),
         L::AwaitPrev => before.map_or_else(|| t(K::OrdersWhyPrevAny), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyPrev, &[&n])),
         L::Blocked if r.note.contains(eravon_watch::poll::STAGE_LAPSED) => before.map_or_else(|| t(K::OrdersStateBlocked), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyStageLapsed, &[&n])),
-        L::Blocked => match (stage_share(&r.note), before) {
-            (Some(10_000), Some(n)) => crate::house::i18n::filln_in(lang, K::OrdersWhyStageRefunded, &[&n]),
-            (Some(bps), Some(n)) => crate::house::i18n::filln_in(lang, K::OrdersWhyStageShare, &[&n, &crate::house::shown::figure::pct(bps)]),
-            (Some(_), None) => t(K::OrdersWhyStageOff),
-            (None, _) => named_in(&r.note).and_then(|n| crate::house::refusal::what(lang, n)).unwrap_or_else(|| t(K::OrdersStateBlocked)),
+        L::Blocked => match stage_share(&r.note) {
+            Some(bps) => stage_off_why(r, bps, lang),
+            None => named_in(&r.note).and_then(|n| crate::house::refusal::what(lang, n)).unwrap_or_else(|| t(K::OrdersStateBlocked)),
         },
         L::Ready if r.note == eravon_watch::send::OPEN_OFF_NOTE => t(K::OrdersWhyOpenOff),
         L::Ready if r.note == eravon_watch::limit::LIMIT_FULL_SAYS => t(K::OrdersLimitFull),
         _ => return None,
     })
+}
+
+pub fn stage_off_why(r: &eravon_orders::table::Row, bps: u64, lang: crate::lang::Lang) -> String {
+    use crate::house::i18n::Key as K;
+    let before = r.series.as_ref().filter(|x| x.stage > 1).map(|x| (x.stage - 1).to_string());
+    match (bps, before) {
+        (10_000, Some(n)) => crate::house::i18n::filln_in(lang, K::OrdersWhyStageRefunded, &[&n]),
+        (bps, Some(n)) => crate::house::i18n::filln_in(lang, K::OrdersWhyStageShare, &[&n, &crate::house::shown::figure::pct(bps)]),
+        (_, None) => crate::house::i18n::get(lang, K::OrdersWhyStageOff).0,
+    }
 }
 
 pub fn ended_key(e: eravon_orders::status::Ended) -> crate::house::i18n::Key {
@@ -228,7 +252,8 @@ pub fn pre_state(r: &crate::house::buyer_orders::BRow, lang: crate::lang::Lang) 
         Pre::RevokedOpen => (t(crate::house::i18n::Key::BoStateRevokedOpen), Shade::Warn),
         Pre::Ended(w) => (crate::house::i18n::order_word(lang, w), Shade::Grey),
         Pre::LapsedOpen => (t(crate::house::i18n::Key::BoStateLapsedOpen), Shade::Warn),
-        Pre::AwaitOpen => (t(crate::house::i18n::Key::BoStateAwaitOpen), Shade::Warn),
+        Pre::StageOff => (t(crate::house::i18n::Key::BoStateStageOff), Shade::Warn),
+        Pre::AwaitOpen => (t(crate::house::i18n::Key::OrdersStateReady), Shade::Warn),
         Pre::AwaitPay => (crate::house::i18n::order_word(lang, eravon_orders::status::Word::AwaitPay), Shade::Blue),
     })
 }
@@ -326,7 +351,9 @@ pub fn title(sh: &crate::house::shell::Shell, route: &crate::nav::Route, lang: c
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     let d = sh;
     let updating = d.seller.goods.as_ref().is_some_and(|g| g.updates.is_some() && g.edit.is_none());
+    let bundle = d.seller.goods.as_ref().is_some_and(|g| g.bundle.is_some() && g.edit.is_none());
     match route {
+        Route::Root(Place::View(crate::nav::View::Goods, _)) | Route::House(Detail::Goods(_)) if bundle && !updating => t(crate::house::i18n::Key::BundlePreview),
         Route::Root(Place::View(crate::nav::View::Goods, _)) | Route::House(Detail::Goods(_)) if updating => t(crate::house::i18n::Key::RelistTitle),
         Route::Root(Place::Home) | Route::Root(Place::Page(_)) => t(crate::house::i18n::Key::NavHome),
         Route::Root(Place::View(v, _)) => crate::lang::t(v.key()).to_string(),
@@ -403,6 +430,7 @@ mod why_tests {
 
     fn row(local: Option<L>, note: &str, stage: Option<u64>) -> eravon_orders::table::Row {
         eravon_orders::table::Row {
+            unread: None,
             chain_id: 1,
             instance: "0x00000000000000000000000000000000000000c1".into(),
             case_id: String::new(),
@@ -538,6 +566,7 @@ mod past_tests {
             past,
             logic: String::new(),
             series: None,
+            unread: None,
         }
     }
 
@@ -605,6 +634,7 @@ mod count_tests {
                 past: false,
                 logic: String::new(),
                 series: Some(eravon_terms::doc::Series { id: format!("0x{}", "5e".repeat(32)), stage: n, stages: 3 }),
+                unread: None,
             },
             owner: String::new(),
             record: String::new(),
@@ -693,5 +723,28 @@ mod outcome_tests {
         assert_eq!(super::label_of(&[], a, Some("某判官".into())), "某判官");
         assert_eq!(super::label_of(&[], a, Some(" ".into())), eravon_orders::table::short(a));
         assert_eq!(super::label_of(&names, &format!("galeed:guild:1:{a}"), None), "甲");
+    }
+}
+
+#[cfg(test)]
+mod named_tests {
+    use crate::house::settings::Kit;
+    use crate::lang::Lang;
+
+    #[test]
+    fn a_kit_is_told_from_another_by_its_file_its_day_and_its_files() {
+        let kit = |note: &str| Kit { id: "9f3c".into(), note: note.into(), count: 1, created: 1_758_412_800, path: "/home/a/作品披露.zk".into() };
+        let (name, sub) = super::kit_lines(&kit(" \n"), Lang::Zh);
+        assert_eq!(name, "作品披露.zk", "victim: a party who picks the wrong kit by its number, and whose evidence goes to the other side and the judge for good");
+        assert_eq!(sub.split(" · ").count(), 2, "an empty note leaves no lone mark: {sub}");
+        let (_, sub) = super::kit_lines(&kit("第一稿\n更多"), Lang::En);
+        assert!(sub.ends_with(" · 第一稿") && sub.contains("1 file"), "{sub}");
+    }
+
+    #[test]
+    fn a_product_paid_in_installments_says_which_one() {
+        let x = eravon_terms::doc::Series { id: "s".into(), stage: 2, stages: 3 };
+        assert_eq!(super::staged("网站".into(), Some(&x), Lang::Zh), "网站 · 第 2/3 期", "victim: a buyer paying the first installment twice, seeing one name on every link");
+        assert_eq!(super::staged("网站".into(), None, Lang::Zh), "网站");
     }
 }

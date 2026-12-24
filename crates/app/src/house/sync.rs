@@ -264,6 +264,7 @@ pub fn unfold(name: &str, detail: &str) -> Option<a2::fault::Fault> {
 pub fn unsynced_next(s: &crate::house::seller::Said) -> crate::house::i18n::Key {
     match unfold(&s.name, &s.detail) {
         Some(a2::fault::Fault::LogIndex(_)) => crate::house::i18n::Key::FaultNextLogIndex,
+        Some(f) if a2::fault::proxy_of(&f).is_some() => eravon_home::toast::next_key(&f),
         _ => crate::house::i18n::Key::HomeUnsyncedNext,
     }
 }
@@ -292,6 +293,7 @@ fn chain_word(chain: u64) -> String {
 
 fn next_step(e: &a2::fault::Fault) -> String {
     crate::house::i18n::t(match e {
+        _ if a2::fault::proxy_of(e).is_some() => eravon_home::toast::next_key(e),
         a2::fault::Fault::Transport(d) if d.starts_with("thread ") => crate::house::i18n::Key::SyncNextThread,
         a2::fault::Fault::Transport(_) => crate::house::i18n::Key::SyncNextTransport,
         a2::fault::Fault::Endpoint(_) => crate::house::i18n::Key::SyncNextEndpoint,
@@ -540,6 +542,25 @@ mod tests {
         assert_eq!(next_of(&down), t(Key::FaultNextLogIndex), "the same words through a lower layer");
         assert_eq!((unsynced_next(&folded), unsynced_next(&down)), (Key::FaultNextLogIndex, Key::FaultNextLogIndex), "an order list not scanned for this says what to do about the log index");
         assert_eq!(unsynced_next(&crate::house::seller::Said::bad("E_CHAIN_TRANSPORT", "connect")), Key::HomeUnsyncedNext);
+    }
+
+    #[test]
+    fn a_proxy_that_does_not_answer_sends_one_to_the_proxy_not_to_the_nodes() {
+        use crate::house::i18n::{t, Key};
+        for (detail, key) in [
+            ("proxy https://a.example: 127.0.0.1:9 refused", Key::FaultNextProxyUnreachable),
+            ("PROXY https://a.example: 127.0.0.1:9 refused", Key::FaultNextProxyUnreachable),
+            ("proxy-credentials https://a.example: PROXY_CREDENTIALS_MISSING 407", Key::FaultNextProxyCredentialsMissing),
+            ("PROXY_CREDENTIALS_REFUSED https://a.example: 407", Key::FaultNextProxyCredentialsRefused),
+        ] {
+            let folded = crate::house::seller::Said::bad("E_CHAIN_TRANSPORT", detail);
+            assert_eq!((next_of(&folded), unsynced_next(&folded)), (t(key), key), "victim: one whose proxy is off and who changes nodes to no end: {detail}");
+            assert_eq!(eravon_home::toast::of(&("E_CHAIN_TRANSPORT".to_string(), detail.to_string()), &[]).next, t(key));
+        }
+        let some = "proxy https://a.example: refused · 每一家都没答:https://a.example E_CHAIN_TRANSPORT:proxy https://a.example: refused;https://b.example E_CHAIN_ENDPOINT:HTTP_503";
+        let all = "proxy https://a.example: refused · 每一家都没答:https://a.example E_CHAIN_TRANSPORT:proxy https://a.example: refused;https://b.example E_CHAIN_TRANSPORT:proxy https://b.example: refused";
+        assert_eq!(unsynced_next(&crate::house::seller::Said::bad("E_CHAIN_TRANSPORT", some)), Key::HomeUnsyncedNext, "a node reached past the proxy: the proxy is not what fails");
+        assert_eq!(unsynced_next(&crate::house::seller::Said::bad("E_CHAIN_TRANSPORT", all)), Key::FaultNextProxyUnreachable);
     }
 
     #[test]

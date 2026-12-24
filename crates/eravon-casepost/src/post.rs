@@ -909,6 +909,11 @@ pub fn resume(h: &dyn Host, owner: &str, fan: &dyn Fan) -> usize {
     n
 }
 
+pub fn told_anywhere(h: &dyn Host, owner: &str, set: &Set) -> bool {
+    let mine = mine_of(h, owner);
+    book::targets(&directory(), &set.inbox).iter().any(|t| mine.told_at(owner, t).is_some())
+}
+
 pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String, bool)> {
     let now = h.now();
     let targets = book::targets(&directory(), &set.inbox);
@@ -1212,6 +1217,9 @@ fn change(h: &dyn Host, owner: &str, c: &CaseRef, f: impl FnOnce(&mut Book) -> R
 }
 
 pub fn mark_read(h: &dyn Host, owner: &str, c: &CaseRef, line: &Line, through: Option<u64>) -> Result<Book, Said> {
+    if let Some(b) = load(h, owner, &case_record(&c.case))?.filter(|b| read_already(b, line, through)) {
+        return Ok(b);
+    }
     change(h, owner, c, |b| {
         let top = b.entries.iter().filter(|e| e.line == *line).map(|e| e.seq).max().unwrap_or(0);
         let to = through.unwrap_or(top);
@@ -1221,6 +1229,12 @@ pub fn mark_read(h: &dyn Host, owner: &str, c: &CaseRef, line: &Line, through: O
         b.set_read(line, to);
         Ok(())
     })
+}
+
+fn read_already(b: &Book, line: &Line, through: Option<u64>) -> bool {
+    let top = b.entries.iter().filter(|e| e.line == *line).map(|e| e.seq).max().unwrap_or(0);
+    let to = through.unwrap_or(top);
+    to <= top && b.read_of(line) >= to
 }
 
 pub fn mute(h: &dyn Host, owner: &str, c: &CaseRef, on: bool) -> Result<Book, Said> {

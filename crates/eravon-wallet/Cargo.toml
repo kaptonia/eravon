@@ -15,6 +15,7 @@ eravon-scan = { path = "../eravon-scan" }
 eravon-store = { path = "../eravon-store" }
 eravon-vault = { path = "../eravon-vault" }
 eravon-cli = { path = "../eravon-cli" }
+eravon-watch = { path = "../eravon-watch" }
 eravon-send = { path = "../eravon-send" }
 eravon-addrbook = { path = "../eravon-addrbook" }
 eravon-ethbridge = { path = "../eravon-ethbridge" }

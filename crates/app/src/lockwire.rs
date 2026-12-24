@@ -10,6 +10,10 @@ pub fn take(home: &crate::home::Home) -> Result<Lock, Fault> {
     eravon_store::lock::take(&at(home)).map_err(Fault::from)
 }
 
+pub fn turn_free(home: &crate::home::Home) -> bool {
+    eravon_store::lock::turn_free(&at(home))
+}
+
 pub fn written_elsewhere(home: &crate::home::Home) -> Option<String> {
     take(home).ok().filter(|l| l.mode() == Mode::Reader).map(|l| l.holder().to_string())
 }

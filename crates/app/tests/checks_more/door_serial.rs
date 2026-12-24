@@ -10,7 +10,7 @@ fn shell() -> app::shell::Shell {
 }
 
 fn landed(kind: Kind, serial: u64, result: Result<Done, app::fault::Fault>) -> Outcome {
-    Outcome { kind, serial, result, epoch: 0, stale: false, earlier: false, nodes: 0, renoded: false, part: false }
+    Outcome { kind, serial, result, epoch: 0, stale: false, earlier: false, nodes: 0, renoded: false, cut_short: false, part: false }
 }
 
 fn answer(body: &str) -> Done {

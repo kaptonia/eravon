@@ -89,6 +89,8 @@ fn station(c: Arc<Ctx>, url: String) {
     while !c.halted() {
         live_is(&url, LIVE_OPENING, (c.clock)());
         let h = c.home();
+        let stand = || eravon_vault::kept::keys_stand(std::path::Path::new(&c.data));
+        let mut stood = stand();
         let owners = h.locals();
         let comms = keys_here(&h);
         if comms.is_empty() {
@@ -116,11 +118,13 @@ fn station(c: Arc<Ctx>, url: String) {
             }
             if checked.elapsed() >= KEYS_EVERY {
                 checked = std::time::Instant::now();
-                if keys_moved(&comms, &keys_here(&c.home())) {
+                let now = stand();
+                if now != stood && keys_moved(&comms, &keys_here(&c.home())) {
                     live.close();
                     moved = true;
                     break;
                 }
+                stood = now;
             }
             match live.take(TAKE_SLICE) {
                 Ok(heard) => {
@@ -155,7 +159,7 @@ fn station(c: Arc<Ctx>, url: String) {
     }
 }
 
-fn keys_here(h: &super::ops::Home) -> Vec<[u8; 32]> {
+pub(crate) fn keys_here(h: &super::ops::Home) -> Vec<[u8; 32]> {
     use eravon_casepost::host::Host as _;
     let mut v: Vec<[u8; 32]> = h.locals().iter().filter_map(|(o, _)| eravon_casepost::book::Me::of(h, o).ok().map(|m| m.comm)).collect();
     v.sort();

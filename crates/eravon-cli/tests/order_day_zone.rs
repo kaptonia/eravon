@@ -31,6 +31,7 @@ fn row(placed: u64) -> Row {
         past: false,
         logic: String::new(),
         series: None,
+        unread: None,
     }
 }
 

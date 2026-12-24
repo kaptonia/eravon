@@ -177,7 +177,7 @@ mod tests {
         let ev = eravon_casepost::event::Event { id: [9; 32], pubkey: [3; 32], created_at: NOW, kind: eravon_casepost::KIND_LETTER, tags: d.tags(), content: d.content.clone(), sig: [0; 64] };
         book.push(Line::Group, ev, Vec::new(), &old, false, NOW, 0);
         let judges = vec![old.clone(), new.clone()];
-        let shown = super::super::rows::Shown { me, book: &book, members: Some(&members), labels: &[], live: false, pulled_at: None, outbox: &[], judges: &judges };
+        let shown = super::super::rows::Shown { me, book: &book, members: Some(&members), labels: &Default::default(), live: false, pulled_at: None, outbox: &[], judges: &judges };
         let list = shown.list(&Line::Group, 0, 200, false, None);
         let from = super::super::rows::get(&super::super::rows::list(&list, "messages")[0], "from").cloned().expect("a sender");
         assert!(super::super::rows::flag(&from, "former"), "victim: a party reading old letters as if the judge who left still sat");
@@ -244,7 +244,7 @@ mod tests {
         let judge = "0x00000000000000000000000000000000000000d2";
         let reading = eravon_casepost::member::Reading { case: case.clone(), roles: "buyer,seller".into(), parties: vec!["0x00000000000000000000000000000000000000b2".into(), company.into()], seats: vec![eravon_casepost::member::SeatRead { judge: judge.into(), state: eravon_casepost::member::SEATED }], current: vec![] };
         let members = reading.members().expect("members");
-        let shown = super::super::rows::Shown { me, book: &book, members: Some(&members), labels: &[], live: false, pulled_at: None, outbox: &[], judges: &[] };
+        let shown = super::super::rows::Shown { me, book: &book, members: Some(&members), labels: &Default::default(), live: false, pulled_at: None, outbox: &[], judges: &[] };
         let out = shown.lines(&[Line::Group], &[], true, true, true);
         assert!(super::super::rows::flag(&out, "company"), "victim: a company seat offered a messaging key it does not have");
         let rows = super::super::rows::list(&out, "members");
@@ -300,7 +300,7 @@ mod tests {
         let x = ops::Sending { s: &b.session, data: &b.data, me: &b.me, now: NOW, inline: false };
         let c = ops::CaseRef { case: super::super::bench::case(), title: INSTANCE.into(), seat: eravon_store::vault::Seat::Buyer };
         let code = |r: Result<ops::Out, String>| r.err().map(|e| e.split_once(':').map_or(e.clone(), |(n, _)| n.to_string()));
-        let resent = |only: Option<&str>| ops::resend(&x, &c, &id_of(&b), only).map(|s| s.out());
+        let resent = |only: Option<&str>| ops::resend(&x, &c, &id_of(&b), only).and_then(|(s, undone)| undone.map_or(Ok(s.out()), Err));
         b.refusing(&[jkey.clone(), b.seller_key()]);
         assert_eq!(code(ops::send(&x, &c, "all", "请两位查看", None)), Some(ops::E_UNSENT.to_string()), "no station took it");
         assert_eq!(code(resent(None)), Some(ops::E_UNSENT.to_string()), "victim: one told a resend went out that no station took");

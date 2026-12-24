@@ -29,6 +29,7 @@ pub struct Wallet {
     pub vault: Option<Result<Vault, Said>>,
     pub vaults: Vec<(u64, Result<Vault, Said>)>,
     pub vault_set: Option<VaultSet>,
+    pub former_ask: Option<FormerAsk>,
     pub orders_in: Vec<(u64, String)>,
     pub formers: Vec<eravon_wallet::balance::Balances>,
     pub sent_out: Option<Result<Out, eravon_cli::fault::Fault>>,
@@ -86,16 +87,16 @@ fn dry_of(rows: &[(&'static str, Out)]) -> BridgeDry {
 }
 
 pub fn order_tokens(s: &eravon_vault::session::Session, data: &str, me: &str, seller: bool) -> Vec<(u64, String)> {
-    let rows: Vec<(u64, String)> = if seller {
-        let o = crate::house::orders::Orders::table_only(data, me);
-        o.table.iter().flatten().flatten().map(|r| (r.chain_id, r.token.clone())).collect()
+    if seller {
+        pairs_of(crate::house::orders::Orders::table_only(data, me).table.iter().flatten().flatten())
     } else {
-        let b = crate::house::buyer_orders::BOrders::load(s, data, me);
-        b.rows.iter().flatten().flatten().map(|r| (r.row.chain_id, r.row.token.clone())).collect()
-    };
+        pairs_of(crate::house::buyer_orders::BOrders::load(s, data, me).rows.iter().flatten().flatten().map(|r| &r.row))
+    }
+}
+
+pub fn pairs_of<'a>(rows: impl Iterator<Item = &'a eravon_orders::table::Row>) -> Vec<(u64, String)> {
     let mut out: Vec<(u64, String)> = Vec::new();
-    for (c, t) in rows {
-        let t = t.to_ascii_lowercase();
+    for (c, t) in rows.map(|r| (r.chain_id, r.token.to_ascii_lowercase())) {
         if !t.is_empty() && !out.contains(&(c, t.clone())) {
             out.push((c, t));
         }
@@ -127,6 +128,16 @@ pub struct VaultSet {
     pub amount: String,
     pub calls: Result<Setup, Said>,
 }
+
+#[derive(Clone, Debug)]
+pub struct FormerAsk {
+    pub chain: u64,
+    pub from: String,
+    pub got: Result<eravon_cli::former::Quote, Said>,
+}
+
+pub const FORMER_SHEET: &str = "wallet-former";
+pub const FORMER_ASK: &str = "wallet-former-ask";
 
 #[derive(Clone, Debug)]
 pub enum Setup {
@@ -163,9 +174,11 @@ pub struct Vault {
     pub waiting: Vec<Waiting>,
     pub decimals: std::collections::BTreeMap<String, Option<u64>>,
     pub in_flight: Option<Result<Vec<(String, eravon_terms::u256::U256)>, Said>>,
+    pub kept: Vec<eravon_watch::kept::Kept>,
     pub worth: Vec<(String, eravon_wallet::worth::Worth)>,
     pub held_worth: Vec<(String, eravon_wallet::worth::Worth)>,
     pub in_flight_worth: Vec<(String, eravon_wallet::worth::Worth)>,
+    pub bound: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -176,10 +189,38 @@ pub struct Waiting {
 }
 
 impl Vault {
-    pub fn stands(&self, token: &str, available: &eravon_terms::u256::U256) -> (usize, usize) {
+    pub fn stands(&self, token: &str, available: &eravon_terms::u256::U256) -> Stands {
         let on: Vec<&Waiting> = self.waiting.iter().filter(|w| w.token.eq_ignore_ascii_case(token)).collect();
-        let ds: Vec<eravon_terms::u256::U256> = on.iter().map_while(|w| w.deposit.as_ref().ok().copied()).collect();
-        (eravon_goods::fund::stands(available, &ds), on.len())
+        let ds: Vec<eravon_terms::u256::U256> = on.iter().filter_map(|w| w.deposit.as_ref().ok().copied()).collect();
+        Stands { stood: eravon_goods::fund::stands(available, &ds), waiting: on.len(), unpriced: on.len() - ds.len() }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stands {
+    pub stood: usize,
+    pub waiting: usize,
+    pub unpriced: usize,
+}
+
+impl Stands {
+    pub fn all(&self) -> bool {
+        self.stood == self.waiting
+    }
+
+    pub fn said(&self, lang: crate::lang::Lang) -> String {
+        use crate::house::i18n::{filln_in, Key};
+        let n = |x: usize| x.to_string();
+        let mut out = Vec::new();
+        if self.stood + self.unpriced < self.waiting {
+            out.push(filln_in(lang, Key::WlStandsShort, &[&n(self.stood), &n(self.waiting)]));
+        } else if self.stood > 0 {
+            out.push(filln_in(lang, Key::WlStands, &[&n(self.stood)]));
+        }
+        if self.unpriced > 0 {
+            out.push(filln_in(lang, Key::WlStandsUnpriced, &[&n(self.unpriced)]));
+        }
+        out.join(" · ")
     }
 }
 
@@ -190,6 +231,10 @@ fn waits(s: eravon_watch::order::State) -> bool {
 
 pub(crate) fn bad(f: eravon_wallet::fault::Fault) -> Said {
     Said::bad(&f.token, f.detail)
+}
+
+pub(crate) fn kept_from(data: &str, me: &str, from: &str, w: &eravon_cli::shared::Wire) -> Result<Vec<eravon_watch::kept::Kept>, Said> {
+    eravon_watch::kept::from_key(data, me, from, w.chain_id, crate::house::desk::wall_now(), &crate::house::orders::sw(w)).map_err(|(n, d)| Said::bad(&n, d))
 }
 
 pub(crate) fn own_vault(data: &str, me: &str) -> bool {
@@ -235,6 +280,13 @@ impl Wallet {
         w
     }
 
+    pub fn open_on(s: &eravon_vault::session::Session, data: &str, me: &str, chain: u64, orders_in: Vec<(u64, String)>) -> Wallet {
+        crate::house::mark::mark(eravon_wallet::mark::FEATURE);
+        let mut w = Wallet { me: me.to_ascii_lowercase(), orders_in, ..Wallet::default() };
+        w.read(s, data, me, &[chain]);
+        w
+    }
+
     pub fn chains(&self) -> Vec<u64> {
         self.purses.iter().map(|p| p.chain).collect()
     }
@@ -265,6 +317,10 @@ impl Wallet {
             self.copied = None;
             self.orders_in.clear();
         }
+        self.read(s, data, me, &crate::house::sync::chains_of(data, me, crate::house::sync::ALL));
+    }
+
+    fn read(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, chains: &[u64]) {
         if let Err(e) = eravon_vault::session::need_open(s) {
             let x = crate::house::said_of(&e);
             self.balances = Some(Err(x.clone()));
@@ -276,7 +332,7 @@ impl Wallet {
         let (mut filled, mut fill_said) = (0, None);
         let mut purses = Vec::new();
         let mut lost: Vec<String> = Vec::new();
-        for chain in crate::house::sync::chains_of(data, me, crate::house::sync::ALL) {
+        for &chain in chains {
             match crate::house::orders::wire_on(data, me, chain) {
                 Ok(wire) => {
                     crate::house::gasusd::read_on(&wire, crate::house::desk::wall_now());
@@ -288,7 +344,7 @@ impl Wallet {
                         Err(f) => fill_said = fill_said.or(Some(bad(f))),
                     }
                     for t in eravon_wallet::tx::list_on(data, me, chain).unwrap_or_default().into_iter().filter(|t| t.status.is_empty()) {
-                        if eravon_cli::deskops::direct::lost(&wire, &t.hash) == Ok(true) {
+                        if eravon_cli::deskops::direct::gone(&wire, &t.hash) == Ok(true) {
                             lost.push(t.hash);
                         }
                     }
@@ -321,7 +377,11 @@ impl Wallet {
     }
 
     pub fn read_vault(&mut self, data: &str, me: &str) {
-        self.vaults = crate::house::sync::chains_of(data, me, crate::house::sync::TRADE).into_iter().map(|c| (c, vault_read(data, me, c))).collect();
+        self.read_vaults(data, me, &crate::house::sync::chains_of(data, me, crate::house::sync::TRADE));
+    }
+
+    pub fn read_vaults(&mut self, data: &str, me: &str, chains: &[u64]) {
+        self.vaults = chains.iter().map(|c| (*c, vault_read(data, me, *c))).collect();
         self.vault = self.vaults.first().map(|(_, v)| v.clone());
     }
 
@@ -362,7 +422,7 @@ fn held_in(w: &eravon_cli::shared::Wire, fund: &str, tokens: Vec<String>) -> Res
     Ok(held)
 }
 
-pub(crate) fn vault_read(data: &str, me: &str, chain: u64) -> Result<Vault, Said> {
+fn vault_read(data: &str, me: &str, chain: u64) -> Result<Vault, Said> {
         let got = (|| -> Result<Vault, Said> {
             let w = crate::house::orders::wire_on(data, me, chain)?;
             let (seller, fund, company, own) = match crate::house::orders::company_mode(data, me) {
@@ -405,6 +465,7 @@ pub(crate) fn vault_read(data: &str, me: &str, chain: u64) -> Result<Vault, Said
                     v.decimals.insert(t.clone(), d);
                     v.rows.push((t, st));
                 }
+                v.bound = if own || fund.eq_ignore_ascii_case(&seller) { Some(true) } else { eravon_goods::fund::registered(&w.t, &w.table, &w.logic, &seller, &fund) };
                 let cents = |t: &str| v.held_worth.iter().find(|(x, _)| x == t).and_then(|(_, w)| w.cents().cloned());
                 v.rows.sort_by(|a, b| richer(cents(&a.0).as_ref(), cents(&b.0).as_ref()));
                 if own && v.company.is_empty() {
@@ -426,7 +487,9 @@ pub(crate) fn vault_read(data: &str, me: &str, chain: u64) -> Result<Vault, Said
                 orders.retain(|o| waits(o.state) && eravon_watch::poll::order_chain(data, me, o) == chain);
                 orders.reverse();
                 for o in orders {
+                    let mut from_here = false;
                     let deposit = eravon_watch::poll::deal(data, me, &o, &sw).map_err(|(n, d)| Said::bad(&n, d)).and_then(|d| {
+                        from_here = d.o.offer.seller_fund.eq_ignore_ascii_case(me);
                         let p = eravon_chain::recall::outside(|| eravon_watch::act::priced(&sw, &d.o)).map_err(|r| Said::bad(&r.name, format!("{}:{}", r.gate, r.why)))?;
                         if let Some(h) = eravon_goods::fund::large_deposit(&p.deposit, &d.o.offer.amount, d.o.offer.buyer_may_open) {
                             if !v.hints.contains(&h) {
@@ -435,6 +498,9 @@ pub(crate) fn vault_read(data: &str, me: &str, chain: u64) -> Result<Vault, Said
                         }
                         Ok(p.deposit)
                     });
+                    if from_here && eravon_watch::kept::paid_unopened(&o, now) {
+                        v.kept.extend(eravon_watch::kept::row(&o, chain, deposit.clone().map_err(|e| (e.name, e.detail))));
+                    }
                     v.waiting.push(Waiting { id: o.id.clone(), token: o.token.to_ascii_lowercase(), deposit });
                 }
             }
@@ -447,6 +513,7 @@ impl Wallet {
     #[allow(clippy::too_many_arguments)]
     pub fn vault_setup(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, dir: &str, now: u64, chain: u64, token: &str, amount: &str, still: &dyn Fn() -> bool) {
         let mut set_to: Option<eravon_terms::u256::U256> = None;
+        let bind_only = token.is_empty();
         let calls = (|| -> Result<Setup, Said> {
             let units = |w: &eravon_cli::shared::Wire| -> Result<eravon_terms::u256::U256, Said> {
                 let rows = eravon_vault::tokens::current();
@@ -458,8 +525,14 @@ impl Wallet {
                     return Err(Said::bad("E_ORDERS_EXPORT_DIR", crate::house::i18n::t(crate::house::i18n::Key::OrdersExportDirPick)));
                 }
                 let w = crate::house::orders::wire_on(data, me, chain)?;
-                let units = units(&w)?;
                 let co = crate::house::orders::open_company(&w, &c)?;
+                if bind_only {
+                    let at = std::path::Path::new(&crate::house::seam::order_proposal_dir(dir, &co.views.wallet.to_ascii_lowercase(), "fund-bind")).join("proposal.json").display().to_string();
+                    let e = eravon_cli::seller::company_bind(&w, &co).map_err(|f| Said::bad(f.name(), f.detail()))?;
+                    let rows = eravon_cli::company::write(now, &w, &co, &at, time_on, true, e).map_err(|f| Said::bad(f.name(), f.detail()))?;
+                    return Ok(Setup::Proposals(vec![(at, eravon_cli::company::face_of(&rows))]));
+                }
+                let units = units(&w)?;
                 let set = eravon_cli::seller::company_setup(&w, &co, token, &units).map_err(|f| Said::bad(f.name(), f.detail()))?;
                 let at = std::path::Path::new(&crate::house::seam::order_proposal_dir(dir, &token.to_ascii_lowercase(), set.allow.verb)).join("proposal.json").display().to_string();
                 let mut out = Vec::new();
@@ -479,6 +552,11 @@ impl Wallet {
                 return Err(Said::bad(eravon_goods::goods::E_GOODS_FUND_UNSET, crate::house::i18n::t(crate::house::i18n::Key::WlVaultUnset)));
             }
             let w = crate::house::orders::wire_on(data, me, chain)?;
+            if bind_only {
+                let bound = eravon_standard::chain::funds(&w.t, &w.table, &w.logic, me, &fund).map_err(|f| Said::bad(&f.name(), f.detail()))?.value;
+                let none = eravon_terms::u256::U256::ZERO;
+                return eravon_goods::fund::setup(&w.logic, token, me, &fund, &none, &none, bound, &fund).map(Setup::Calls).map_err(|(n, d)| Said::bad(&n, d));
+            }
             let units = units(&w)?;
             set_to = Some(units);
             let st = eravon_goods::fund::state(&w.t, &w.table, &w.logic, me, &fund, token).map_err(|(n, d)| Said::bad(&n, d))?;
@@ -532,6 +610,10 @@ impl Wallet {
         self.all = Some((chain, token.map(str::to_string), got));
     }
 
+    pub fn former_decimals(&self, chain: u64, token: &str) -> Option<u64> {
+        self.decimals_of(chain, token).or_else(|| self.purse(chain)?.formers.iter().find_map(|b| b.coin(token)?.decimals))
+    }
+
     pub fn decimals_of(&self, chain: u64, token: &str) -> Option<u64> {
         self.purse(chain)?.balances.as_ref().ok()?.coin(token)?.decimals
     }
@@ -546,7 +628,9 @@ impl Wallet {
         }
         let token = eravon_wallet::send::token_of(flags).map(|t| t.trim().to_ascii_lowercase());
         let k = eravon_wallet::tx::Keep { data, writer: crate::house::seam::WRITER, owner: me };
-        let got = eravon_wallet::send::send_out(&k, &|| wire_once(data, me, chain, flags), s, me, &eravon_wallet::send::Ask { flags, seller, vouched }, still);
+        let typed = || eravon_cli::shared::amount_flag(flags, "--amount", "--amount-text", || Some(eravon_literals::constants::NATIVE_DECIMALS)).ok().flatten();
+        let all_shown = token.is_none() && matches!(&self.all, Some((c, None, Ok(all))) if *c == chain && typed().as_ref() == Some(all));
+        let got = eravon_wallet::send::send_out(&k, &|| wire_once(data, me, chain, flags), s, me, &eravon_wallet::send::Ask { flags, seller, vouched, held: &|t| crate::house::swap::held_with(data, me, chain, Some(t), seller).map_err(|e| eravon_cli::fault::Fault::Down { layer: "P7", token: e.name.clone(), why: e.detail.clone() }), all_shown }, still);
         match got {
             Ok(done) => {
                 self.sent_out = Some(Ok(eravon_cli::answer::ok(done.rows)));
@@ -655,14 +739,30 @@ impl Wallet {
         }
     }
 
+    pub fn ask_former(&mut self, data: &str, me: &str, chain: u64, from: &str) {
+        let got = match self.former(chain, from) {
+            None => Err(Said::bad("E_APP_STALE", crate::house::i18n::t(crate::house::i18n::Key::ErrESTORESTALE))),
+            Some(b) => crate::house::orders::wire_on(data, from, chain).and_then(|w| {
+                let kept = kept_from(data, me, from, &w)?;
+                eravon_wallet::send::former_quote(&w, from, me, &b, &kept).map_err(bad)
+            }),
+        };
+        self.former_ask = Some(FormerAsk { chain, from: from.to_ascii_lowercase(), got });
+    }
+
+    fn former(&self, chain: u64, from: &str) -> Option<Balances> {
+        self.purse(chain)?.formers.iter().find(|b| b.address.eq_ignore_ascii_case(from)).cloned()
+    }
+
     pub fn move_former(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, chain: u64, from: &str, still: &dyn Fn() -> bool) {
-        let Some(b) = self.purse(chain).and_then(|p| p.formers.iter().find(|b| b.address.eq_ignore_ascii_case(from))).cloned() else {
+        let Some(b) = self.former(chain, from) else {
             self.said = Some(Said::bad("E_APP_STALE", crate::house::i18n::t(crate::house::i18n::Key::ErrESTORESTALE)));
             return;
         };
         let got = crate::house::orders::wire_on(data, from, chain).and_then(|w| {
             let k = eravon_wallet::tx::Keep { data, writer: crate::house::seam::WRITER, owner: me };
-            let m = eravon_wallet::send::move_former(&k, &w, s, from, me, &b, still).map_err(bad)?;
+            let kept = kept_from(data, me, from, &w)?;
+            let m = eravon_wallet::send::move_former(&k, &w, s, from, me, &b, &kept, still).map_err(bad)?;
             let lift = |e: eravon_cli::fault::Fault| bad(eravon_wallet::fault::lift(e));
             match m.stop {
                 None => Ok(m.moved.len()),
@@ -905,6 +1005,11 @@ pub fn kind_key(k: eravon_wallet::tx::Kind) -> crate::house::i18n::Key {
         Kind::Gasless => Key::WlKindGasless,
         Kind::Prove => Key::WlKindProve,
         Kind::Finalize => Key::WlKindFinalize,
+        Kind::Deliver => Key::OrdersDeliverKey,
+        Kind::Refund => Key::GoodsTabRefund,
+        Kind::Redraw => Key::WlKindRedraw,
+        Kind::List => Key::GoodsList,
+        Kind::Unlist => Key::WlKindUnlist,
         Kind::Withdraw => Key::WlKindWithdraw,
     }
 }
@@ -1016,11 +1121,15 @@ mod tests {
         let u = eravon_terms::u256::U256::from_u64;
         let w = |id: &str, token: &str, d: Result<u64, ()>| Waiting { id: id.into(), token: token.into(), deposit: d.map(u).map_err(|_| Said::bad("E_ACT_QUOTE", String::new())) };
         let mut v = Vault { waiting: vec![w("a", "0xaa", Ok(150)), w("b", "0xbb", Ok(1)), w("c", "0xaa", Ok(200)), w("d", "0xaa", Ok(150))], ..Vault::default() };
-        assert_eq!(v.stands("0xAA", &u(500)), (3, 3));
-        assert_eq!(v.stands("0xaa", &u(349)), (1, 3));
-        assert_eq!(v.stands("0xcc", &u(500)), (0, 0), "这枚币上没有待开案的单:不报够押几单");
-        v.waiting[2].deposit = Err(Said::bad("E_ACT_QUOTE", String::new()));
-        assert_eq!(v.stands("0xaa", &u(500)), (1, 3), "定不出价的那一单把数停在它前面");
+        let is = |stood, waiting, unpriced| Stands { stood, waiting, unpriced };
+        assert_eq!(v.stands("0xAA", &u(500)), is(3, 3, 0));
+        assert_eq!(v.stands("0xaa", &u(349)), is(1, 3, 0));
+        assert_eq!(v.stands("0xcc", &u(500)), is(0, 0, 0), "这枚币上没有待开案的单:不报够押几单");
+        v.waiting[0].deposit = Err(Said::bad("E_ACT_QUOTE", String::new()));
+        let s = v.stands("0xaa", &u(500));
+        assert_eq!(s, is(2, 3, 1), "victim: a seller with money enough told it covers no order, because one order's judge published anew");
+        let said = s.said(crate::lang::Lang::Zh);
+        assert!(!s.all() && said.contains('2') && said.contains("无法核算") && !said.contains('仅'), "the one not worked out is said, and nothing is called short: {said}");
     }
 
     #[test]
@@ -1073,7 +1182,7 @@ impl Wallet {
 
 crate::house::merge::lands!(Wallet {
     whole: [me],
-    data: [purses, balances, txs, filled, qr, fill_said, copied, all, vault, vaults, vault_set, orders_in, formers, bridge, quote, gl_quote, swap_all],
+    data: [purses, balances, txs, filled, qr, fill_said, copied, all, vault, vaults, vault_set, former_ask, orders_in, formers, bridge, quote, gl_quote, swap_all],
     page: [open_tx, sheet],
     keyed(|_: &Wallet| ()): [],
     nested: [],
@@ -1145,7 +1254,7 @@ mod txs_tests {
 
     fn tx(at: u64, hash: &str) -> eravon_wallet::tx::Tx {
         let e = String::new;
-        eravon_wallet::tx::Tx { id: e(), hash: hash.to_string(), from: e(), to: e(), kind: e(), order: e(), token: e(), amount: e(), block: e(), status: "1".into(), gas_used: e(), gas_price: e(), fee: e(), at, chain: 1, tx_index: None, l1_fee: e(), fee_whole: None, service_fee: e(), bought: e() }
+        eravon_wallet::tx::Tx { id: e(), hash: hash.to_string(), from: e(), to: e(), payee: e(), kind: e(), order: e(), token: e(), amount: e(), block: e(), status: "1".into(), gas_used: e(), gas_price: e(), fee: e(), at, chain: 1, tx_index: None, l1_fee: e(), fee_whole: None, service_fee: e(), bought: e() }
     }
 
     #[test]

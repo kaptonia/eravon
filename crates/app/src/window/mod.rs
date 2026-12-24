@@ -68,6 +68,7 @@ impl Win {
         let _logic = eravon_ui::motion::Logic::begin(ctx);
         let _road = crate::reads::Road::begin();
         let now = eravon_ui::motion::now(ctx);
+        self.faults_told = self.shell.bound_faults(self.faults_told);
         self.land(ctx, now);
         for a in std::mem::take(&mut self.shell.door_told) {
             self.told(a, None, now);
@@ -75,12 +76,16 @@ impl Win {
         if ctx.input(|i| !i.events.is_empty() || i.pointer.delta() != egui::Vec2::ZERO) {
             self.ux.last_input = now;
         }
+        self.ux.pen_look |= ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true) | egui::Event::PointerButton { pressed: true, .. })));
+        if self.ux.pen_look && self.shell.tasks.flying().is_empty() {
+            self.ux.pen_look = false;
+            crate::action::pen_again(&mut self.shell);
+        }
         if self.shell.idle_tick(self.ux.last_input, now) {
             self.ux.gate_clear();
         }
-        if self.shell.unlocked() {
-            let due = self.ux.last_input + self.shell.machine.auto_lock_secs as f64 - now;
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(due.max(0.5)));
+        if let Some(at) = crate::machine::locks_at(&self.shell.machine, self.ux.last_input).filter(|_| self.shell.unlocked()) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64((at - now).max(0.5)));
         }
         let quiet = self.ux.wizard.is_some();
         if self.ux.wizard_asked && !quiet {
@@ -93,8 +98,8 @@ impl Win {
     }
 
     fn keep_draining(&self, ctx: &egui::Context) {
-        if self.shell.tasks.polled() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        if self.shell.tasks.polled() || crate::task::rang_lately() {
+            ctx.request_repaint_after(crate::task::RING_EVERY);
         }
     }
 
@@ -583,6 +588,7 @@ struct Ux {
     pass_pin: crate::secret::Secret,
     pass_out: Option<crate::secret::Secret>,
     pass_for_ai: bool,
+    pass_drop: Option<String>,
     pass_trouble: Option<crate::fault::Fault>,
     nav: skeleton::Frame,
     wizard: Option<crate::nav::Step>,
@@ -607,6 +613,7 @@ struct Ux {
     chain_asked: bool,
     chain_trouble: Option<crate::fault::Fault>,
     chain_empty: Vec<usize>,
+    chain_seek: bool,
     chain_index_edited: bool,
     wiz_own_page: bool,
     wiz_tab: usize,
@@ -666,6 +673,7 @@ struct Ux {
     gate_aside: Option<crate::home::AsidePlan>,
     gate_aside_trouble: Option<crate::fault::Fault>,
     last_input: f64,
+    pen_look: bool,
     cli_path_seen: f64,
     sheet_shake: Option<f64>,
     pick_which: Option<egui::Id>,
