@@ -75,7 +75,7 @@ mod tests {
                 pl.cap = cap;
                 pl.company_on = company;
             },
-            afford: &|_, n| Ok((eravon_pay::pay::Afford { each: x(5), have: x(50), decimals: Some(6), fee_each: x(1), native: x(9), by_token: n, by_fee: n }, 1, "0xc0".into())),
+            afford: &|_, n| Ok((eravon_pay::pay::Afford { each: x(5), have: x(50), decimals: Some(6), fee_each: x(1), native: x(9), later_each: k2::u256::U256::ZERO, by_token: n, by_fee: n }, 1, "0xc0".into())),
             pay: &|_| panic!("only a price is asked"),
         };
         let link = super::super::by_link::tests::link();
@@ -83,6 +83,66 @@ mod tests {
         match PayLink::default().asked_by_link(&q, &till)? {
             Out::O(m) => Ok(m),
             other => panic!("{other:?}"),
+        }
+    }
+
+    fn picked(candidate: Option<&str>, held: Option<OldOrder>) -> Result<(Vec<(&'static str, Out)>, Option<usize>), eravon_cli::fault::Fault> {
+        picked_from(candidate, held, None)
+    }
+
+    fn picked_from(candidate: Option<&str>, held: Option<OldOrder>, back: Option<super::super::Back>) -> Result<(Vec<(&'static str, Out)>, Option<usize>), eravon_cli::fault::Fault> {
+        let x = eravon_terms::u256::U256::from_u64;
+        let till = Till {
+            open: &|pl| {
+                let mut o = super::super::reread_tests::opened();
+                let (mut a, mut b) = (super::super::cand_why::hidden("", ""), super::super::cand_why::hidden("", ""));
+                (a.n, a.choosable, b.n) = (0, true, 1);
+                o.cands = vec![a, b];
+                pl.link = "eravon://open?e=AAAA".into();
+                pl.opened_for = pl.link.clone();
+                pl.opened = Some(Ok(o));
+                pl.old_held = held.clone();
+                pl.back = back.clone().map(|to| super::super::BackSlot { link: pl.link.clone(), to: Ok(to) });
+                pl.pick_alone();
+            },
+            afford: &|_, n| Ok((eravon_pay::pay::Afford { each: x(5), have: x(50), decimals: Some(6), fee_each: x(1), native: x(9), later_each: k2::u256::U256::ZERO, by_token: n, by_fee: n }, 1, "0xc0".into())),
+            pay: &|_| panic!("only a price is asked"),
+        };
+        let q = ByLink { candidate: candidate.map(str::to_string), payout: None, count: 1, send: false, registries: Vec::new(), now: 0, held_back: None, link: super::super::by_link::tests::link() };
+        let mut pl = PayLink::default();
+        match pl.asked_by_link(&q, &till)? {
+            Out::O(m) => Ok((m, pl.pick)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_candidate_named_and_not_to_be_chosen_is_refused_and_no_other_takes_its_place() {
+        assert_eq!(picked(None, None).expect("the one that can be chosen").1, Some(0));
+        assert_eq!(picked(Some("0"), None).expect("named").1, Some(0));
+        for n in ["1", "7"] {
+            match picked(Some(n), None) {
+                Err(eravon_cli::fault::Fault::Down { layer: "P3", token, .. }) => assert_eq!(token, "E_P3_NO_CANDIDATE"),
+                other => panic!("victim: a buyer who names one judge and has the order signed under another: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_link_that_asks_for_the_receipt_back_is_answered_that_the_command_line_sends_none() {
+        let said = |back: Option<super::super::Back>| picked_from(None, None, back).expect("a price").0.iter().any(|(k, _)| *k == "backNotFollowed");
+        assert!(!said(None));
+        assert!(said(Some(super::super::Back { url: "https://shop.example/r".into(), shown: "shop.example".into() })), "victim: a shop's script that waits at its return address for a receipt nobody sends");
+    }
+
+    #[test]
+    fn an_order_of_the_same_link_paid_and_not_opened_is_named_before_another_is_paid() {
+        let held = OldOrder { number: "ETH-1".into(), instance: "0x00000000000000000000000000000000000000b1".into(), full: true, former_link: false };
+        let named = |m: &[(&'static str, Out)]| m.iter().find(|(k, _)| *k == "unopened").map(|(_, v)| v.clone());
+        assert!(named(&picked(None, None).expect("a price").0).is_none());
+        match named(&picked(None, Some(held.clone())).expect("a price").0) {
+            Some(Out::O(m)) => assert!(m.iter().any(|(k, v)| *k == "instance" && matches!(v, Out::S(i) if *i == held.instance)), "{m:?}"),
+            other => panic!("victim: a script that runs a payment again after its case did not open, and pays twice: {other:?}"),
         }
     }
 

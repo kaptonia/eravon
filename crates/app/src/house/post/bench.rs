@@ -63,6 +63,7 @@ pub(crate) fn case() -> Case {
 }
 
 pub(crate) struct Peer {
+    pub later: std::cell::Cell<u64>,
     pub key: [u8; 32],
     pub me: String,
     pub set: Set,
@@ -141,7 +142,7 @@ impl Host for Peer {
     }
 
     fn now(&self) -> u64 {
-        NOW
+        NOW + self.later.get()
     }
 
     fn stamp(&self) -> u64 {
@@ -339,7 +340,7 @@ impl Bench {
         .expect("messages are set up here");
         let chain = std::rc::Rc::new(Chain { parties: RefCell::new(vec![address(&BUYER), address(&SELLER)]), judge: address(&JUDGE), committed: RefCell::new(Vec::new()), phase: RefCell::new(3) });
         let set = Set { on: true, inbox: vec![stand.relay.clone()], files: vec![stand.files.clone()] };
-        let seller = Peer { key: SELLER, me: address(&SELLER), set, chain: chain.clone(), kept: RefCell::new(BTreeMap::new()) };
+        let seller = Peer { later: Default::default(), key: SELLER, me: address(&SELLER), set, chain: chain.clone(), kept: RefCell::new(BTreeMap::new()) };
         let b = Bench { stand, root, data, me, session, chain, seller, age: galeed::cryptox::AgeIdentity::generate(), refuse, picked: RefCell::new(None) };
         let published = post::publish(&b.here(), &b.me, &b.here().set().expect("set up here"), true);
         assert!(!published.is_empty() && published.iter().all(|(_, ok)| *ok), "this home publishes its binding: {published:?}");

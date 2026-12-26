@@ -80,18 +80,50 @@ fn series_ok(data: &str, me: &str, p: &k3::listing::Listing, r: &k3::receipt::Re
 }
 
 
-#[allow(clippy::too_many_arguments)]
-pub fn paste(
+#[derive(Clone)]
+pub struct Weighed {
+    pub order: Order,
+    pub listing: k3::listing::Listing,
+    pub kept: bool,
+    receipt: k3::receipt::Receipt,
+    payload: Vec<u8>,
+    terms: Vec<u8>,
+}
+
+impl Weighed {
+    pub fn deal(&self, data: &str, me: &str, w: &crate::Wire<'_>) -> Result<crate::poll::Deal, Why> {
+        crate::poll::deal_of(data, me, &self.order, &self.listing, &self.receipt, &self.terms, w)
+    }
+
+    pub fn terms_hash(&self) -> &str {
+        &self.receipt.terms_hash
+    }
+
+    pub fn keep(&self, data: &str, writer: &str, now: u64, me: &str) -> Result<(), Why> {
+        order::save(
+            data,
+            writer,
+            now,
+            me,
+            &self.order,
+            &[
+                (order::part_receipt(), self.receipt.current_form()),
+                (order::part_listing(), self.payload.clone()),
+                (order::part_terms(), self.terms.clone()),
+            ],
+        )
+    }
+}
+
+pub fn weigh(
     data: &str,
-    writer: &str,
-    now: u64,
     me: &str,
     payload: &[u8],
     receipt: &[u8],
     terms: &[u8],
     id: Option<&str>,
     wire_on: &dyn Fn(u64) -> Option<crate::Held>,
-) -> Result<Order, Why> {
+) -> Result<Weighed, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     let p = k3::listing::listing(payload).map_err(|f| why(f.token.name(), "清单无效"))?;
     let held = wire_on(p.chain_id);
@@ -141,6 +173,7 @@ pub fn paste(
         source: "paste".into(),
         extra: Vec::new(),
     };
+    let kept = old.is_some();
     if let Some(old) = old {
         out.state = old.state;
         out.balance = old.balance;
@@ -154,19 +187,24 @@ pub fn paste(
     }
     out.set_chain(p.chain_id);
     crate::units::fill(data, me, None, &mut out, &r.terms_hash);
-    order::save(
-        data,
-        writer,
-        now,
-        me,
-        &out,
-        &[
-            (order::part_receipt(), r.current_form()),
-            (order::part_listing(), payload.to_vec()),
-            (order::part_terms(), terms.to_vec()),
-        ],
-    )?;
-    Ok(out)
+    Ok(Weighed { order: out, listing: p, kept, receipt: r, payload: payload.to_vec(), terms: terms.to_vec() })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn paste(
+    data: &str,
+    writer: &str,
+    now: u64,
+    me: &str,
+    payload: &[u8],
+    receipt: &[u8],
+    terms: &[u8],
+    id: Option<&str>,
+    wire_on: &dyn Fn(u64) -> Option<crate::Held>,
+) -> Result<Order, Why> {
+    let x = weigh(data, me, payload, receipt, terms, id, wire_on)?;
+    x.keep(data, writer, now, me)?;
+    Ok(x.order)
 }
 
 pub fn archived(
@@ -183,7 +221,7 @@ pub fn archived(
             Err(eravon_store::fault::Fault::Missing(_)) => continue,
             Err(e) => return Err(why(e.name(), e.detail())),
         };
-        for r in &rows {
+        for r in rows.iter().filter(|r| !eravon_goods::goods::auto::holds_bytes(&r.id)) {
             for (name, _) in &r.parts {
                 let Ok(b) = s.part(&owner, Box_::Products, &r.id, name) else {
                     continue;
@@ -214,6 +252,28 @@ pub fn archived(
     })
 }
 
+pub const E_ARCHIVE: &str = "E_WATCH_ARCHIVE";
+
+pub fn terms_hash_of(receipt: &[u8]) -> Result<String, Why> {
+    k3::receipt::receipt(receipt)
+        .or_else(|e| k3::receipt::receipt_trial(receipt).map_err(|_| e))
+        .map(|r| r.terms_hash)
+        .map_err(|f| why(f.token.name(), "回执无效"))
+}
+
+fn from_archive(data: &str, me: &str, receipt: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Why> {
+    let hash = terms_hash_of(receipt)?;
+    let (_, payload, terms) = archived(data, me, &hash)?.ok_or_else(|| {
+        why(E_ARCHIVE, format!("商品归档里没有 termsHash {hash} 那一版的清单与条款;命令行 seller-receipt-paste 可递 --listing 与 --terms"))
+    })?;
+    Ok((payload, terms))
+}
+
+pub fn weigh_receipt(data: &str, me: &str, receipt: &[u8], wire_on: &dyn Fn(u64) -> Option<crate::Held>) -> Result<Weighed, Why> {
+    let (payload, terms) = from_archive(data, me, receipt)?;
+    weigh(data, me, &payload, receipt, &terms, None, wire_on)
+}
+
 pub fn paste_receipt(
     data: &str,
     writer: &str,
@@ -223,17 +283,6 @@ pub fn paste_receipt(
     id: Option<&str>,
     wire_on: &dyn Fn(u64) -> Option<crate::Held>,
 ) -> Result<Order, Why> {
-    let r = k3::receipt::receipt(receipt)
-        .or_else(|e| k3::receipt::receipt_trial(receipt).map_err(|_| e))
-        .map_err(|f| why(f.token.name(), "回执无效"))?;
-    let Some((_, pb, tb)) = archived(data, me, &r.terms_hash)? else {
-        return Err(why(
-            "E_WATCH_ARCHIVE",
-            format!(
-                "商品归档里没有 termsHash {} 那一版的清单与条款;命令行 seller-receipt-paste 可递 --listing 与 --terms",
-                r.terms_hash
-            ),
-        ));
-    };
-    paste(data, writer, now, me, &pb, receipt, &tb, id, wire_on)
+    let (payload, terms) = from_archive(data, me, receipt)?;
+    paste(data, writer, now, me, &payload, receipt, &terms, id, wire_on)
 }

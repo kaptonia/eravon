@@ -291,6 +291,7 @@ fn payout_set(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--who"))?;
     let s = c.write()?;
     let got = h2::payout::set(&c.data, &who, &addr, &again).map_err(home::down)?;
+    let own = h2::payout::own(&c.data, &who).map_err(home::down)?;
     drop(s);
     let n = eravon_goods::goods::note_payout(&c.data, &c.writer, &who, c.now)
         .map_err(|e| Fault::Down { layer: "S1", token: e.name().to_string(), why: e.detail() })?;
@@ -298,6 +299,7 @@ fn payout_set(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(vec![
         ("key", Out::S(who)),
         ("payout", Out::S(got)),
+        ("payoutOwn", Out::B(own)),
         ("relist", moves.out()),
         ("resignsPending", Out::B(n > 0)),
     ]))

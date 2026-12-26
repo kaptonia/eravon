@@ -304,12 +304,20 @@ pub fn unsent(o: &Out, only: Option<&str>) -> Option<String> {
     unsent_among(o, &|d| only.is_none_or(|t| named_by(d, t)))
 }
 
+pub fn not_sent(state: &str) -> Option<&'static str> {
+    match state {
+        post::NOT_CURRENT => Some(E_NOT_CURRENT),
+        post::FAILED => Some(E_UNSENT),
+        _ => None,
+    }
+}
+
 fn unsent_among(o: &Out, aimed: &dyn Fn(&post::Delivery) -> bool) -> Option<String> {
     let rows: Vec<&post::Delivery> = o.to.iter().filter(|d| aimed(d)).collect();
-    if !rows.is_empty() && rows.iter().all(|d| d.state == post::NOT_CURRENT) {
+    if !rows.is_empty() && rows.iter().all(|d| not_sent(&d.state) == Some(E_NOT_CURRENT)) {
         return Some(no(E_NOT_CURRENT, format!("this seat's key was handed over on chain; message {} was kept here and not sent", o.id)));
     }
-    let failed = rows.iter().any(|d| d.state == post::FAILED);
+    let failed = rows.iter().any(|d| not_sent(&d.state) == Some(E_UNSENT));
     (failed && !rows.iter().any(|d| d.done())).then(|| no(E_UNSENT, format!("no relay took message {}; send it again with message-resend", o.id)))
 }
 
@@ -431,19 +439,45 @@ pub fn kept_sent(x: &Sending, c: &CaseRef, id: &str, path: &str) -> Done<()> {
     b.save(&h).map_err(said)
 }
 
-pub fn resend(x: &Sending, c: &CaseRef, id: &str, only: Option<&str>) -> Done<(post::Sent, Option<String>)> {
+pub struct Resent {
+    pub sent: post::Sent,
+    pub undone: Option<String>,
+    pub aimed: Option<String>,
+}
+
+pub fn resend(x: &Sending, c: &CaseRef, id: &str, only: Option<&str>) -> Done<Resent> {
     may_send(x, c)?;
     if let Known::No(e) = super::facts::fact_of(x.data, x.me, &c.case, super::facts::stamp(), true) {
         return Err(said(e));
     }
     let picked = |d: &post::Delivery| only.is_none_or(|t| named_by(d, t));
-    let open: Vec<String> = book_of(x.data, x.me, c).map(|b| b.deliveries(id).iter().filter(|d| !d.done() && picked(d)).map(|d| d.address.to_ascii_lowercase()).collect()).unwrap_or_default();
+    let open: Vec<post::Delivery> = book_of(x.data, x.me, c).map(|b| b.deliveries(id).into_iter().filter(|d| !d.done() && picked(d)).collect()).unwrap_or_default();
     let s = post::resend(&x.home(), x.me, &c.kept(), id, only, &Threads).map_err(said)?;
+    let aimed = |d: &post::Delivery| if open.is_empty() { picked(d) } else { open.iter().any(|o| o.same_seat(d) || (!o.seat.is_empty() && o.seat != "judge" && o.seat == d.seat)) };
     let undone = match &s {
-        post::Sent::Done(o) => unsent_among(o, &|d| if open.is_empty() { picked(d) } else { open.contains(&d.address.to_ascii_lowercase()) }),
+        post::Sent::Done(o) => unsent_among(o, &aimed),
         post::Sent::Pending(_) => None,
     };
-    Ok((s, undone))
+    let to = match &s {
+        post::Sent::Done(o) | post::Sent::Pending(o) => o.to.iter().find(|d| only.is_some() && aimed(d)).map(|d| d.address.clone()),
+    };
+    Ok(Resent { sent: s, undone, aimed: to })
+}
+
+pub fn evidence_again(s: &eravon_vault::session::Session, data: &str, me: &str, c: &CaseRef, id: &str, now: u64) -> Done<()> {
+    pull_all(s, data, now)?;
+    let (name, why) = match id.starts_with("outbox-") {
+        true => {
+            let mine = super::facts::lineage(data, me);
+            let Some(st) = mine.iter().flat_map(|k| eravon_dispute::outbox::list(data, k).unwrap_or_default()).find(|st| st.id == id) else { return Err(no(post::E_NO_MESSAGE, id)) };
+            (st.state, st.why)
+        }
+        false => return book_of(data, me, c).map(|b| unsent(&Out { id: id.to_string(), seq: 0, to: b.deliveries(id) }, None))?.map_or(Ok(()), Err),
+    };
+    if matches!(name.as_str(), eravon_dispute::outbox::DELIVERED | eravon_dispute::outbox::RECEIVED) {
+        return Ok(());
+    }
+    Err(no(E_UNSENT, format!("the originals have not reached the judge: {name}{}", if why.is_empty() { String::new() } else { format!(" ({why})") })))
 }
 
 pub fn write_set(data: &str, now: u64, f: impl FnOnce(&mut PostSet) -> Done<()>) -> Done<PostSet> {
@@ -495,6 +529,15 @@ impl Evidence<'_> {
         }
         Known::NotYet
     }
+
+    fn look_again(&self, owner: &str, s: &eravon_dispute::outbox::Staged, f: &super::facts::CaseFacts) {
+        if !self.inline
+            && super::facts::ask_again(f.ev_read, super::facts::stamp())
+            && let Some(c) = Case::new(s.chain, &s.instance, &s.case_id)
+        {
+            super::facts::ask(self.data, owner, &Want::Case(c));
+        }
+    }
 }
 
 impl eravon_casepost::outbox::Outbox for Evidence<'_> {
@@ -509,17 +552,18 @@ impl eravon_casepost::outbox::Outbox for Evidence<'_> {
             Known::No(e) => return Known::No(e),
         };
         let on = f.events.iter().any(|e| e.name == "Committed" && e.args.iter().any(|a| a.eq_ignore_ascii_case(&s.manifest)) && e.args.iter().any(|a| mine.iter().any(|m| m.eq_ignore_ascii_case(a))));
-        if !on && !self.inline
-            && super::facts::ask_again(f.ev_read, super::facts::stamp())
-            && let Some(c) = Case::new(s.chain, &s.instance, &s.case_id)
-        {
-            super::facts::ask(self.data, owner, &Want::Case(c));
+        if !on {
+            self.look_again(owner, s, &f);
         }
         Known::Is(on)
     }
 
     fn reading(&self, owner: &str, s: &eravon_dispute::outbox::Staged) -> Known<(Members, String)> {
         match self.case_facts(owner, s) {
+            Known::Is(f) if eravon_dispute::outbox::awaits_claim(s) && !f.events.iter().any(|e| eravon_dispute::outbox::claims(&e.name, &e.args, s)) => {
+                self.look_again(owner, s, &f);
+                Known::NotYet
+            }
             Known::Is(f) => {
                 let judge = f.seats.last().map(|(j, _)| j.to_ascii_lowercase()).unwrap_or_default();
                 match f.members() {

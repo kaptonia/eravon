@@ -49,7 +49,8 @@ fn a_file_that_is_not_one_package_is_refused_and_leaves_nothing() {
     let cut = w.join("cut.zkit");
     std::fs::write(&cut, &raw[..raw.len() / 2]).expect("cut");
     let climbs = w.join("climbs.zkit");
-    std::fs::write(&climbs, b"zikaron-kit-file/1\nmanifest.json\n2\n{}\n../x\n1\nx\n").expect("climbs");
+    let outside = format!("eravon-zk-outside-{}", std::process::id());
+    std::fs::write(&climbs, format!("zikaron-kit-file/1\nmanifest.json\n2\n{{}}\n../{outside}\n1\nx\n")).expect("climbs");
     let other = w.join("other.bin");
     std::fs::write(&other, b"PK\x03\x04 not a package").expect("other");
     let before = leftovers();
@@ -58,7 +59,7 @@ fn a_file_that_is_not_one_package_is_refused_and_leaves_nothing() {
         assert_eq!(e.name(), "E_ZK_PACK");
         assert!(e.detail().contains(code), "{code}: {}", e.detail());
     }
-    assert!(!w.parent().unwrap().join("x").exists(), "nothing written outside");
+    assert!(!w.parent().unwrap().join(&outside).exists(), "nothing written outside");
     assert_eq!(pack::items(&row(&other.display().to_string(), false), seam::MEDIA_DEFAULT).expect_err("not a folder").name(), "E_ZK_PACK");
     assert_eq!(leftovers(), before, "a refused file leaves no folder behind");
     let _ = std::fs::remove_dir_all(&w);

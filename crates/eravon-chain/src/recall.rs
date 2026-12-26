@@ -152,15 +152,20 @@ pub struct Recall {
     wanted: Mutex<Vec<Want>>,
     used: Mutex<BTreeSet<String>>,
     instead: Option<Fault>,
+    unreached: Option<Fault>,
 }
 
 impl Recall {
     pub fn over(store: Arc<Store>) -> Arc<Recall> {
-        Arc::new(Recall { store, wanted: Mutex::new(Vec::new()), used: Mutex::new(BTreeSet::new()), instead: None })
+        Arc::new(Recall { store, wanted: Mutex::new(Vec::new()), used: Mutex::new(BTreeSet::new()), instead: None, unreached: None })
     }
 
-    pub fn over_failed(store: Arc<Store>, why: Option<Fault>) -> Arc<Recall> {
-        Arc::new(Recall { store, wanted: Mutex::new(Vec::new()), used: Mutex::new(BTreeSet::new()), instead: why })
+    pub fn over_failed(store: Arc<Store>, why: Option<Fault>, unreached: Option<Fault>) -> Arc<Recall> {
+        Arc::new(Recall { store, wanted: Mutex::new(Vec::new()), used: Mutex::new(BTreeSet::new()), instead: why, unreached })
+    }
+
+    pub fn unreached(&self) -> Option<&Fault> {
+        self.unreached.as_ref()
     }
 
     pub fn failed(&self) -> Option<&Fault> {
@@ -725,7 +730,7 @@ impl Store {
     pub fn keep_logs(&mut self, rest: &str, from: u64, got: R<(Vec<In>, Reading)>) -> R<()> {
         let (rows, r) = got?;
         self.tracks.retain(|x| x.rest != rest);
-        self.tracks.push(Track { rest: rest.to_string(), lo: from, hi: self.head, rows: rows.iter().map(fingerprint).collect(), segs: vec![Seg::of(from, &r, self.head)] });
+        self.tracks.push(Track { rest: rest.to_string(), lo: from, hi: self.head, rows: rows.iter().map(fingerprint).collect(), segs: vec![Seg::of(from, &r, 0)] });
         Ok(())
     }
 }
@@ -1001,6 +1006,17 @@ mod tests {
         assert_eq!(t.segs.len(), 1);
         assert_eq!(t.next_from(1, 9_000, from_of), 600);
         assert_eq!(t.provenance(100, 610), (Agreement::Agreed, 2, Vec::new()));
+    }
+
+    #[test]
+    fn a_first_read_one_node_did_not_answer_is_asked_again_in_the_next_round() {
+        let gone = vec![(crate::seam::NodeAt::from("http://a"), format!("{}E_CHAIN_TRANSPORT:connect refused", crate::read::UNANSWERED))];
+        let single = || Reading { value: In::Arr(Vec::new()), agreement: Agreement::Single, endpoints: 1, left: gone.clone() };
+        let mut s = Store { head: 100, ..Store::fresh(1) };
+        s.keep_logs(",\"address\":\"0xaa\"", 0, Ok((Vec::new(), single()))).unwrap();
+        assert_eq!(s.tracks[0].owed(1, 100, 36), Some((0, 35)), "victim: a person whose first sync met one busy node, and whose orders rest on the other alone for ten minutes");
+        s.tracks[0].read_span(0, 35, &single(), 100);
+        assert_eq!(s.tracks[0].owed(1, 101, 36), None, "asked once more and still unanswered: ten minutes on, not every round");
     }
 
     #[test]

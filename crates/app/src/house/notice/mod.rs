@@ -35,6 +35,17 @@ impl Notice {
     }
 }
 
+pub fn head_of(f: &crate::fault::Fault) -> String {
+    use crate::fault::Known;
+    let of_a_file = matches!(f.which(), Some(Known::FileMissing | Known::Denied | Known::NotAFolder));
+    let shown = f.shown();
+    let at = shown.split(" · ").map(|p| p.split(": ").next().unwrap_or(p)).find(|p| of_a_file && std::path::Path::new(p).is_absolute());
+    match at.map(eravon_ui::width::file_name) {
+        Some(name) if !name.is_empty() => format!("{} · {name}", f.human().trim_end_matches(['。', '.'])),
+        _ => f.human().to_string(),
+    }
+}
+
 pub fn of_fault(sh: &crate::shell::Shell, f: &crate::fault::Fault) -> Notice {
     use crate::fault::Known;
     let mut next = f.next().to_string();
@@ -42,7 +53,7 @@ pub fn of_fault(sh: &crate::shell::Shell, f: &crate::fault::Fault) -> Notice {
         next = crate::lang::t(crate::lang::Key::FaultNextNoPinYet).to_string();
     }
     let copy = if f.which() == Some(Known::InsufficientFunds) { sh.anchor.map(|a| (crate::lang::t(crate::lang::Key::IdDoCopy).to_string(), a.hex())) } else { None };
-    Notice { head: f.human().to_string(), next, detail: f.shown(), tone: Tone::Bad, copy }
+    Notice { head: head_of(f), next, detail: f.shown(), tone: Tone::Bad, copy }
 }
 
 pub fn faults(sh: &crate::shell::Shell, told: &mut usize, skip: &dyn Fn(&crate::fault::Fault) -> bool) -> Vec<Notice> {
@@ -127,6 +138,27 @@ mod tests {
 
     fn toast(tone: Tone, head: &str, detail: Option<&str>) -> Toast {
         Toast { tone, head: head.into(), next: String::new(), detail: detail.map(str::to_string) }
+    }
+
+    #[test]
+    fn a_fault_says_what_happened_and_then_what_to_do_and_names_the_file() {
+        use crate::fault::{Fault, Known};
+        use crate::house::i18n::Lang;
+        for k in Known::ALL {
+            let f = Fault::known(k, "");
+            assert_ne!(f.human(), f.next(), "{}: victim: a person shown the same line twice and never what went wrong", k.as_str());
+        }
+        for k in Known::ALL.into_iter().filter(|k| k.what() != crate::lang::Key::FaultWhatNotAFolder) {
+            if let (Some(own), true) = (crate::house::refusal::what(Lang::Zh, k.as_str()), crate::house::refusal::NAMES.contains(&k.as_str())) {
+                assert_eq!(crate::lang::both(k.what()).0, own, "{}: one refusal, one sentence, wherever it is shown", k.as_str());
+            }
+        }
+        let at = std::env::temp_dir().join("orders").join("pack.json");
+        let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let f = Fault::known(Known::FileMissing, format!("{}: {gone}", at.display()));
+        assert_eq!(super::head_of(&f), format!("{} · pack.json", f.human()), "victim: a seller told a file is missing and not which");
+        assert_eq!(super::head_of(&Fault::known(Known::FileMissing, "")), Fault::known(Known::FileMissing, "").human(), "no path, no name");
+        assert_eq!(super::head_of(&Fault::known(Known::StoreIo, at.display().to_string())), Fault::known(Known::StoreIo, "").human(), "only what is about a file");
     }
 
     #[test]

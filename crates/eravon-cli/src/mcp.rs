@@ -76,7 +76,7 @@ fn tools(t: &Table) -> Vec<Tool> {
 const ALONE_LEDGER: &str = "ledger";
 
 fn needs_of(name: &str, homed: bool, params: &[&'static str], as_param: &dyn Fn(&'static str) -> &'static str) -> Vec<(verbs::Need, Vec<&'static str>)> {
-    let need: Vec<verbs::Need> = verbs::required(name, homed);
+    let need: Vec<verbs::Need> = crate::verbs_own::needed_told(name, homed);
     need.into_iter()
         .map(|n| (n, n.flags().into_iter().map(as_param).filter(|p| params.contains(p)).collect::<Vec<_>>()))
         .filter(|(_, ps)| !ps.is_empty())

@@ -497,7 +497,7 @@ fn system(ui: &mut egui::Ui, s: &str, warn: bool, mark: SysMark) {
 }
 
 fn ticks(p: &egui::Painter, left: f32, cy: f32, n: u8) -> f32 {
-    let w = if n >= 2 { 19.0 } else { 14.0 };
+    let w = if n >= 2 { TICKS_W } else { TICK_W };
     let s = stroke(1.6, c(C::Ok));
     let top = cy - 7.0;
     let path = |dx: f32| vec![pos2(left + dx + 2.6, top + 7.4), pos2(left + dx + 5.4, top + 10.0), pos2(left + dx + 10.6, top + 4.4)];
@@ -508,9 +508,13 @@ fn ticks(p: &egui::Painter, left: f32, cy: f32, n: u8) -> f32 {
     w
 }
 
-fn spin(ui: &egui::Ui, p: &egui::Painter, left: f32, cy: f32) -> f32 {
-    eravon_ui::mark::spinner(ui.ctx(), p, pos2(left + 5.0, cy), 4.25, 1.5, c(C::Ink3), 0.9);
-    10.0
+const TICK_W: f32 = 14.0;
+const TICKS_W: f32 = 19.0;
+
+fn on_its_way(ui: &egui::Ui, p: &egui::Painter, left: f32, cy: f32) -> f32 {
+    let bar = Rect::from_min_size(pos2(left, cy - 1.25), vec2(TICK_W, 2.5));
+    eravon_ui::mark::track(ui.ctx(), p, bar, c(C::Line), c(C::Ink3));
+    TICK_W
 }
 
 fn meta_row(ui: &mut egui::Ui, id: egui::Id, m: &Msg, tick: Option<f32>, hits: &mut Vec<Hit>) {
@@ -520,7 +524,7 @@ fn meta_row(ui: &mut egui::Ui, id: egui::Id, m: &Msg, tick: Option<f32>, hits: &
     let at_w = text_w(ui, &m.at, f.clone());
     let said_f = font(Type::Tiny);
     let mut w = at_w;
-    let mark_w = if m.sending { 10.0 } else if m.ticks > 0 { if m.ticks >= 2 { 19.0 } else { 14.0 } } else { 0.0 };
+    let mark_w = if m.sending { TICK_W } else if m.ticks > 0 { if m.ticks >= 2 { TICKS_W } else { TICK_W } } else { 0.0 };
     if mark_w > 0.0 {
         w += 5.0 + mark_w;
     }
@@ -539,7 +543,7 @@ fn meta_row(ui: &mut egui::Ui, id: egui::Id, m: &Msg, tick: Option<f32>, hits: &
     x += at_w;
     if m.sending {
         x += 5.0;
-        x += spin(ui, &p, x, cy);
+        x += on_its_way(ui, &p, x, cy);
     } else if m.ticks > 0 {
         x += 5.0;
         let mut tp = p.clone();
@@ -600,13 +604,13 @@ fn bubble(ui: &mut egui::Ui, text: &str, mine: bool, max_w: f32, picked: bool) -
 pub enum TileMark {
     File,
     Ring(bool, u8),
-    Turning,
+    Working,
 }
 
 pub fn tile_mark(state: &FileState) -> TileMark {
     match state {
         FileState::Going(up, n) => TileMark::Ring(*up, *n),
-        FileState::Moving(..) => TileMark::Turning,
+        FileState::Moving(..) => TileMark::Working,
         _ => TileMark::File,
     }
 }
@@ -657,8 +661,9 @@ fn file_card(ui: &mut egui::Ui, id: egui::Id, m: &Msg, name: &str, size: &str, s
             ring(&p, tile.center(), n);
             arrow(&p, tile.center(), up, c(C::Accent));
         }
-        TileMark::Turning => {
-            eravon_ui::mark::spinner(ui.ctx(), &p, tile.center(), RING_R, RING_W, c(C::Accent), 0.9);
+        TileMark::Working => {
+            let bar = Rect::from_center_size(tile.center(), eravon_ui::mark::TRACK);
+            eravon_ui::mark::track(ui.ctx(), &p, bar, eravon_ui::palette::mix(c(C::Tone), c(C::Accent), 0.28), c(C::Accent));
         }
     }
     let trail = matches!(state, FileState::Fetch) && !m.mine;
@@ -684,8 +689,10 @@ fn file_card(ui: &mut egui::Ui, id: egui::Id, m: &Msg, name: &str, size: &str, s
         sx += 19.0;
     }
     p.text(pos2(sx, sy), Align2::LEFT_CENTER, sub, sub_f, sub_ink);
-    if matches!(state, FileState::Moving(..) | FileState::Going(..)) {
-        ui.ctx().request_repaint();
+    match state {
+        FileState::Going(..) => ui.ctx().request_repaint(),
+        FileState::Moving(..) => ui.ctx().request_repaint_after(crate::task::RING_EVERY),
+        _ => {}
     }
     if m.pickable {
         if resp.clicked() {
@@ -938,14 +945,20 @@ fn bar(ui: &mut egui::Ui, id: egui::Id, says: &str, warn: bool, keys: &[(String,
         ui.set_min_height(BAR_H - 22.0);
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
+            let (leave, act) = keys.split_at(keys.len().saturating_sub(1));
+            for (i, (k, role, on)) in leave.iter().enumerate() {
+                if eravon_ui::button::key(ui, k, *role, *on).clicked() {
+                    hits.push(Hit::BarKey(i));
+                }
+            }
             if warn {
                 let _ = eravon_ui::mark::mark(ui, eravon_ui::mark::Mark::Warn);
             }
             ui.label(egui::RichText::new(says).font(font(Type::Note)).color(c(C::Ink2)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for (i, (k, role, on)) in keys.iter().enumerate().rev() {
+                for (k, role, on) in act {
                     if eravon_ui::button::key(ui, k, *role, *on).clicked() {
-                        hits.push(Hit::BarKey(i));
+                        hits.push(Hit::BarKey(leave.len()));
                     }
                 }
             });
@@ -1282,6 +1295,53 @@ mod tests {
             egui::Shape::Rect(r) => out.push(r.clone()),
             _ => {}
         }
+    }
+
+    #[test]
+    fn what_is_on_its_way_shows_the_small_track_and_a_letter_that_lands_does_not_move_its_row() {
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let texts = |shapes: &[egui::epaint::ClippedShape]| {
+            fn walk(s: &egui::Shape, out: &mut Vec<(String, f32)>) {
+                match s {
+                    egui::Shape::Vec(v) => v.iter().for_each(|x| walk(x, out)),
+                    egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos.x)),
+                    _ => {}
+                }
+            }
+            let mut v = Vec::new();
+            shapes.iter().for_each(|s| walk(&s.shape, &mut v));
+            v
+        };
+        let mut at = 1.0;
+        let mut draw = |sending: bool, ticks: u8, body: Body| {
+            at += 0.3;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(820.0, 640.0))), time: Some(at), ..Default::default() };
+            let mut hits = Vec::new();
+            let Item::Msg(m) = msg("b", true) else { unreachable!() };
+            let m = Msg { sending, ticks, body, ..m };
+            ctx.run_ui(input, |ui| match &m.body {
+                Body::File { name, size, state, .. } => file_card(ui, egui::Id::new("file"), &m, name, size, state, &mut hits),
+                _ => meta_row(ui, egui::Id::new("meta"), &m, None, &mut hits),
+            })
+            .shapes
+        };
+        let bars = |shapes: &[egui::epaint::ClippedShape], fill: Color32| {
+            let mut v = Vec::new();
+            shapes.iter().for_each(|s| flat(&s.shape, &mut v));
+            v.into_iter().filter(|r| r.fill == fill && r.rect.height() < 4.0).map(|r| r.rect).collect::<Vec<_>>()
+        };
+        let time = |shapes: &[egui::epaint::ClippedShape]| texts(shapes).into_iter().find(|t| t.0 == "10:00").expect("the time is drawn").1;
+        let word = || Body::Text("b".into());
+        let (going, landed) = (draw(true, 0, word()), draw(false, 1, word()));
+        assert_eq!(time(&going), time(&landed), "victim: one who sends a letter and sees its row jump the moment it lands");
+        assert_eq!(bars(&going, c(C::Line)).iter().map(|r| r.width()).collect::<Vec<_>>(), [TICK_W], "a letter on its way");
+        assert!(bars(&landed, c(C::Line)).is_empty(), "and none once it has landed");
+        let file = |state: FileState| Body::File { name: "a.zip".into(), size: String::new(), state, caption: String::new() };
+        let track = eravon_ui::palette::mix(c(C::Tone), c(C::Accent), 0.28);
+        let sizes = |shapes: &[egui::epaint::ClippedShape]| bars(shapes, track).iter().map(|r| r.size()).collect::<Vec<_>>();
+        assert_eq!(sizes(&draw(false, 0, file(FileState::Moving(true, "...".into())))), [eravon_ui::mark::TRACK], "a file whose share is not known yet");
+        assert!(sizes(&draw(false, 0, file(FileState::Going(true, 40)))).is_empty(), "a known share keeps its ring");
     }
 
     #[test]

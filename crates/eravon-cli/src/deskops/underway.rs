@@ -88,11 +88,94 @@ fn machine() -> R<PathBuf> {
     eravon_store::writer::machine_dir().map_err(|e| crate::send::record_fault(e.detail()))
 }
 
-fn land(at: &Path, bytes: &[u8]) -> R<()> {
-    use eravon_glue::landing::{land_over, mkdir, Readers};
-    let said = |t: eravon_glue::landing::Trouble| crate::send::record_fault(format!("{} {}", t.subject(), t.said().unwrap_or_default()));
-    mkdir(eravon_os::parent_dir(at)).map_err(said)?;
-    land_over(Readers::Owner, at, bytes).map_err(said)
+const SEAL_INFO: &str = "eravon cli-underway/1";
+const NONCE: usize = 24;
+
+fn seal_key() -> Option<[u8; 32]> {
+    let mut k = [0u8; 32];
+    eravon_seal::keybox::with_master(|mk| eravon_seal::crypto::hkdf_sha256(mk, SEAL_INFO.as_bytes(), &mut k)).is_ok_and(|ok| ok).then_some(k)
+}
+
+fn name_of(at: &Path) -> Vec<u8> {
+    at.file_name().map(|n| n.to_string_lossy().into_owned().into_bytes()).unwrap_or_default()
+}
+
+pub(super) const LOCKED: &str = "E_VAULT_LOCKED";
+
+pub(super) const SEALS: bool = true;
+
+pub struct Sealed {
+    at: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl Sealed {
+    pub fn land(&self) -> R<()> {
+        use eravon_glue::landing::{land_over, mkdir, Readers};
+        let said = |t: eravon_glue::landing::Trouble| crate::send::record_fault(format!("{} {}", t.subject(), t.said().unwrap_or_default()));
+        mkdir(eravon_os::parent_dir(&self.at)).map_err(said)?;
+        land_over(Readers::Owner, &self.at, &self.bytes).map_err(said)
+    }
+
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+pub(super) fn sealed(at: &Path, plain: &[u8]) -> R<Sealed> {
+    if !SEALS {
+        return Ok(Sealed { at: at.to_path_buf(), bytes: plain.to_vec() });
+    }
+    let locked = || Fault::Down { layer: "H2", token: LOCKED.to_string(), why: "上锁了,这一笔没有交给节点".to_string() };
+    let mut k = seal_key().ok_or_else(locked)?;
+    let got = sealed_by(&k, at, plain);
+    eravon_os::wipe(&mut k);
+    got
+}
+
+pub(super) fn sealed_by(k: &[u8; 32], at: &Path, plain: &[u8]) -> R<Sealed> {
+    let mut nonce = [0u8; NONCE];
+    eravon_os::fill_random(&mut nonce).map_err(|e| crate::send::record_fault(format!("{}: {e}", eravon_os::ENTROPY_SOURCE)))?;
+    let body = eravon_seal::crypto::xchacha_seal(k, &nonce, &name_of(at), plain).ok_or_else(|| crate::send::record_fault("seal".to_string()))?;
+    Ok(Sealed { at: at.to_path_buf(), bytes: [nonce.to_vec(), body].concat() })
+}
+
+pub(super) enum Held {
+    Absent,
+    Locked,
+    Unread,
+    Plain(Vec<u8>),
+    Open(Vec<u8>),
+}
+
+pub(super) fn held(at: &Path, plain: fn(&[u8]) -> bool) -> R<Held> {
+    let b = match std::fs::read(at) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Held::Absent),
+        Err(e) => return Err(crate::send::record_fault(format!("{}: {e}", at.display()))),
+    };
+    if plain(&b) {
+        return Ok(Held::Plain(b));
+    }
+    let Some(mut k) = seal_key() else { return Ok(Held::Locked) };
+    let got = b.split_at_checked(NONCE).and_then(|(nonce, body)| eravon_seal::crypto::xchacha_open(&k, nonce.try_into().ok()?, &name_of(at), body));
+    eravon_os::wipe(&mut k);
+    Ok(got.map_or(Held::Unread, Held::Open))
+}
+
+fn read(at: &Path) -> Option<Vec<u8>> {
+    match held(at, |b| eravon::json::parse(b).is_ok()).ok()? {
+        Held::Plain(b) => {
+            let _ = land(at, &b);
+            Some(b)
+        }
+        Held::Open(b) => Some(b),
+        Held::Absent | Held::Locked | Held::Unread => None,
+    }
+}
+
+fn land(at: &Path, plain: &[u8]) -> R<()> {
+    sealed(at, plain)?.land()
 }
 
 fn row_at(machine: &Path, hash: &str) -> PathBuf {
@@ -101,11 +184,15 @@ fn row_at(machine: &Path, hash: &str) -> PathBuf {
 
 fn all(machine: &Path) -> Vec<Row> {
     let Ok(l) = std::fs::read_dir(machine.join(ROW_DIR)) else { return Vec::new() };
-    l.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).filter_map(|e| Row::of_bytes(&std::fs::read(e.path()).ok()?)).collect()
+    l.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).filter_map(|e| Row::of_bytes(&read(&e.path())?)).collect()
 }
 
-pub fn of(owner: &str) -> Vec<Row> {
-    machine().map(|m| all(&m)).unwrap_or_default().into_iter().filter(|r| r.about.owner.eq_ignore_ascii_case(owner)).collect()
+pub fn of(owners: &[String]) -> Vec<Row> {
+    machine().map(|m| all(&m)).unwrap_or_default().into_iter().filter(|r| owners.iter().any(|o| r.about.owner.eq_ignore_ascii_case(o))).collect()
+}
+
+pub fn flying(chain: u64, from: &str) -> Vec<(u64, String)> {
+    machine().map(|m| all(&m)).unwrap_or_default().into_iter().filter(|r| r.chain == chain && !r.never && r.from.eq_ignore_ascii_case(from)).map(|r| (r.nonce, r.hash)).collect()
 }
 
 pub fn holds(hash: &str) -> bool {
@@ -121,7 +208,7 @@ pub fn kept(hash: &str) {
 pub fn never(hash: &str) {
     let Ok(m) = machine() else { return };
     let at = row_at(&m, hash);
-    if let Some(r) = std::fs::read(&at).ok().and_then(|b| Row::of_bytes(&b)).filter(|r| !r.never) {
+    if let Some(r) = read(&at).and_then(|b| Row::of_bytes(&b)).filter(|r| !r.never) {
         let _ = land(&at, &Row { never: true, ..r }.bytes());
     }
 }
@@ -237,7 +324,7 @@ pub fn owed(dir: &Path, from: &str, to: &str) -> Option<eravon_send::sent::Rec> 
         return None;
     }
     let at = untold_at(&machine().ok()?, dir)?;
-    let v = eravon::json::parse(&std::fs::read(&at).ok()?).ok()?;
+    let v = eravon::json::parse(&read(&at)?).ok()?;
     let g = |k: &str| v.member(k).and_then(|x| x.as_str()).map(str::to_string);
     if now().saturating_sub(g("at")?.parse().ok()?) >= UNTOLD_SECS {
         let _ = std::fs::remove_file(&at);

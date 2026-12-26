@@ -56,6 +56,13 @@ pub fn pending_nonce<T: Transport>(t: &T, table: &Table, who: &str) -> R<(u64, R
     next_nonce(t, table, who, &[])
 }
 
+pub fn nonce_on<T: Transport>(t: &T, table: &Table, who: &str, tag: &str) -> R<u64> {
+    if tag == seam::TAG_LATEST {
+        return settled_nonce(t, table, who, tag).map(|(n, _)| n);
+    }
+    pending_nonce(t, table, who).map(|(n, _)| n)
+}
+
 pub fn next_nonce<T: Transport>(t: &T, table: &Table, who: &str, ours: &[(u64, String)]) -> R<(u64, Reading)> {
     seam::need_address(who)?;
     let r = read::read_agreed(t, table, seam::M_GET_TX_COUNT, vec![Out::S(who.to_string()), Out::S("pending".to_string())])?;
@@ -100,9 +107,29 @@ enum Away {
 }
 
 fn none_took(each: &[(NodeAt, Fault, Away)]) -> bool {
+    let any = |which: Away| each.iter().any(|(_, _, a)| *a == which);
     let used = read::places(each.iter().filter(|(_, _, a)| *a == Away::Used).map(|(n, _, _)| n)) >= 2;
-    let turned_down = used || each.iter().any(|(_, _, a)| *a == Away::Outright);
-    !each.is_empty() && each.iter().all(|(_, _, a)| matches!(a, Away::Outright | Away::Used) || (turned_down && *a == Away::Limited))
+    let one_alone_says_used = any(Away::Used) && !used && !any(Away::Outright) && any(Away::Limited);
+    !each.is_empty() && !one_alone_says_used && each.iter().all(|(_, _, a)| *a != Away::Unknown)
+}
+
+pub const EVERY_NODE_LIMITED: [std::time::Duration; 3] = [std::time::Duration::from_secs(3), std::time::Duration::from_secs(8), std::time::Duration::from_secs(15)];
+
+pub fn over_rate(f: &Fault) -> bool {
+    match crate::fault::refusal(f) {
+        Some(crate::said::Refusal::RateLimited) => true,
+        Some(crate::said::Refusal::Coded(said) | crate::said::Refusal::Other(said)) => said.to_lowercase().contains("too many request"),
+        _ => false,
+    }
+}
+
+pub fn names_what_is_wrong(f: &Fault) -> bool {
+    use crate::said::Refusal;
+    matches!(crate::fault::refusal(f), Some(Refusal::Funds | Refusal::Underpriced | Refusal::GasTooLow | Refusal::Reverted))
+}
+
+fn worth_waiting(each: &[(NodeAt, Fault, Away)]) -> bool {
+    each.iter().any(|(_, _, a)| *a == Away::Limited) && !each.iter().any(|(_, f, a)| *a == Away::Used || names_what_is_wrong(f))
 }
 
 fn hand<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> Handed {
@@ -134,8 +161,8 @@ fn hand<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> Ha
         }
         let away = match &r {
             Some(crate::said::Refusal::NonceUsed) => Away::Used,
+            _ if limited || over_rate(&f) => Away::Limited,
             _ if outright => Away::Outright,
-            _ if limited || r == Some(crate::said::Refusal::RateLimited) => Away::Limited,
             _ => Away::Unknown,
         };
         return Handed::Next(f, away);
@@ -168,15 +195,26 @@ pub fn send_everywhere_said<T: Transport>(t: &T, table: &Table, raw: &[u8], tx_h
     }
     let mut took: Option<NodeAt> = None;
     let mut each: Vec<(NodeAt, Fault, Away)> = Vec::new();
-    for e in &table.nodes() {
-        match hand(t, e, raw, tx_hash) {
-            Handed::Took => {
-                took.get_or_insert_with(|| e.clone());
+    let mut left = table.nodes();
+    let mut pauses = EVERY_NODE_LIMITED.into_iter();
+    loop {
+        for e in &left {
+            match hand(t, e, raw, tx_hash) {
+                Handed::Took => {
+                    took.get_or_insert_with(|| e.clone());
+                }
+                Handed::Stop(f) if took.is_none() => return Err(Unsent::Failed(f)),
+                Handed::Stop(_) => break,
+                Handed::Next(f, away) => each.push((e.clone(), f, away)),
             }
-            Handed::Stop(f) if took.is_none() => return Err(Unsent::Failed(f)),
-            Handed::Stop(_) => break,
-            Handed::Next(f, away) => each.push((e.clone(), f, away)),
         }
+        if took.is_some() || !worth_waiting(&each) || crate::endpoints::stopped() {
+            break;
+        }
+        let Some(pause) = pauses.next() else { break };
+        crate::action::step_aside(crate::patience::waited(pause));
+        left = each.iter().filter(|(_, _, a)| *a == Away::Limited).map(|(n, _, _)| n.clone()).collect();
+        each.retain(|(_, _, a)| *a != Away::Limited);
     }
     let outright = none_took(&each);
     let refused: Vec<(NodeAt, Fault)> = each.into_iter().map(|(n, f, _)| (n, f)).collect();
@@ -584,6 +622,38 @@ mod tests {
             _ => Ok("null"),
         };
         assert!(matches!(send_everywhere_said(&bench(once), &three, &[0x02], HASH), Err(Unsent::Failed(_))), "one place alone does not settle it");
+    }
+
+    #[test]
+    fn a_send_every_node_puts_off_for_its_rate_is_handed_again_after_a_wait() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let three = Table::new(1, vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into(), "http://127.0.0.1:3".into()]).unwrap();
+        const SAID: [&str; 3] = [r#"{"code":-32016,"message":"over rate limit"}"#, r#"{"code":-32005,"message":"limit exceeded"}"#, r#"{"code":15,"message":"Too many request, try again later"}"#];
+        static HANDED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fn limited(p: u16) -> R<&'static str> {
+            HANDED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(crate::fault::node_refusal(SAID[usize::from(p) - 1]))
+        }
+        let busy: fn(u16, &str) -> R<&'static str> = |p, m| if m == seam::M_SEND_RAW { limited(p) } else { Ok("null") };
+        HANDED.store(0, std::sync::atomic::Ordering::SeqCst);
+        let got = send_everywhere_said(&bench(busy), &three, &[0x02], HASH);
+        assert!(matches!(&got, Err(Unsent::Refused(each)) if each.len() == 3 && each.iter().all(|(_, f)| over_rate(f))), "no node has it, and none said the transaction is wrong: {got:?}");
+        assert_eq!(HANDED.load(std::sync::atomic::Ordering::SeqCst), 3 * (1 + EVERY_NODE_LIMITED.len()), "asked again after each wait");
+        let later: fn(u16, &str) -> R<&'static str> = |p, m| match m {
+            seam::M_SEND_RAW if p == 2 && HANDED.load(std::sync::atomic::Ordering::SeqCst) > 9 => Ok(HASH_Q),
+            seam::M_SEND_RAW => limited(p),
+            _ => Ok("null"),
+        };
+        HANDED.store(0, std::sync::atomic::Ordering::SeqCst);
+        assert!(send_everywhere_said(&bench(later), &three, &[0x02], HASH).is_ok_and(|s| s.endpoint.said().ends_with(":2")), "victim: a seller told the send failed when the nodes would have taken it seconds later");
+        let poor: fn(u16, &str) -> R<&'static str> = |p, m| match m {
+            seam::M_SEND_RAW if p == 1 => Err(crate::fault::node_refusal(r#"{"code":-32000,"message":"insufficient funds for gas"}"#)),
+            seam::M_SEND_RAW => limited(p),
+            _ => Ok("null"),
+        };
+        HANDED.store(0, std::sync::atomic::Ordering::SeqCst);
+        assert!(send_everywhere_said(&bench(poor), &three, &[0x02], HASH).is_err());
+        assert_eq!(HANDED.load(std::sync::atomic::Ordering::SeqCst), 2, "one that says what is wrong ends it at once");
     }
 
     #[derive(Clone)]

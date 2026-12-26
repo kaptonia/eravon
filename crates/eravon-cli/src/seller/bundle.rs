@@ -2,6 +2,7 @@ use eravon_literals::json::Out;
 
 use crate::answer::ok;
 use crate::deskops::bundle::{self as db, No};
+use crate::deskops::restock;
 use crate::fault::{Fault, R};
 use crate::home::{self, Ctx};
 use crate::shared::{self, Flags};
@@ -19,6 +20,31 @@ fn nums(v: &[u64]) -> Out {
     Out::A(v.iter().map(|x| Out::N(*x)).collect())
 }
 
+fn fate_cells(p: &db::Plan, i: usize) -> Vec<(&'static str, Out)> {
+    if !p.board.named {
+        return Vec::new();
+    }
+    let held = p.board.held(i);
+    let words = |v: &[&'static str]| Out::A(v.iter().map(|x| Out::S(x.to_string())).collect());
+    vec![
+        ("act", Out::S(p.board.fate(i).word().into())),
+        ("candidatesKept", strs(held.map_or(&[], |x| &x.own))),
+        ("changed", words(held.map_or(&[], |x| &x.changed))),
+        ("expiry", held.and_then(|x| x.ends).map_or(Out::Null, Out::N)),
+        ("offSale", Out::B(held.is_some_and(|x| x.off))),
+    ]
+}
+
+fn gone_out(g: &restock::Gone) -> Out {
+    let pieces = g.pieces.iter().map(|(c, id)| Out::O(vec![("chainId", Out::N(*c)), ("id", Out::S(id.clone()))])).collect();
+    Out::O(vec![("act", Out::S(restock::REMOVE.into())), ("keep", Out::B(g.keep)), ("name", Out::S(g.name.clone())), ("pieces", Out::A(pieces))])
+}
+
+fn sorted(mut m: Vec<(&'static str, Out)>) -> Out {
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    Out::O(m)
+}
+
 pub fn preview_rows(p: &db::Plan) -> Vec<(&'static str, Out)> {
     let b = &p.bundle;
     let cands: Vec<Out> = b
@@ -32,8 +58,11 @@ pub fn preview_rows(p: &db::Plan) -> Vec<(&'static str, Out)> {
         .map(|i| {
             let d = &b.drafts[i];
             let s = |k: &str| Out::S(d.get(k).and_then(eravon_galeed::Value::as_str).unwrap_or_default().to_string());
-            Out::O(vec![("draft", Out::N(i as u64)), ("name", s("name")), ("price", s("price")), ("stage", s("stage")), ("stages", s("stages")), ("t1", s("t1")), ("t2", s("t2"))])
+            let mut m = vec![("draft", Out::N(i as u64)), ("name", s("name")), ("price", s("price")), ("stage", s("stage")), ("stages", s("stages")), ("t1", s("t1")), ("t2", s("t2"))];
+            m.extend(fate_cells(p, i));
+            sorted(m)
         })
+        .chain(p.board.gone.iter().map(gone_out))
         .collect();
     let files: Vec<Out> = b.files.iter().map(|f| Out::O(vec![("bytes", Out::N(f.bytes)), ("path", Out::S(f.path.clone())), ("sha256", Out::S(f.sha256.clone()))])).collect();
     vec![
@@ -58,12 +87,14 @@ pub(super) fn product_import(c: &Ctx, f: &Flags) -> R<Out> {
         Some("true") => true,
         Some(v) => return Err(Fault::Arg(format!("--dry-run 只收 true 或 false,给的是 {v:?}"))),
     };
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > eravon_goods::bundle::BUNDLE_MAX) {
+    if std::fs::metadata(&path).is_ok_and(|m| !eravon_goods::bundle::fits(m.len())) {
         return Err(Fault::Down { layer: "S1", token: eravon_goods::bundle::E_BUNDLE_TOO_LARGE.into(), why: format!("{path} is over {} bytes", eravon_goods::bundle::BUNDLE_MAX) });
     }
     let bytes = home::read_bounded(&path)?;
     let b = db::read(&bytes).map_err(down)?;
-    let p = db::plan(&c.data, &who, b).map_err(down)?;
+    let mut p = db::plan(&c.data, &who, b, c.now).map_err(down)?;
+    p.board.keep(&f.many("--keep")).map_err(|id| Fault::Arg(format!("--keep {id}: not a product this bundle takes down")))?;
+    p.board.relist(&f.many("--relist")).map_err(|id| Fault::Arg(format!("--relist {id}: not a product taken down by hand that this bundle leaves as it is")))?;
     let reimport = match f.one("--reimport") {
         None | Some("false") => false,
         Some("true") => true,
@@ -99,8 +130,11 @@ pub(super) fn product_import(c: &Ctx, f: &Flags) -> R<Out> {
                     }
                 })
                 .collect();
-            Out::O(vec![("draft", Out::N(*i as u64)), ("pieces", Out::A(each))])
+            let mut m = vec![("draft", Out::N(*i as u64)), ("pieces", Out::A(each))];
+            m.extend(fate_cells(&p, *i));
+            sorted(m)
         })
+        .chain(p.board.gone.iter().map(gone_out))
         .collect();
     rows.retain(|(k, _)| *k != "products");
     rows.push(("candidatesAdded", strs(&got.added)));
@@ -119,6 +153,9 @@ pub(super) fn bundle_publish(c: &Ctx, f: &Flags, fingerprint: &str) -> R<Out> {
     let signer = eravon_goods::sign::Signer::of(Some(&session), &who);
     let registries = f.many("--registry");
     let make = |chain: u64| super::goods::goods_ctx_on(c, f, &who, &signer, &registries, chain);
+    if restock::from_site(&c.data, &who, fingerprint) {
+        return restock_publish(c, f, &who, fingerprint, &make);
+    }
     let signed = db::sign(&c.data, &who, fingerprint, &make).map_err(down)?;
     let sending = crate::send::asked(f);
     let mut out: Vec<Out> = Vec::new();
@@ -156,6 +193,9 @@ pub(super) fn bundle_publish(c: &Ctx, f: &Flags, fingerprint: &str) -> R<Out> {
                     m.push(("txs", Out::A(k.rows)));
                     m.extend(super::goods::vault_said(c, &w, &who));
                 }
+                if let Some(l) = &sv.link {
+                    m.extend(super::goods::call_rows(Some(l), eravon_goods::goods::load(&c.data, &who, &s.id).ok().and_then(|d| d.max_count)));
+                }
                 m.push(("link", sv.link.clone().map_or(Out::Null, Out::S)));
                 m.push(("sent", Out::B(posted || gone.is_some() || !sending && sv.link.is_some())));
             }
@@ -168,4 +208,60 @@ pub(super) fn bundle_publish(c: &Ctx, f: &Flags, fingerprint: &str) -> R<Out> {
         Some(e) => Err(Fault::Group { stop: Box::new(e), chains: crate::fault::Rows(out) }),
         None => Ok(ok(rows)),
     }
+}
+
+fn restock_publish<'a>(c: &Ctx, f: &Flags, who: &str, fingerprint: &str, make: &dyn Fn(u64) -> eravon_goods::goods::Ctx<'a>) -> R<Out> {
+    let why = |n: &str, d: &str| Out::O(vec![("detail", Out::S(d.to_string())), ("token", Out::S(n.to_string()))]);
+    let signed = restock::sign(&c.data, who, fingerprint, make).map_err(down)?;
+    let shut = restock::shut(&signed);
+    let legs = restock::open_legs(restock::legs(&c.data, who, fingerprint, c.now).map_err(down)?, &shut);
+    let refused = signed.iter().find_map(|s| s.got.as_ref().err().cloned());
+    let mut rows: Vec<Out> = Vec::new();
+    if refused.is_some() {
+        rows = signed
+            .iter()
+            .filter(|s| shut.contains(&s.chain))
+            .map(|s| {
+                let mut m = vec![("chainId", Out::N(s.chain)), ("draft", Out::N(s.draft as u64)), ("id", Out::S(s.id.clone())), ("sent", Out::B(false)), ("stage", Out::N(s.stage))];
+                m.extend(s.got.as_ref().err().map(|(n, d)| ("why", why(n, d))));
+                sorted(m)
+            })
+            .collect();
+    }
+    let chains = super::relist::CliChains { c, f, who };
+    let held = crate::deskops::relist::held_by_orders(&c.data, who);
+    let went = if crate::send::asked(f) { restock::run(&restock::Run { data: &c.data, me: who, make, chains: &chains, held: &held }, &legs) } else { legs.iter().map(restock::Went::of).collect() };
+    rows.extend(went.iter().map(went_out));
+    if let Some((token, detail)) = refused {
+        return Err(Fault::Group { stop: Box::new(Fault::Down { layer: "S1", token, why: detail }), chains: crate::fault::Rows(rows) });
+    }
+    if let Some((w, (at, token, detail))) = went.iter().find_map(|w| w.stopped.as_ref().map(|s| (w, s))) {
+        let stop = Fault::Down { layer: "S1", token: token.clone(), why: format!("{} on chain {}, {}: {detail}", w.leg.name, w.leg.chain, at.word()) };
+        return Err(Fault::Group { stop: Box::new(stop), chains: crate::fault::Rows(rows) });
+    }
+    Ok(ok(vec![("done", Out::B(went.iter().all(|w| w.done))), ("fingerprint", Out::S(fingerprint.to_string())), ("pieces", Out::A(rows))]))
+}
+
+pub fn went_out(w: &restock::Went) -> Out {
+    let l = &w.leg;
+    let mut m = vec![
+        ("act", Out::S(if l.draft.is_some() { "publish" } else { restock::REMOVE }.into())),
+        ("chainId", Out::N(l.chain)),
+        ("done", Out::B(w.done)),
+        ("held", strs(&w.held)),
+        ("id", Out::S(l.id.clone())),
+        ("name", Out::S(l.name.clone())),
+        ("revokedTxs", strs(&w.revoked)),
+        ("stage", Out::N(l.stage)),
+    ];
+    m.extend(l.draft.map(|i| ("draft", Out::N(i as u64))));
+    m.extend(w.posted.clone().map(|tx| ("postedTx", Out::S(tx))));
+    if let Some(link) = &w.link {
+        m.extend(super::goods::call_rows(Some(link), w.max));
+        m.push(("link", Out::S(link.clone())));
+    }
+    if let Some((at, n, d)) = &w.stopped {
+        m.push(("why", Out::O(vec![("at", Out::S(at.word().into())), ("detail", Out::S(d.clone())), ("token", Out::S(n.clone()))])));
+    }
+    sorted(m)
 }

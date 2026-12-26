@@ -36,12 +36,31 @@ pub fn judged(w: &Wire<'_>, o: &Order) -> Result<(Vec<u64>, Result<Passed, Refus
 }
 
 pub fn unread(name: &str) -> bool {
-    name.starts_with(CHAIN_FAULT) && name != eravon_chain::fault::Fault::Execution(String::new()).name()
+    let absent = [eravon_cands::fault::Absent::Unreachable(String::new()).name(), eravon_roster::pool::PoolRefusal::BookUnread.name()];
+    name.starts_with(CHAIN_FAULT) && !said_no(name) || absent.contains(&name)
+}
+
+pub fn unread_at(r: &Refused) -> bool {
+    r.gate == GATE_READ && !said_no(&r.name) || unread(&r.name)
+}
+
+fn said_no(name: &str) -> bool {
+    name == eravon_chain::fault::Fault::Execution(String::new()).name()
 }
 
 const CHAIN_FAULT: &str = "E_CHAIN_";
 
 pub fn priced(w: &Wire<'_>, o: &Order) -> Result<eravon_standard::precheck::Priced, Refused> {
+    asked(w, o, act::priced)
+}
+
+pub fn needed(w: &Wire<'_>, o: &Order) -> Result<(eravon_standard::precheck::Priced, Option<&'static str>), Refused> {
+    asked(w, o, act::needed)
+}
+
+type Asking<X> = for<'a, 'b, 'c> fn(&'a Act<'b, eravon_chain::transport::Auto>, &'c Order, &str) -> Result<X, Refused>;
+
+fn asked<X>(w: &Wire<'_>, o: &Order, ask: Asking<X>) -> Result<X, Refused> {
     crate::mark::mark(crate::mark::FEATURE);
     let regs = registries_of(w.registries)?;
     let (head, _) = eravon_chain::read::height(w.t, w.table).map_err(|e| read_refused(e.name(), e.detail()))?;
@@ -51,7 +70,7 @@ pub fn priced(w: &Wire<'_>, o: &Order) -> Result<eravon_standard::precheck::Pric
     let logs = eravon_cands::registry::logs_over(w.t, w.table, &regs, &asked).map_err(|a| read_refused(a.name(), a.detail()))?;
     let ev = eravon_scan::evidence::OnChain { t: w.t, table: w.table };
     let book = eravon_cands::book::ChainBook { t: w.t, table: w.table, logic: w.logic };
-    act::priced(&Act { t: w.t, table: w.table, logs: &logs, book: &book, ev: &ev, chain_id: w.chain_id, head, now }, o, w.logic)
+    ask(&Act { t: w.t, table: w.table, logs: &logs, book: &book, ev: &ev, chain_id: w.chain_id, head, now }, o, w.logic)
 }
 
 pub fn opening_slots(w: &Wire<'_>, o: &Order, sig_seller: &[u8], sig_buyer: &[u8]) -> eravon_standard::fault::R<(Vec<u8>, Vec<u8>)> {

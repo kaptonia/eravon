@@ -2,6 +2,7 @@ use super::{need_seller, said_of};
 use crate::house::act::{Act, Said};
 use crate::house::action::Action as Step;
 use crate::house::desk::Site;
+use crate::house::seller::fuel::Job;
 use crate::house::seller::{Goods, Leave};
 use crate::house::shell::Toast;
 use crate::shell::Shell;
@@ -26,10 +27,42 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         | Step::PdCompanyCheck => shown(sh, a),
         Step::PdPost | Step::PdRevoke => chain(sh, a),
         Step::PdFeesConfirm => fees_confirm(sh),
-        Step::PeBundleImport | Step::PeBundleOpen | Step::PeBundlePublish | Step::PeBundleLeave => bundle(sh, a),
+        Step::PeBundleImport | Step::PeBundleOpen | Step::PeBundlePublish | Step::PeBundleKeep | Step::PeBundleRelist | Step::PeBundleLeave => bundle(sh, a),
         Step::RelistOpen | Step::RelistAsk | Step::RelistSend | Step::RelistClose => relist(sh, a),
+        Step::PeAuto => auto(sh, a),
+        Step::PeGas => gas(sh, a),
         _ => return None,
     })
+}
+
+fn auto(sh: &mut Shell, a: &Act) -> Said {
+    let now = sh.desk.now();
+    let (k, v) = (a.arg("k")?, a.arg("v")?);
+    let (data, addr) = (sh.desk.data.clone(), sh.goods_key());
+    if goods(sh)?.edit.as_ref().ok_or("编辑页没开")?.id.is_none() {
+        return Err(word(crate::house::i18n::Key::AutoSaveFirst));
+    }
+    match k.as_str() {
+        "mode" | "text" | "file-drop" => {
+            let gd = goods(sh)?;
+            let held = gd.said.take();
+            gd.auto_do(&data, &addr, now, &k, &v);
+            let bad = gd.said.take();
+            gd.said = held;
+            if let Some(x) = bad {
+                return Err(format!("{}:{}", x.name, x.detail));
+            }
+        }
+        "file" | "units" | "units-file" | "units-dir" => {
+            let k = k.clone();
+            if !sh.spawn_goods_at(Site::Sheet("goods-auto"), move |gd, data, addr, _field, _signer| gd.auto_do(data, addr, now, &k, &v)) {
+                return Err(word(crate::house::i18n::Key::ErrBusy));
+            }
+        }
+        other => return Err(format!("自动交付没有这一项:{other}")),
+    }
+    sh.desk.tr.push(a.step, eravon_goods::mark::FEATURE, k.clone());
+    Ok(k)
 }
 
 fn bundle(sh: &mut Shell, a: &Act) -> Said {
@@ -51,6 +84,22 @@ fn bundle(sh: &mut Shell, a: &Act) -> Said {
             }
             "bundle-import"
         }
+        Step::PeBundleKeep => {
+            let id = a.arg("id")?;
+            let keep = a.opt("keep") == Some("true");
+            if !sh.spawn_goods_at(Site::Sheet("goods-bundle"), move |gd, data, addr, _field, _signer| gd.bundle_keep(data, addr, now, &id, keep)) {
+                return Err(word(crate::house::i18n::Key::ErrBusy));
+            }
+            "bundle-keep"
+        }
+        Step::PeBundleRelist => {
+            let id = a.arg("id")?;
+            let on = a.opt("on") == Some("true");
+            if !sh.spawn_goods_at(Site::Sheet("goods-bundle"), move |gd, data, addr, _field, _signer| gd.bundle_relist(data, addr, now, &id, on)) {
+                return Err(word(crate::house::i18n::Key::ErrBusy));
+            }
+            "bundle-relist"
+        }
         Step::PeBundleOpen => {
             let fp = a.arg("fingerprint")?;
             if !sh.spawn_goods_at(Site::Sheet("goods-bundle"), move |gd, data, addr, field, signer| gd.bundle_open(data, addr, field, now, signer, &fp)) {
@@ -65,8 +114,10 @@ fn bundle(sh: &mut Shell, a: &Act) -> Said {
             if let Some(v) = sh.desk.sh.seller.goods.as_mut().and_then(|g| g.bundle.as_mut()) {
                 v.publishing = true;
             }
+            let key = crate::house::orders::Key::of(&sh.desk.session, &sh.goods_key());
             if !sh.spawn_goods_at(Site::Sheet("goods-bundle"), move |gd, data, addr, field, signer| {
-                gd.bundle_publish(data, addr, field, now, signer);
+                gd.bundle_publish(data, addr, field, now, signer, &key);
+                gd.fuels_read(data, addr, None);
                 if let Some(v) = gd.bundle.as_mut() {
                     v.publishing = false;
                 }
@@ -125,7 +176,10 @@ fn relist(sh: &mut Shell, a: &Act) -> Said {
                 return Err(word(crate::house::i18n::Key::RelistNothing));
             }
             let key = crate::house::orders::Key::of(&sh.desk.session, &addr);
-            if !sh.spawn_goods_at(Site::Sheet("relist"), move |gd, data, addr, _field, _signer| gd.updates_ask(data, addr, &key)) {
+            if !sh.spawn_goods_at(Site::Sheet("relist"), move |gd, data, addr, _field, _signer| {
+                gd.updates_ask(data, addr, &key);
+                gd.fuels_read(data, addr, None);
+            }) {
                 return Err(word(crate::house::i18n::Key::ErrBusy));
             }
             "relist-ask"
@@ -135,7 +189,18 @@ fn relist(sh: &mut Shell, a: &Act) -> Said {
                 return Err(word(crate::house::i18n::Key::RelistNothing));
             }
             let key = crate::house::orders::Key::of(&sh.desk.session, &addr);
-            if !sh.spawn_goods_at(Site::Sheet("relist"), move |gd, data, addr, field, signer| gd.updates_send(data, addr, field, now, signer, &key)) {
+            let way = Way::of(sh);
+            if !sh.spawn_goods_at(Site::Sheet("relist"), move |gd, data, addr, field, signer| {
+                if gd.whole() {
+                    return gd.updates_send(data, addr, field, now, signer, &key, None);
+                }
+                let job = Job::Relist(gd.updates.as_ref().map(|u| u.sendable().iter().map(|i| (i.chain, i.id.clone())).collect()).unwrap_or_default());
+                way.go(data, addr, signer, |go| gd.ahead(go, &job, &mut |g, chain| g.updates_send(data, addr, field, now, signer, &key, Some(chain))));
+                if let Some(u) = gd.updates.as_mut() {
+                    u.asking = false;
+                    u.said = gd.said.clone().filter(|s| s.tone == crate::house::seller::Tone::Bad).or(u.said.take());
+                }
+            }) {
                 return Err(word(crate::house::i18n::Key::ErrBusy));
             }
             "relist-send"
@@ -187,6 +252,72 @@ fn save(sh: &mut Shell) -> Said {
     Ok("保存".into())
 }
 
+struct Way {
+    s: Option<eravon_vault::session::Session>,
+    stage: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    done: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Way {
+    fn of(sh: &Shell) -> Way {
+        Way { s: sh.desk.session.fork().ok(), stage: sh.desk.ahead_stage.clone(), done: sh.desk.ahead_done.clone() }
+    }
+
+    fn go(mut self, data: &str, addr: &str, signer: &eravon_goods::sign::Signer, f: impl FnOnce(&crate::house::seller::fuel::Go<'_>)) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let Some(mut s) = self.s.take() else { return };
+        self.stage.store(crate::house::ahead::STAGE_NONE, SeqCst);
+        self.done.store(0, SeqCst);
+        let still = || signer.live();
+        f(&crate::house::seller::fuel::Go { c: &crate::house::ahead::Ctx { s: &s, data, me: addr, still: &still }, stage: &self.stage, done: &self.done });
+        self.stage.store(crate::house::ahead::STAGE_NONE, SeqCst);
+        s.lock();
+    }
+}
+
+fn gas(sh: &mut Shell, a: &Act) -> Said {
+    let chain = chain_arg(a)?.ok_or_else(|| "先说是哪一条链".to_string())?;
+    let held = goods(sh)?.fuel.iter().find(|f| f.chain == chain).cloned();
+    let on = a.opt("on").map_or(held.as_ref().is_none_or(|f| f.on), |v| v == "true");
+    let typed = match a.opt("eth") {
+        Some(v) => Some(v.trim().to_string()).filter(|v| !v.is_empty()),
+        None => held.and_then(|f| f.typed),
+    };
+    let go = sh.spawn_goods_at(Site::Page, move |gd, data, addr, _field, _signer| gd.fuels_read(data, addr, Some((chain, on, typed))));
+    sh.desk.tr.push(Step::PeGas, eravon_goods::mark::FEATURE, chain.to_string());
+    if go { Ok("pe-gas".into()) } else { Err(word(crate::house::i18n::Key::ErrBusy)) }
+}
+
+pub(crate) fn resume(sh: &mut Shell) {
+    use crate::house::ahead as ah;
+    let addr = sh.goods_key();
+    if !sh.unlocked() || sh.desk.seat() != crate::house::shell::Seat::Seller || addr.is_empty() || sh.house_in_flight(crate::task::Kind::Goods) {
+        return;
+    }
+    let owed: Vec<eravon_store::settings::Flow> = sh.desk.sh.flows.as_ref().map(|f| f.mine(&addr).iter().map(|r| r.flow.clone()).collect::<Vec<_>>()).unwrap_or_default();
+    let owed: Vec<(eravon_store::settings::Flow, Job)> = owed.into_iter().filter(|f| !sh.desk.ahead_tried.contains(&f.id)).filter_map(|f| { let e = eravon_wallet::ahead::errand_of(&f)?; let j = Job::read(&e.kind, &e.body, f.from)?; Some((f, j)) }).collect();
+    if owed.is_empty() {
+        return;
+    }
+    if sh.desk.sh.seller.goods.is_none() {
+        sh.desk.sh.seller.goods = Some(Goods::local(&sh.desk.data, &addr));
+    }
+    sh.desk.ahead_tried.extend(owed.iter().map(|(f, _)| f.id.clone()));
+    let (now, key, way) = (sh.desk.now(), crate::house::orders::Key::of(&sh.desk.session, &addr), Way::of(sh));
+    let ok = word(crate::house::i18n::Key::GoodsPublished);
+    let gone = word(crate::house::i18n::Key::GoodsRevokedNow);
+    let done = sh.desk.ahead_done.clone();
+    let went = sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| {
+        way.go(data, addr, signer, |go| {
+            let jobs: Vec<(String, u64, Job, bool)> = owed.iter().map(|(f, j)| (f.id.clone(), f.from, j.clone(), eravon_wallet::ahead::fresh(f, ah::wall()))).collect();
+            gd.go_on(go, &jobs, &mut |g, chain, job| g.finish(data, addr, field, now, signer, &key, chain, job, (&ok, &gone), &done));
+        });
+    });
+    if !went {
+        sh.desk.ahead_tried.clear();
+    }
+}
+
 fn start_clean(sh: &mut Shell) {
     let Some(g) = sh.desk.sh.seller.goods.as_mut() else { return };
     g.said = None;
@@ -200,6 +331,7 @@ fn pass(sh: &mut Shell, step: Step) -> Said {
     let held = goods(sh)?.pass.clone();
     let now = sh.desk.now();
     let key = crate::house::orders::Key::of(&sh.desk.session, &sh.goods_key());
+    let way = Way::of(sh);
     let said = match (step, held) {
         (Step::PePublishCancel, Some(_)) => {
             let unposted = word(crate::house::i18n::Key::GoodsPostPending);
@@ -213,13 +345,26 @@ fn pass(sh: &mut Shell, step: Step) -> Said {
         (Step::PePublishGo | Step::PePublishSend, Some(Pass::Gas { .. })) => {
             let ok = word(crate::house::i18n::Key::GoodsPublished);
             start_clean(sh);
-            sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| gd.publish_send(data, addr, field, now, signer, &key, &ok));
+            sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| way.go(data, addr, signer, |go| gd.publish_ahead(data, addr, field, now, signer, &key, &ok, go)));
+            word(crate::house::i18n::Key::GoodsPublish)
+        }
+        (Step::PePublishGo | Step::PePublishSend, Some(Pass::Restock { .. })) => {
+            start_clean(sh);
+            sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| {
+                let fp = gd.bundle.as_ref().map(|v| v.fingerprint.clone()).unwrap_or_default();
+                if gd.whole() {
+                    return gd.restock_send(data, addr, field, now, signer, &key, None);
+                }
+                way.go(data, addr, signer, |go| gd.ahead(go, &Job::Restock(fp.clone()), &mut |g, chain| g.restock_send(data, addr, field, now, signer, &key, Some(chain))));
+                gd.pass = None;
+            });
             word(crate::house::i18n::Key::GoodsPublish)
         }
         (Step::PePublishRead, Some(Pass::Gas { short, .. })) => {
             sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| {
                 let rows = gd.gas_rows(data, addr, field, now, signer, &gd.sending());
                 gd.pass = Some(Pass::Gas { rows, short });
+                gd.fuels_read(data, addr, None);
             });
             word(crate::house::i18n::Key::SetReadGas)
         }
@@ -249,7 +394,8 @@ fn publish(sh: &mut Shell, step: Step, board: bool) -> Said {
     start_saving(sh)?;
     if !sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| {
         if sheets {
-            gd.publish(data, addr, field, now, signer, &key, board, &ok, &draft, &screen)
+            gd.publish(data, addr, field, now, signer, &key, board, &ok, &draft, &screen);
+            gd.fuels_read(data, addr, None);
         } else {
             gd.publish_now(data, addr, field, now, signer, &key, board, &ok, &draft, &screen)
         }
@@ -283,7 +429,10 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
     let key = crate::house::orders::Key::of(&sh.desk.session, &sh.goods_key());
     if a.step == Step::PdPost && a.opt("ask") == Some("true") {
         let chain = asked;
-        sh.spawn_goods_at(Site::Page, move |gd, data, addr, field, signer| gd.post_ask(data, addr, field, now, signer, chain));
+        sh.spawn_goods_at(Site::Page, move |gd, data, addr, field, signer| {
+            gd.post_ask(data, addr, field, now, signer, chain);
+            gd.fuels_read(data, addr, None);
+        });
         sh.desk.tr.push(Step::PdPost, eravon_goods::mark::FEATURE, id.clone());
         return Ok(format!("上板单 {id}"));
     }
@@ -297,7 +446,10 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
     }
     if a.opt("ask") == Some("true") {
         goods(sh)?.revoke_gas = None;
-        sh.spawn_goods_at(Site::Sheet("goods-confirm"), move |gd, data, addr, _field, _signer| gd.revoke_ask(data, addr, now));
+        sh.spawn_goods_at(Site::Sheet("goods-confirm"), move |gd, data, addr, _field, _signer| {
+            gd.revoke_ask(data, addr, now);
+            gd.fuels_read(data, addr, None);
+        });
         sh.desk.tr.push(Step::PdRevoke, eravon_goods::mark::FEATURE, id.clone());
         return Ok(format!("下架单 {id}"));
     }
@@ -306,13 +458,19 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
     let home = sh.desk.sh.seller.field.home.clone();
     let dir = a.opt("dir").map(str::to_string);
     start_clean(sh);
+    let way = Way::of(sh);
     sh.spawn_goods_at(Site::Sheet("goods-confirm"), move |gd, data, addr, _field, signer| {
         let live = || signer.live();
         let d = match dir {
             Some(d) => Ok(d),
             None => crate::house::seam::downloads(&home, data),
         };
-        gd.revoke(data, addr, now, &key, &live, &done, d, &at, &blocked)
+        if gd.whole() {
+            return gd.revoke(data, addr, now, &key, &live, &done, d, &at, &blocked, None);
+        }
+        let job = Job::Revoke(gd.revoking());
+        way.go(data, addr, signer, |go| gd.ahead(go, &job, &mut |g, chain| g.revoke(data, addr, now, &key, &live, &done, d.clone(), &at, &blocked, Some(chain))));
+        gd.revoke_gas = None;
     });
     sh.desk.tr.push(Step::PdRevoke, eravon_goods::mark::FEATURE, id.clone());
     Ok(format!("链上下架 {id}"))
@@ -704,6 +862,9 @@ fn shown(sh: &mut Shell, a: &Act) -> Said {
         Step::PdEdit => {
             let id = gd.shown.as_ref().map(|s| s.id.clone()).unwrap_or_default();
             gd.open_one(&data, &addr, &id);
+            if let (Some(e), Some(i)) = (gd.edit.as_mut(), a.opt("tab").and_then(|x| x.parse::<usize>().ok()).filter(|i| *i <= crate::house::seller::goods::CONFIRM_TAB)) {
+                e.tab = i;
+            }
             format!("编辑 {id}")
         }
         Step::PdLeft => {

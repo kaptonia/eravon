@@ -122,7 +122,7 @@ impl Win {
                     if let Ok(b) = &p.balances {
                         let in_table = |t: &str| own_on && vault.as_ref().is_ok_and(|v| v.rows.iter().any(|(x, _)| x.eq_ignore_ascii_case(t)));
                         let held: Vec<&eravon_wallet::balance::Coin> = b.coins.iter().filter(|c| c.have.as_ref().is_ok_and(|x| x != "0") && !in_table(&c.token)).collect();
-                        if let Some(token) = seller_key_card(ui, chain, &b.native, &held, pressable) {
+                        if let Some(token) = seller_key_card(ui, chain, &b.native, &held, p.stale(&self.shell, lang), pressable) {
                             own_out = Some((chain, token));
                         }
                     }
@@ -348,6 +348,9 @@ impl Win {
                             }
                         }
                     }
+                    if let Some((said, when)) = p.stale(&self.shell, lang) {
+                        f.info(ui, &if many { format!("{said} · {}", chain_said(p.chain)) } else { said }, card::Show::Mark(Mark::Warn, &when));
+                    }
                 }
                 shown
             });
@@ -380,6 +383,7 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: Key| crate::house::i18n::get(lang, k).0;
         let bind = token.is_empty();
+        let on_chain = crate::house::coin::chain_name(chain, self.shell.settings.chains.iter().find(|c| c.chain_id == chain).and_then(|c| c.name.as_deref()));
         let set = w.vault_set.as_ref().filter(|s| s.chain == chain && s.token.eq_ignore_ascii_case(&token) && s.amount == amount.trim()).cloned();
         let mut open_uri: Option<String> = None;
         let fund = w.vault_on(chain).and_then(|v| v.as_ref().ok()).map(|v| v.fund.clone()).unwrap_or_default();
@@ -388,11 +392,11 @@ impl Win {
             let (_, hit, back) = Self::sheet_pick(ctx, "wl-vault", eravon_ui::metrics::MODAL_WIDE_W, |ui, keys| {
                 Self::sheet_head(ui, &t(if bind { Key::WlRegister } else { Key::WlAdjust }), "");
                 let coin = crate::house::coin::name(chain, lang, &token);
-                let (vault, tokens, allowance) = (t(Key::WlVault), t(Key::SetSecTokens), t(Key::WlAllowance));
-                let key_w = kv::key_width([&vault, &tokens, &allowance].iter().map(|k| ui.painter().layout_no_wrap(k.to_string(), Type::Body.font(), ui.visuals().text_color()).size().x).fold(0.0, f32::max));
+                let (on, vault, tokens, allowance) = (t(Key::SetChain), t(Key::WlVault), t(Key::SetSecTokens), t(Key::WlAllowance));
+                let key_w = kv::key_width([&on, &vault, &tokens, &allowance].iter().map(|k| ui.painter().layout_no_wrap(k.to_string(), Type::Body.font(), ui.visuals().text_color()).size().x).fold(0.0, f32::max));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = eravon_ui::tokens::KV_ROW_GAP;
-                    for (k, v) in [(&vault, kv::Val::Mono(short(&fund))), (&tokens, kv::Val::Text(coin.clone()))].into_iter().take(if bind { 1 } else { 2 }) {
+                    for (k, v) in [(&on, kv::Val::Text(on_chain.clone())), (&vault, kv::Val::Mono(short(&fund))), (&tokens, kv::Val::Text(coin.clone()))].into_iter().take(if bind { 2 } else { 3 }) {
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = eravon_ui::tokens::KV_COL_GAP;
                             kv_label(ui, k, key_w);
@@ -701,7 +705,7 @@ fn vault_table(ui: &mut egui::Ui, id: &str, generation: u64, chain: u64, v: &cra
     }
 }
 
-fn seller_key_card(ui: &mut egui::Ui, chain: u64, native: &Result<String, eravon_wallet::fault::Fault>, held: &[&eravon_wallet::balance::Coin], pressable: bool) -> Option<Option<String>> {
+fn seller_key_card(ui: &mut egui::Ui, chain: u64, native: &Result<String, eravon_wallet::fault::Fault>, held: &[&eravon_wallet::balance::Coin], stale: Option<(String, String)>, pressable: bool) -> Option<Option<String>> {
     let lang = crate::lang::lang();
     let t = |k: Key| crate::house::i18n::get(lang, k).0;
     let mut hit = None;
@@ -736,6 +740,9 @@ fn seller_key_card(ui: &mut egui::Ui, chain: u64, native: &Result<String, eravon
             let figure = crate::house::coin::figure_tip(lang, raw, coin.decimals);
             row(f, ui, &crate::house::coin::name(chain, lang, &coin.token), raw, eravon_ui::layer::Amount::new(figure.shown, a.whole), Some(coin.token.clone()));
         }
+        if let Some((said, when)) = &stale {
+            f.info(ui, said, card::Show::Mark(Mark::Warn, when));
+        }
     });
     hit
 }
@@ -768,5 +775,20 @@ mod top_card_tests {
             });
         });
         assert!((tall.0 - tall.1).abs() < 0.5, "victim: a seller seeing one card a step shorter than its neighbour: {tall:?}");
+    }
+}
+
+#[cfg(test)]
+mod limit_card_tests {
+    #[test]
+    fn the_limit_dialog_names_the_chain_it_signs_on() {
+        for chain in [1u64, 8_453] {
+            let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::find(), missing: Vec::new() });
+            let usdc = eravon_vault::tokens::on_chain(&crate::house::coin::rows(), chain).into_iter().find(|t| t.label == "USDC").expect("its USDC").address;
+            sh.desk.vault_adjust = Some((chain, usdc, String::new()));
+            let said = super::super::order_cards::drawn_tests::drawn(sh, |w, ctx| w.vault_adjust_card(ctx, &crate::house::wallet::Wallet::default(), false));
+            let name = crate::house::coin::chain_name(chain, None);
+            assert!(said.contains(&name), "victim: a seller with USDC on three chains who cannot tell which one this signature is for ({name}): {said}");
+        }
     }
 }

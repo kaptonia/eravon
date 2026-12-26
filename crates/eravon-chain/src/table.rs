@@ -30,7 +30,7 @@ pub struct Indexes {
 impl Indexes {
     pub fn written(chain: u64, given: &[&str]) -> Indexes {
         let mut nodes: Vec<(u64, String)> = Vec::new();
-        for g in given {
+        for g in given.iter() {
             let (c, url) = match g.split_once('=') {
                 Some((c, u)) if c.trim().parse::<u64>().is_ok() => (c.trim().parse::<u64>().unwrap_or(chain), u.trim()),
                 _ => (chain, g.trim()),

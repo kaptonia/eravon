@@ -34,6 +34,6 @@ fn a_seller_step_is_refused_by_name_on_both_entries_and_a_buyer_step_goes_throug
     assert!(e.snapshot("nowhere".into()).is_err(), "a page the phone does not have");
     assert_eq!(e.word("en".into(), "NoSuchWord".into()).expect("word"), "⟦NoSuchWord⟧");
     assert_eq!(e.word_misses().expect("misses"), vec!["NoSuchWord".to_string()], "the miss is kept");
-    assert!(e.word("fr".into(), "PinLockedTitle".into()).is_err());
+    assert!(e.word("pt".into(), "PinLockedTitle".into()).is_err());
     let _ = std::fs::remove_dir_all(&r);
 }

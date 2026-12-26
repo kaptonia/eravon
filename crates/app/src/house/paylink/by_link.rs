@@ -52,9 +52,18 @@ impl PayLink {
         if let Some(Err(e)) = self.verified() {
             return Err(down(e));
         }
-        if let Some(n) = q.candidate.clone().or_else(|| self.pick.is_none().then(|| "0".into())) {
-            let n = n.parse::<usize>().map_err(|_| crate::cli_local::step_refused("n 要是整数"))?;
-            let _ = self.choose(n);
+        match &q.candidate {
+            Some(n) => {
+                let n = n.parse::<usize>().map_err(|_| crate::cli_local::step_refused("n 要是整数"))?;
+                let took = self.choose(n);
+                {
+                    took.map_err(|why| Cf::Down { layer: "P3", token: "E_P3_NO_CANDIDATE".into(), why })?;
+                }
+            }
+            None if self.pick.is_none() => {
+                let _ = self.choose(0);
+            }
+            None => {}
         }
         if let Some(p) = &q.payout {
             self.set_payout(p);
@@ -69,7 +78,7 @@ impl PayLink {
         self.set_count(q.count, q.now).map_err(|e| crate::cli_local::step_refused(&format!("{e}: {}", q.count)))?;
         if !q.send {
             let (af, _, token) = (till.afford)(self, q.count).map_err(|e| down(&e))?;
-            return Ok(quoted(&af, token, q.count, if one.is_some() { 1 } else { self.count_top() }));
+            return Ok(self.beside(quoted(&af, token, q.count, if one.is_some() { 1 } else { self.count_top() })));
         }
         crate::house::asked(self.pay_plan()).and_then(|()| q.held_back.clone().map_or(Ok(()), Err)).map_err(|e| refused(&e))?;
         (till.pay)(self);
@@ -79,7 +88,19 @@ impl PayLink {
             _ => Vec::new(),
         };
         let receipts = self.batch.as_ref().filter(|b| b.n > 1).and_then(Batch::receipts);
-        Ok(paid_answer(q.count, rows.iter().map(order_out).collect(), receipts, stopped_of(false, rows.len(), self.batch.as_ref(), self.paid.as_ref())))
+        Ok(self.beside(paid_answer(q.count, rows.iter().map(order_out).collect(), receipts, stopped_of(false, rows.len(), self.batch.as_ref(), self.paid.as_ref()))))
+    }
+
+    fn beside(&self, answer: Out) -> Out {
+        let Out::O(mut m) = answer else { return answer };
+        if let Some(x) = self.old_held.as_ref().filter(|x| x.full) {
+            m.push(("unopened", Out::O(vec![("instance", Out::S(x.instance.clone())), ("number", Out::S(x.number.clone()))])));
+        }
+        if self.back.is_some() {
+            m.push(("backNotFollowed", Out::S(crate::house::i18n::t(crate::house::i18n::Key::CliBackUnfollowed))));
+        }
+        m.sort_by(|a, b| a.0.cmp(b.0));
+        Out::O(m)
     }
 }
 
@@ -161,7 +182,7 @@ pub(crate) mod tests {
 
     fn afford(_: &PayLink, n: u64) -> Afforded {
         let x = k2::u256::U256::from_u64;
-        Ok((eravon_pay::pay::Afford { each: x(5), have: x(50), decimals: Some(6), fee_each: x(1), native: x(9), by_token: n.max(3), by_fee: n.max(3) }, 1, "0xc0".into()))
+        Ok((eravon_pay::pay::Afford { each: x(5), have: x(50), decimals: Some(6), fee_each: x(1), native: x(9), later_each: k2::u256::U256::ZERO, by_token: n.max(3), by_fee: n.max(3) }, 1, "0xc0".into()))
     }
 
     fn pay(pl: &mut PayLink) {

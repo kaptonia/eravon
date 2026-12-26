@@ -20,6 +20,12 @@ pub fn dispatch(text: &str) -> Dispatched {
     if eravon_cli::deskops::web::login_of(text).is_some() {
         return Dispatched { kind: seam::LINK_LOGIN, bytes: text.len(), body: Vec::new() };
     }
+    if eravon_cli::deskops::web::consent_of(text).is_some() {
+        return Dispatched { kind: seam::LINK_CONSENT, bytes: text.len(), body: Vec::new() };
+    }
+    if eravon_cli::deskops::web::receipt_of(text).is_some() {
+        return Dispatched { kind: seam::LINK_RECEIPT, bytes: text.len(), body: Vec::new() };
+    }
     let inner = eravon_cli::deskops::launch::split(text).link;
     match transport::decode(inner.as_bytes(), transport::LINK_PREFIX, Token::LinkPrefix, Token::LinkB64) {
         Ok(b) => Dispatched { kind: seam::LINK_OPEN, bytes: b.len(), body: b },
@@ -29,7 +35,7 @@ pub fn dispatch(text: &str) -> Dispatched {
 
 
 pub fn same_order(instance: &str, chain: u64, at: &str, on: u64) -> bool {
-    instance.eq_ignore_ascii_case(at) && chain == on
+    instance.eq_ignore_ascii_case(at) && (chain == on)
 }
 
 pub fn order_tab(text: &str) -> Option<String> {
@@ -45,6 +51,8 @@ pub enum Route {
     Order,
     Prove,
     Login,
+    Consent,
+    Receipt,
     Unknown,
 }
 
@@ -54,6 +62,8 @@ pub fn route(d: &Dispatched) -> Route {
         seam::LINK_ORDER => Route::Order,
         seam::LINK_PROVE => Route::Prove,
         seam::LINK_LOGIN => Route::Login,
+        seam::LINK_CONSENT => Route::Consent,
+        seam::LINK_RECEIPT => Route::Receipt,
         _ => Route::Unknown,
     }
 }

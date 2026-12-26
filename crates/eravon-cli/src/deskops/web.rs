@@ -14,6 +14,9 @@ pub const E_LOGIN_EXPIRED: &str = "E_LOGIN_EXPIRED";
 pub const E_LOGIN_NOT_HELD: &str = "E_LOGIN_NOT_HELD";
 pub const E_LOGIN_NO_IDENTITY: &str = "E_LOGIN_NO_IDENTITY";
 pub const E_LINK_IS_LOGIN: &str = "E_LINK_IS_LOGIN";
+pub const E_LINK_IS_CONSENT: &str = "E_LINK_IS_CONSENT";
+pub const E_RECEIPT_LINK_FORM: &str = "E_RECEIPT_LINK_FORM";
+pub const E_LINK_IS_RECEIPT: &str = "E_LINK_IS_RECEIPT";
 
 pub const WHY_FORM: &str = "form";
 pub const WHY_PORT: &str = "port";
@@ -40,6 +43,22 @@ pub struct ProveLink {
 pub struct LoginLink {
     pub address: Option<String>,
     pub ask: Ask,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsentLink {
+    pub chain: u64,
+    pub address: String,
+    pub replaces: String,
+    pub by: String,
+    pub back: String,
+    pub site: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceiptLink {
+    pub text: String,
+    pub receipts: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,13 +115,25 @@ impl<'a> Parts<'a> {
         if !(16..=64).contains(&nonce.len()) || !nonce.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err(WHY_FORM);
         }
-        let x = self.one("x")?;
-        if x.is_empty() || x.len() > 12 || x.starts_with('0') || !x.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(WHY_FORM);
-        }
+        let expires = Parts::whole(self.one("x")?)?;
+        let (back, site) = self.back()?;
+        Ok(Ask { nonce: nonce.to_string(), expires, back, site })
+    }
+
+    fn whole(v: &str) -> Result<u64, &'static str> {
+        let fits = (1..=12).contains(&v.len()) && !v.starts_with('0') && v.bytes().all(|b| b.is_ascii_digit());
+        fits.then(|| v.parse().ok()).flatten().ok_or(WHY_FORM)
+    }
+
+    fn id(v: &str) -> Result<String, &'static str> {
+        let fits = v.len() == 66 && v.starts_with("0x") && v[2..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        fits.then(|| v.to_string()).ok_or(WHY_FORM)
+    }
+
+    fn back(&self) -> Result<(String, String), &'static str> {
         let back = String::from_utf8(eravon_terms::form::b64url_decode(self.one("back")?).ok_or(WHY_FORM)?).map_err(|_| WHY_FORM)?;
         let site = site_of(&back)?;
-        Ok(Ask { nonce: nonce.to_string(), expires: x.parse().map_err(|_| WHY_FORM)?, back, site })
+        Ok((back, site))
     }
 }
 
@@ -136,6 +167,51 @@ pub fn login_of(text: &str) -> Option<Result<LoginLink, &'static str>> {
     Some(Parts::of(text, rest).and_then(|p| Ok(LoginLink { address: p.at_most_one("a")?.map(Parts::address).transpose()?, ask: p.ask()? })))
 }
 
+pub fn consent_of(text: &str) -> Option<Result<ConsentLink, &'static str>> {
+    let rest = text.strip_prefix(lit::PREFIX_CONSENT)?;
+    Some(Parts::of(text, rest).and_then(|p| {
+        let (chain, address) = (Parts::whole(p.one("c")?)?, Parts::address(p.one("a")?)?);
+        let (replaces, by) = (Parts::id(p.one("r")?)?, Parts::id(p.one("b")?)?);
+        if replaces == by {
+            return Err(WHY_FORM);
+        }
+        let (back, site) = p.back()?;
+        Ok(ConsentLink { chain, address, replaces, by, back, site })
+    }))
+}
+
+fn receipts_in(text: &str) -> Option<Vec<Vec<u8>>> {
+    let all = match crate::deskops::batch::is_batch(text) {
+        true => crate::deskops::batch::decode(text).ok()?,
+        false => vec![eravon_link::transport::decode_receipt(text.as_bytes()).ok()?.0],
+    };
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    for b in all {
+        eravon_watch::paste::terms_hash_of(&b).ok()?;
+        if !out.contains(&b) {
+            out.push(b);
+        }
+    }
+    Some(out)
+}
+
+pub fn receipt_of(text: &str) -> Option<Result<ReceiptLink, &'static str>> {
+    let rest = text.strip_prefix(lit::PREFIX_RECEIPT_LINK)?;
+    Some(Parts::of(text, rest).and_then(|p| {
+        let carried = p.one("r")?;
+        let receipts = receipts_in(carried).ok_or(WHY_FORM)?;
+        Ok(ReceiptLink { text: carried.to_string(), receipts })
+    }))
+}
+
+pub fn pasted(text: &str) -> R<String> {
+    match receipt_of(text.trim()) {
+        None => Ok(text.to_string()),
+        Some(Ok(l)) => Ok(l.text),
+        Some(Err(why)) => Err(Fault::Named { name: E_RECEIPT_LINK_FORM, why: why.to_string() }),
+    }
+}
+
 pub fn prove_text(l: &ProveLink) -> String {
     format!("{}\nsite:{}\naccount:{}\naddress:{}\n{}", lit::TEXT_ADDRESS, l.ask.site, l.account, l.address, l.ask.tail())
 }
@@ -152,9 +228,18 @@ pub fn login_back(l: &LoginLink, address: &str, seat: Seat, sig: &str) -> String
     back::with_query(&l.ask.back, &[(lit::BACK_STATUS, lit::BACK_LOGIN.to_string()), (lit::BACK_ADDRESS, address.to_ascii_lowercase()), (lit::BACK_SEAT, seat.word().to_string()), (lit::BACK_PROOF, sig.to_string())])
 }
 
+pub fn consent_back(l: &ConsentLink, tx: &str) -> String {
+    back::with_query(&l.back, &[(lit::BACK_STATUS, lit::BACK_CONSENT_SENT.to_string()), (lit::BACK_TX, tx.to_ascii_lowercase())])
+}
+
+pub fn consent_dropped(l: &ConsentLink) -> String {
+    back::with_query(&l.back, &[(lit::BACK_STATUS, lit::BACK_CONSENT_CANCELLED.to_string())])
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
     pub address: String,
+    pub owner: String,
     pub seat: Seat,
     pub label: String,
     pub old: bool,
@@ -168,7 +253,7 @@ pub fn held(s: &eravon_vault::session::Session) -> Vec<Held> {
             if out.iter().any(|h| h.address.eq_ignore_ascii_case(&k)) || !has_key(s, &k) {
                 continue;
             }
-            out.push(Held { address: k.to_ascii_lowercase(), seat: i.seat, label: i.label.clone(), old: n > 0 });
+            out.push(Held { address: k.to_ascii_lowercase(), owner: i.address.to_ascii_lowercase(), seat: i.seat, label: i.label.clone(), old: n > 0 });
         }
     }
     out
@@ -187,15 +272,20 @@ pub fn signed(s: &eravon_vault::session::Session, address: &str, text: &str) -> 
 
 pub const IS_PROVE_SAYS: (&str, &str) = ("这是地址证明链接,请直接点开或用 address-prove", "This is an address proof link; open it, or use address-prove");
 pub const IS_LOGIN_SAYS: (&str, &str) = ("这是登录链接,请直接点开或用 login-sign", "This is a sign-in link; open it, or use login-sign");
+pub const IS_CONSENT_SAYS: (&str, &str) = ("这是同意链接,请直接点开或用 consent-send", "This is a consent link; open it, or use consent-send");
+pub const IS_RECEIPT_SAYS: (&str, &str) = ("这是开案链接,请直接点开或用 seller-receipt-paste", "This is a case-opening link; open it, or use seller-receipt-paste");
 
 pub fn not_web(text: &str) -> R<()> {
     let t = text.trim();
     let named = |name: &'static str, w: (&'static str, &'static str)| Err(Fault::Named { name, why: crate::out::Said::Words(w.0, w.1).text().to_string() });
-    match (t.starts_with(lit::PREFIX_PROVE), t.starts_with(lit::PREFIX_LOGIN)) {
-        (true, _) => named(E_LINK_IS_PROVE, IS_PROVE_SAYS),
-        (_, true) => named(E_LINK_IS_LOGIN, IS_LOGIN_SAYS),
-        _ => Ok(()),
-    }
+    let kinds = [(lit::PREFIX_PROVE, E_LINK_IS_PROVE, IS_PROVE_SAYS), (lit::PREFIX_LOGIN, E_LINK_IS_LOGIN, IS_LOGIN_SAYS), (lit::PREFIX_CONSENT, E_LINK_IS_CONSENT, IS_CONSENT_SAYS), (lit::PREFIX_RECEIPT_LINK, E_LINK_IS_RECEIPT, IS_RECEIPT_SAYS)];
+    kinds.into_iter().find(|(p, ..)| t.starts_with(p)).map_or(Ok(()), |(_, name, says)| named(name, says))
+}
+
+pub const BY_HAND_SAYS: (&str, &str) = ("这一步要由人确认:请在 Eravon 桌面打开这条链接,或带 --passcode 在命令行里签", "A person confirms this step: open the link in the Eravon desktop, or sign on the command line with --passcode");
+
+pub fn by_hand_says() -> &'static str {
+    crate::out::Said::Words(BY_HAND_SAYS.0, BY_HAND_SAYS.1).text()
 }
 
 pub const VERBS: [&str; 2] = ["address-prove", "login-sign"];
@@ -204,7 +294,7 @@ pub fn by_hand(verb: &str) -> bool {
     VERBS.contains(&verb)
 }
 
-fn link_of<L>(f: &Flags, read: impl Fn(&str) -> Option<Result<L, &'static str>>, name: &'static str) -> R<L> {
+pub(super) fn link_of<L>(f: &Flags, read: impl Fn(&str) -> Option<Result<L, &'static str>>, name: &'static str) -> R<L> {
     let text = f.opt("--link").ok_or_else(|| Fault::Arg("要 --link".into()))?;
     match read(text.trim()) {
         Some(Ok(l)) => Ok(l),

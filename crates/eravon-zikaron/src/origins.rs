@@ -76,6 +76,18 @@ impl Held {
     }
 }
 
+pub fn held_bytes(manifest: &[u8], files: Vec<File>) -> Result<Held, Why> {
+    let changed = |d: String| (CHANGED.to_string(), d);
+    let m = k6::sheet::check(manifest).map_err(|e| ("E_DISPUTE_LIST".to_string(), format!("清单读不成:{e:?}")))?;
+    for f in &m.files {
+        let (len, sha) = files.iter().find(|(n, _, _)| n == f.name()).map(|(_, _, b)| k6::sheet::file_view(b)).ok_or_else(|| changed(format!("没有 {} 的原件", f.name())))?;
+        if len != f.bytes() || !eravon_galeed::hash::hex_encode(&sha).eq_ignore_ascii_case(f.sha256()) {
+            return Err(changed(format!("{} 不是清单所列的那一份", f.name())));
+        }
+    }
+    Ok(Held { origins: Origins::default(), manifest: manifest.to_vec(), files })
+}
+
 pub fn held(o: &Origins, manifest: &[u8]) -> Result<Held, Why> {
     let changed = |d: String| (CHANGED.to_string(), d);
     let m = k6::sheet::check(manifest).map_err(|e| ("E_DISPUTE_LIST".to_string(), format!("清单读不成:{e:?}")))?;

@@ -28,6 +28,7 @@ mod tests {
         current: BTreeMap<String, String>,
         pending: BTreeMap<String, String>,
         entered: Vec<String>,
+        allows: std::collections::BTreeSet<String>,
         consents: Vec<String>,
         natives: BTreeMap<String, u128>,
         counts: BTreeMap<String, u64>,
@@ -63,6 +64,9 @@ mod tests {
             }
             if is(sol::SUCCESSION_ENTERED) {
                 return word(u128::from(self.entered.contains(&key_at(data, 0))));
+            }
+            if is(sol::ERC20_ALLOWANCE) {
+                return word(u128::from(self.allows.contains(&key_at(data, 0))));
             }
             if is(sol::ERC20_BALANCE_OF) {
                 return word(self.held.get(&key_at(data, 0)).copied().unwrap_or(0));
@@ -331,6 +335,21 @@ mod tests {
         assert!(b.on(|x| x.revoked.contains(&kept) && x.consents.is_empty()), "victim: a seller whose old links on a chain that was down stay up after the key is changed: {:?}", b.on(|x| x.sent.iter().map(|s| s.2).collect::<Vec<_>>()));
         assert!(two.left.is_empty() && two.owed.is_empty() && two.owed_other == 0, "{:?} {:?}", two.left, two.owed);
         assert_eq!(two.new, new, "victim: one who copies the new key off the card and is paid on the key just retired");
+    }
+
+    #[test]
+    fn a_key_change_names_each_chain_where_the_new_key_has_no_allowance_yet() {
+        let (a, b) = (Node::start(1), Node::start(11_155_111));
+        let h = home(&[&a, &b]);
+        for n in [&a, &b] {
+            n.on(|x| x.natives = [(h.seller.clone(), 10u128.pow(18)), (h.buyer.clone(), 10u128.pow(18))].into());
+        }
+        h.sells("g-a", &h.seller, &h.seller, 1);
+        eravon_payways::ways::save(&h.data, WRITER, NOW, &h.seller, &eravon_payways::ways::Edit { own: Some(true), ..Default::default() }).expect("the deposit comes from the seller key");
+        a.on(|x| x.allows.insert(h.seller.clone()));
+        let one = h.go(&h.seller);
+        assert!(!one.allowance_gone.is_empty() && one.allowance_gone.iter().all(|(c, _)| *c == 1), "victim: a seller who changed a key, is told it is done, and finds at the next order that no deposit can be pulled: {:?} {:?}", one.allowance_gone, one.left);
+        assert!(one.allowance_unread.is_empty());
     }
 
     #[test]

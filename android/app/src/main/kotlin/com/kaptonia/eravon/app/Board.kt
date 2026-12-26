@@ -59,7 +59,7 @@ private val CELL = RoundedCornerShape(12.dp)
 fun WordsWarn() = Banner(w("IdWordsWarn"), Sym.warning, modifier = Modifier.padding(bottom = 14.dp))
 
 @Composable
-fun StepCount(at: Int, of: Int) = Text("$at / $of", fontSize = 13.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 16.dp))
+fun StepCount(at: Int, of: Int) = Text("$at / $of", style = androidx.compose.material3.LocalTextStyle.current.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr), fontSize = 13.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 16.dp))
 
 @Composable
 private fun Board(title: String, open: Boolean, toggle: () -> Unit, grid: @Composable () -> Unit) {
@@ -203,5 +203,5 @@ fun ImportBoard(words: List<String>, enabled: Boolean, onChange: (List<String>) 
         }
     }
     val strange = remember(words) { strangeAt(words) }
-    if (strange.isNotEmpty()) Note(Words.fill("WordsNotInList", strange.joinToString(if (Words.lang == "zh") "、" else ", ")), bad = true)
+    if (strange.isNotEmpty()) Note(Words.fill("WordsNotInList", strange.joinToString(when (Words.lang) { "zh" -> "、"; "ar" -> "، "; else -> ", " })), bad = true)
 }

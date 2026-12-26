@@ -31,7 +31,7 @@ pub fn words() -> &'static [Word] {
         meta::META
             .iter()
             .map(|(k, name, kind)| {
-                let (zh, en) = crate::lang::both(*k);
+                let (zh, en) = crate::lang::pair(*k);
                 Word { key: name, kind: *kind, zh, en }
             })
             .collect()
@@ -69,7 +69,7 @@ fn folded_row(k: Key) -> Option<&'static Word> {
             .iter()
             .filter(|(_, k)| self::name(*k).is_empty())
             .map(|(n, k)| {
-                let (zh, en) = crate::lang::both(*k);
+                let (zh, en) = crate::lang::pair(*k);
                 (*k, Word { key: n, kind: Kind::Name, zh, en })
             })
             .collect()
@@ -127,7 +127,7 @@ pub fn fill_phrase(tpl: &str, args: &[&str]) -> String {
         let after = &rest[i + 1..];
         match after.find('}').and_then(|j| after[..j].parse::<usize>().ok().map(|n| (j, n))) {
             Some((j, n)) if n < args.len() => {
-                let a = args[n];
+                let a = &crate::lang::apart(tpl, args[n]);
                 let lit = &out[lit_from..];
                 if lit.ends_with(' ') && lit[..lit.len() - 1].chars().next_back().is_some_and(wide) && a.chars().next().is_some_and(wide) {
                     out.pop();
@@ -347,6 +347,10 @@ pub fn cited(lang: Lang, text: &str) -> String {
     CITED.iter().fold(text.to_string(), |s, (name, key)| s.replace(&format!("⟦{name}⟧"), raw(lang, *key)))
 }
 
+pub fn get_as(tongue: crate::lang::Tongue, key: Key) -> String {
+    crate::lang::speaking(tongue, || get(tongue.base(), key).0)
+}
+
 pub fn get(lang: Lang, key: Key) -> (String, bool) {
     (cited(lang, raw(lang, key)), true)
 }
@@ -365,7 +369,7 @@ pub fn get_named(lang: Lang, key: &str) -> (String, bool) {
 fn pick(w: &Word, lang: Lang) -> &'static str {
     match lang {
         Lang::Zh => w.zh,
-        Lang::En => w.en,
+        Lang::En => crate::lang::shown(w.en),
     }
 }
 

@@ -23,6 +23,7 @@ mod judge;
 mod casepages;
 mod goods;
 mod bundle;
+mod autodeliver;
 mod relist;
 pub(super) mod addrbook;
 mod cands;
@@ -33,9 +34,13 @@ mod export;
 mod queue;
 mod buyer_orders;
 mod paylink;
+mod ahead;
 mod history;
 pub(in crate::window) mod first_run;
 mod consent;
+mod receiptcard;
+#[cfg(test)]
+mod receipt_live;
 mod webcard;
 #[cfg(test)]
 mod web_live;
@@ -574,6 +579,7 @@ impl Win {
         self.door_ask_modal(ctx);
         self.time_ask_modal(ctx);
         self.web_modal(ctx);
+        self.receipt_modal(ctx);
     }
 
     fn door_ask_modal(&mut self, ctx: &egui::Context) {
@@ -585,6 +591,9 @@ impl Win {
         }
         if let Some(a) = crate::house::web::asked(&self.shell, &q.verb, &q.args) {
             return self.web_approve(ctx, &a);
+        }
+        if let Some((l, h)) = crate::house::consent::asked(&self.shell, &q.verb, &q.args) {
+            return self.consent_approve(ctx, &l, &h);
         }
         let flags = q.args.iter().map(|(k, v)| format!("--{k} {v}")).collect::<Vec<_>>().join("\n");
         let message = q.verb.ends_with("-message-send") || q.verb.ends_with("-message-send-file");

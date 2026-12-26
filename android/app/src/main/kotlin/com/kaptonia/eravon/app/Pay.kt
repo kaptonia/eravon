@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
@@ -149,7 +150,7 @@ private fun PayOpen(host: Host, act: MainActivity, o: JSONObject) {
                     Banner("", tone = "info", head = g.optString("head"))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                         OutlinedButton(onClick = { host.step("pl-fresh") }, enabled = !paying) { Text(w("PlAgainFresh")) }
-                        Button(onClick = { ui.payConfirm = true; host.step("pl-pay", face = "paylink") }, enabled = !paying && g.optBoolean("enabled")) { Text(w("PlAgainPay")) }
+                        Button(onClick = { ui.payConfirm = true; if (o.optLong("count", 1) <= 1) host.step("pl-pay", face = "paylink") }, enabled = !paying && g.optBoolean("enabled")) { Text(w("PlAgainPay")) }
                     }
                 }
                 o.obj("heldUnread")?.let { h ->
@@ -220,7 +221,7 @@ private fun PayOpen(host: Host, act: MainActivity, o: JSONObject) {
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(key.optString("why").ifEmpty { o.optString("title") }, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(o.text("aheadWord") ?: key.optString("why").ifEmpty { o.optString("title") }, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         Text(if (o.optLong("count", 1) != 1L) o.optString("total") else o.optString("amountFull"), fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
                     }
                     Spacer(Modifier.width(16.dp))
@@ -294,7 +295,7 @@ private fun CandRow(host: Host, c: JSONObject) {
 @Composable
 private fun Quantity(host: Host, o: JSONObject, paying: Boolean) {
     val max = o.optLong("countMax", 1)
-    if (max <= 1) {
+    if (o.optBoolean("oneOnly")) {
         Kv(w("PlQuantity"), w("ErrEPAYCOUNTSTAGED"))
         return
     }
@@ -336,7 +337,7 @@ private fun Batch(host: Host, act: MainActivity, o: JSONObject) {
         Item(w("PlBackTooLong"), lead = Sym.warning, wrap = true)
         Item(w("PlBackTooLongNext"), wrap = true)
     }
-    if (placed < n && o.optLong("countMax", 1) > 1) Item(Words.fill("PlMoreN", (n - placed).toString()), lead = Sym.refresh, onClick = { host.step("pl-count", "v" to (n - placed).toString()); ui.payConfirm = true })
+    if (placed < n && !o.optBoolean("oneOnly")) Item(Words.fill("PlMoreN", (n - placed).toString()), lead = Sym.refresh, onClick = { host.step("pl-count", "v" to (n - placed).toString()); ui.payConfirm = true })
     val rc = b.text("receipts")
     if (rc != null && (o.obj("back") == null || b.optBoolean("backLong"))) Item(w("PlCopyAll"), lead = Sym.contentCopy, onClick = { act.copy(rc) })
     o.obj("back")?.takeIf { !b.optBoolean("backLong") }?.let { bk -> Item(bk.optString("key"), sub = bk.optString("going"), lead = Sym.undo, onClick = { host.step("pl-back") }, trailing = { Chev() }) }
@@ -377,8 +378,11 @@ private fun ConfirmSheet(host: Host, o: JSONObject) {
         }
     }
     val title = if (company) w("OrdersCompanyExportKey") else if (o.obj("again") != null) w("PlAgainPay") else o.obj("payKey")?.optString("word") ?: w("PlTabPay")
+    val ahead = o.obj("ahead")
+    val stage = o.optInt("aheadStage", 0)
+    LaunchedEffect(Unit) { if (!company && !paying) host.step("pl-gas", face = "paylink") }
     if (paying && !company) {
-        BottomSheet({}, w("DoingPay"), lock = true) {
+        BottomSheet({ if (stage == 1) ui.payConfirm = false }, w("DoingPay"), lock = stage != 1) {
             val at = o.optInt("payStep", 0)
             val n = o.optLong("count", 1)
             if (n > 1) {
@@ -386,7 +390,12 @@ private fun ConfirmSheet(host: Host, o: JSONObject) {
                 if (o.optBoolean("payHalting")) Text(w("PlStopping"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else OutlinedButton(onClick = { host.step("pl-stop") }) { Text(w("PlStop")) }
             }
-            PaySteps(listOf(w("PhoneSignOrder"), w("PhonePreOpenCheck"), w("PlTabPay"), w("WlKindOpen")), at)
+            val steps = listOf(w("PhoneSignOrder"), w("PhonePreOpenCheck"), w("PlTabPay"), w("WlKindOpen"))
+            if (stage == 0) PaySteps(steps, at)
+            else {
+                PaySteps(listOf(w("AheadSwapping")) + steps, if (stage == 1) 0 else at + 1)
+                if (stage == 2) o.text("aheadWord")?.let { Text(it, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
         }
         return
     }
@@ -409,11 +418,47 @@ private fun ConfirmSheet(host: Host, o: JSONObject) {
                     }
                 }
             }
+            if (ahead != null && !company) Ahead(host, ahead, o.optBoolean("aheadReading"))
             DetailFold(c.arr("raw"))
         }
         Trouble(ui.troubleOn("paylink"), inset = false)
-        SheetKeys(title, { started = false; host.step("pl-pay", face = "paylink"); if (company) ui.payConfirm = false }, enabled = c != null, back = w("CfBack"), onBack = { ui.payConfirm = false })
+        SheetKeys(title, { started = false; host.step("pl-pay", face = "paylink"); if (company) ui.payConfirm = false }, enabled = c != null && (company || !o.optBoolean("aheadReading") && ahead?.optBoolean("stops") != true), back = w("CfBack"), onBack = { ui.payConfirm = false })
     }
+}
+
+@Composable
+private fun Ahead(host: Host, a: JSONObject, reading: Boolean) {
+    if (!a.optBoolean("supported")) {
+        a.text("why")?.let { Banner(it, Sym.info, "note", modifier = Modifier.padding(top = 12.dp)) }
+        EthWayKey(host, a.obj("ethWay"), enabled = !reading)
+        return
+    }
+    val cell = a.optString("cell")
+    var typed by remember(cell) { mutableStateOf(cell) }
+    val send = { if (typed.trim() != cell) host.step("pl-gas", "eth" to typed.trim(), face = "paylink") }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(w("AheadSwitch"), fontSize = 16.sp)
+            Text(w("GlVia"), fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.material3.Switch(checked = a.optBoolean("on"), onCheckedChange = { on -> host.step("pl-gas", "on" to "$on", face = "paylink") }, enabled = !reading)
+    }
+    if (!a.optBoolean("on")) return
+    OutlinedTextField(
+        value = typed,
+        onValueChange = { Touch.hit(); typed = it },
+        label = { Text(w("AheadCell")) },
+        singleLine = true,
+        enabled = !reading,
+        isError = a.text("why") != null,
+        supportingText = a.text("why")?.let { { Text(it) } },
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { send() }),
+        modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) send() },
+    )
+    for (r in a.arr("rows").objects()) SheetKv(r.optString("label"), r.optString("value"))
+    val notes = a.arr("notes")
+    for (i in 0 until notes.length()) Text(notes.optString(i), fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
 }
 
 @Composable

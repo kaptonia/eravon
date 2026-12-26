@@ -35,10 +35,11 @@ pub enum Kind {
     Redraw,
     List,
     Unlist,
+    Consent,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 27] = [
+    pub const ALL: [Kind; 28] = [
         Kind::Pay,
         Kind::Open,
         Kind::Fee,
@@ -66,6 +67,7 @@ impl Kind {
         Kind::Redraw,
         Kind::List,
         Kind::Unlist,
+        Kind::Consent,
     ];
 
     pub const fn word(self) -> &'static str {
@@ -97,6 +99,7 @@ impl Kind {
             Kind::Redraw => "redraw",
             Kind::List => "list",
             Kind::Unlist => "unlist",
+            Kind::Consent => eravon_cli::deskops::consent::KIND,
         }
     }
 
@@ -200,13 +203,13 @@ fn underway_tx(r: eravon_cli::deskops::underway::Row) -> Tx {
     Tx { id: record_id(&r.hash), hash: r.hash, from: r.from, to: r.to, payee, kind, order, token, amount, block: none(), status, gas_used: none(), gas_price: none(), fee: none(), at: r.at, chain: r.chain, tx_index: None, l1_fee: none(), fee_whole: None, service_fee: none(), bought: none() }
 }
 
-fn underway(owner: &str) -> Vec<eravon_cli::deskops::underway::Row> {
-    eravon_cli::deskops::underway::of(owner)
+fn underway(data: &str, owner: &str) -> Vec<eravon_cli::deskops::underway::Row> {
+    eravon_cli::deskops::underway::of(&eravon_vault::store::keys_of(data, owner).unwrap_or_else(|_| vec![owner.to_string()]))
 }
 
 
 fn listed(data: &str, owner: &str, on: Option<u64>) -> R<Vec<Tx>> {
-    let first = underway(owner);
+    let first = underway(data, owner);
     let mut all = eravon_cli::deskops::receipts::list_on(data, owner, on).map_err(|s| Fault::new(s.name, s.detail))?;
     let rows: Vec<_> = first.into_iter().filter(|r| on.is_none_or(|c| c == r.chain) && !all.iter().any(|t| t.hash.eq_ignore_ascii_case(&r.hash))).collect();
     if !rows.is_empty() {
@@ -379,6 +382,9 @@ fn write(k: &Keep<'_>, w: &Wire, r: &Row<'_>) -> R<()> {
     st.init_identity(k.owner, now)?;
     st.put(k.owner, K::TxReceipt, &record_id(hash), &fields, &[], now)?;
     eravon_cli::deskops::underway::kept(hash);
+    if f.is_some() {
+        eravon_cli::deskops::direct::call_landed(hash);
+    }
     Ok(())
 }
 

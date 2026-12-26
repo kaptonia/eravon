@@ -458,7 +458,7 @@ fn identity_settings_put(f: &Flags) -> Result<Out, Misuse> {
         let _s = eravon_vault::store::open_write(&data, &writer, now)?;
         eravon_vault::store::change_identity(&data, &addr, |t| {
             if let Some(v) = f.one("--payout") {
-                eravon_vault::payout::given(t, v);
+                eravon_vault::payout::given(t, &addr, v);
             }
         })?;
         let added = f.one("--add-chain") == Some("true");

@@ -160,6 +160,7 @@ pub(super) fn nothing_broadcast(form: &str, nodes: &[&Node]) {
 fn direct(nodes: &[&Node]) -> eravon_cli::fault::R<eravon_cli::send::Delivered> {
     eravon_chain::patience::set_waits(Some(Duration::ZERO));
     eravon_store::writer::machine_at(Some(homes().join("machine")));
+    eravon_seal::keybox::hold_master(&[0x24; 32]);
     let w = eravon_cli::shared::Wire {
         t: eravon_chain::transport::Auto::web_roots().expect("a transport"),
         table: eravon_chain::table::Table::new(1, nodes.iter().map(|n| n.url.clone()).collect()).expect("a table"),

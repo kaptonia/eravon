@@ -120,6 +120,7 @@ pub struct State {
     pub stop: Arc<AtomicBool>,
     pub restored: bool,
     pub line_kept: bool,
+    pub void: bool,
     pub updated: Option<String>,
 }
 
@@ -256,6 +257,10 @@ pub fn began(shell: &mut Shell, got: Spawned, auto: bool) -> Applied {
 }
 
 pub fn landed(shell: &mut Shell, seen: &Seen, at: u64) {
+    if std::mem::take(&mut shell.update_phone.void) {
+        shell.update_phone.seen = Seen::Unasked;
+        return;
+    }
     let refused = matches!(seen, Seen::Newer(n) if n.small()) && !shell.machine.takes_small();
     shell.update_phone.seen = if refused { Seen::Unasked } else { seen.clone() };
     shell.update_phone.checked_at = Some(at);
@@ -264,6 +269,7 @@ pub fn landed(shell: &mut Shell, seen: &Seen, at: u64) {
 pub fn relined(shell: &mut Shell, on: bool) {
     let p = &mut shell.update_phone;
     p.checked_at = None;
+    p.void = p.seen == Seen::Asking;
     if on {
         if p.seen == Seen::Current {
             p.seen = Seen::Unasked;
@@ -273,6 +279,9 @@ pub fn relined(shell: &mut Shell, on: bool) {
     if matches!(&p.seen, Seen::Newer(n) if n.small()) {
         p.seen = Seen::Unasked;
         p.stop.store(true, Ordering::SeqCst);
+        if matches!(p.phase, Phase::Unverified { .. } | Phase::SumsFailed { .. } | Phase::ChainFailed { .. } | Phase::Broken { .. }) {
+            p.phase = Phase::Idle;
+        }
     }
     if matches!(p.phase, Phase::Summed(_)) {
         put_away(shell);
@@ -574,6 +583,17 @@ mod tests {
         assert_eq!(name_of((0, 1, 5, 1), 1), "0.1.5.1");
         assert_eq!(name_of((0, 1, 4, 0), 1), "0.1.4");
         assert_eq!(name_of((0, 1, 4, 0), 3), "0.1.4 (3)");
+    }
+
+    #[test]
+    fn a_check_already_out_when_the_line_changes_is_not_taken_for_an_answer() {
+        let mut shell = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        shell.update_phone.seen = Seen::Asking;
+        relined(&mut shell, true);
+        landed(&mut shell, &Seen::Current, 5);
+        assert_eq!((shell.update_phone.seen.clone(), shell.update_phone.checked_at), (Seen::Unasked, None), "victim: a person who turns previews on while a check is out and is told there is nothing newer");
+        landed(&mut shell, &Seen::Current, 6);
+        assert_eq!((shell.update_phone.seen.clone(), shell.update_phone.checked_at), (Seen::Current, Some(6)), "the next one counts");
     }
 
     #[test]

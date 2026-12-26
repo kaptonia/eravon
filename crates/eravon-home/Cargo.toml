@@ -10,6 +10,7 @@ description = "Home and notifications: home card readings, activity, notificatio
 eravon-orders = { path = "../eravon-orders" }
 eravon-watch = { path = "../eravon-watch" }
 eravon-deliver = { path = "../eravon-deliver" }
+eravon-goods = { path = "../eravon-goods" }
 eravon-dispute = { path = "../eravon-dispute" }
 eravon-chain = { path = "../eravon-chain" }
 eravon-standard = { path = "../eravon-standard" }

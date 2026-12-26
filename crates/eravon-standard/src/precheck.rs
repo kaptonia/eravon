@@ -29,6 +29,15 @@ pub struct Priced {
 }
 
 pub fn priced<T: Transport>(t: &T, table: &Table, o: &Order, quote: &[u8]) -> R<Priced> {
+    match needed(t, table, o, quote)? {
+        (_, Some(name)) => Err(Fault::Precheck { gate: GATE_STAGE, why: format!("{name}:订单的前段 {} 不让这一段开案", o.prev) }),
+        (p, None) => Ok(p),
+    }
+}
+
+pub const STAGE_OPEN: &str = "StageOpen";
+
+pub fn needed<T: Transport>(t: &T, table: &Table, o: &Order, quote: &[u8]) -> R<(Priced, Option<&'static str>)> {
     let refuse = |gate: &'static str, why: String| Fault::Precheck { gate, why };
     let c = chain::verifier_check(t, table, o, quote)?.value;
     if c.terms_fault != 0 {
@@ -60,10 +69,7 @@ pub fn priced<T: Transport>(t: &T, table: &Table, o: &Order, quote: &[u8]) -> R<
     if over {
         return Err(refuse(GATE_TERMS, "FeeOverflow:P + lf 越过 2^256 − 1".into()));
     }
-    if let Some(name) = c.stage_fault {
-        return Err(refuse(GATE_STAGE, format!("{name}:订单的前段 {} 不让这一段开案", o.prev)));
-    }
-    Ok(Priced { premium, lf, deposit, fund_unbound: c.fund_unbound })
+    Ok((Priced { premium, lf, deposit, fund_unbound: c.fund_unbound }, c.stage_fault))
 }
 
 fn stale(c: &chain::Checked) -> bool {

@@ -182,7 +182,17 @@ pub fn delivery(data: &str, me: &str, w: &Wire<'_>, r: &Row, o: Option<&Order>) 
 }
 
 pub fn stands_for(parties: &[String], current: &[(String, String)], i: usize, by: &str) -> bool {
-    parties.get(i).is_some_and(|p| p.eq_ignore_ascii_case(by) || current.iter().any(|(a, now)| a.eq_ignore_ascii_case(p) && now.eq_ignore_ascii_case(by)))
+    let now = |a: &str| current.iter().find(|(k, _)| k.eq_ignore_ascii_case(a)).map(|(_, v)| v.as_str());
+    parties.get(i).is_some_and(|p| p.eq_ignore_ascii_case(by) || now(p).is_some_and(|n| n.eq_ignore_ascii_case(by) || now(by).is_some_and(|m| m.eq_ignore_ascii_case(n))))
+}
+
+pub fn between_keys(w: &Wire<'_>, parties: &[String], current: &[(String, String)], by: &str) -> Option<(String, String)> {
+    let named = |a: &str| a.eq_ignore_ascii_case(by);
+    if by.is_empty() || parties.iter().any(|p| named(p)) || current.iter().any(|(k, v)| named(k) || named(v)) {
+        return None;
+    }
+    let now = eravon_standard::chain::current(w.t, w.table, by).ok()?.value.to_ascii_lowercase();
+    (!named(&now)).then(|| (by.to_ascii_lowercase(), now))
 }
 
 pub fn dispute(data: &str, me: &str, w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Option<Dispute> {
@@ -195,7 +205,12 @@ pub fn dispute_keyed(data: &str, me: &str, keys: &[String], w: &Wire<'_>, r: &Ro
     let mine = |by: &str| keys.iter().any(|k| k.eq_ignore_ascii_case(by));
     let ours = o.map(|o| eravon_dispute::evidence::ours(data, me, o)).unwrap_or_default();
     ahead_stamps(w, std::iter::once(d.block).chain(v.events.iter().filter(|e| e.name == "Committed" || e.name == "DeliveryClaimed").map(|e| e.block)));
-    let roll = eravon_dispute::view::post_read(w, &r.instance, &r.case_id).ok().flatten();
+    let mut roll = eravon_dispute::view::post_read(w, &r.instance, &r.case_id).ok().flatten();
+    if let Some(p) = roll.as_mut() {
+        for by in v.events.iter().filter(|e| e.name == "Committed").filter_map(|e| e.args.get(1)).filter(|by| !mine(by) && !p.seats.iter().any(|(j, _)| j.eq_ignore_ascii_case(by))) {
+            p.current.extend(between_keys(w, &p.parties, &p.current, by));
+        }
+    }
     let party = |i: usize, by: &str| roll.as_ref().is_some_and(|p| stands_for(&p.parties, &p.current, i, by));
     let is_judge = |by: &str| by.eq_ignore_ascii_case(&v.judge) || roll.as_ref().is_some_and(|p| p.seats.iter().any(|(j, _)| j.eq_ignore_ascii_case(by)));
     let i_buy = keys.iter().any(|k| k.eq_ignore_ascii_case(&r.buyer));
@@ -341,6 +356,9 @@ mod tests {
         let current = [(buyer.clone(), now.clone()), (seller.clone(), seller.clone())];
         assert!(stands_for(&parties, &current, 0, &buyer) && stands_for(&parties, &current, 0, "0x0C"), "victim: a seller told a stranger submitted what the buyer did after a key change");
         assert!(stands_for(&parties, &current, 1, &seller) && !stands_for(&parties, &current, 1, &now));
+        let twice = [(buyer.clone(), now.clone()), (seller.clone(), seller.clone()), ("0x0a".to_string(), now.clone()), ("0x98".to_string(), "0x97".to_string())];
+        assert!(stands_for(&parties, &twice, 0, "0x0A") && !stands_for(&parties, &twice, 1, "0x0a"), "victim: a buyer who changed the key twice, told a stranger submitted what they did under the key between");
+        assert!(!stands_for(&parties, &twice, 0, "0x98"), "a key that came to another one is a stranger");
         assert!(!stands_for(&parties, &current, 0, "0x99") && !stands_for(&parties, &current, 1, "0x99"), "victim: a buyer told the other party submitted what a stranger did");
     }
 

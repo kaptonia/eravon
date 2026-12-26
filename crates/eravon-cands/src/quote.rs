@@ -110,7 +110,7 @@ pub fn lasts(lang: eravon_vault::lang::Lang, secs: u64) -> String {
 
 pub fn cells(chain: u64, q: &Quote, token: &str, all: &[(String, Option<u64>)], lang: eravon_vault::lang::Lang) -> Cells {
     use eravon_vault::lang::Key as K;
-    let w = if lang == eravon_vault::lang::Lang::Zh { &eravon_vault::tokens::ZH } else { &eravon_vault::tokens::EN };
+    let w = eravon_vault::lang::units(lang);
     let fill = |k: K, args: &[&str]| args.iter().enumerate().fold(say(lang, k).to_string(), |acc, (i, a)| acc.replace(&format!("{{{i}}}"), a));
     let decimals = decimals_in(all, token);
     let (abs_token, abs_decimals) = if q.fee_unit_is_zero() { (token.to_string(), decimals) } else { (q.fee_unit.clone(), decimals_in(all, &q.fee_unit)) };

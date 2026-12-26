@@ -269,7 +269,7 @@ pub fn view(sh: &crate::shell::Shell, lang: Lang) -> Option<View> {
         gl_rows.push(row(Key::CandsTabQuotes, eth(&o.buy)));
         gl_rows.push(row(Key::WlMinGet, eth(&o.least)));
         gl_rows.push(row(Key::GlServiceFee, filln_in(lang, Key::GlServiceFeeValue, &[&shown(lang, &o.fee.to_dec(), Some(dp))])));
-        gl_rows.push(row(Key::BoExpiry, eravon_orders::when::short(o.valid_to)));
+        gl_rows.push(row(Key::BoExpiry, super::figure::short_at(o.valid_to)));
         gl_rows.push(row(Key::FlowRoute, w(lang, Key::GlVia)));
     }
     if gl_on {
@@ -370,7 +370,7 @@ mod have_tests {
         let opened = vec![(USDC.to_string(), n("50000000"))];
         let kept = vec![eravon_watch::kept::Kept { id: "o-1".into(), instance: format!("0x{:040x}", 0xab), chain: 10, token: USDC.into(), deposit: Ok(n("120000000")) }];
         let v = crate::house::wallet::Vault { chain: 10, own: true, in_flight: Some(Ok(opened)), kept: if waiting { kept } else { Vec::new() }, ..Default::default() };
-        Wallet { purses: vec![crate::house::wallet::Purse { chain: 10, balances: Ok(b), formers: Vec::new() }], vaults: vec![(10, Ok(v))], ..Default::default() }
+        Wallet { purses: vec![crate::house::wallet::Purse { chain: 10, balances: Ok(b), formers: Vec::new(), unreached: None }], vaults: vec![(10, Ok(v))], ..Default::default() }
     }
 
     #[test]
@@ -410,7 +410,7 @@ pub fn card_rows(sh: &crate::shell::Shell, lang: Lang, verb: &str, args: &[(Stri
             let eth = |v: &U256| format!("{} ETH", shown(lang, &v.to_dec(), Some(k7::NATIVE_DECIMALS)));
             out.push((w(lang, Key::WlMinGet), eth(&o.least)));
             out.push((w(lang, Key::GlServiceFee), filln_in(lang, Key::GlServiceFeeValue, &[&shown(lang, &o.fee.to_dec(), dp)])));
-            out.push((w(lang, Key::BoExpiry), eravon_orders::when::short(o.valid_to)));
+            out.push((w(lang, Key::BoExpiry), super::figure::short_at(o.valid_to)));
         }
         Some(Err(e)) => out.push((w(lang, Key::WlMinGet), crate::house::refusal::line(lang, &e.name, &e.detail))),
         None => out.push((w(lang, Key::WlMinGet), w(lang, Key::DoingQuote))),

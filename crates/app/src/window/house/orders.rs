@@ -443,6 +443,7 @@ impl Win {
                 if watch.is_some() && !opened(r) {
                     let say = state_why(r, lang).unwrap_or_else(|| state_say(r, lang));
                     let lead = if crate::house::shown::order::state_busy(r) { Mark::Busy } else { tone_mark(state_tone(r)) };
+                    f.key(("order-state", r.chain_id, &r.instance));
                     f.info(ui, &t(crate::house::i18n::Key::SetZkState), card::Show::Mark(lead, &say));
                 }
                 rename = Self::party_row(ui, f, &t(crate::house::i18n::Key::IdSeatGrantee), &r.party, &r.label);
@@ -476,7 +477,7 @@ impl Win {
             self.overview_tail(ui, os, r);
             return;
         };
-        let (_, gap_row) = crate::house::orders::line(crate::house::coin::home(&self.shell.settings), &o);
+        let (_, gap_row) = crate::house::orders::line(r.chain_id, &o);
         let face_say = matches!(&os.open.face, Some(Ok(f)) if !f.say.is_empty() || f.redraw.is_some() || f.sweep.is_some()) || matches!(&os.open.face, Some(Err(_)));
         let pend = o.pending().zip(o.pending_at());
         let paste = has(eravon_orders::status::Act::PasteConfirm);
@@ -505,7 +506,7 @@ impl Win {
                                 }
                             }
                             None if o.note == eravon_watch::send::EXPIRED_NOTE && !o.expire_tx.is_empty() => {
-                                let amount = crate::house::coin::pair(crate::house::coin::home(&self.shell.settings), lang, &o.balance, eravon_watch::units::of(&o), &o.token).0;
+                                let amount = crate::house::coin::pair(r.chain_id, lang, &o.balance, eravon_watch::units::of(&o), &o.token).0;
                                 one(f, ui, &crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersExpiredDone, &[&amount, &eravon_orders::table::short(&o.buyer_payout), &eravon_orders::table::short(&o.expire_tx)]));
                             }
                             None if !opened(r) && state_why(r, lang).is_some() => {}
@@ -812,6 +813,15 @@ impl Win {
                 card::form(ui, |ui, f| {
                     f.info(ui, &t(crate::house::i18n::Key::SetZkState), card::Show::Text(&t(crate::house::i18n::Key::BoNotDelivered)));
                     f.info(ui, &t(crate::house::i18n::Key::OrdersColDeadline), card::Show::Mono(&day_or(dl.deadline)));
+                    if let Some(p) = &d.auto {
+                        use eravon_goods::goods::auto::State as S;
+                        let m = match p.state {
+                            S::Claimed | S::Closed => mark::Mark::Ok,
+                            S::Sending | S::Sent if matches!(p.why.as_str(), "" | "pending") => mark::Mark::Busy,
+                            _ => mark::Mark::Warn,
+                        };
+                        f.info(ui, &t(crate::house::i18n::Key::AutoTitle), card::Show::Mark(m, &eravon_home::notes::auto_said(p)));
+                    }
                     if crate::house::orders::acts(r).contains(&eravon_orders::status::Act::Deliver) {
                         deliver = f.act(ui, &t(crate::house::i18n::Key::OrdersDeliverKey), "", key::Key::new(&t(crate::house::i18n::Key::OrdersDeliverKey), Role::Guide).enabled(!r.past).why(&past_why(r.past, lang))).clicked();
                     }
@@ -882,7 +892,7 @@ impl Win {
             card::form(ui, |ui, f| {
                 f.info(ui, &t(crate::house::i18n::Key::OrdersKvDisputed), card::Show::Mono(&eravon_orders::when::minute(x.at)));
                 f.info(ui, &t(crate::house::i18n::Key::BoRuleBy), card::Show::Mono(&day_or(x.deadline)));
-                f.info(ui, &t(crate::house::i18n::Key::OrdersBuyerLf), card::Show::Text(&crate::house::orders::money(crate::house::coin::home(&self.shell.settings), lang, os.order.as_ref(), &x.lf)));
+                f.info(ui, &t(crate::house::i18n::Key::OrdersBuyerLf), card::Show::Text(&crate::house::orders::money(os.chain(), lang, os.order.as_ref(), &x.lf)));
             });
         });
         card::section(ui, &t(crate::house::i18n::Key::OrdersEvidence), "", |ui| {
@@ -949,6 +959,12 @@ impl Win {
                 card::form(ui, |ui, f| {
                     f.info(ui, &t(crate::house::i18n::Key::PlToBuyer), card::Show::Text(&pct_of(bps)));
                     f.info(ui, &t(crate::house::i18n::Key::BoExpiry), card::Show::Mono(&day_or(expiry)));
+                    if let Some(l) = &os.open.offer_link {
+                        if f.go(ui, &t(crate::house::i18n::Key::GoodsCopyLink), "", true, "").clicked() {
+                            ui.ctx().copy_text(l.clone());
+                            tell_copied(ui.ctx(), Some(l.clone()));
+                        }
+                    }
                     f.field(ui, &t(crate::house::i18n::Key::OrdersSigHint), None, None, |ui, _w| {
                         let ready = can && (!sig.trim().is_empty() || eravon_dispute::settle::takes_empty(eravon_dispute::settle::Paste::Settle { buyer_bps: bps, expiry }));
                         let (_typed, go) = width::line_then(ui, &mut sig, &t(crate::house::i18n::Key::OrdersSigHint), false, |ui| key::key(ui, &t(crate::house::i18n::Key::OrdersSigSettle), Role::Commit, ready).clicked());

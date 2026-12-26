@@ -176,9 +176,12 @@ pub fn groups(rows: Vec<Row>, order: &[u64]) -> Vec<Group> {
 }
 
 pub fn pieces_of(data: &str, me: &str, id: &str) -> Result<Vec<Row>, Fault> {
-    let all = list(data, me, "")?;
+    pieces_in(&list(data, me, "")?, id)
+}
+
+pub fn pieces_in(all: &[Row], id: &str) -> Result<Vec<Row>, Fault> {
     let gid = all.iter().find(|r| r.id == id).map(|r| r.group.clone()).ok_or_else(|| Fault::Missing(id.to_string()))?;
-    let mut set: Vec<Row> = all.into_iter().filter(|r| r.group == gid).collect();
+    let mut set: Vec<Row> = all.iter().filter(|r| r.group == gid).cloned().collect();
     set.sort_by_key(|r| (r.id != id, r.created));
     let mut out: Vec<Row> = Vec::new();
     for r in set {
@@ -369,7 +372,7 @@ pub fn save_group<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Dra
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn save_group_marked<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Draft, from: u64, chains: &[u64], every: bool, set: &[(u64, String)], cands_on: &[(u64, Vec<String>)], act: Act, bundle: Option<&str>) -> Result<(Vec<Done>, Plan), Fault> {
+pub fn save_group_marked<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Draft, from: u64, chains: &[u64], every: bool, set: &[(u64, String)], cands_on: &[(u64, Vec<String>)], act: Act, from_bundle: Option<&super::origin::Source>) -> Result<(Vec<Done>, Plan), Fault> {
     let first = make(from);
     let (lead_token, sets) = sets_of(first.data, from, &d.token, chains, set)?;
     let p = plan(first.data, first.me, lead, chains)?;
@@ -396,7 +399,7 @@ pub fn save_group_marked<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, 
         let given = sets.iter().find(|(x, _)| *x == chain).map(|(_, a)| a.clone());
         let own = given.clone().or_else(|| id.as_deref().and_then(|i| token_set(c.data, c.me, i)));
         let token = if chain == from { Some(crate::draft::fold_token(from, &lead_token)).filter(|t| !t.trim().is_empty()) } else { given };
-        c.mark = Some(Mark { group: group.clone().unwrap_or_default(), every, token, bundle: bundle.map(str::to_string) });
+        c.mark = Some(Mark { group: group.clone().unwrap_or_default(), every, token, from: from_bundle.cloned() });
         let mut dd = d.clone();
         dd.token = piece_token(c.data, from, chain, &lead_token, own.as_deref());
         if chain != from {

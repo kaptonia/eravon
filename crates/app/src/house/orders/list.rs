@@ -162,6 +162,11 @@ impl Orders {
         matches!(self.table, Some(Ok(_))) && self.unscanned.is_none()
     }
 
+    pub(crate) fn detail_behind(&self) -> bool {
+        let disputed = self.row().is_some_and(|r| r.status.as_ref().is_ok_and(|s| s.word == eravon_orders::status::Word::Disputed));
+        disputed && self.open.detail.as_ref().is_some_and(|d| d.dispute.is_none())
+    }
+
     pub(crate) fn readvance(&mut self, data: &str, addr: &str) {
         let (Some(r), true) = (self.row().cloned(), self.open.detail.is_some()) else { return };
         let Ok(w) = self.wire_sel(data, addr) else { return };
@@ -304,7 +309,7 @@ impl Orders {
             self.said = Some(Said::bad("E_DELIVER_ORIGINAL", crate::house::i18n::t(crate::house::i18n::Key::OrdersNoDelivery)));
             return;
         };
-        match deliver::save_originals(&d, dir) {
+        match eravon_cli::deskops::autodeliver::save_originals(data, addr, &o.id, &d, dir) {
             Ok(paths) => {
                 self.said = Some(Said::ok(crate::fill!(crate::house::i18n::Key::OrdersSavedN; paths.len().to_string())));
                 self.open.saved = Some(paths);
@@ -392,6 +397,15 @@ impl Orders {
     }
 
     pub fn paste(&mut self, data: &str, addr: &str, now: u64, ask: &super::PasteAsk, key: &Key, part: &dyn Fn(&Self)) {
+        let text = match eravon_cli::deskops::web::pasted(&ask.text) {
+            Ok(text) => text,
+            Err(e) => {
+                self.pasted = None;
+                self.said = Some(Said::bad(e.name(), e.detail()));
+                return;
+            }
+        };
+        let ask = &super::PasteAsk { text, ..ask.clone() };
         if eravon_cli::deskops::batch::is_batch(&ask.text) && ask.docs.is_none() {
             let singles = match eravon_cli::deskops::batch::singles(&ask.text) {
                 Ok(s) => s,
@@ -455,6 +469,7 @@ impl Orders {
         let why = match fresh.state {
             State::Ready if fresh.note == eravon_watch::send::OPEN_OFF_NOTE => Some(crate::house::i18n::Key::OrdersWhyOpenOff),
             State::Ready if fresh.note == eravon_watch::limit::LIMIT_FULL_SAYS => Some(crate::house::i18n::Key::OrdersLimitFull),
+            State::Ready if fresh.note == eravon_watch::limit::AUTO_OUT_SAYS => Some(crate::house::i18n::Key::AutoOut),
             State::DepositShort => Some(crate::house::i18n::Key::OrdersWhyDeposit),
             _ => None,
         };
@@ -481,6 +496,7 @@ impl Orders {
         }
         self.open.todo = todo::stored(&o);
         self.open.offer = settle::remembered(&o).map(|(b, e, _)| (b, e));
+        self.open.offer_link = settle::link_kept(&o, crate::house::desk::wall_now());
         self.order = Some(o);
     }
 
@@ -746,6 +762,30 @@ pub(crate) fn home_views(data: &str, addr: &str) -> Vec<(u64, String, Option<std
 
 #[cfg(test)]
 mod reread_tests {
+    #[test]
+    fn an_order_that_turned_disputed_is_behind_until_its_dispute_is_read() {
+        use eravon_orders::detail as d;
+        let mut row = crate::house::shown::order::tests_row(false);
+        row.instance = "0x00000000000000000000000000000000000000b1".into();
+        row.status = Ok(eravon_orders::status::Status::of(eravon_orders::status::Word::Disputed));
+        let detail = |dispute: Option<d::Dispute>| super::DetailView {
+            overview: d::Overview { judge: d::Judge { addr: String::new(), state: "" }, placed: String::new(), terms: d::Terms::Missing },
+            delivery: d::Delivery { done: false, at: 0, note: String::new(), files: Ok(Vec::new()), held: false, tx: String::new(), deadline: 0, hand_over: None },
+            dispute,
+            record: Ok(Vec::new()),
+            fee: d::Fee::default(),
+            chosen: None,
+            advance: None,
+            auto: None,
+        };
+        let on = |row: &super::Row, dispute: Option<d::Dispute>| super::Orders { sel: Some(row.instance.clone()), table: Some(Ok(vec![row.clone()])), open: super::Open { detail: Some(detail(dispute)), ..Default::default() }, ..Default::default() };
+        let read = d::Dispute { at: 1, deadline: 2, lf: "3".into(), evidence: Vec::new() };
+        assert!(on(&row, None).detail_behind(), "victim: a seller with days to answer a refund request, on a page headed disputed with no dispute tab and no place to submit evidence");
+        assert!(!on(&row, Some(read)).detail_behind());
+        row.status = Ok(eravon_orders::status::Status::of(eravon_orders::status::Word::AwaitConfirm));
+        assert!(!on(&row, None).detail_behind(), "an order without a dispute is not read again for one");
+    }
+
     #[test]
     fn reading_the_open_order_again_reads_its_seat_face_with_it() {
         let data = std::env::temp_dir().join(format!("eravon-reread-face-{}", std::process::id())).display().to_string();

@@ -72,7 +72,7 @@ class Host(private val app: Context) : Listener {
             try {
                 zone()
                 proxy()
-                val e = Engine.start(dirs.home.path, dirs.outbox.path, null, null, now(), this)
+                val e = Engine.start(dirs.home.path, dirs.outbox.path, Words.system(), null, now(), this)
                 engine = e
                 runCatching { Watch.resume(app, e) }.onFailure { x -> main.post { ui.say(w("PhoneWatchFailed"), x.message ?: "", bad = true) } }
                 turnHere(e)
@@ -219,7 +219,7 @@ class Host(private val app: Context) : Listener {
         val keyWaiting = if (ui.key.waiting) e.keyWaiting() else null
         val shown = if (ui.wiz.wordsOpen) e.shownWords() else emptyList()
         main.post {
-            Words.lang = vault.optString("lang", "zh")
+            Words.lang = vault.optString("lang", "en")
             ui.vault = vault
             ui.shell = shell
             ui.wizard = wizard

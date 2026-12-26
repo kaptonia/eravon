@@ -8,7 +8,6 @@ use crate::seam;
 pub enum Layer {
     Manual,
     Pointer,
-    Legacy,
     Default,
 }
 
@@ -17,7 +16,6 @@ impl Layer {
         match self {
             Layer::Manual => seam::L_MANUAL,
             Layer::Pointer => seam::L_POINTER,
-            Layer::Legacy => seam::L_LEGACY,
             Layer::Default => seam::L_DEFAULT,
         }
     }
@@ -55,8 +53,8 @@ pub fn read_pointer(bytes: &[u8], folder: &std::path::Path) -> Option<String> {
     plain.then(|| folder.join(p).to_string_lossy().into_owned())
 }
 
-fn pointer_target(home: &str) -> R<Option<(String, Result<String, String>)>> {
-    let p = seam::pointer_path(home);
+fn pointer_target(folder: &str) -> R<Option<(String, Result<String, String>)>> {
+    let p = seam::pointer_path(folder);
     let bytes = match atomic::read_file(&p) {
         Ok(b) => b,
         Err(eravon_store::fault::Fault::Missing(_)) => return Ok(None),
@@ -76,7 +74,15 @@ pub fn discover(home: &str, manual: Option<&str>) -> R<Link> {
         }
     }
 
-    if let Some((pointer, read)) = pointer_target(home)? {
+    let folder = match seam::data_folder(home) {
+        Ok(f) => f,
+        Err(typed) => {
+            looked.push((typed, format!("{} 该是一个绝对路径", eravon_literals::literals::ZIKARON_DATA_ENV)));
+            return Err(Absent::NotConnected { looked }.into());
+        }
+    };
+
+    if let Some((pointer, read)) = pointer_target(&folder)? {
         let (at, stand) = match read {
             Ok(at) => {
                 let s = stands(&at)?;
@@ -95,15 +101,7 @@ pub fn discover(home: &str, manual: Option<&str>) -> R<Link> {
         }
     }
 
-    let legacy = seam::legacy_dir(home);
-    if std::path::Path::new(&legacy).is_dir() {
-        match stands(&legacy)? {
-            Stand::Yes => return Ok(Link { at: legacy, layer: Layer::Legacy }),
-            Stand::No(why) => looked.push((legacy, why)),
-        }
-    }
-
-    let d = seam::default_dir(home);
+    let d = seam::default_dir(&folder);
     match stands(&d)? {
         Stand::Yes => Ok(Link { at: d, layer: Layer::Default }),
         Stand::No(why) => {
@@ -130,38 +128,53 @@ mod tests {
         std::fs::write(&p, format!("{{\"{}\":\"{}\",\"{}\":[]}}", seam::F_FORM, seam::form(), seam::F_KITS)).expect("index");
     }
 
+    fn base(home: &str) -> String {
+        let b = seam::folder_from(home, None).expect("the folder ZIKARON keeps for this home");
+        std::fs::create_dir_all(&b).expect("base");
+        b
+    }
+
     #[test]
-    fn the_older_directory_sits_between_the_pointer_and_the_default() {
-        let home = scratch("legacy");
-        standing(&seam::default_dir(&home));
-        assert_eq!(discover(&home, None).expect("default").layer, Layer::Default);
-        let legacy = seam::legacy_dir(&home);
-        assert!(legacy.ends_with(&["Library", "Application Support", "ZIKARON"].join(std::path::MAIN_SEPARATOR_STR)));
-        std::fs::create_dir_all(&legacy).expect("legacy, not standing");
-        assert_eq!(discover(&home, None).expect("default still").layer, Layer::Default);
-        standing(&legacy);
-        assert_eq!(discover(&home, None).expect("legacy"), Link { at: legacy.clone(), layer: Layer::Legacy });
-        let there = format!("{home}/elsewhere");
-        standing(&there);
-        std::fs::write(seam::pointer_path(&home), format!("{there}\n")).expect("pointer");
-        assert_eq!(discover(&home, None).expect("pointer"), Link { at: there, layer: Layer::Pointer });
+    fn a_folder_an_older_zikaron_left_is_not_read_whether_it_stands_or_is_broken() {
+        let home = scratch("older");
+        let now = seam::default_dir(&base(&home));
+        standing(&now);
+        let older = ["Library", "Application Support", "ZIKARON"].iter().fold(std::path::PathBuf::from(&home), |p, s| p.join(s)).to_string_lossy().into_owned();
+        standing(&older);
+        let link = Link { at: now, layer: Layer::Default };
+        assert_eq!(discover(&home, None).expect("the one in use"), link, "victim: a user shown the packages of a ZIKARON long since updated");
+        std::fs::write(seam::index_path(&older), "x").expect("broken");
+        assert_eq!(discover(&home, None).expect("the one in use"), link, "victim: a user whose packages are all out of reach because an old file is broken");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_folder_is_the_one_zikaron_itself_keeps() {
+        let home = scratch("folder");
+        let there = std::path::Path::new(&home).join("named").to_string_lossy().into_owned();
+        assert_eq!(seam::folder_from(&home, Some(there.clone().into())), Ok(there), "victim: a user who set ZIKARON_DATA, told ZIKARON is not connected");
+        assert_eq!(seam::folder_from(&home, Some("named".into())), Err("named".to_string()), "ZIKARON takes no relative folder either");
+        let own = seam::folder_from(&home, None);
+        assert_eq!(seam::folder_from(&home, Some(Default::default())), own, "set to nothing is not set");
+        let want = if cfg!(windows) { ["AppData", "Local", "ZIKARON"].iter().fold(std::path::PathBuf::from(&home), |p, s| p.join(s)) } else { std::path::PathBuf::from(&home) };
+        assert_eq!(own, Ok(want.to_string_lossy().into_owned()), "victim: a Windows user, told ZIKARON is not connected");
         let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
     fn a_pointer_of_any_other_shape_is_stale_never_a_fallback() {
         let home = scratch("shape");
-        standing(&seam::default_dir(&home));
-        standing(&seam::legacy_dir(&home));
+        let folder = base(&home);
+        standing(&seam::default_dir(&folder));
         let there = format!("{home}/elsewhere");
         standing(&there);
         for bad in [String::new(), "relative\n".into(), there.clone(), format!("{there}\n\n"), format!("{there}\r\n"), format!(" {there}\n"), format!("{there}\n{there}\n")] {
-            std::fs::write(seam::pointer_path(&home), &bad).expect("pointer");
+            std::fs::write(seam::pointer_path(&folder), &bad).expect("pointer");
             let e = discover(&home, None).expect_err(&format!("{bad:?}"));
             let named = if cfg!(windows) && bad.starts_with(' ') { "E_ZK_IO" } else { "E_ZK_POINTER_STALE" };
             assert_eq!(e.name(), named, "{bad:?}");
         }
-        std::fs::write(seam::pointer_path(&home), b"\xff\n").expect("pointer");
+        std::fs::write(seam::pointer_path(&folder), b"\xff\n").expect("pointer");
         assert_eq!(discover(&home, None).expect_err("not utf-8").name(), "E_ZK_POINTER_STALE");
         let _ = std::fs::remove_dir_all(&home);
     }

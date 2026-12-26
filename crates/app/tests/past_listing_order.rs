@@ -174,3 +174,47 @@ fn an_order_signed_and_not_opened_is_shown_without_asking_its_logs() {
     let asked = |n: &Node| n.questions.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(m, q)| m == "eth_getLogs" && q.to_ascii_lowercase().contains(&instance)).count();
     assert_eq!((asked(&n), asked(&idx)), (0, 0), "victim: a buyer opening one signed order not opened yet, waiting minutes while public nodes are read from the chain's first block");
 }
+
+fn pay_to(h: &Home, n: &Node, now: &str, to: &str) -> Ran {
+    h.run(&["buyer-pay", "--data", h.data_s(), "--writer", "t", "--now", now, "--passcode", common::PIN, "--endpoint", &n.url, "--chain", SEPOLIA, "--to", to, "--token", common::TOKEN, "--amount", common::AMOUNT, "--wait", "1", "--send", "true"], |_| {})
+}
+
+#[test]
+fn an_order_past_its_opening_time_is_not_paid_though_only_its_address_is_given() {
+    let h = Home::new("late-order");
+    let n = node();
+    import(&h, &n, "now", k7::STANDARD_TABLE.logic);
+    let bytes = pack(k7::STANDARD_TABLE.logic, &h.address);
+    let instance = k1::canon::accept(&bytes).expect("canonical").get("instance").and_then(Value::as_str).expect("its address").to_string();
+    for (now, late) in [(NOW_INT + 59, false), (NOW_INT + 60, true), (NOW_INT + 3_600, true)] {
+        let r = pay_to(&h, &n, &now.to_string(), &instance);
+        assert_eq!(r.get("downToken") == "E_ORDER_LATE", late, "victim: a buyer whose money goes to an order nobody can open any more (at {now}): {} {}", r.text, r.err);
+        assert!(!late || (r.code == 1 && n.broadcasts() == 0), "{}", r.text);
+    }
+    let r = pay_to(&h, &n, &(NOW_INT + 3_600).to_string(), common::TO);
+    assert_ne!(r.get("downToken"), "E_ORDER_LATE", "an address this device has no order for is paid as before: {}", r.text);
+}
+
+#[test]
+fn a_number_whose_order_may_hold_money_is_not_given_to_another_order() {
+    let h = Home::new("reused-id");
+    let n = node();
+    let put = |tag: &str, logic: &str| {
+        let path = h.root.join(format!("{tag}.json"));
+        std::fs::write(&path, pack(logic, &h.address)).expect("the pack file");
+        h.run(&["buyer-import", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", common::PIN, "--endpoint", &n.url, "--chain", SEPOLIA, "--id", "x", "--pack", path.to_str().expect("utf-8")], |_| {})
+    };
+    let says = |call: &str, waiting: u64| n.set(common::Scene { chain: Some(k7::TRIAL_SEPOLIA.chain_id), call: Some(call.into()), pending: Some(waiting), ..common::Scene::default() });
+    let word = |x: u64| format!("{x:064x}");
+    assert_eq!(put("first", k7::STANDARD_TABLE.logic).code, 0);
+    assert_eq!(put("same", k7::STANDARD_TABLE.logic).code, 0, "the same order may be written again");
+    for (call, waiting, why) in [(word(5), 0, "已收到付款"), (word(0), 1, "在途")] {
+        says(&call, waiting);
+        let r = put("other", k7::TRIAL_SEPOLIA.logic);
+        assert_eq!((r.code, r.get("downToken")), (1, "E_ORDER_ID_HELD".to_string()), "victim: a buyer whose paid order leaves this device, so it can be neither cancelled nor found: {} {}", r.text, r.err);
+        assert!(r.get("detail").contains(why), "{}", r.text);
+    }
+    says(&word(0), 0);
+    let r = put("other", k7::TRIAL_SEPOLIA.logic);
+    assert_eq!(r.code, 0, "a number whose order never got money is free again: {} {}", r.text, r.err);
+}

@@ -94,6 +94,7 @@ pub fn listed(v: Vec<Note>) -> Vec<Note> {
 }
 
 pub const RELIST: &str = "relist";
+pub const AUTO_OUT: &str = "auto-out";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Goods {
@@ -188,7 +189,11 @@ fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Res
         }
         let day = |t: u64| eravon_orders::when::day(t);
         match word {
-            Some(Word::AwaitDelivery) => out.push(note(Kind::Deliver, &name, &r.instance, fill2(Key::HomeNoteDeliver, &name, &day(r.deadline)), r.deadline)),
+            Some(Word::AwaitDelivery) => {
+                let say = fill2(Key::HomeNoteDeliver, &name, &day(r.deadline));
+                let stuck = eravon_orders::detail::order_of(data, me, r).and_then(|o| eravon_goods::goods::auto::plan(data, me, &o.id).ok().flatten()).filter(|p| !p.state.over()).map(|p| auto_said(&p));
+                out.push(note(Kind::Deliver, &name, &r.instance, stuck.map_or(say.clone(), |why| fill2(Key::AutoNoteLateN, &say, &why)), r.deadline))
+            }
             Some(Word::Disputed) => disputed(&mut out, &name, r),
             Some(Word::AwaitRedraw) => out.push(note(Kind::Redraw, &name, &r.instance, fill2(Key::HomeNoteRedraw, &name, &day(r.deadline)), r.deadline).waiting()),
             Some(w @ (Word::DeliveryOverdue | Word::ConfirmPassed | Word::JudgeOverdue)) => out.push(overdue(r.chain_id, w, &name, &r.instance, r.deadline)),
@@ -218,11 +223,31 @@ fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Res
         let say = match g.why.as_str() {
             "expiring" => fill2(Key::HomeNoteLinkExpiring, &g.name, &eravon_orders::when::day(g.expiry)),
             "post" => fill1(Key::HomeNoteLinkPost, &g.name),
+            AUTO_OUT => fill1(Key::AutoNoteOut, &g.name),
             _ => fill1(Key::HomeNoteLinkResign, &g.name),
         };
         out.push(note_on(0, Kind::Link, &g.id, "", say, g.expiry));
     }
     Ok(out)
+}
+
+pub fn auto_said(p: &eravon_goods::goods::auto::Plan) -> String {
+    use eravon_goods::goods::auto::State as S;
+    let key = match (p.state, p.why.as_str()) {
+        (S::Claimed, _) => Key::AutoClaimed,
+        (S::Closed, _) => Key::AutoClosed,
+        (S::Out, _) => Key::AutoOut,
+        (_, "late") => Key::AutoLate,
+        (_, "closed") => Key::AutoBuyerClosed,
+        (S::Waiting, _) => Key::AutoWaitBuyer,
+        (S::Sent, "" | "pending") => Key::AutoSent,
+        (S::Sending, "") => Key::AutoSending,
+        (_, "relayDown") => Key::AutoRelay,
+        (_, why) if why.starts_with("E_MSG_NOT_SET_UP") || why.starts_with("E_MSG_OFF") => Key::AutoSelfOff,
+        (_, why) if why.starts_with("files") => Key::AutoFiles,
+        (_, why) => return fill1(Key::AutoUnsentN, why.split(':').next().unwrap_or_default()),
+    };
+    t(key).to_string()
 }
 
 pub fn unread(chain: u64, name: &str, instance: &str, token: &str, detail: &str, fill: impl Fn(Key, &[&str]) -> String) -> Note {
@@ -263,7 +288,7 @@ pub fn notes(w: &Wire<'_>, data: &str, me: &str, t: &Result<Table, Why>, goods: 
     };
     let mut v = gather(w, data, me, t, goods)?;
     if let Some((token, detail)) = unread {
-        v.push(chain_unread(w.chain_id, &token, &detail, filln));
+        v.extend(chain_unread(w.chain_id, &token, &detail, filln));
     }
     Ok(dedupe(v))
 }
@@ -272,8 +297,8 @@ pub fn chain_name(chain: u64) -> String {
     eravon_literals::constants::order_prefix(chain)
 }
 
-pub fn chain_unread(chain: u64, token: &str, detail: &str, fill: impl Fn(Key, &[&str]) -> String) -> Note {
-    unread(chain, &chain_name(chain), "", token, detail, fill)
+pub fn chain_unread(chain: u64, token: &str, detail: &str, fill: impl Fn(Key, &[&str]) -> String) -> Option<Note> {
+    Some(unread(chain, &chain_name(chain), "", token, detail, fill))
 }
 
 fn record_id(key: &str) -> String {
@@ -426,6 +451,34 @@ mod tests {
     }
 
     #[test]
+    fn what_holds_an_automatic_delivery_back_is_said_in_words() {
+        use eravon_goods::goods::auto::{Plan, State as S};
+        let in_either = |k: Key, arg: &str, said: &str| {
+            let (zh, en) = eravon_vault::lang::both(k);
+            [zh, en].iter().any(|w| w.replace("{0}", arg) == said)
+        };
+        for (state, why, key, arg) in [
+            (S::Waiting, "notSetUp", Key::AutoWaitBuyer, ""),
+            (S::Out, "", Key::AutoOut, ""),
+            (S::Sent, "pending", Key::AutoSent, ""),
+            (S::Sending, "", Key::AutoSending, ""),
+            (S::Sent, "late", Key::AutoLate, ""),
+            (S::Sending, "relayDown", Key::AutoRelay, ""),
+            (S::Sent, "E_CHAIN_TRANSPORT: http://node timed out", Key::AutoUnsentN, "E_CHAIN_TRANSPORT"),
+        ] {
+            let said = auto_said(&Plan { state, why: why.into(), ..Plan::default() });
+            assert!(in_either(key, arg, &said), "victim: a seller shown a node's raw answer, or the wrong reason: {why} said as {said}");
+        }
+        let g = Goods { id: "p1".into(), name: "模板".into(), why: AUTO_OUT.into(), expiry: 2 };
+        let t0 = eravon_chain::transport::Auto::web_roots().expect("a transport");
+        let nodes = eravon_chain::endpoints::Table::new(1, vec!["http://127.0.0.1:9".into()]).expect("a table");
+        let w = Wire { t: &t0, table: &nodes, chain_id: 1, logic: "", registries: &[] };
+        let none = Table { rows: Vec::new(), foreign: 0, agreement: String::new(), unscanned: None };
+        let n = gather(&w, "", "", &none, &[g]).expect("notes");
+        assert!(n.len() == 1 && n[0].act && in_either(Key::AutoNoteOut, "模板", &n[0].say), "victim: a seller whose product went off sale and was not told: {n:?}");
+    }
+
+    #[test]
     fn a_sellers_order_whose_state_cannot_be_read_is_a_note_and_never_vanishes() {
         let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
         let nodes = eravon_chain::endpoints::Table::new(31_337, vec!["http://127.0.0.1:9".into()]).expect("a table");
@@ -500,7 +553,7 @@ mod tests {
     fn a_chain_not_read_is_named_as_its_orders_name_it() {
         for chain in [1, 10, 8453, 11_155_111, 31_337] {
             let order = eravon_literals::constants::order_number(chain, &format!("0x{}", "ab".repeat(20)));
-            let unread = chain_unread(chain, "E_CHAIN_TRANSPORT", "down", |_, a| a.join("|"));
+            let unread = chain_unread(chain, "E_CHAIN_TRANSPORT", "down", |_, a| a.join("|")).expect("named");
             let named = unread.say.split('|').next().unwrap_or_default().to_string();
             assert!(order.starts_with(&format!("{named} \u{b7} ")), "victim: one who sees {named} beside {order} on the same page and cannot tell they are one chain");
         }

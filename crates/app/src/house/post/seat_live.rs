@@ -446,6 +446,43 @@ fn a_proof_and_a_sign_in_asked_through_the_desktop_wait_for_the_person_whatever_
     }
 }
 
+#[test]
+fn a_consent_asked_through_the_desktop_goes_as_a_send_does_and_waits_on_its_own_card_when_sends_queue() {
+    if !alone(&name("a_consent_asked_through_the_desktop_goes_as_a_send_does_and_waits_on_its_own_card_when_sends_queue"), FLAG) {
+        return;
+    }
+    let mut s = Door::open("consent-door", Seat::Buyer);
+    s.ready_to_send();
+    s.quiet();
+    let me = s.d.b.me.to_ascii_lowercase();
+    let back = eravon_terms::form::b64url_encode(b"https://market.example/broker");
+    let link = |by: &str| format!("eravon://consent?c=1&a={me}&r=0x{}&b=0x{}&back={back}", "d1".repeat(32), by.repeat(32));
+    let sent = s.d.chain.sent();
+    let now = NOW.to_string();
+    let now = now.as_str();
+    let v = s.ask("consent-send", &[("link", &link("d2")), ("wait", "60"), ("now", now)]);
+    assert_eq!((flag(&v, "ok"), word(&v, "from"), s.d.chain.sent()), (Some(true), me.clone(), sent + 1), "sent at once, as any other send is: {v:?}");
+    assert!(word(&v, "back").ends_with(&format!("eravon_status=consent_sent&eravon_tx={}", word(&v, "tx"))), "{v:?}");
+    assert!(eravon_wallet::tx::list(&s.d.b.data, &me).expect("the list").iter().any(|x| x.hash == word(&v, "tx") && x.kind == "consent"), "victim: a broker who cannot find what a command sent");
+    s.queue_only();
+    let l = link("d3");
+    let told = s.put("consent-send", &[("link", &l), ("wait", "60"), ("now", now)]);
+    s.until("its card has its fee", |sh| crate::house::approve::awaiting(sh).is_some() && sh.desk.web_consent.as_ref().is_some_and(|u| u.fee.is_some()));
+    assert!(!told.done() && s.d.chain.sent() == sent + 1, "nothing goes before the person agrees");
+    let q = crate::house::approve::awaiting(&s.sh).cloned().expect("waiting");
+    let (asked, held) = crate::house::consent::asked(&s.sh, &q.verb, &q.args).expect("its own card");
+    let shown = crate::house::consent::shown(&s.sh, &asked);
+    assert_eq!((asked.site.as_str(), held.address.as_str(), asked.by.as_str(), shown.ready), ("market.example", me.as_str(), format!("0x{}", "d3".repeat(32)).as_str(), true));
+    crate::house::approve::approve(&mut s.sh);
+    let v = s.answered(told);
+    assert_eq!((flag(&v, "ok"), s.d.chain.sent()), (Some(true), sent + 2), "{v:?}");
+    let l = link("d4");
+    let told = s.put("consent-send", &[("link", &l), ("wait", "60"), ("now", now)]);
+    s.until("the card stands", |sh| crate::house::approve::awaiting(sh).is_some());
+    crate::house::approve::decline(&mut s.sh);
+    assert_eq!((s.refused(told), s.d.chain.sent()), ("E_APP_DENIED".to_string(), sent + 2), "declined, nothing is sent");
+}
+
 fn paying(tag: &str) -> Door {
     let mut s = Door::open(tag, Seat::Buyer);
     s.ready_to_send();
@@ -500,4 +537,97 @@ fn a_link_paid_through_the_door_while_the_window_is_paying_is_refused_by_name() 
     let v = s.ask("link-pay", &[("link", &link), ("send", "true")]);
     let _ = go.send(());
     assert_eq!((flag(&v, "ok"), word(&v, "downToken")), (Some(false), "E_IN_FLIGHT".into()), "{v:?}");
+}
+
+#[test]
+fn asking_for_a_refund_reads_the_stage_of_the_case_and_none_of_its_records() {
+    if !alone(&name("asking_for_a_refund_reads_the_stage_of_the_case_and_none_of_its_records"), FLAG) {
+        return;
+    }
+    let d = super::evidence_live::Desk::new("refund-stage", Seat::Buyer);
+    let (data, me) = (&d.b.data, &d.b.me);
+    let w = crate::house::orders::wire_on(data, me, 1).expect("a wire");
+    let _a = eravon_chain::action::open(None);
+    let case = facts::load_case(data, me, Some(1), INSTANCE).expect("the case").case_id;
+    let asked = |f: &dyn Fn() -> Result<(), (String, String)>| {
+        d.chain.on(|t| t.logs.clear());
+        let got = f();
+        (got, d.chain.on(|t| t.logs.len()))
+    };
+    let (stage, n) = asked(&|| eravon_dispute::refund::dispute_open(&crate::house::orders::sw(&w), INSTANCE, &case));
+    assert!(stage.is_err_and(|(n, _)| n == "E_DISPUTE_WINDOW"), "this case is past asking");
+    assert_eq!(n, 0, "victim: a buyer whose refund is refused because a node will not hand over the records of a case, and the window runs out");
+    let (_, n) = asked(&|| eravon_cli::after_company::refund_fee(&w, INSTANCE, &case, me).map(|_| ()));
+    assert_eq!(n, 0, "nor does the fee need them");
+}
+
+#[test]
+fn showing_an_order_from_the_command_line_reads_its_records_from_the_block_the_case_opened_in() {
+    if !alone(&name("showing_an_order_from_the_command_line_reads_its_records_from_the_block_the_case_opened_in"), FLAG) {
+        return;
+    }
+    let d = super::evidence_live::Desk::new("show-from", Seat::Buyer);
+    let (data, block) = (d.b.data.clone(), 1_000_000);
+    d.chain.on(|t| (t.opened, t.mined) = (Some(block), block + 100));
+    let now = NOW.to_string();
+    let flags = eravon_cli::shared::Flags::named(&[("instance", INSTANCE), ("data", &data), ("writer", "t"), ("now", &now), ("passcode", super::bench::PIN)]);
+    let v = eravon_cli::buyer::run("show", &flags).expect("shown");
+    let said = String::from_utf8_lossy(&eravon_literals::json::write(&v)).into_owned();
+    assert!(said.contains("\"history\":[{") && said.contains("Opened"), "{said}");
+    let from: Vec<u64> = d.chain.on(|t| t.logs.iter().filter(|b| b.contains(INSTANCE)).filter_map(|b| b.split("\"fromblock\":\"0x").nth(1)?.split('"').next().and_then(|x| u64::from_str_radix(x, 16).ok())).collect());
+    let w = crate::house::orders::wire_on(&data, &d.b.me, 1).expect("a wire");
+    let first = eravon_chain::read::instance_from(&w.table, block);
+    assert!(!from.is_empty() && first > 0 && from.iter().all(|b| *b >= first), "victim: a buyer with no log index whose order is refused because its records are asked for from the chain's first block: {from:?}, opened at {block}");
+}
+
+#[test]
+fn a_delivery_claimed_and_not_yet_in_a_block_is_kept_for_the_judge() {
+    if !alone("house::post::seat_live::a_delivery_claimed_and_not_yet_in_a_block_is_kept_for_the_judge", FLAG) {
+        return;
+    }
+    let mut s = Door::open("claim-held", Seat::Seller);
+    let (case, me) = (format!("0x{:0>64}", "7"), s.d.b.me.clone());
+    let at = {
+        use eravon_literals::constants as c;
+        use eravon_terms::derive as d;
+        d::create2(c::PUBLIC_DEPLOYER, &eravon_standard::order::b32_of("case", &case).expect("a case id"), &d::keccak(&d::initcode(c::STANDARD_TABLE.logic))).to_ascii_lowercase()
+    };
+    s.d.chain.on(|t| (t.phase, t.placed) = (Some(1), Some(at.clone())));
+    s.d.chain.hold();
+    let work = s.d.b.root.join("work");
+    std::fs::create_dir_all(&work).expect("a folder");
+    std::fs::write(work.join("work.txt"), b"the work").expect("a file");
+    s.ready_to_send();
+    let said = s.ask("claim", &[("address", &me), ("instance", &at), ("case", &case), ("manifest-dir", &work.display().to_string()), ("send", "true"), ("wait", "1"), ("now", &NOW.to_string())]);
+    assert_eq!(s.d.chain.sent(), 1, "one transaction left: {said:?}");
+    let kept = eravon_dispute::outbox::list(&s.d.b.data, &s.d.b.me).expect("the outbox");
+    assert_eq!(kept.iter().map(|x| (x.from.as_str(), x.state.as_str())).collect::<Vec<_>>(), vec![("delivery", "held")], "victim: a seller whose claim was slow to land, and whose files never reach the judge once it is disputed: {said:?}");
+}
+
+#[test]
+fn a_delivery_kept_at_signing_goes_to_the_judge_only_once_the_chain_took_the_claim() {
+    if !alone("house::post::seat_live::a_delivery_kept_at_signing_goes_to_the_judge_only_once_the_chain_took_the_claim", FLAG) {
+        return;
+    }
+    let mut s = opened("claim-judged", Seat::Seller);
+    let work = s.d.b.root.join("work");
+    std::fs::create_dir_all(&work).expect("a folder");
+    std::fs::write(work.join("work.txt"), b"the work").expect("a file");
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    let (items, origins) = eravon_dispute::evidence::items("", None, None, Some(&work.display().to_string())).expect("the files");
+    let sheet = eravon_dispute::evidence::sheet_for(items, origins, &me, INSTANCE, &kept(&s).case_id, 1, &format!("0x{}", "ee".repeat(20)), None).expect("a manifest");
+    let held = eravon_dispute::seal::held(&sheet.origins, &sheet.bytes).expect("the originals read");
+    let x = eravon_dispute::outbox::hold_delivery(&data, crate::house::seam::WRITER, NOW, &me, INSTANCE, 1, &kept(&s).case_id, &held).expect("held as it is signed");
+    let now = |s: &Door| eravon_dispute::outbox::list(&s.d.b.data, &s.d.b.me).expect("the outbox").into_iter().find(|y| y.id == x.id).expect("the record");
+    for _ in 0..2 {
+        read_round(&mut s);
+        s.quiet();
+    }
+    assert_eq!((now(&s).state.as_str(), now(&s).why.as_str()), ("held", ""), "victim: a judge handed a delivery the chain never took");
+    s.d.chain.on(|t| t.claims.push(x.manifest.clone()));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    while now(&s).state == "held" {
+        assert!(std::time::Instant::now() < end, "victim: a seller whose claim landed late and whose files never leave for the judge: {:?}", now(&s).why);
+        read_round(&mut s);
+    }
 }

@@ -117,7 +117,7 @@ fn withdraw_why(home: &[u64], coin: Option<&str>, from: u64, to: u64) -> Option<
     let lane = eravon_literals::ethbridge::withdraw_lane(from, to)?;
     match coin {
         Some(c) if from == eravon_literals::ethbridge::OP_WITHDRAW.from && c.eq_ignore_ascii_case(k7::OP_USDT0) => return Some(Why::Usdt0),
-        Some(c) if !lane.takes(c) => return Some(Why::NoLane),
+        Some(c) if !eravon_wallet::withdraw::lane_takes(&lane, c) => return Some(Why::NoLane),
         _ => {}
     }
     (!home.contains(&to)).then_some(Why::AddTo(to))
@@ -569,7 +569,7 @@ fn gasless_view(sh: &crate::shell::Shell, lang: Lang, r: &wf::Row) -> RowView {
     let gate = sh.write_why(crate::house::shell::Write::Chain(f.from)).or_else(|| busy.then(String::new));
     let cancel = || KeyView { act: "cancel", word: t(Key::BoActCancel), step: Step::WlSwapCancel, args: vec![("flow", f.id.clone()), ("send", "true".into())], primary: false, why: gate.clone() };
     let resubmit = || KeyView { act: "next", word: t(Key::GlResubmit), step: Step::FlowNext, args: vec![("flow", f.id.clone()), ("send", "true".into())], primary: true, why: gate.clone() };
-    let until = f.kept(eravon_wallet::gasless::KEEP_VALID_TO).and_then(|x| x.parse::<u64>().ok()).map(eravon_orders::when::short).unwrap_or_default();
+    let until = f.kept(eravon_wallet::gasless::KEEP_VALID_TO).and_then(|x| x.parse::<u64>().ok()).map(crate::house::shown::figure::short_at).unwrap_or_default();
     let bought = f.kept(eravon_wallet::gasless::KEEP_BOUGHT).map(|b| eravon_literals::units::pair(b, Some(k7::NATIVE_DECIMALS), Some("ETH"), crate::house::coin::words(lang)).0).unwrap_or_default();
     let mut keys = Vec::new();
     let (sub, mark) = match (&r.state, &r.unread) {
@@ -602,7 +602,7 @@ fn withdraw_view(sh: &crate::shell::Shell, lang: Lang, r: &wf::Row) -> RowView {
     let gate = if unheld { Some(filln_in(lang, Key::FlowNotHeld, &[&crate::house::shown::figure::short(&f.key)])) } else { sh.send_why(f.to).or_else(|| busy.then(String::new)) };
     let key = |word: Key, primary: bool, why: Option<String>| KeyView { act: "next", word: t(word), step: Step::FlowNext, args: vec![("flow", f.id.clone()), ("send", "true".into())], primary, why };
     let explorer = KeyView { act: "explorer", word: t(Key::OrdersExplorer), step: Step::UrlOpen, args: vec![("k", crate::house::opens::FLOW_EXPLORER.into()), ("a", f.id.clone())], primary: false, why: None };
-    let when = f.next_at.map(eravon_orders::when::short).unwrap_or_default();
+    let when = f.next_at.map(crate::house::shown::figure::short_at).unwrap_or_default();
     let mut keys = Vec::new();
     let no_gas = claim_gas(sh, f.to) == Some(false);
     let (sub, mark) = match (&r.state, &r.unread) {
@@ -610,6 +610,10 @@ fn withdraw_view(sh: &crate::shell::Shell, lang: Lang, r: &wf::Row) -> RowView {
         (S::Signing, _) => (t(Key::FlowSigning), "busy"),
         (S::Sent, _) | (S::ClaimSent, _) => (t(Key::OrdersSentAny), "busy"),
         (S::Failed, _) => (filln_in(lang, Key::FlowFailed, &[&crate::house::coin::chain_name_in(lang, f.from, None)]), "warn"),
+        (S::Lost, _) => {
+            keys.extend(lost_keys(lang, r, sh.send_why(lost_on(r)).or_else(|| busy.then(String::new))));
+            (lost_sub(lang, r), "warn")
+        }
         (S::AwaitGame, _) => {
             keys.push(key(Key::WdProveKey, false, Some(t(Key::WdAwaitWhy))));
             (t(Key::WdAwait), "busy")
@@ -680,6 +684,11 @@ fn lost_tx(r: &wf::Row) -> String {
 
 fn lost_sub(lang: Lang, r: &wf::Row) -> String {
     filln_in(lang, Key::LostSub, &[&crate::house::shown::figure::short(&lost_tx(r))])
+}
+
+fn lost_on(r: &wf::Row) -> u64 {
+    let tx = lost_tx(r);
+    r.flow.steps.iter().find(|s| s.tx.eq_ignore_ascii_case(&tx) && s.chain != 0).map_or(r.flow.from, |s| s.chain)
 }
 
 fn lost_keys(lang: Lang, r: &wf::Row, why: Option<String>) -> Vec<KeyView> {
@@ -923,5 +932,24 @@ mod eth_way_tests {
         assert_eq!(eth_way(&[1, 10], 10), Some(EthWay::Route { swap_on: 1, to: 10 }), "victim: one short of ETH on OP, told only that it is short");
         assert_eq!(eth_way(&[10], 10), None, "no mainnet in the home: no way to offer");
         assert_eq!(eth_way(&[8453], 8453), Some(EthWay::Swap(8453)));
+    }
+}
+
+#[cfg(test)]
+mod lost_withdrawal_tests {
+    use super::*;
+
+    #[test]
+    fn a_withdrawal_step_no_node_holds_is_said_lost_and_can_be_sent_again() {
+        use eravon_literals::ethbridge as eb;
+        let sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let mut f: eravon_store::settings::Flow = eb::withdraw("w", k7::FLOW_ETH_WITHDRAW, 10, 1, "0x00000000000000000000000000000000000000a1", k7::FLOW_COIN_NATIVE, "5", 1);
+        eb::step_sent(&mut f, eb::STEP_INITIATE, &format!("0x{:064x}", 7));
+        eb::step_landed(&mut f, eb::STEP_INITIATE, true);
+        eb::step_sent(&mut f, eb::STEP_PROVE, &format!("0x{:064x}", 8));
+        let r = wf::Row { flow: f, state: wf::State::Lost, explorer: None, unread: None, resume: false };
+        assert_eq!(lost_on(&r), 1, "the proof went out on mainnet");
+        let v = row_view(&sh, Lang::En, &r);
+        assert_eq!((v.mark, v.keys.iter().map(|k| k.act).collect::<Vec<_>>()), ("warn", vec!["give-up", "resend"]), "victim: a person whose proof fell out of every node, told to wait for a block that never comes: {}", v.sub);
     }
 }

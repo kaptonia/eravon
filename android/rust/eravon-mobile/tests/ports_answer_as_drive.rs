@@ -39,6 +39,38 @@ fn steps(upto: usize) -> String {
     format!(r#"{{"steps":[{}]}}"#, s.join(","))
 }
 
+fn args_of(template: &str, said: &str) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    let (head, mut rest) = template.split_once('{').unwrap_or((template, ""));
+    let mut left = said.strip_prefix(head)?;
+    while !rest.is_empty() {
+        let (n, after) = rest.split_once('}')?;
+        let (literal, next) = after.split_once('{').unwrap_or((after, ""));
+        let end = if literal.is_empty() { left.len() } else { left.find(literal)? };
+        let n: usize = n.parse().ok()?;
+        out.resize(out.len().max(n + 1), String::new());
+        out[n] = left[..end].trim().to_string();
+        left = &left[end + literal.len()..];
+        rest = next;
+    }
+    left.is_empty().then_some(out)
+}
+
+fn the_phones_own_word(phone: &str, desk: &str) -> bool {
+    use app::house::i18n::{fill_phrase, PHONE_WORDS};
+    PHONE_WORDS.iter().any(|(d, p)| {
+        let (desk_said, phone_said) = (app::lang::both(*d), app::lang::both(*p));
+        [(desk_said.0, phone_said.0), (desk_said.1, phone_said.1)].iter().any(|(d, p)| args_of(d, desk).is_some_and(|a| fill_phrase(p, &a.iter().map(String::as_str).collect::<Vec<_>>()) == phone))
+    })
+}
+
+#[test]
+fn only_the_word_the_phone_keeps_for_that_very_phrase_stands_for_it() {
+    let desk = "Cannot read the tasks of Sepolia: E_CHAIN_TRANSPORT · connection refused: 1";
+    assert!(the_phones_own_word("Cannot read tasks", desk));
+    assert!(!the_phones_own_word("Cannot read task", desk) && !the_phones_own_word("Payment due", desk) && !the_phones_own_word("Cannot read tasks", "Payment due"));
+}
+
 fn same(a: &In, b: &In, at: &str, roots: &[(String, String)], out: &mut Vec<String>) {
     match (a, b) {
         (In::Obj(x), In::Obj(y)) => {
@@ -60,7 +92,7 @@ fn same(a: &In, b: &In, at: &str, roots: &[(String, String)], out: &mut Vec<Stri
             for (phone, desk) in roots {
                 x = x.replace(phone.as_str(), desk.as_str());
             }
-            if &x != y {
+            if &x != y && !the_phones_own_word(&x, y) {
                 out.push(format!("{at}: {x:?} / {y:?}"));
             }
         }

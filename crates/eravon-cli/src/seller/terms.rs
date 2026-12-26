@@ -151,6 +151,13 @@ pub(super) fn receipt_paste(c: &Ctx, f: &Flags) -> R<Out> {
     };
     let rtext = f.opt("--receipt").ok_or_else(|| Fault::Arg("要 --receipt".into()))?;
     let held = home::read_bounded(&rtext).ok().and_then(|b| String::from_utf8(b).ok()).map(|t| t.trim().to_string()).unwrap_or_else(|| rtext.clone());
+    let (rtext, held) = match crate::deskops::web::receipt_of(&held) {
+        Some(_) => {
+            let r = crate::deskops::web::pasted(&held)?;
+            (r.clone(), r)
+        }
+        None => (rtext, held),
+    };
     if crate::deskops::batch::is_batch(&held) {
         if docs.is_some() {
             return Err(Fault::Arg("一批回执只配本机商品归档:不给 --listing 与 --terms".into()));
@@ -201,7 +208,7 @@ pub fn pasted_rows(o: &eravon_watch::order::Order, chain: u64, sent: Option<&str
         ("instance", Out::S(o.instance.clone())),
         ("number", Out::S(eravon_literals::constants::order_number(chain, &o.instance))),
         ("openBy", Out::N(o.open_by)),
-        ("opens", Out::B(opens)),
+        ("opens", Out::B(opens && !matches!(o.state, eravon_watch::order::State::Expired | eravon_watch::order::State::Revoked | eravon_watch::order::State::Cancelled))),
         ("state", Out::S(o.state.word().to_string())),
         ("verdict", Out::S(o.verdict.clone())),
     ];

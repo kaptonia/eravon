@@ -49,7 +49,7 @@ const TOAST: OnOk = OnOk::Toast;
 const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
-pub const TABLE: [Landing; 135] = [
+pub const TABLE: [Landing; 140] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     row(Kind::Keystore, TOAST, SAID),
@@ -92,12 +92,14 @@ pub const TABLE: [Landing; 135] = [
     row(Kind::Migrate, TOAST, SAID),
     row(Kind::GoodsSave, QUIET, SAID),
     row(Kind::GoodsPublish, QUIET, SAID),
+    row(Kind::GoodsGas, QUIET, SAID),
     row(Kind::GoodsFees, QUIET, SAID),
     row(Kind::GoodsPost, QUIET, SAID),
     row(Kind::GoodsRevoke, QUIET, SAID),
     row(Kind::GoodsCompany, QUIET, SAID),
     row(Kind::GoodsAsk, QUIET, SAID),
     row(Kind::GoodsBundle, QUIET, SAID),
+    row(Kind::GoodsAuto, QUIET, SAID),
     row(Kind::GoodsRelist, QUIET, SAID),
     row(Kind::OrdersPaste, QUIET, SAID),
     row(Kind::OrdersOpen, QUIET, SAID),
@@ -126,6 +128,7 @@ pub const TABLE: [Landing; 135] = [
     row(Kind::OrdersSigSettle, QUIET, SAID),
     row(Kind::OrdersCompanyOpen, QUIET, SAID),
     row(Kind::OrdersDeploy, QUIET, SAID),
+    row(Kind::OrdersLink, QUIET, SAID),
     row(Kind::OrdersAdvance, QUIET, SAID),
     row(Kind::OrdersAsk, QUIET, SAID),
     row(Kind::OrdersComplaintOpen, QUIET, SAID),
@@ -161,6 +164,7 @@ pub const TABLE: [Landing; 135] = [
     row(Kind::WalletSend, QUIET, SAID),
     row(Kind::WalletDeposit, QUIET, SAID),
     row(Kind::WalletDirect, QUIET, SAID),
+    row(Kind::WalletConsent, QUIET, SAID),
     row(Kind::WalletQuote, QUIET, SAID),
     row(Kind::WalletSwap, QUIET, SAID),
     row(Kind::WalletWrap, QUIET, SAID),
@@ -180,6 +184,7 @@ pub const TABLE: [Landing; 135] = [
     row(Kind::PostSend, QUIET, SAID),
     row(Kind::PayLinkOpen, QUIET, SAID),
     row(Kind::PayLinkPay, QUIET, SAID),
+    row(Kind::PayLinkGas, QUIET, SAID),
     row(Kind::PayLinkCompany, QUIET, SAID),
     row(Kind::PayLinkImport, QUIET, SAID),
     row(Kind::PayLinkAsk, QUIET, SAID),

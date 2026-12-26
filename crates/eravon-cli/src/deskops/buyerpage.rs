@@ -887,7 +887,7 @@ pub fn detail_out(data: &str, r: &BRow, w: &Wire, owners: &[String], fee_line: F
                 None => Out::S(String::new()),
             },
         ),
-        ("fee", Out::O(fee_rows(fee.amount, judge_fee, fee.split.as_ref(), crate::deskops::receipts::order_fee(data, owners, &r.row.instance)))),
+        ("fee", Out::O(fee_rows(fee.amount, judge_fee, fee.split.as_ref(), crate::deskops::receipts::order_fee(data, owners, r.row.chain_id, &r.row.instance)))),
         ("overview", Out::O(vec![("backPage", Out::B(back_page(data, r).is_some())), ("judge", Out::S(judge)), ("judgeState", Out::S(ov.judge.state.into())), ("terms", Out::S(terms.into()))])),
         ("record", record),
     ])

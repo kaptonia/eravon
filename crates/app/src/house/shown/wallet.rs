@@ -87,12 +87,14 @@ pub fn kept_rows(kept: &[&eravon_watch::kept::Kept], wl: &Wallet, chain: u64, la
     out
 }
 
-pub fn former_rows(q: &eravon_cli::former::Quote, wl: &Wallet, chain: u64, lang: Lang) -> Vec<(String, eravon_ui::layer::Amount)> {
+pub fn former_rows(ask: &crate::house::wallet::FormerAsk, wl: &Wallet, lang: Lang) -> Vec<(String, eravon_ui::layer::Amount)> {
+    let (Ok(q), chain) = (&ask.got, ask.chain) else { return Vec::new() };
     let of = |token: &str, amount: &str| match token {
         "" => crate::house::coin::native_tip(chain, lang, amount),
         t => crate::house::coin::amount_tip(chain, lang, amount, wl.former_decimals(chain, t), t),
     };
     let mut out: Vec<(String, eravon_ui::layer::Amount)> = q.legs.iter().map(|(t, a)| (w(lang, Key::OrdersAmount), of(t, a))).collect();
+    out.extend(kept_rows(&ask.kept.iter().collect::<Vec<_>>(), wl, chain, lang));
     out.push((w(lang, Key::WlFee), crate::house::gasusd::fee(chain, lang, &q.fee)));
     out
 }
@@ -257,7 +259,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
                         ("native", native),
                         ("nativeName", s(crate::house::coin::native_name(p.chain, lang))),
                         ("sendable", Out::B(idle && open.contains(&p.chain))),
-                        ("unread", if failed.is_empty() { Out::Null } else { s(format!("{} {}", w(lang, Key::WlUnread), failed.join(&w(lang, Key::ListJoin)))) }),
+                        ("unread", opt([(!failed.is_empty()).then(|| format!("{} {}", w(lang, Key::WlUnread), failed.join(&w(lang, Key::ListJoin)))), p.stale(sh, lang).map(|(said, when)| format!("{said} · {when}"))].into_iter().flatten().reduce(|a, b| format!("{a}\n{b}")))),
                     ])
                 }
                 Err(e) => obj(vec![("chainId", Out::N(p.chain)), ("name", s(name)), ("section", super::face::section(lang, &Some(Err::<(), _>(e.clone())), syncing))]),
@@ -279,7 +281,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     m.push(("formers", Out::A(formers)));
     if let Some((chain, from)) = &sh.desk.wl_former {
         let ask = wl.former_ask.as_ref().filter(|a| a.chain == *chain && a.from.eq_ignore_ascii_case(from));
-        let rows: Vec<(String, String)> = [(w(lang, Key::LgOld), eravon_orders::table::short(from)), (w(lang, Key::SetChain), chain_said(sh, *chain))].into_iter().chain(ask.and_then(|a| a.got.as_ref().ok()).map(|q| former_rows(q, wl, *chain, lang).into_iter().map(|(k, v)| (k, v.shown)).collect::<Vec<_>>()).unwrap_or_default()).collect();
+        let rows: Vec<(String, String)> = [(w(lang, Key::LgOld), eravon_orders::table::short(from)), (w(lang, Key::SetChain), chain_said(sh, *chain))].into_iter().chain(ask.map(|a| former_rows(a, wl, lang).into_iter().map(|(k, v)| (k, v.shown)).collect::<Vec<_>>()).unwrap_or_default()).collect();
         m.push((
             "formerSheet",
             obj(vec![
@@ -289,7 +291,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
                 ("key", s(w(lang, Key::WlFormerMove))),
                 ("ready", Out::B(ask.is_some_and(|a| a.got.is_ok()) && idle && open.contains(chain))),
                 ("rows", pairs(&rows)),
-                ("said", said_opt(lang, ask.and_then(|a| a.got.as_ref().err()).or(wl.said.as_ref()))),
+                ("said", said_opt(lang, ask.and_then(|a| a.got.as_ref().err()).or(wl.said.as_ref().filter(|_| !busy(crate::house::action::Action::WlFormerMove))))),
                 ("title", s(w(lang, Key::WlFormerMove))),
             ]),
         ));

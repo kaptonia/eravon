@@ -72,6 +72,8 @@ pub fn judge_party(judge: &str, parties: &[&str]) -> bool {
 
 pub const E_JUDGE_PARTY: &str = "E_ACT_JUDGE_PARTY";
 
+pub const E_JUDGE_PAUSED: &str = "E_ACT_JUDGE_PAUSED";
+
 pub const E_JUDGE_AMANAH: &str = "E_ACT_JUDGE_AMANAH";
 
 pub const E_GUILD_AMANAH: &str = "E_ACT_GUILD_AMANAH";
@@ -111,9 +113,19 @@ pub fn check_seated<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> (Ve
 
 pub fn priced<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> Result<Priced, Refused> {
     crate::mark::mark(crate::mark::FEATURE);
-    standard(a, logic)?;
-    let (quote, _) = seat(a, &Candidate::of(o))?;
+    let (quote, _) = quote_seated(a, o, logic)?;
     Ok(precheck::priced(a.t, a.table, o, &quote)?)
+}
+
+pub fn needed<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> Result<(Priced, Option<&'static str>), Refused> {
+    crate::mark::mark(crate::mark::FEATURE);
+    let (quote, _) = quote_seated(a, o, logic)?;
+    Ok(precheck::needed(a.t, a.table, o, &quote)?)
+}
+
+fn quote_seated<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> Result<(Vec<u8>, Seat), Refused> {
+    standard(a, logic)?;
+    seat(a, &Candidate::of(o))
 }
 
 fn standard<T: Transport>(a: &Act<'_, T>, logic: &str) -> Result<(), Refused> {
@@ -191,7 +203,7 @@ fn named<T: Transport>(a: &Act<'_, T>, c: &Candidate) -> Result<(Vec<u8>, Seat),
 
 fn offered(offers: &str, active: bool, want: &str) -> Result<String, Refused> {
     if !active {
-        return Err(refuse(gate::JUDGE, "E_ACT_JUDGE_PAUSED", "判官暂停接新案"));
+        return Err(refuse(gate::JUDGE, E_JUDGE_PAUSED, "判官暂停接新案"));
     }
     if !offers.eq_ignore_ascii_case(want) {
         return Err(refuse(gate::JUDGE, E_JUDGE_AMANAH, format!("判官资料现在供的是 {offers},不是本单的 {want}")));

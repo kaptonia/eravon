@@ -3,7 +3,8 @@ use eravon_literals::schema::{T_ARR, T_BOOL, T_INT, T_PATH, T_STR};
 
 use crate::seam;
 
-const TYPES: [(&str, &str); 169] = [
+const TYPES: [(&str, &str); 175] = [
+    ("--add", T_BOOL),
     ("--address", T_STR),
     ("--advance", T_STR),
     ("--after", T_INT),
@@ -40,6 +41,8 @@ const TYPES: [(&str, &str); 169] = [
     ("--draft", T_BOOL),
     ("--draft-file", T_PATH),
     ("--dry-run", T_BOOL),
+    ("--each-dir", T_PATH),
+    ("--each-file", T_PATH),
     ("--endpoint", T_ARR),
     ("--log-index", T_ARR),
     ("--every-chain", T_BOOL),
@@ -68,10 +71,12 @@ const TYPES: [(&str, &str); 169] = [
     ("--hand-over", T_BOOL),
     ("--instance", T_STR),
     ("--judge-sig", T_ARR),
+    ("--keep", T_ARR),
     ("--key", T_STR),
     ("--kind", T_STR),
     ("--kit", T_STR),
     ("--label", T_STR),
+    ("--mode", T_STR),
     ("--mnemonic-out", T_PATH),
     ("--let-expire", T_ARR),
     ("--limit-orders", T_BOOL),
@@ -151,6 +156,7 @@ const TYPES: [(&str, &str); 169] = [
     ("--terms-hash", T_STR),
     ("--test-mode", T_STR),
     ("--text", T_STR),
+    ("--text-file", T_PATH),
     ("--through", T_INT),
     ("--time-check", T_STR),
     ("--title", T_STR),
@@ -175,7 +181,7 @@ const TYPES: [(&str, &str); 169] = [
     ("--zone", T_STR),
 ];
 
-const WRITES: [&str; 181] = [
+const WRITES: [&str; 184] = [
     "seller-book-add", "seller-book-rename", "seller-book-readdress", "seller-book-remove",
     "buyer-book-add", "buyer-book-rename", "buyer-book-readdress", "buyer-book-remove",
     "seller-vault-init", "seller-vault-import", "seller-vault-unlock", "seller-vault-passcode",
@@ -183,7 +189,7 @@ const WRITES: [&str; 181] = [
     "seller-vault-remove", "seller-vault-primary", "seller-vault-reset", "seller-vault-backup", "seller-vault-restore",
     "seller-vault-rebuild", "seller-vault-phrase", "seller-payout-set", "seller-terms-build", "seller-offer-sign",
     "seller-receipt-paste", "seller-claim", "seller-dossier-export", "seller-product-new", "seller-product-edit",
-    "seller-product-save", "seller-product-publish", "seller-product-import", "seller-product-left", "seller-product-link", "seller-product-qr",
+    "seller-product-save", "seller-product-publish", "seller-product-import", "seller-product-left", "seller-product-autodeliver", "seller-product-link", "seller-product-qr",
     "seller-product-resign", "seller-candidate-add", "seller-candidate-remove", "buyer-vault-init",
     "buyer-vault-import", "buyer-vault-unlock", "buyer-vault-passcode", "buyer-vault-recover", "buyer-vault-new-key",
     "buyer-vault-import-words", "buyer-vault-switch", "buyer-vault-rotate", "buyer-vault-remove", "buyer-vault-primary", "buyer-vault-reset", "buyer-vault-backup",
@@ -194,7 +200,7 @@ const WRITES: [&str; 181] = [
     "seller-update-check", "seller-update-fetch", "seller-update-cancel", "seller-update-install", "seller-settings-update-check", "seller-settings-update-fetch", "seller-settings-update-small",
     "seller-settings-token-add", "seller-settings-token-remove", "seller-settings-token-decimals",
     "seller-settings-company", "seller-settings-time-check", "seller-settings-past-cases", "seller-note-handle", "seller-export",
-    "seller-direct-check", "seller-direct-give-up", "seller-direct-resend", "seller-payways-set", "seller-candidate-rename",
+    "seller-direct-check", "seller-direct-give-up", "seller-direct-resend", "seller-consent-send", "seller-payways-set", "seller-candidate-rename",
     "seller-product-listed", "seller-product-delete", "seller-product-export-proposal", "seller-pending-bump",
     "seller-pending-void", "seller-order-label", "buyer-order-label", "seller-deliver-save", "seller-statement-export",
     "buyer-vault-rename", "buyer-seat-set", "buyer-backup-export", "buyer-backup-restore", "buyer-settings-endpoints", "buyer-chain-add", "buyer-chain-remove", "buyer-chain-home", "buyer-settings-rest-add", "buyer-settings-rest-remove", "buyer-settings-log-index-add", "buyer-settings-log-index-remove", "buyer-settings-rest-mode", "buyer-settings-log-asks", "buyer-face-consent", "buyer-home-change", "buyer-home-move",
@@ -202,7 +208,7 @@ const WRITES: [&str; 181] = [
     "buyer-settings-cli-path", "buyer-settings-proxy", "buyer-settings-token-add", "buyer-settings-token-remove",
     "buyer-update-check", "buyer-update-fetch", "buyer-update-cancel", "buyer-update-install", "buyer-settings-update-check", "buyer-settings-update-fetch", "buyer-settings-update-small",
     "buyer-settings-token-decimals", "buyer-settings-company", "buyer-settings-time-check", "buyer-settings-past-cases", "buyer-note-handle",
-    "buyer-export", "buyer-direct-check", "buyer-direct-give-up", "buyer-direct-resend", "seller-product-post", "seller-product-revoke", "seller-product-refresh",
+    "buyer-export", "buyer-direct-check", "buyer-direct-give-up", "buyer-direct-resend", "buyer-consent-send", "seller-product-post", "seller-product-revoke", "seller-product-refresh",
     "buyer-attach", "buyer-confirm",
     "seller-message-read", "seller-message-send", "seller-message-send-file", "seller-message-resend", "seller-message-fetch", "seller-message-mute", "seller-message-receiving", "seller-settings-messages", "seller-settings-inbox-add", "seller-settings-inbox-remove", "seller-settings-files-add", "seller-settings-files-remove", "buyer-message-read", "buyer-message-send", "buyer-message-send-file", "buyer-message-resend", "buyer-message-fetch", "buyer-message-mute", "buyer-message-receiving", "buyer-settings-messages", "buyer-settings-inbox-add", "buyer-settings-inbox-remove", "buyer-settings-files-add", "buyer-settings-files-remove",
 ];
@@ -276,7 +282,7 @@ pub fn door_reads(seat: &str, verb: &str) -> bool {
     door_takes(seat, verb) && !counts_write(seat, verb)
 }
 
-const SIGNING: [&str; 15] = ["address-prove", "login-sign", "offer-sign", "order-sign", "product-publish", "product-resign", "settle-offer", "dispute", "settle-sign", "complaint-write", "message-send", "message-send-file", "message-resend", "message-receiving", "settings-messages"];
+const SIGNING: [&str; 17] = ["address-prove", "consent-send", "direct-resend", "login-sign", "offer-sign", "order-sign", "product-publish", "product-resign", "settle-offer", "dispute", "settle-sign", "complaint-write", "message-send", "message-send-file", "message-resend", "message-receiving", "settings-messages"];
 
 pub fn signs(seat: &str, verb: &str, args: &[(String, String)]) -> bool {
     let ours = (seat == seam::SEAT_SELLER || seat == seam::SEAT_BUYER) && args_at(seat, verb).is_some();
@@ -331,7 +337,7 @@ pub fn all_kinds(verb: &str) -> bool {
 pub fn pick_of(seat: &str, verb: &str) -> Pick {
     let Some(row) = args_at(seat, verb) else { return Pick::Free };
     let by_record = row.iter().any(|(n, _)| *n == "--flow") && !row.iter().any(|(n, _)| *n == "--token");
-    if chain_is_own(verb) || verb.starts_with("product-") || by_record || row.iter().any(|(n, _)| *n == "--from-chain") {
+    if chain_is_own(verb) || verb == crate::deskops::consent::VERB || verb.starts_with("product-") || by_record || row.iter().any(|(n, _)| *n == "--from-chain") {
         Pick::Free
     } else if row.iter().any(|(n, _)| *n == "--instance" || *n == "--pack") || (sends(seat, verb) && row.iter().any(|(n, _)| *n == "--id") && verb != "fund-check") {
         Pick::Object
@@ -534,6 +540,9 @@ mod tests {
             (seam::SEAT_SELLER, "settings-zone", &send, false),
             (seam::SEAT_SELLER, "product-save", &none, false),
             (seam::SEAT_BUYER, "order-sign-x", &none, false),
+            (seam::SEAT_BUYER, "direct-resend", &none, true),
+            (seam::SEAT_BUYER, "direct-check", &none, false),
+            (seam::SEAT_SELLER, "consent-send", &none, true),
         ] {
             assert_eq!(signs(seat, verb, args), asks, "{seat} {verb} {args:?}");
         }

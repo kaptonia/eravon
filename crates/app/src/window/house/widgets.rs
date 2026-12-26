@@ -240,6 +240,9 @@ pub(in crate::window) fn md_view(ui: &mut egui::Ui, text: &str) {
             Block::Item(s) => {
                 paint::text(ui, &format!("\u{2022} {s}"), eravon_ui::tokens::Type::Body, c(C::Ink));
             }
+            Block::Numbered(n, s) => {
+                paint::text(ui, &format!("{n} {s}"), eravon_ui::tokens::Type::Body, c(C::Ink));
+            }
             Block::Quote(s) => {
                 paint::text(ui, &format!("\u{2502} {s}"), eravon_ui::tokens::Type::Body, c(C::Ink2));
             }

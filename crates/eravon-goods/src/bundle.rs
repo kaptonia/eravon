@@ -3,12 +3,16 @@ use eravon_galeed::Value;
 use crate::draft::Draft;
 
 pub const V_BUNDLE: &str = "eravon.goods.bundle/1";
+pub const V_BUNDLE_2: &str = "eravon.goods.bundle/2";
 pub const BUNDLE_JSON: &str = "bundle.json";
 pub const IMAGES_DIR: &str = "images/";
 pub const BUNDLE_MAX: u64 = 16 * 1024 * 1024;
 pub const IMAGE_MAX: u64 = 8 * 1024 * 1024;
 pub const IMAGES_MAX: usize = 20;
 pub const DRAFTS_MAX: usize = 16;
+pub const DRAFTS_MAX_2: usize = 64;
+pub const KEY_MIN: usize = 8;
+pub const KEY_MAX: usize = 64;
 pub const OPEN_WINDOW_MAX: u64 = 259_200;
 pub const WORDS_MAX: usize = 40;
 pub const URL_MAX: usize = 2048;
@@ -50,8 +54,17 @@ pub const TAKEN: [&str; 21] = [
     "t2h",
     "t2m",
 ];
+pub const WHOLE: &str = "whole";
+pub const KEY: &str = "key";
+pub const GROUP: &str = "group";
+pub const DIGITAL: &str = "digital";
+pub const TAKEN_2: [&str; 3] = [DIGITAL, GROUP, KEY];
 pub const KIND_JUDGE: &str = "judge";
 pub const KIND_GUILD: &str = "guild";
+
+pub fn fits(len: u64) -> bool {
+    len <= BUNDLE_MAX
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
@@ -92,8 +105,38 @@ pub struct File {
     pub bytes: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Form {
+    #[default]
+    One,
+    Two,
+}
+
+impl Form {
+    fn of(v: &str) -> Option<Form> {
+        match v {
+            V_BUNDLE => Some(Form::One),
+            V_BUNDLE_2 => Some(Form::Two),
+            _ => None,
+        }
+    }
+
+    fn drafts_max(self) -> usize {
+        match self {
+            Form::One => DRAFTS_MAX,
+            Form::Two => DRAFTS_MAX_2,
+        }
+    }
+
+    fn takes(self, member: &str) -> bool {
+        TAKEN.contains(&member) || self == Form::Two && TAKEN_2.contains(&member)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bundle {
+    pub form: Form,
+    pub whole: bool,
     pub fingerprint: String,
     pub from: From,
     pub chains: Vec<u64>,
@@ -112,9 +155,38 @@ impl Bundle {
         self.files.iter().find(|f| f.sha256 == sha256)
     }
 
+    pub fn host(&self) -> Option<String> {
+        host_of(&self.from.url).filter(|_| self.form == Form::Two)
+    }
+
+    pub fn key(&self, i: usize) -> Option<&str> {
+        self.drafts.get(i)?.get(KEY).and_then(Value::as_str)
+    }
+
+    pub fn group(&self, i: usize) -> Option<&str> {
+        self.drafts.get(i)?.get(GROUP).and_then(Value::as_str)
+    }
+
+    pub fn digital(&self, i: usize) -> bool {
+        self.drafts.get(i).is_some_and(|d| matches!(d.get(DIGITAL), Some(Value::Bool(true))))
+    }
+
+    pub fn draft_digest(&self, i: usize) -> String {
+        self.drafts.get(i).and_then(|d| eravon_galeed::canon::canonical(d).ok()).map(|b| crate::refs::digest(&b)).unwrap_or_default()
+    }
+
     pub fn series(&self) -> bool {
         self.drafts.iter().any(|d| d.get("seriesId").and_then(Value::as_str).is_some_and(|s| !s.is_empty()))
     }
+}
+
+pub fn host_of(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let (host, port) = authority.split_once(':').map_or((authority, None), |(h, p)| (h, Some(p)));
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()));
+    let host_ok = !host.is_empty() && host.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.'));
+    (port_ok && host_ok).then(|| host.to_ascii_lowercase())
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
@@ -268,14 +340,14 @@ fn unpack(e: &Entry, data: &[u8]) -> R<Vec<u8>> {
 }
 
 pub fn unzip(b: &[u8]) -> R<Vec<(String, Vec<u8>)>> {
-    if b.len() as u64 > BUNDLE_MAX {
+    if !fits(b.len() as u64) {
         return Err(no(E_BUNDLE_TOO_LARGE, &[], format!("{} bytes; a bundle holds at most {BUNDLE_MAX}", b.len())));
     }
     let list = entries(b)?;
     let end = (b.len().saturating_sub(22 + 0xFFFF)..=b.len() - 22).rev().find(|i| u32_at(b, *i) == Some(EOCD)).unwrap_or(0);
     let cd_start = u32_at(b, end + 16).unwrap_or(0) as usize;
     let total: u64 = list.iter().map(|e| e.plain).sum();
-    if total > BUNDLE_MAX {
+    if !fits(total) {
         return Err(no(E_BUNDLE_TOO_LARGE, &[], format!("{total} bytes unpacked; a bundle holds at most {BUNDLE_MAX}")));
     }
     let mut spans: Vec<(usize, usize)> = Vec::new();
@@ -341,10 +413,14 @@ pub fn open(b: &[u8]) -> R<Bundle> {
     if eravon_galeed::canon::canonical(&v).as_deref() != Ok(json.as_slice()) {
         return Err(shape("bundle.json is not in canonical form: members in byte order, no spaces, whole numbers"));
     }
-    closed(&v, &TOP, "bundle")?;
-    if v.get("v").and_then(Value::as_str) != Some(V_BUNDLE) {
-        return Err(member("v"));
+    let form = v.get("v").and_then(Value::as_str).and_then(Form::of);
+    let mut top = TOP.to_vec();
+    if form == Some(Form::Two) {
+        top.push(WHOLE);
     }
+    closed(&v, &top, "bundle")?;
+    let form = form.ok_or_else(|| member("v"))?;
+    let whole = only_true(&v, WHOLE).ok_or_else(|| member(WHOLE))?;
     let f = v.get("from").ok_or_else(|| member("from"))?;
     closed(f, &["name", "url"], "from")?;
     let from = From { name: text(f, "name", "from")?.to_string(), url: text(f, "url", "from")?.to_string() };
@@ -352,6 +428,9 @@ pub fn open(b: &[u8]) -> R<Bundle> {
         return Err(member("from.name"));
     }
     if !from.url.starts_with("https://") || from.url.len() > URL_MAX || !from.url.bytes().all(|c| c.is_ascii_graphic()) {
+        return Err(member("from.url"));
+    }
+    if form == Form::Two && host_of(&from.url).is_none() {
         return Err(member("from.url"));
     }
     let chains: Vec<u64> = v.get("chains").and_then(Value::as_arr).ok_or_else(|| member("chains"))?.iter().map(Value::as_int).collect::<Option<Vec<_>>>().ok_or_else(|| member("chains"))?;
@@ -385,7 +464,7 @@ pub fn open(b: &[u8]) -> R<Bundle> {
         return Err(member("candidates"));
     }
     let drafts: Vec<Value> = v.get("drafts").and_then(Value::as_arr).ok_or_else(|| member("drafts"))?.clone();
-    if drafts.is_empty() || drafts.len() > DRAFTS_MAX {
+    if drafts.is_empty() || drafts.len() > form.drafts_max() {
         return Err(member("drafts"));
     }
     let mut files: Vec<File> = Vec::new();
@@ -414,16 +493,57 @@ pub fn open(b: &[u8]) -> R<Bundle> {
     if let Some((n, _)) = images.iter().find(|(n, _)| !files.iter().any(|f| f.path == *n)) {
         return Err(no(E_BUNDLE_FILE, &[n], format!("{n} is in the bundle but not listed")));
     }
-    let b = Bundle { fingerprint: sha256_hex(json), from, chains, token, candidates, drafts, files };
+    let b = Bundle { form, whole, fingerprint: sha256_hex(json), from, chains, token, candidates, drafts, files };
     for i in 0..b.drafts.len() {
         draft_of(&b, i, 0, &b.candidates.iter().map(|c| c.address.clone()).collect::<Vec<_>>())?;
     }
+    named(&b)?;
     series_of(&b)?;
     let used: Vec<String> = b.drafts.iter().flat_map(|d| crate::refs::read(d.get("description").and_then(Value::as_str).unwrap_or_default()).refs.images.into_iter().map(|i| i.sha256)).collect();
     if let Some(f) = b.files.iter().find(|f| !used.contains(&f.sha256)) {
         return Err(no(E_BUNDLE_FILE, &[&f.path], format!("{} is referred to by no product", f.path)));
     }
     Ok(b)
+}
+
+fn only_true(v: &Value, k: &str) -> Option<bool> {
+    match v.get(k) {
+        None => Some(false),
+        Some(Value::Bool(true)) => Some(true),
+        Some(_) => None,
+    }
+}
+
+fn name_of_ok(s: &str) -> bool {
+    (KEY_MIN..=KEY_MAX).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase() || matches!(c, b'-' | b'.'))
+}
+
+fn named(b: &Bundle) -> R<()> {
+    let mut seen: Vec<&str> = Vec::new();
+    for (i, d) in b.drafts.iter().enumerate() {
+        for k in [KEY, GROUP] {
+            if d.get(k).is_some_and(|x| !x.as_str().is_some_and(name_of_ok)) {
+                return Err(draft_cell(i, k, format!("drafts[{i}].{k} is not {KEY_MIN} to {KEY_MAX} of a-z 0-9 - .")));
+            }
+        }
+        if only_true(d, DIGITAL).is_none() {
+            return Err(draft_cell(i, DIGITAL, format!("drafts[{i}].{DIGITAL} is only ever true")));
+        }
+        let (key, group) = (b.key(i), b.group(i));
+        if key.is_none() && (group.is_some() || b.whole) {
+            return Err(draft_cell(i, KEY, format!("drafts[{i}] needs a {KEY}")));
+        }
+        if group.is_none() && b.whole {
+            return Err(draft_cell(i, GROUP, format!("a bundle that lists a whole group names the {GROUP} of every draft; drafts[{i}] has none")));
+        }
+        if let Some(k) = key {
+            if seen.contains(&k) {
+                return Err(draft_cell(i, KEY, format!("drafts[{i}].{KEY} {k} is used by an earlier draft")));
+            }
+            seen.push(k);
+        }
+    }
+    Ok(())
 }
 
 fn draft_cell(i: usize, cell: &str, detail: impl Into<String>) -> Refused {
@@ -468,7 +588,7 @@ pub fn draft_of(b: &Bundle, i: usize, chain: u64, cands: &[String]) -> R<Draft> 
     let d = &b.drafts[i];
     let at = format!("drafts[{i}]");
     let o = d.as_obj().ok_or_else(|| member(&at))?;
-    if let Some((k, _)) = o.iter().find(|(k, _)| !TAKEN.contains(&k.as_str())) {
+    if let Some((k, _)) = o.iter().find(|(k, _)| !b.form.takes(k)) {
         return Err(member(&format!("{at}.{k}")));
     }
     match d.get("buyerMayOpen") {
@@ -476,7 +596,7 @@ pub fn draft_of(b: &Bundle, i: usize, chain: u64, cands: &[String]) -> R<Draft> 
         Some(_) => return Err(member(&format!("{at}.buyerMayOpen"))),
     }
     typed(d, i)?;
-    let mut members: Vec<(String, Value)> = o.iter().filter(|(k, _)| k != "buyerMayOpen" || d.get("buyerMayOpen").is_some()).cloned().collect();
+    let mut members: Vec<(String, Value)> = o.iter().filter(|(k, _)| !TAKEN_2.contains(&k.as_str())).cloned().collect();
     members.push(("v".into(), Value::Str(crate::draft::V_DRAFT.into())));
     members.push(("token".into(), Value::Str(b.token.clone())));
     members.push(("cands".into(), Value::Arr(cands.iter().map(|c| Value::Str(c.clone())).collect())));
@@ -669,6 +789,58 @@ mod tests {
         assert_eq!(named(encrypted), E_BUNDLE_SHAPE, "an encrypted entry");
         let big = vec![0u8; BUNDLE_MAX as usize + 1];
         assert_eq!(named(big), E_BUNDLE_TOO_LARGE);
+    }
+
+    fn two(drafts: &[String], top: &str, url: &str) -> Vec<u8> {
+        let json = bundle(drafts, "[]", &cands()).replace("goods.bundle/1", "goods.bundle/2").replace("https://shop.example", url).replacen('{', &format!("{{{top}"), 1);
+        make::zip(&[("bundle.json", &canon(&json))], true)
+    }
+
+    fn code(b: Vec<u8>) -> (String, Vec<String>) {
+        open(&b).map(|_| Default::default()).unwrap_or_else(|r| (r.name.to_string(), r.args))
+    }
+
+    #[test]
+    fn the_second_form_names_its_products_and_the_first_takes_none_of_its_members() {
+        const URL: &str = "https://Shop.Example:8443/p/1";
+        let named = draft("书", r#","digital":true,"group":"item-0001","key":"item-0001.red""#, None);
+        let b = open(&two(std::slice::from_ref(&named), r#""whole":true,"#, URL)).expect("a good bundle opens");
+        assert_eq!((b.form, b.whole, b.host().as_deref()), (Form::Two, true, Some("shop.example")));
+        assert_eq!((b.key(0), b.group(0), b.digital(0)), (Some("item-0001.red"), Some("item-0001"), true));
+        assert_eq!(draft_of(&b, 0, 10, &[JUDGE.to_string()]).expect("it reads").name, "书");
+        let bare = open(&two(&[draft("书", "", None)], "", URL)).expect("the new members may all be left out");
+        assert_eq!((bare.whole, bare.key(0), bare.digital(0)), (false, None, false));
+        assert_eq!(code(whole(std::slice::from_ref(&named), false, &cands())).0, E_BUNDLE_MEMBER, "victim: a website told that an old form carries what it does not");
+        assert_eq!(open(&whole(&[draft("书", "", None)], false, &cands())).expect("form one").host(), None);
+    }
+
+    #[test]
+    fn a_bundle_whose_names_could_point_at_the_wrong_product_is_refused() {
+        const URL: &str = "https://shop.example";
+        let d = |extra: &str| draft("书", extra, None);
+        let at = |i: &str, cell: &str| (E_BUNDLE_DRAFT.to_string(), vec![i.to_string(), cell.to_string()]);
+        let k = |k: &str, g: &str| d(&format!(r#","group":"{g}","key":"{k}""#));
+        assert_eq!(code(two(&[k("aaaaaaaa", "gggggggg"), k("aaaaaaaa", "gggggggg")], "", URL)), at("2", KEY), "victim: a seller whose two sizes were written into one product");
+        assert_eq!(code(two(&[d(r#","group":"gggggggg""#)], "", URL)), at("1", KEY));
+        assert_eq!(code(two(&[d(r#","key":"aaaaaaaa""#)], r#""whole":true,"#, URL)), at("1", GROUP), "victim: a seller whose products on sale were counted as withdrawn");
+        assert_eq!(code(two(&[d("")], r#""whole":true,"#, URL)), at("1", KEY));
+        for bad in ["aaaaaaa", "AAAAAAAA", "aaaa/aaa", &"a".repeat(65)] {
+            assert_eq!(code(two(&[d(&format!(r#","key":"{bad}""#))], "", URL)), at("1", KEY), "{bad}");
+        }
+        assert_eq!(code(two(&[d(r#","digital":false"#)], "", URL)), at("1", DIGITAL));
+        assert_eq!(code(two(&[d("")], r#""whole":false,"#, URL)).0, E_BUNDLE_MEMBER);
+        for url in ["https://", "https:///p", "https://shop.example@evil.example/p", "https://shop.example:x/p"] {
+            assert_eq!(code(two(&[d("")], "", url)).0, E_BUNDLE_MEMBER, "victim: a seller whose products another website could claim: {url}");
+        }
+    }
+
+    #[test]
+    fn the_second_form_holds_sixty_four_and_the_first_sixteen() {
+        let many = |n: usize| (0..n).map(|i| draft(&format!("书{i}"), "", None)).collect::<Vec<_>>();
+        assert!(open(&two(&many(64), "", "https://shop.example")).is_ok());
+        assert_eq!(code(two(&many(65), "", "https://shop.example")).0, E_BUNDLE_MEMBER);
+        assert!(open(&whole(&many(16), false, &cands())).is_ok());
+        assert_eq!(code(whole(&many(17), false, &cands())).0, E_BUNDLE_MEMBER);
     }
 
     #[test]

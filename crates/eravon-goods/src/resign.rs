@@ -103,11 +103,14 @@ pub fn moved_cands(terms_bytes: &[u8], chain: Option<&Read>) -> Vec<String> {
     }
 }
 
+pub fn ends_soon(expiry: u64, now: u64) -> bool {
+    expiry.saturating_sub(u64::from(eravon_literals::constants::RESIGN_LEAD_DAYS) * 86_400) <= now
+}
+
 pub fn due_with(data: &str, me: &str, terms_bytes: &[u8], now: u64, chain: Option<&Read>) -> Vec<Reason> {
     let Ok(t) = eravon_terms::doc::terms(terms_bytes) else { return Vec::new() };
     let mut out = Vec::new();
-    let lead = u64::from(eravon_literals::constants::RESIGN_LEAD_DAYS) * 86_400;
-    if t.expiry.saturating_sub(lead) <= now {
+    if ends_soon(t.expiry, now) {
         out.push(Reason::Expiry);
     }
     if chain.is_some_and(|read| !moved_in(&t, read).is_empty()) {
@@ -142,7 +145,6 @@ fn payout_source(data: &str, me: &str, seller: &str) -> Option<String> {
     let ours = seller.eq_ignore_ascii_case(me) || eravon_vault::store::keys_of(data, me).is_ok_and(|v| v.iter().any(|k| k.eq_ignore_ascii_case(seller)));
     ours.then(|| eravon_vault::payout::effective(data, me).unwrap_or_default())
 }
-
 
 #[cfg(test)]
 mod tests {

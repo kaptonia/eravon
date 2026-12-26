@@ -323,6 +323,11 @@ impl Win {
         } else {
             Some(chatcard::Foot::Compose { draft: &mut draft, hint: &hint, attach_tip: &attach_tip, send_tip: &send_tip, attached: shown_attach })
         };
+        let shut: Vec<String> = shown_members.iter().filter(|m| open && !flag(m, "me") && matches!(text(m, "state").as_str(), "closed" | "off")).map(|m| seat_word(&text(m, "seat"))).collect();
+        if !shut.is_empty() {
+            states::banner(ui, states::Banner::Warn, &crate::fill!(Key::MsgMemberClosed; shut.join(&t(Key::ListJoin))), |_| ());
+            ui.add_space(tk::KEY_GAP);
+        }
         let card_id = egui::Id::new(("chat", instance.to_string()));
         let view = chatcard::View {
             id: card_id,
@@ -506,7 +511,8 @@ impl Win {
         });
         let already = q.is_some_and(|q| flag(q, "already"));
         let short = short.filter(|_| !already);
-        let ready = q.is_some() && !already && short.is_none() && !busy;
+        let owed = already && q.is_some_and(|q| flag(q, "owed"));
+        let ready = q.is_some() && (!already || owed) && short.is_none() && !busy;
         let go = t(Key::OrdersEvidenceKey);
         let n = picked.len();
         let (_, hit, back) = Self::sheet_pick(ctx, "chat-evidence", eravon_ui::metrics::MODAL_W, |ui, keys| {
@@ -522,7 +528,9 @@ impl Win {
                     let _ = f.row_with(ui, Some(eravon_ui::mark::Mark::Busy), &t(Key::MsgEvTaking), "", card::Value::None, |_| ());
                 }
             });
-            if already {
+            if owed {
+                states::banner(ui, states::Banner::Warn, &t(Key::MsgEvOwed), |_| ());
+            } else if already {
                 states::banner(ui, states::Banner::Ok, &t(Key::OrdersSentCommit), |_| ());
             }
             if let Some(s) = &short {

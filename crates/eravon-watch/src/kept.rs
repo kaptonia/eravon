@@ -17,11 +17,18 @@ pub fn paid_unopened(o: &Order, now: u64) -> bool {
     matches!(o.state, State::Ready | State::PendingConsent | State::PriceStale | State::DepositShort | State::Blocked | State::AwaitPrev) && until >= now
 }
 
-pub fn row(o: &Order, chain: u64, deposit: Result<U256, Why>) -> Option<Kept> {
+pub type Needed = Result<(eravon_standard::precheck::Priced, Option<&'static str>), eravon_cands::act::Refused>;
+
+fn for_now(r: &eravon_cands::act::Refused) -> bool {
+    r.gate == crate::act::GATE_READ || crate::act::unread(&r.name) || r.gate == eravon_standard::precheck::GATE_PRICE || r.name == eravon_cands::act::E_JUDGE_PAUSED || r.name == eravon_cands::judge::E_LEDGER_UNDECIDED
+}
+
+pub fn row(o: &Order, chain: u64, needed: &Needed) -> Option<Kept> {
     let kept = |deposit| Kept { id: o.id.clone(), instance: o.instance.to_ascii_lowercase(), chain, token: o.token.to_ascii_lowercase(), deposit };
-    match deposit {
-        Ok(d) => (!d.is_zero()).then(|| kept(Ok(d))),
-        Err(e) => crate::act::unread(&e.0).then(|| kept(Err(e))),
+    match needed {
+        Ok((p, None | Some(eravon_standard::precheck::STAGE_OPEN))) => (!p.deposit.is_zero()).then(|| kept(Ok(p.deposit))),
+        Ok(_) => None,
+        Err(r) => for_now(r).then(|| kept(Err(crate::act::why_of(r)))),
     }
 }
 
@@ -38,8 +45,7 @@ pub fn from_key(data: &str, me: &str, fund: &str, chain: u64, now: u64, w: &Wire
         if !d.o.offer.seller_fund.eq_ignore_ascii_case(fund) {
             continue;
         }
-        let deposit = eravon_chain::recall::outside(|| crate::act::priced(w, &d.o)).map(|p| p.deposit).map_err(|r| crate::act::why_of(&r));
-        out.extend(row(&o, chain, deposit));
+        out.extend(row(&o, chain, &eravon_chain::recall::outside(|| crate::act::needed(w, &d.o))));
     }
     Ok(out)
 }
@@ -112,9 +118,20 @@ mod tests {
         let mut sent = order("o", State::Ready, 100);
         sent.deploy_tx = "0x01".into();
         assert!(paid_unopened(&sent, 100), "an opening sent and not yet in a block still needs its deposit");
-        let d = |n: u64| super::row(&sent, 1, Ok(U256::from_u64(n)));
-        assert_eq!((d(6).map(|k| k.deposit), d(0)), (Some(Ok(U256::from_u64(6))), None));
-        let why = |n: &str| super::row(&sent, 1, Err((n.to_string(), String::new()))).is_some();
-        assert!(why("E_CHAIN_TRANSPORT") && !why("E_A1_PRECHECK"), "an unread one is kept as unread, one that can never open is not kept");
+        let zero = U256::ZERO;
+        let needs = |n: u64, stage: Option<&'static str>| super::row(&sent, 1, &Ok((eravon_standard::precheck::Priced { premium: zero, lf: zero, deposit: U256::from_u64(n), fund_unbound: false }, stage)));
+        assert_eq!((needs(6, None).map(|k| k.deposit), needs(0, None)), (Some(Ok(U256::from_u64(6))), None));
+        assert_eq!(needs(6, Some("StageOpen")).map(|k| k.deposit), Some(Ok(U256::from_u64(6))), "victim: a seller in installments who moves away the deposit of the next one, paid and waiting for the one before");
+        assert_eq!(needs(6, Some("BadPrev")), None, "one that can never open is not kept");
+        let why = |gate: &'static str, name: &str| super::row(&sent, 1, &Err(eravon_cands::act::Refused { gate, name: name.to_string(), why: String::new() })).map(|k| k.deposit.is_err());
+        for (gate, name) in [("chain", "E_CHAIN_TRANSPORT"), ("chain", "E_CANDS_UNREACHABLE"), ("chain", "E_CANDS_UNVERIFIED"), ("chain", "E_A1_ABI"), ("chain", "E_CHAIN_EXECUTION"), ("standard", "E_CHAIN_ENDPOINT"), ("ledger", "E_CHAIN_LOG_INDEX"), ("guild", "E_POOL_BOOK_UNREAD")] {
+            assert_eq!(why(gate, name), Some(true), "victim: a seller whose node leaves a question unanswered and whose paid order is then taken to need no deposit: {gate} {name}");
+        }
+        for (gate, name) in [("price", "E_A1_PRECHECK"), ("judge", "E_ACT_JUDGE_PAUSED"), ("ledger", "E_ACT_LEDGER_UNDECIDED")] {
+            assert_eq!(why(gate, name), Some(true), "victim: a seller whose paid order waits for a price or a judge and whose deposit is moved away meanwhile: {name}");
+        }
+        for (gate, name) in [("terms", "E_A1_PRECHECK"), ("judge", "E_ACT_JUDGE_AMANAH"), ("standard", "E_ACT_STANDARD_LOGIC")] {
+            assert_eq!(why(gate, name), None, "one that can never open is not kept: {name}");
+        }
     }
 }

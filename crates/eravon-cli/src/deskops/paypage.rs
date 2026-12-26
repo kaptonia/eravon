@@ -84,12 +84,8 @@ impl State {
     }
 
     pub fn bad(name: &str, detail: &str) -> State {
-        if unread(name) { State::Unread(name.into(), detail.into()) } else { State::Fail(name.into(), detail.into()) }
+        if eravon_watch::act::unread(name) { State::Unread(name.into(), detail.into()) } else { State::Fail(name.into(), detail.into()) }
     }
-}
-
-fn unread(name: &str) -> bool {
-    eravon_watch::act::unread(name) || name == eravon_cands::fault::Absent::Unreachable(String::new()).name()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -656,7 +652,7 @@ fn hidden_among(among: &[usize], notes: &[Note], token: &str, why: &str) -> Stat
     if firsts.len() < among.len() {
         return State::Pass;
     }
-    if let Some((_, name, detail, _)) = firsts.iter().find(|(_, name, ..)| unread(name)) {
+    if let Some((_, name, detail, _)) = firsts.iter().find(|(_, name, ..)| eravon_watch::act::unread(name)) {
         return State::Unread(name.clone(), detail.clone());
     }
     match firsts.first() {

@@ -140,11 +140,13 @@ const DOOR_READS: [&str; 52] = [
     "buyer-wallet-flows",
 ];
 
-const PATHS: [(&str, &str); 19] = [
+const PATHS: [(&str, &str); 22] = [
     ("", crate::verbs::HOME_FLAG),
     ("", "data"),
     ("", "block"),
     ("", "draft-file"),
+    ("", "each-dir"),
+    ("", "each-file"),
     ("", "export-proposal"),
     ("", "file"),
     ("", "home"),
@@ -160,6 +162,7 @@ const PATHS: [(&str, &str); 19] = [
     ("", "roots"),
     ("", "table"),
     ("", "terms"),
+    ("", "text-file"),
 ];
 
 const SENDS: [&str; 51] = [
@@ -244,6 +247,7 @@ fn told(tool: &str) -> &'static str {
         "seller-product-import" => ("导入商品包", "Import a product bundle"),
         "seller-product-updates" => ("列出上一次清点得出的待更新商品:按原因(判官或行会换了约法、快到期、收款地址变了、押金地址变了)列出牵到哪几件、费用变没变、开没开全自动,按链核算 gas,并答上一次清点的时刻(尚未清点即为空)", "List products waiting for an update as the last check found them, by reason (a judge or guild changed its covenant, expiring, payout or deposit address changed): which products, whether fees changed, whether they update by themselves, the gas per chain, and when that check ran (empty when none has)"),
         "seller-product-refresh" => ("先清点在售商品(会重签约法有变的),再把待更新的商品上板、留后继并撤下旧版;不带 --send 清点后只答要更新哪几件与 gas 合计,费用变了的要带上一问答出的 --fees-seen", "Check the products on sale again (re-signing those whose terms moved), then post, leave a successor record and take down old versions of the products waiting for an update; without --send it checks and answers which products and the gas; fees that changed need the --fees-seen digest the read gave"),
+        "seller-product-autodeliver" => ("设置商品开案后自动交付,或读它的现状", "Set what is delivered automatically once an order opens, or read it"),
         "seller-product-left" => ("改一件商品的剩余下单次数", "Change a product's orders left"),
         "seller-product-link" => ("生成商品的挂牌", "Build a product's listing"),
         "seller-product-qr" => ("生成商品二维码", "Make a product's QR code"),
@@ -344,6 +348,7 @@ fn told(tool: &str) -> &'static str {
         "seller-complaint-open" | "buyer-complaint-open" => ("读投诉一单判官该去往哪家行会", "Read where a complaint about an order's judge goes"),
         "seller-address-prove" | "buyer-address-prove" => ("照网站给的地址证明链接签一段固定文字,证明一个地址归自己;每次都要人在桌面的卡上批准", "Sign the fixed text of a website's address proof link, proving an address is yours; a person approves it on the desktop each time"),
         "seller-login-sign" | "buyer-login-sign" => ("照网站给的登录链接签一段固定文字,用本席的地址登录;每次都要人在桌面的卡上批准", "Sign the fixed text of a website's sign-in link with this seat's address; a person approves it on the desktop each time"),
+        "seller-consent-send" | "buyer-consent-send" => ("照网站给的同意链接,从原声明所写的地址发一笔交易,同意更换分成声明;发出后不能撤回", "Consent to a new declaration from a website's consent link: one transaction from the address the current declaration names; it cannot be withdrawn"),
         "seller-complaint-write" | "buyer-complaint-write" => ("签一份投诉判官的档,写进所给的夹", "Sign a complaint file about an order's judge into the folder given"),
         "seller-order-list" | "buyer-list" => ("列出订单", "List the orders"),
         "seller-order-show" | "buyer-show" => ("读一单的状态与历史", "Read an order's state and history"),

@@ -27,7 +27,7 @@ impl Updates {
     }
 
     pub fn links(&self) -> Vec<String> {
-        self.report.as_ref().map(|r| r.done.iter().filter_map(|d| d.got.as_ref().ok().and_then(|m| m.link.clone())).collect()).unwrap_or_default()
+        self.report.as_ref().map(|r| r.done.iter().filter_map(|d| d.got.as_ref().ok().and_then(|m| m.link.as_ref().map(|l| eravon_goods::link::given(l, m.max)))).collect()).unwrap_or_default()
     }
 }
 
@@ -167,18 +167,22 @@ impl Goods {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn updates_send(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, key: &crate::house::orders::Key) {
+    pub fn updates_send(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, key: &crate::house::orders::Key, only: Option<u64>) {
         let Some(u) = self.updates.as_mut() else { return };
         u.asking = false;
         let shown = rl::fees_shown(&u.items.iter().collect::<Vec<_>>());
         u.items = rl::items(data, addr).unwrap_or_default();
-        let picked: Vec<rl::Item> = u.sendable().into_iter().cloned().collect();
+        let picked: Vec<rl::Item> = u.sendable().into_iter().filter(|i| only.is_none_or(|c| c == i.chain)).cloned().collect();
         let refs: Vec<&rl::Item> = picked.iter().collect();
         let make = |chain: u64| super::goods::ctx(data, addr, f, now, signer, chain);
         let live = || signer.live();
         let chains = HouseChains { data, addr, key, live: &live };
         let held = rl::held_by_orders(data, addr);
-        let rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &shown, held: &held }, &refs);
+        let mut rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &shown, held: &held }, &refs);
+        if let Some(r) = u.report.take() {
+            rep.done.splice(0..0, r.done);
+            rep.gas.splice(0..0, r.gas);
+        }
         u.said = if rep.all_done() { Some(done_said(crate::house::i18n::Key::RelistDoneN, &rep)) } else { first_bad(&rep) };
         u.report = Some(rep);
         u.items = rl::items(data, addr).unwrap_or_default();

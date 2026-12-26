@@ -1,14 +1,14 @@
 {
  "schema": 1,
  "product": "ERAVON",
- "release": "0.1.5",
+ "release": "0.1.6",
  "components": [
   {
    "id": "transport",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
     "by": "ZIKARON",
-    "previous": 17
+    "previous": 18
    },
    "home": [
     "crates/app/src/proxycells.rs",
@@ -629,7 +629,7 @@
   },
   {
    "id": "node-answer",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
     "previous": 21
@@ -1408,7 +1408,7 @@
   },
   {
    "id": "log-scan",
-   "familyVersion": 25,
+   "familyVersion": 26,
    "origin": {
     "by": "ZIKARON",
     "previous": 24
@@ -1847,7 +1847,7 @@
   },
   {
    "id": "tx-send",
-   "familyVersion": 32,
+   "familyVersion": 33,
    "origin": {
     "by": "ZIKARON",
     "previous": 31
@@ -2644,7 +2644,7 @@
   },
   {
    "id": "node-agreement",
-   "familyVersion": 27,
+   "familyVersion": 28,
    "origin": {
     "by": "ZIKARON",
     "previous": 26
@@ -3367,7 +3367,7 @@
   },
   {
    "id": "os-platform",
-   "familyVersion": 13,
+   "familyVersion": 14,
    "origin": {
     "by": "ZIKARON",
     "previous": 12
@@ -3678,7 +3678,7 @@
   },
   {
    "id": "durable-write",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
     "previous": 21
@@ -4277,7 +4277,7 @@
   },
   {
    "id": "single-writer",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
     "by": "ZIKARON",
     "previous": 23
@@ -4807,7 +4807,7 @@
   },
   {
    "id": "passcode-gate",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
     "by": "ZIKARON",
     "previous": 17
@@ -5043,7 +5043,7 @@
   },
   {
    "id": "key-file",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
     "previous": 10
@@ -5219,7 +5219,7 @@
   },
   {
    "id": "machine-backup",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
     "previous": 18
@@ -5516,10 +5516,10 @@
   },
   {
    "id": "ui-kit",
-   "familyVersion": 32,
+   "familyVersion": 33,
    "origin": {
     "by": "ZIKARON",
-    "previous": 30
+    "previous": 32
    },
    "home": [
     "crates/app/Cargo.toml",
@@ -5616,6 +5616,7 @@
     "crates/eravon-ui/src/toolbar.rs",
     "crates/eravon-ui/src/width.rs",
     "crates/eravon-ui/tests/font_focus.rs",
+    "crates/eravon-ui/tests/busy_marks.rs",
     "crates/eravon-ui/tests/compose.rs",
     "crates/eravon-ui/tests/controls.rs",
     "crates/eravon-ui/tests/covers_motion.rs",
@@ -5638,6 +5639,7 @@
     "crates/eravon-ui/tests/sheet_details.rs",
     "crates/eravon-ui/tests/size_with_content.rs",
     "crates/eravon-ui/tests/table_sight.rs",
+    "crates/eravon-ui/tests/tall_rows.rs",
     "crates/eravon-ui/tests/toast_wrap.rs",
     "crates/eravon-ui/tests/whole_rows.rs",
     "crates/eravon-vault/src/when.rs"
@@ -6010,6 +6012,50 @@
     {
      "path": "crates/eravon-ui/tests/font_focus.rs",
      "name": "twelve_words_typed_one_key_at_a_time_land_like_twelve_words_pasted"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "a_labelled_field_that_checks_is_drawn_at_the_marks_own_pace"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "a_mark_first_seen_ended_does_not_play"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "a_mark_shrinks_with_its_track"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "a_mark_that_stops_working_plays_its_end_once"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "nothing_turns_round_but_the_rail_s_sync_key"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "rows_that_move_or_give_way_to_others_do_not_play"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "the_four_that_work_make_room_for_their_track"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "the_light_goes_through_its_track_on_the_one_beat_and_never_leaves_it"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "the_words_drawn_with_a_mark_come_in_with_its_end"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "under_reduced_motion_nothing_moves_and_the_end_is_at_once"
+    },
+    {
+     "path": "crates/eravon-ui/tests/busy_marks.rs",
+     "name": "without_a_name_a_mark_changes_at_once"
     },
     {
      "path": "crates/eravon-ui/tests/compose.rs",
@@ -6736,6 +6782,62 @@
      "name": "the_rows_a_frame_asks_for_go_with_the_rows_in_sight_not_with_how_many_there_are"
     },
     {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "a_big_card_with_room_shows_its_title_and_state_whole"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "a_big_cards_title_stays_when_its_state_does_not_fit"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "a_line_that_rolls_to_its_next_words_leaves_the_row_as_it_is"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "a_marked_value_of_several_lines_keeps_off_the_next_row"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "a_row_gives_its_height_back_when_its_words_are_one_line_again"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "a_row_scrolled_out_of_sight_keeps_its_height"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "a_value_of_several_lines_in_a_sheet_keeps_off_the_next_row"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "a_value_of_several_lines_keeps_off_the_next_row"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "an_empty_states_words_of_several_lines_keep_off_the_next_row"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "info_words_of_several_lines_keep_off_the_next_row"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "line_breaks_at_the_ends_leave_no_blank"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "one_line_keeps_its_place_and_its_row_as_it_was"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "whatever_draws_several_lines_in_a_row_keeps_off_the_next_row"
+    },
+    {
+     "path": "crates/eravon-ui/tests/tall_rows.rs",
+     "name": "words_of_several_lines_with_no_title_keep_off_the_next_row"
+    },
+    {
      "path": "crates/eravon-ui/tests/toast_wrap.rs",
      "name": "an_english_toast_breaks_between_words_and_a_chinese_one_anywhere"
     },
@@ -6780,7 +6882,7 @@
   },
   {
    "id": "bilingual-table",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
     "by": "ZIKARON",
     "previous": 23
@@ -6860,7 +6962,7 @@
   },
   {
    "id": "app-skeleton",
-   "familyVersion": 26,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
     "previous": 25
@@ -7197,10 +7299,10 @@
   },
   {
    "id": "cli-skeleton",
-   "familyVersion": 26,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
-    "previous": 25
+    "previous": 26
    },
    "home": [
     "CLI-SCHEMA.md",
@@ -7484,10 +7586,10 @@
   },
   {
    "id": "packaging-release",
-   "familyVersion": 10,
+   "familyVersion": 11,
    "origin": {
     "by": "ZIKARON",
-    "previous": 8
+    "previous": 10
    },
    "home": [
     "LICENSE",
@@ -7834,7 +7936,7 @@
   },
   {
    "id": "ci-toolchain",
-   "familyVersion": 9,
+   "familyVersion": 10,
    "origin": {
     "by": "ZIKARON",
     "previous": 8
@@ -7891,7 +7993,7 @@
   },
   {
    "id": "family-literals",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
     "previous": 10
@@ -8309,7 +8411,7 @@
   },
   {
    "id": "cli-desktop",
-   "familyVersion": 31,
+   "familyVersion": 32,
    "origin": {
     "by": "ZIKARON",
     "previous": 30
@@ -9020,7 +9122,7 @@
   },
   {
    "id": "sealed-layer",
-   "familyVersion": 15,
+   "familyVersion": 16,
    "origin": {
     "by": "ZIKARON",
     "previous": 14
@@ -9209,6 +9311,10 @@
     {
      "path": "crates/app/src/md.rs",
      "name": "a_line_it_cannot_read_comes_out_whole"
+    },
+    {
+     "path": "crates/app/src/md.rs",
+     "name": "a_numbered_line_keeps_the_number_the_signed_text_has"
     },
     {
      "path": "crates/app/src/md.rs",
@@ -9549,10 +9655,10 @@
   },
   {
    "id": "first-run",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     "crates/app/src/steps.rs",
@@ -9573,10 +9679,10 @@
   },
   {
    "id": "deploy-table",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     "crates/eravon-vault/src/deploy.rs"
@@ -9763,10 +9869,10 @@
   },
   {
    "id": "address-book",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ERAVON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     "crates/app/src/window/house/addrbook.rs",
@@ -10075,7 +10181,7 @@
   },
   {
    "id": "update-check",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
     "previous": 1
@@ -10585,6 +10691,10 @@
     },
     {
      "path": "crates/eravon-casepost/src/post.rs",
+     "name": "one_who_has_the_letter_is_not_taken_for_one_still_owed_by_a_try_that_ran_beside"
+    },
+    {
+     "path": "crates/eravon-casepost/src/post.rs",
      "name": "two_letters_sent_in_one_second_carry_increasing_times_so_readers_keep_their_order"
     },
     {
@@ -10676,6 +10786,10 @@
     {
      "path": "crates/app/src/window/house/chatcard.rs",
      "name": "the_unread_count_sits_after_the_right_edge_the_kit_draws_for_the_last_tab"
+    },
+    {
+     "path": "crates/app/src/window/house/chatcard.rs",
+     "name": "what_is_on_its_way_shows_the_small_track_and_a_letter_that_lands_does_not_move_its_row"
     }
    ],
    "nameZh": "案内消息的对话卡"

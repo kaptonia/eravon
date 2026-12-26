@@ -199,10 +199,15 @@ pub struct Desk {
     pub wiz_custom: bool,
     pub pending_url: VecDeque<String>,
     pub web: Option<crate::house::web::Card>,
+    pub web_consent: Option<crate::house::consent::Under>,
+    pub receipt: Option<crate::house::receipt_link::Card>,
     pub opens: Option<crate::house::handset::Open>,
     pub pay_cancel: Option<Arc<AtomicBool>>,
     pub pay_step: Arc<AtomicU8>,
     pub pay_order: Arc<std::sync::atomic::AtomicU64>,
+    pub ahead_stage: Arc<std::sync::atomic::AtomicU64>,
+    pub ahead_done: Arc<std::sync::atomic::AtomicU64>,
+    pub ahead_tried: Vec<String>,
     pub pay_halt: Arc<std::sync::atomic::AtomicBool>,
     pub pay_seen: Arc<std::sync::Mutex<Option<(u64, String, eravon_cli::deskops::paypage::Opened)>>>,
     pub chain_at: Arc<AtomicUsize>,
@@ -266,6 +271,7 @@ pub struct Desk {
     pub acts: Option<crate::house::home::Find>,
     pub wl_txs: Option<crate::house::home::Find>,
     pub pl_confirm: bool,
+    pub pl_fuel_asked: bool,
     pub pl_seek: bool,
     pub bo_opening: Option<String>,
     pub order_wish: Option<(crate::house::shell::Seat, String, u64)>,
@@ -357,10 +363,15 @@ impl Default for Desk {
             wiz_custom: false,
             pending_url: VecDeque::new(),
             web: None,
+            web_consent: None,
+            receipt: None,
             opens: None,
             pay_cancel: None,
             pay_step: Arc::new(AtomicU8::new(0)),
             pay_order: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            ahead_stage: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            ahead_done: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            ahead_tried: Vec::new(),
             pay_halt: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             pay_seen: Arc::new(std::sync::Mutex::new(None)),
             chain_at: Arc::new(AtomicUsize::new(0)),
@@ -424,6 +435,7 @@ impl Default for Desk {
             acts: None,
             wl_txs: None,
             pl_confirm: false,
+            pl_fuel_asked: false,
             pl_seek: false,
             bo_opening: None,
             order_wish: None,
@@ -524,7 +536,7 @@ impl Desk {
     }
 
     pub fn shown_on(&mut self, chain: u64) -> Arc<eravon_chain::recall::Recall> {
-        let r = crate::house::refresh::shown_on(&self.sh, &self.addr, chain);
+        let r = crate::house::refresh::shown_on(&self.sh, &self.data, &self.addr, chain);
         self.probes.push(r.clone());
         if self.probes.len() > 16 {
             self.probes.remove(0);

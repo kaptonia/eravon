@@ -13,6 +13,11 @@ fn text_or(st: &In, key: &str) -> String {
     st.get(key).and_then(In::as_str).unwrap_or_default().to_string()
 }
 
+pub fn tongue(st: &In) -> Result<crate::lang::Tongue, String> {
+    let v = text(st, "lang")?;
+    crate::lang::Tongue::of(&v).ok_or_else(|| format!("lang is not one of the six: {v}"))
+}
+
 fn secret(st: &In, key: &str) -> Result<Secret, String> {
     Ok(Secret::of(&text(st, key)?))
 }
@@ -111,8 +116,7 @@ pub fn of(st: &In) -> Result<Fam, String> {
         "SetEndpoints" => Fam::SetEndpoints { specs: text(st, "specs")? },
         "SetLogAsks" => Fam::SetLogAsks { n: whole(st, "n")? },
         "SetLang" => {
-            let v = text(st, "lang")?;
-            Fam::SetLang { lang: crate::lang::Lang::ALL.into_iter().find(|l| l.as_str() == v).ok_or_else(|| format!("lang is zh or en, not {v}"))? }
+            Fam::SetLang { lang: tongue(st)?.base() }
         }
         "SetZone" => {
             let v = text(st, "zone")?;

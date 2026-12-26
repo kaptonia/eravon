@@ -186,6 +186,28 @@ impl eravon_watch::limit::Senders for CliTake<'_> {
     }
 }
 
+struct CliAuto<'a> {
+    c: &'a Ctx,
+    f: &'a Flags,
+    who: &'a str,
+}
+
+impl crate::deskops::autodeliver::Ways for CliAuto<'_> {
+    fn wire(&self, chain: u64) -> Result<shared::Wire, (String, String)> {
+        shared::wire_on(self.f, self.c, Some(self.who), chain).map_err(|e| (e.name().to_string(), e.detail()))
+    }
+
+    fn post(&self, _chain: u64, w: &shared::Wire, go: &mut dyn FnMut(&mut dyn eravon_watch::send::Post)) {
+        go(&mut CliPost { c: self.c, f: self.f, w, who: self.who, rows: Vec::new(), sent: None });
+    }
+}
+
+fn auto_round(c: &Ctx, f: &Flags, who: &str) -> Vec<crate::deskops::autodeliver::Row> {
+    let Ok(session) = c.session(f.one("--passcode")) else { return Vec::new() };
+    let ways = CliAuto { c, f, who };
+    crate::deskops::autodeliver::round(&crate::deskops::autodeliver::Round { data: &c.data, writer: &c.writer, me: who, now: c.now, session: &session, ways: &ways })
+}
+
 type Undone = Vec<(String, String, String)>;
 
 fn taken_down(c: &Ctx, f: &Flags, who: &str, txs: &mut Vec<Out>) -> (Vec<(&'static str, Out)>, Undone) {
@@ -242,29 +264,65 @@ pub(super) fn tick_answer(id: &str, sent: bool, refused: Option<&eravon_watch::W
     ok(rows)
 }
 
-pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
-    let who = c.who(f.one("--address"))?;
-    let w = shared::wire(f, c, Some(&who))?;
+fn scanned(c: &Ctx, f: &Flags) -> Vec<u64> {
+    let (nodes, table) = shared::nodes_given(f);
+    let named = c.asked.is_some() || f.opt("--from-block").is_some() || !nodes.is_empty() || table.is_some();
+    if named || !c.trade.contains(&c.chain) {
+        return vec![c.chain];
+    }
+    std::iter::once(c.chain).chain(c.trade.iter().copied().filter(|x| *x != c.chain)).collect()
+}
+
+fn scan_one(c: &Ctx, f: &Flags, who: &str, chain: u64, from: u64, txs: &mut Vec<Out>) -> R<(eravon_watch::scan::Swept, Vec<(&'static str, Out)>)> {
+    let w = shared::wire_on(f, c, Some(who), chain)?;
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    let from = f.int_or("--from-block", 0).map_err(|_| Fault::Arg("--from-block 要是整数".into()))?;
-    let mut post = CliPost { c, f, w: &w, who: &who, rows: Vec::new(), sent: None };
+    let mut post = CliPost { c, f, w: &w, who, rows: Vec::new(), sent: None };
     let s = eravon_watch::scan::startup(
         &c.data,
         &c.writer,
         c.now,
-        &who,
+        who,
         &sw,
         from,
         &[],
         if crate::send::asked(f) { eravon_watch::send::Opens::Yes } else { eravon_watch::send::Opens::Read },
         if crate::send::asked(f) { Some(&mut post as &mut dyn eravon_watch::send::Post) } else { None },
-    )
-    .map_err(s4)?;
-    let mut txs = post.rows;
+    );
+    txs.extend(post.rows);
+    Ok((s.map_err(s4)?, w.rows()))
+}
+
+pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
+    let who = c.who(f.one("--address"))?;
+    let from = f.int_or("--from-block", 0).map_err(|_| Fault::Arg("--from-block 要是整数".into()))?;
+    let chains = scanned(c, f);
+    let mut txs = Vec::new();
+    let mut s = eravon_watch::scan::Swept::default();
+    let mut wired: Option<Vec<(&'static str, Out)>> = None;
+    let mut unread: Vec<(u64, Fault)> = Vec::new();
+    for chain in &chains {
+        match scan_one(c, f, &who, *chain, from, &mut txs) {
+            Ok((got, rows)) => {
+                s.enrolled.extend(got.enrolled);
+                s.foreign += got.foreign;
+                s.marked.extend(got.marked);
+                s.failed.extend(got.failed);
+                s.unsure.extend(got.unsure);
+                s.ticked.extend(got.ticked);
+                s.sent.extend(got.sent);
+                wired.get_or_insert(rows);
+            }
+            Err(e) => unread.push((*chain, e)),
+        }
+    }
+    let Some(wired) = wired else {
+        return Err(unread.into_iter().next().map_or_else(|| Fault::State(String::new()), |(_, e)| e));
+    };
     let (taken, missed) = taken_down(c, f, &who, &mut txs);
     let relisted = if crate::send::asked(f) { super::relist::watch_round(c, f, &who) } else { None };
+    let delivered = if crate::send::asked(f) { auto_round(c, f, &who) } else { Vec::new() };
     let mut undone: Vec<(String, String, String)> = s.failed.iter().chain(&s.unsure).map(|(id, (n, d))| (id.clone(), n.clone(), d.clone())).collect();
-    undone.extend(relisted.as_ref().map(|(_, u)| u.clone()).unwrap_or_default());
+    undone.extend(unread.iter().map(|(chain, e)| (format!("chain {chain}"), e.name().to_string(), e.detail())));
     undone.extend(missed);
     let mut rows = vec![
         ("enrolled", strs(&s.enrolled)),
@@ -290,11 +348,19 @@ pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
         ("txs", Out::A(txs)),
     ];
     rows.extend(taken);
-    if let Some((r, _)) = relisted {
-        rows.push(("relisted", r));
+    rows.extend(relisted.map(|r| ("relisted", r)));
+    if chains.len() > 1 {
+        let one = |chain: &u64| match unread.iter().find(|(c, _)| c == chain) {
+            Some((_, e)) => crate::answer::refuse_with(e, vec![("chainId", Out::N(*chain))]),
+            None => ok(vec![("chainId", Out::N(*chain))]),
+        };
+        rows.push(("chains", Out::A(chains.iter().map(one).collect())));
     }
-    rows.extend(w.rows());
-    if crate::send::asked(f) && !undone.is_empty() {
+    if !delivered.is_empty() {
+        rows.push(("delivered", Out::A(delivered.iter().map(crate::deskops::autodeliver::Row::out).collect())));
+    }
+    rows.extend(wired);
+    if !undone.is_empty() && (crate::send::asked(f) || !unread.is_empty()) {
         return Ok(crate::answer::undone("S4", &undone, rows));
     }
     Ok(ok(rows))
@@ -380,11 +446,14 @@ impl Held {
 }
 
 pub fn held(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str) -> R<Held> {
-    let id = f.opt("--id").ok_or_else(|| Fault::Arg("要 --id(订单记录)".into()))?;
+    held_of(c, w, who, &f.opt("--id").ok_or_else(|| Fault::Arg("要 --id(订单记录)".into()))?)
+}
+
+pub fn held_of(c: &Ctx, w: &shared::Wire, who: &str, id: &str) -> R<Held> {
     match c.seat {
         Seat::Seller => {
             let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-            let o = eravon_watch::order::load(&c.data, who, &id).map_err(s4)?;
+            let o = eravon_watch::order::load(&c.data, who, id).map_err(s4)?;
             let chain = eravon_watch::poll::order_chain(&c.data, who, &o);
             let d = eravon_watch::poll::deal(&c.data, who, &o, &sw).map_err(s4)?;
             Ok(Held { o: d.o, sig_seller: d.sig_seller, sig_buyer: d.sig_buyer, guild: d.guild.then(|| (d.guild_addr.clone(), d.seq.unwrap_or(0))), logic: d.logic, chain, pack: Vec::new(), owner: who.to_string() })
@@ -392,9 +461,9 @@ pub fn held(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str) -> R<Held> {
         Seat::Buyer => {
             let r = c.read()?;
             let owners = eravon_vault::store::archive_of(&c.data, who).map_err(|e| Fault::State(e.detail()))?;
-            let (owner, b) = match owners.iter().find_map(|o| r.part(o, Box_::Packs, &id, "pack.json").ok().map(|b| (o.clone(), b))) {
+            let (owner, b) = match owners.iter().find_map(|o| r.part(o, Box_::Packs, id, "pack.json").ok().map(|b| (o.clone(), b))) {
                 Some(x) => x,
-                None => (who.to_string(), r.part(who, Box_::Packs, &id, "pack.json")?),
+                None => (who.to_string(), r.part(who, Box_::Packs, id, "pack.json")?),
             };
             let pk = k3::pack::pack(&b).map_err(Fault::from)?;
             let (p, r) = (&pk.listing, &pk.receipt);

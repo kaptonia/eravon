@@ -1,4 +1,5 @@
 pub mod keep;
+pub mod auto;
 pub mod evidence;
 pub mod facts;
 pub mod held;
@@ -13,7 +14,9 @@ mod bench;
 #[cfg(test)]
 mod bench_live;
 #[cfg(test)]
-mod bench_chain;
+pub(crate) mod bench_chain;
+#[cfg(test)]
+mod auto_live;
 #[cfg(test)]
 mod evidence_live;
 #[cfg(test)]

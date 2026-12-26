@@ -95,6 +95,42 @@ fn all_beside(have: &U256, held: &U256, whole: impl FnOnce(U256) -> U256) -> R<U
     all_left(whole(free), true)
 }
 
+pub type HeldOn<'a> = &'a dyn Fn(&str) -> eravon_cli::fault::R<Held>;
+
+pub struct Beside {
+    pub held: Held,
+    pub unread: Option<String>,
+}
+
+impl Beside {
+    pub fn read(held: HeldOn<'_>, token: &str, f: &eravon_cli::shared::Flags) -> eravon_cli::fault::R<Beside> {
+        match held(token) {
+            Ok(held) => Ok(Beside { held, unread: None }),
+            Err(e) if amount_asked(f).is_some() => Ok(Beside { held: Held::default(), unread: Some(format!("{}: {}", e.name(), e.detail())) }),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn all(&self, have: &U256) -> eravon_cli::fault::R<U256> {
+        all_beside(have, &self.held.sum, |free| free).map_err(cli)
+    }
+
+    pub fn rows(&self, have: &U256, want: &U256) -> Vec<(&'static str, eravon_literals::json::Out)> {
+        use eravon_literals::json::Out;
+        let mut rows = Vec::new();
+        if let Some(e) = &self.unread {
+            rows.push(("depositsUnread", Out::S(e.clone())));
+        }
+        if !self.held.sum.is_zero() {
+            rows.push(("depositsKept", Out::S(self.held.sum.to_dec())));
+        }
+        if self.held.touched(have, want) {
+            rows.push(("depositsMoved", Out::A(self.held.orders.iter().map(|o| Out::S(o.clone())).collect())));
+        }
+        rows
+    }
+}
+
 pub fn sendable(w: &Wire, me: &str, token: Option<&str>, to: &str, held: &U256) -> R<U256> {
     crate::mark::mark(crate::mark::FEATURE);
     let to = if to.trim().is_empty() { me.to_string() } else { eravon_vault::payout::accept(to.trim())? };
@@ -167,6 +203,10 @@ pub fn token_of(f: &eravon_cli::shared::Flags) -> Option<String> {
 
 pub fn amount_asked(f: &eravon_cli::shared::Flags) -> Option<String> {
     f.opt("--amount-text").or_else(|| f.opt("--amount"))
+}
+
+pub fn coin_typed(f: &eravon_cli::shared::Flags) -> Option<String> {
+    eravon_cli::shared::amount_flag(f, "--amount", "--amount-text", || Some(eravon_literals::constants::NATIVE_DECIMALS)).ok().flatten()
 }
 
 pub struct EthOut {
@@ -254,13 +294,10 @@ pub fn send_out(k: &Keep<'_>, wire_of: &dyn Fn() -> eravon_cli::fault::R<Wire>, 
             let to = shared::send_plan(Some(&token), None, &to).map_err(p7)?;
             let token = token.trim().to_ascii_lowercase();
             let have = U256::from_be(&a1::chain::erc20_balance(&w.t, &w.table, &token, me)?.value);
-            let held = match (a.held)(&token) {
-                Err(_) if amount_asked(f).is_some() => Held::default(),
-                got => got?,
-            };
+            let beside = Beside::read(a.held, &token, f)?;
             let amount = match shared::amount_flag(f, "--amount", "--amount-text", || shared::decimals_for(k.data, w.chain_id, Some(w), &token))? {
                 Some(x) => x,
-                None => all_beside(&have, &held.sum, |free| all_of(free, || shared::decimals_for(k.data, w.chain_id, Some(w), &token))).map_err(cli)?.to_dec(),
+                None => all_beside(&have, &beside.held.sum, |free| all_of(free, || shared::decimals_for(k.data, w.chain_id, Some(w), &token))).map_err(cli)?.to_dec(),
             };
             let want = U256::from_dec(&amount).ok_or_else(|| Cf::Arg(format!("--amount 要是十进制整数:{amount}")))?;
             shared::send_amount(&want, &amount).map_err(p7)?;
@@ -271,12 +308,7 @@ pub fn send_out(k: &Keep<'_>, wire_of: &dyn Fn() -> eravon_cli::fault::R<Wire>, 
             rows = shared::units_rows(f, "amount", &amount, d);
             rows.extend(shared::units_rows(f, "balance", &balance, d));
             rows.extend(vec![("amount", Out::S(amount.clone())), ("balance", Out::S(balance)), ("to", Out::S(to)), ("token", Out::S(token.clone()))]);
-            if !held.sum.is_zero() {
-                rows.push(("depositsKept", Out::S(held.sum.to_dec())));
-            }
-            if held.touched(&have, &want) {
-                rows.push(("depositsMoved", Out::A(held.orders.iter().map(|o| Out::S(o.clone())).collect())));
-            }
+            rows.extend(beside.rows(&have, &want));
             let tag = Tag::moving(Kind::Send, "", &token, &amount);
             (call, "0".to_string(), tag, amount, eravon_cli::send::Opts::of(f)?, None)
         }

@@ -79,11 +79,8 @@ fn chain_for(c: &Ctx<'_>, id: Option<&str>) -> Result<u64, Fault> {
 }
 
 fn stamp(fields: &mut Vec<(String, String)>, c: &Ctx<'_>, old: Option<&eravon_store::record::Record>) {
-    fields.retain(|(k, _)| k != field::GROUP && k != field::EVERY && k != field::TOKEN_SET && k != field::BUNDLE);
-    let bundle = c.mark.as_ref().and_then(|m| m.bundle.clone()).or_else(|| old.and_then(|o| o.field(field::BUNDLE)).map(str::to_string));
-    if let Some(b) = bundle.filter(|b| !b.is_empty()) {
-        fields.push((field::BUNDLE.to_string(), b));
-    }
+    fields.retain(|(k, _)| k != field::GROUP && k != field::EVERY && k != field::TOKEN_SET);
+    super::origin::stamp(fields, c.mark.as_ref().and_then(|m| m.from.as_ref()), old);
     let set = c.mark.as_ref().and_then(|m| m.token.clone()).or_else(|| old.and_then(|o| o.field(field::TOKEN_SET)).map(str::to_string));
     if let Some(t) = set.filter(|t| !t.is_empty()) {
         fields.push((field::TOKEN_SET.to_string(), t));
@@ -530,6 +527,10 @@ pub fn post(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<Posted, Fa
     if !left.is_empty() {
         fields.push((field::PENDING.to_string(), left.join(",")));
     }
+    if let Some((_, owed)) = super::relist::owes_next(c, id, &rec, &eravon_vault::store::keys_of(c.data, c.me)?)? {
+        fields.retain(|(k, _)| k != super::relist::NEXT_OWED);
+        fields.push((super::relist::NEXT_OWED.to_string(), owed));
+    }
     s.put(&owner, Kind::Product, id, &fields, &[], c.now)?;
     Ok(Posted { link, tx, hash, expiry })
 }
@@ -853,9 +854,13 @@ fn same_fields(a: &[(String, String)], b: &[(String, String)]) -> bool {
 }
 
 pub fn sweep(c: &Ctx<'_>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
+    sweep_told(c).map(|(rows, _)| rows)
+}
+
+pub fn sweep_told(c: &Ctx<'_>) -> Result<(Vec<(String, Vec<String>, bool)>, Option<Fault>), Fault> {
     crate::round::one(|| {
-        let read = sweep_read(c)?;
-        sweep_with(c, read.as_ref())
+        let (read, unread) = sweep_read(c)?;
+        Ok((sweep_with(c, read.as_ref())?, unread))
     })
 }
 
@@ -874,7 +879,7 @@ fn reason_words(bytes: &[u8], triggers: &[crate::resign::Reason], read: Option<&
     out
 }
 
-pub fn sweep_read(c: &Ctx<'_>) -> Result<Option<crate::resign::Read>, Fault> {
+pub fn sweep_read(c: &Ctx<'_>) -> Result<(Option<crate::resign::Read>, Option<Fault>), Fault> {
     let rows = pieces_on_ctx(c)?;
     let table = eravon_cands::table::list(c.data, c.me);
     let mut asked: Vec<String> = table.as_ref().map(|t| t.iter().map(|r| r.address.clone()).collect()).unwrap_or_default();
@@ -890,13 +895,16 @@ pub fn sweep_read(c: &Ctx<'_>) -> Result<Option<crate::resign::Read>, Fault> {
         }
     }
     if rows.is_empty() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let chain = match table {
-        Ok(_) => eravon_cands::wire::Wire::on(&c.route, c.registries, c.now).and_then(|w| crate::round::logs_of(&w, &asked).map(|l| (w, l))).ok(),
-        Err(_) => None,
+        Ok(_) => eravon_cands::wire::Wire::on(&c.route, c.registries, c.now).and_then(|w| crate::round::logs_of(&w, &asked).map(|l| (w, l))),
+        Err(_) => return Ok((None, None)),
     };
-    Ok(chain.as_ref().map(|(w, l)| crate::resign::Read::of(w, l, &docs.iter().map(Vec::as_slice).collect::<Vec<_>>())))
+    Ok(match chain {
+        Ok((w, l)) => (Some(crate::resign::Read::of(&w, &l, &docs.iter().map(Vec::as_slice).collect::<Vec<_>>())), None),
+        Err(a) => (None, Some(Fault::Chain { name: a.name().to_string(), detail: a.detail() })),
+    })
 }
 
 pub fn sweep_with(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {

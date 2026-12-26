@@ -23,7 +23,7 @@ mod terms;
 pub use terms::{decode_receipt_field, pasted_rows};
 use terms::*;
 mod watch;
-pub use watch::{E_OPEN_OPENED, Held, OpenIn, Opened, act_gate_of, act_refused, deploy, expire, expire_calls, held, kept_end, open_calls};
+pub use watch::{E_OPEN_OPENED, Held, OpenIn, Opened, act_gate_of, act_refused, deploy, expire, expire_calls, held, held_of, kept_end, open_calls};
 pub use fund::{bind_path, company_bind, company_setup, CompanySetup, E_P7_AGAIN};
 pub(crate) use watch::two_calls;
 use watch::*;
@@ -34,6 +34,7 @@ use actions::*;
 pub(crate) use actions::commit_lodged;
 pub(crate) use watch::order_at;
 mod goods;
+mod autodeliver;
 mod bundle;
 mod relist;
 pub use relist::{done_out as relist_done_out, gas_out as relist_gas_out};
@@ -119,6 +120,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "product-list" => Ok(one(f, |c, f| product_list(c, f))?),
         "product-show" => Ok(one(f, product_show)?),
         "product-left" => Ok(one(f, product_left)?),
+        "product-autodeliver" => Ok(one(f, autodeliver::product_autodeliver)?),
         "wallet-balance" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "wallet-tx" => Ok(one(f, |c, f| crate::buyer::wallet_tx_any(verb, c, f))?),
         "product-live" => Ok(one(f, product_live)?),
@@ -130,6 +132,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "candidate-show" => Ok(one(f, candidate_show)?),
         "complaint-open" => Ok(one(f, |c, f| crate::complaintverbs::open(c, f, false))?),
         "address-prove" => Ok(one(f, crate::deskops::web::prove)?),
+        "consent-send" => Ok(one(f, crate::deskops::consent::run)?),
         "login-sign" => Ok(one(f, |c, f| crate::deskops::web::login(c, f, Seat::Seller))?),
         "complaint-write" => Ok(one(f, |c, f| crate::complaintverbs::write(c, f, false))?),
         "candidate-remove" => Ok(one(f, candidate_remove)?),

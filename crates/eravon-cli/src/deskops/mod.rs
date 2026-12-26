@@ -1,11 +1,14 @@
 pub mod back;
 pub mod batch;
 pub mod buyerpage;
+pub mod autodeliver;
 pub mod bundle;
+pub mod restock;
 pub mod cands;
 pub mod candsview;
 pub mod chain;
 pub mod company;
+pub mod consent;
 pub mod complaint;
 pub mod direct;
 pub mod export;

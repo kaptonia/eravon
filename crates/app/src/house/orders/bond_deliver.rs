@@ -187,18 +187,16 @@ impl Orders {
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
         let r = deliver::sheet(&m.path, addr, &o, w.chain_id, &w.logic, note).and_then(|s| {
             let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
-            deliver::claim(data, seam::WRITER, now, addr, &sw(&w), &o, &s, &m.method, &m.note, &mut p)
+            deliver::claim(data, seam::WRITER, now, addr, &sw(&w), &o, &s, &m.method, &m.note, &mut p, &mut |held| {
+                eravon_dispute::outbox::hold_delivery(data, seam::WRITER, now, addr, &o.instance, w.chain_id, &o.case_id, held).map(|_| ())
+            })
         });
         self.said = Some(match r {
             Ok(deliver::Claimed { tx, held: read }) => {
-                let held = eravon_dispute::outbox::after_send(&tx, eravon_dispute::outbox::hold_delivery(data, seam::WRITER, now, addr, &o.instance, w.chain_id, &o.case_id, &read));
                 self.open.sealable = Some(crate::house::judge_card::Sealable { origins: read.origins().clone(), manifest: read.manifest().to_vec() });
                 self.open.sealed = None;
                 self.open.deliver = None;
-                match held {
-                    Ok(_) => Said::ok(format!("{} · {tx}", sent_say("claimDelivery"))),
-                    Err((n, _)) => Said::bad(&n, crate::house::i18n::t(crate::house::i18n::Key::MsgOutboxFailed)),
-                }
+                Said::ok(format!("{} · {tx}", sent_say("claimDelivery")))
             }
             Err(e) => {
                 if e.0 == deliver::E_DELIVER_LATE {

@@ -510,6 +510,7 @@ pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
             None => Vec::new(),
         }),
     ));
+    m.push(("receipt", crate::house::receipt_link::out(sh)));
     m.extend(shell_rows(sh).into_iter().filter(|(k, _)| *k != "write"));
     m.push(("write", d.write.clone()));
     m.push(("steps", Out::N(sh.desk.tr.taken)));

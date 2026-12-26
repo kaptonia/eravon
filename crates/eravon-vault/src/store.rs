@@ -27,10 +27,9 @@ pub(crate) fn put_file(path: &Path, d: Doc, plain: &[u8]) -> R<()> {
     eravon_store::mirror::gate(&shown(path))?;
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let forget = || [dir.as_path(), path].into_iter().for_each(crate::kept::forget);
-    forget();
+    crate::kept::forget_file(path);
     let done = crate::local::put(&dir, &name, d, plain).map_err(sf);
-    forget();
+    crate::kept::forget_file(path);
     done
 }
 

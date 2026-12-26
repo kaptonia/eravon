@@ -19,6 +19,7 @@ pub struct Piece {
 pub struct Limit {
     pub group: String,
     pub cap: u64,
+    pub short: bool,
     pub pieces: Vec<Piece>,
     pub ever: Vec<String>,
 }
@@ -54,6 +55,7 @@ pub fn bare(h: &str) -> String {
 struct Seen {
     group: String,
     cap: Option<u64>,
+    short: bool,
     limitable: bool,
     piece: Piece,
     ever: Vec<String>,
@@ -62,6 +64,7 @@ struct Seen {
 fn seen(data: &str, me: &str) -> Result<Vec<Seen>, Fault> {
     let s = eravon_vault::store::open_read(data)?;
     let mut out = Vec::new();
+    let every: Vec<eravon_store::record::Record> = super::records(data, me)?.into_iter().map(|(_, r)| r).collect();
     for owner in eravon_vault::store::archive_of(data, me)? {
         let rows = match s.list(&owner, Box_::Products) {
             Ok(r) => r,
@@ -79,9 +82,12 @@ fn seen(data: &str, me: &str) -> Result<Vec<Seen>, Fault> {
             let ever = docs.iter().filter_map(|t| t.field(field::TERMS_HASH)).map(bare).collect();
             let current = r.field(field::TERMS_ID);
             let stale = docs.iter().filter(|t| Some(t.id.as_str()) != current && t.field(field::REVOKED).is_none()).map(|t| t.id.clone()).collect();
+            let group = super::group_word(r);
+            let (own, stock) = (crate::opening::cap_of(&d), super::auto::cap_in(&every, &group));
             out.push(Seen {
-                group: super::group_word(r),
-                cap: crate::opening::cap_of(&d),
+                group,
+                cap: least(own, stock),
+                short: stock.is_some_and(|s| own.is_none_or(|o| s <= o)),
                 limitable: !crate::opening::later_stage(&d),
                 piece: Piece {
                     id: r.id.clone(),
@@ -98,11 +104,16 @@ fn seen(data: &str, me: &str) -> Result<Vec<Seen>, Fault> {
     Ok(out)
 }
 
+pub fn least(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    a.into_iter().chain(b).min()
+}
+
 fn gather(all: &[Seen], group: &str, cap: u64) -> Limit {
     let mates: Vec<&Seen> = all.iter().filter(|y| y.group == group).collect();
     Limit {
         group: group.to_string(),
         cap,
+        short: mates.iter().any(|y| y.short),
         pieces: mates.iter().map(|y| y.piece.clone()).collect(),
         ever: mates.iter().flat_map(|y| y.ever.iter().cloned()).collect(),
     }
@@ -117,6 +128,17 @@ pub fn groups(data: &str, me: &str) -> Result<Vec<Limit>, Fault> {
             continue;
         }
         out.push(gather(&all, &x.group, cap));
+    }
+    Ok(out)
+}
+
+pub fn docs(data: &str, me: &str) -> Result<Vec<(String, Vec<String>)>, Fault> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for x in seen(data, me)? {
+        match out.iter_mut().find(|(g, _)| *g == x.group) {
+            Some((_, d)) => d.extend(x.ever),
+            None => out.push((x.group, x.ever)),
+        }
     }
     Ok(out)
 }

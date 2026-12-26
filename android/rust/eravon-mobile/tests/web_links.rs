@@ -76,7 +76,22 @@ fn a_link_from_a_website_opens_its_card_signs_only_on_the_key_and_goes_back() {
     assert!(ok(&act(&e, "web-answer", r#"{"v":"cancel"}"#)));
     assert_eq!(heard.opened.lock().unwrap().len(), 2, "cancelled: nothing signed, nothing opened");
 
-    assert!(e.quit().expect("asked"));
+    let consent = format!("eravon://consent?c=1&a={buyer}&r=0x{}&b=0x{}&back={BACK}", "d1".repeat(32), "d2".repeat(32));
+    e.push_url(consent);
+    let c = comes(&e, "the consent card, the program open");
+    let x = c.get("consent").expect("its own rows");
+    assert_eq!((text(&c, "kind"), text(&c, "site"), row(&c, 0, "address"), text(x, "replaces"), text(x, "by")), ("consent", "market.example", buyer.clone(), format!("0x{}", "d1".repeat(32)).as_str(), format!("0x{}", "d2".repeat(32)).as_str()));
+    assert!(!text(x, "chain").is_empty() && !text(x, "fee").is_empty(), "{x:?}");
+    assert!(ok(&act(&e, "web-answer", r#"{"v":"cancel"}"#)));
+    assert_eq!(heard.opened.lock().unwrap().last().map(String::as_str), Some("https://market.example/in?eravon_status=consent_cancelled"), "the website is told it was cancelled, and nothing went");
+    assert!(card(&e).is_none());
+
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !e.quit().expect("asked") {
+        assert!(std::time::Instant::now() < until, "victim: one who cancelled and cannot close the program");
+        let _ = e.turn(now_ms());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let listener: Arc<dyn eravon_mobile::Listener> = heard.clone();
     let cold = format!("eravon://prove?a={buyer}&u=buyer_7f3a&n={NONCE}&x={}&back={BACK}", soon());
     let e = eravon_mobile::Engine::start_at(r.join("home").display().to_string(), Some(r.join("data").display().to_string()), r.join("out").display().to_string(), Some("zh".to_string()), Some(cold), now_ms(), listener).expect("the engine starts again");
@@ -94,6 +109,7 @@ fn a_scanned_code_is_told_apart_and_a_sign_in_link_is_not_taken_from_a_picture()
     let login = format!(" eravon://login?n={n}&x={x}&back={BACK}\n");
     assert_eq!(eravon_mobile::web_link(prove.clone()), "prove");
     assert_eq!(eravon_mobile::web_link(login.clone()), "login", "victim: one shown somebody else's sign-in code who signs that person in");
+    assert_eq!(eravon_mobile::web_link(format!("eravon://consent?c=1&a=0x{}&r=0x{}&b=0x{}&back={BACK}", "ab".repeat(20), "d1".repeat(32), "d2".repeat(32))), "consent");
     for other in ["eravon://open?e=MDEyMzQ1Njc4OQ", "https://market.example/in", "", "WIFI:S:home;;"] {
         assert_eq!(eravon_mobile::web_link(other.to_string()), "", "{other}");
     }

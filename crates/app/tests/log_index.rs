@@ -213,7 +213,7 @@ fn a_watch_round_on_a_chain_given_a_log_index_asks_it_the_logs() {
     idx.set(on(31_337));
     let entry = Entry { chain: 31_337, instance: instance.into(), case_id: format!("0x{}", "11".repeat(32)), seller: "0x00000000000000000000000000000000000000b2".into(), from: 0x10, ..Entry::default() };
     let reach = Reach { chain: 31_337, nodes: vec![a.url.clone()], floor: 0, pace_ms: None, logic: "0x00000000000000000000000000000000000000d1".into(), log_indexes: vec![idx.url.clone()], seeded: Vec::new() };
-    let list = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: app::house::i18n::Lang::Zh, all: false, reach: vec![reach], orders: vec![entry], sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
+    let list = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: app::lang::Tongue::Zh, all: false, reach: vec![reach], orders: vec![entry], sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
     let (_, _, said) = round(&list, 1_758_412_800_000);
     assert!(said.is_empty(), "{said:?}");
     assert!(logs_asked(&idx) >= 1, "victim: a buyer watching an order on the phone whose log index is never asked");

@@ -9,7 +9,7 @@ pub struct Typed<'a> {
 }
 
 pub fn of_applied(sh: &crate::shell::Shell, a: &Applied, typed: Typed<'_>) -> Option<Notice> {
-    first_seat_landed(sh, a);
+    first_seat_dropped(a);
     let id_name = |id: &str| sh.identities.as_ref().and_then(|reg| reg.find(id)).map(id_name).unwrap_or_else(|| t(Key::Unnamed).to_string());
     let note = |s: String| Some(Notice::note(s));
     match a {
@@ -139,46 +139,25 @@ pub fn cli_expiry_said(expires: Option<u64>, zone: crate::when::Zone) -> String 
     }
 }
 
+static BUYER_SEAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn seat_in_use(buyer: bool) {
+    BUYER_SEAT.store(buyer, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn id_name(r: &crate::identity::Row) -> String {
-    id_name_of(&r.label, name_order(crate::house::i18n::is_phone(), first_seat(&r.id)).iter().find_map(|s| r.current(*s)))
+    use crate::roles::Role;
+    let seat = if BUYER_SEAT.load(std::sync::atomic::Ordering::Relaxed) { Role::Grantee } else { Role::Author };
+    id_name_of(&r.label, name_order(crate::house::i18n::is_phone(), seat).iter().find_map(|s| r.current(*s)))
 }
 
-pub fn name_order(phone: bool, first: Option<crate::roles::Role>) -> [crate::roles::Role; 2] {
-    match first {
-        Some(s) if !phone => [s, s.other()],
-        _ => name_seats(phone),
-    }
+pub fn name_order(phone: bool, seat: crate::roles::Role) -> [crate::roles::Role; 2] {
+    if phone { name_seats(true) } else { [seat, seat.other()] }
 }
 
-type Firsts = Vec<((String, String), Option<crate::roles::Role>)>;
-
-static FIRSTS: std::sync::Mutex<Firsts> = std::sync::Mutex::new(Vec::new());
-
-fn first_seat(id: &str) -> Option<crate::roles::Role> {
-    let data = crate::house::data().ok()?;
-    let key = (data, id.to_ascii_lowercase());
-    let mut known = FIRSTS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, got)) = known.iter().find(|(k, _)| *k == key) {
-        return *got;
-    }
-    let got = eravon_vault::firstseat::of(&key.0, &key.1).ok()?;
-    known.push((key, got));
-    got
-}
-
-fn first_seat_landed(_sh: &crate::shell::Shell, a: &Applied) {
-    let id = match a {
-        Applied::IdentityMade { id, .. } => {
-            FIRSTS.lock().unwrap_or_else(|e| e.into_inner()).retain(|((_, i), _)| !i.eq_ignore_ascii_case(id));
-            return;
-        }
-        Applied::IdentityDeleted { id } => id,
-        _ => return,
-    };
-    let landed = crate::house::write_global(|g| eravon_vault::firstseat::drop_from(g, id));
-    if landed.is_ok() {
-        let mut known = FIRSTS.lock().unwrap_or_else(|e| e.into_inner());
-        known.retain(|((_, i), _)| !i.eq_ignore_ascii_case(id));
+fn first_seat_dropped(a: &Applied) {
+    if let Applied::IdentityDeleted { id } = a {
+        let _ = crate::house::write_global(|g| eravon_vault::firstseat::drop_from(g, id));
     }
 }
 
@@ -196,12 +175,11 @@ pub fn id_name_of(label: &str, addr: Option<crate::key::Address>) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_desktop_name_follows_the_first_seat_opened_and_the_phone_and_an_old_identity_keep_theirs() {
+    fn an_identity_without_a_name_is_called_by_the_key_of_the_seat_in_use() {
         use crate::roles::Role;
-        assert_eq!(super::name_order(false, Some(Role::Grantee)), [Role::Grantee, Role::Author], "victim: a buyer-first identity named after its seller key on the desktop");
-        assert_eq!(super::name_order(false, Some(Role::Author)), [Role::Author, Role::Grantee]);
-        assert_eq!(super::name_order(false, None), Role::ALL, "an identity from before the record keeps its name");
-        assert_eq!(super::name_order(true, Some(Role::Author)), super::name_seats(true), "the phone names the buyer seat as before");
+        assert_eq!(super::name_order(false, Role::Grantee), [Role::Grantee, Role::Author], "victim: one who only buys, told by the corner of the window to be paid at a seller key they never use");
+        assert_eq!(super::name_order(false, Role::Author), [Role::Author, Role::Grantee]);
+        assert_eq!(super::name_order(true, Role::Author), super::name_seats(true), "the phone has the buyer seat alone");
     }
 
     #[test]

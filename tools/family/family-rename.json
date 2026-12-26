@@ -11,7 +11,7 @@
   "single-writer": "d93cd525a40c62dac57f9af49a9903e7f7932179",
   "local-seal": "721c3ee5d2661bf516afca81625558becb2b3e7b",
   "passcode-gate": "d93cd525a40c62dac57f9af49a9903e7f7932179",
-  "ui-kit": "d93cd525a40c62dac57f9af49a9903e7f7932179",
+  "ui-kit": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "bilingual-table": "d93cd525a40c62dac57f9af49a9903e7f7932179",
   "app-skeleton": "d93cd525a40c62dac57f9af49a9903e7f7932179",
   "cli-skeleton": "d93cd525a40c62dac57f9af49a9903e7f7932179",
@@ -2711,6 +2711,16 @@
    "component": "ui-kit",
    "home": "crates/eravon-ui/tests/note_row.rs",
    "from": "crates/zikaron-ui/tests/note_row.rs"
+  },
+  {
+   "component": "ui-kit",
+   "home": "crates/eravon-ui/tests/busy_marks.rs",
+   "from": "crates/zikaron-ui/tests/busy_marks.rs"
+  },
+  {
+   "component": "ui-kit",
+   "home": "crates/eravon-ui/tests/tall_rows.rs",
+   "from": "crates/zikaron-ui/tests/tall_rows.rs"
   },
   {
    "component": "os-platform",

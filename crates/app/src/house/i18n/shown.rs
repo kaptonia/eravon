@@ -11,6 +11,7 @@ pub const CONSTS: &[(&str, Key)] = &[
     (eravon_watch::send::NO_KEY_NOTE, Key::OrdersBumpLocked),
     (eravon_watch::send::OPEN_OFF_NOTE, Key::OrdersAwaitOpen),
     (eravon_watch::limit::LIMIT_FULL_SAYS, Key::OrdersLimitFull),
+    (eravon_watch::limit::AUTO_OUT_SAYS, Key::AutoOut),
     (eravon_orders::status::OPEN_OFF_SAYS, Key::OrdersWhyOpenOff),
     (eravon_orders::status::DEPOSIT_SHORT_SAYS, Key::OrdersWhyDeposit),
     (eravon_scan::scan::SAY_UNTRACED, Key::OrdersUntraced),
@@ -103,6 +104,7 @@ const EVENTS: &[(&str, Key)] = &[
     ("Priced", Key::OrdersEvPriced),
     ("PanelFrozen", Key::OrdersEvPanelFrozen),
     ("Seated", Key::OrdersEvSeated),
+    ("DrawArmed", Key::OrdersEvDrawArmed),
     ("DeliveryClaimed", Key::OrdersEvDeliveryClaimed),
     ("Confirmed", Key::OrdersEvConfirmed),
     ("Disputed", Key::OrdersEvDisputed),
@@ -118,6 +120,8 @@ const EVENTS: &[(&str, Key)] = &[
     ("Consented", Key::OrdersEvConsented),
     ("", Key::OrdersEvOther),
 ];
+
+const LOCAL_ACTS: &[(&str, Key)] = &[("部署", Key::HomeActDeploy), ("已过期,退回买家", Key::HomeActExpire)];
 
 fn enum_key(text: &str) -> Option<Key> {
     use eravon_after::act::Access;
@@ -146,6 +150,9 @@ fn enum_key(text: &str) -> Option<Key> {
     }
     if let Some(w) = eravon_orders::status::Word::ALL.into_iter().find(|w| w.say() == text) {
         return word_key(w);
+    }
+    if let Some((_, key)) = LOCAL_ACTS.iter().find(|(say, _)| *say == text) {
+        return Some(*key);
     }
     if let Some((_, key)) = EVENTS.iter().find(|(name, _)| eravon_orders::detail::say(name) == text) {
         return Some(*key);
@@ -232,5 +239,23 @@ mod tests {
         let en = library(Lang::En, raw);
         assert!(en.contains("smallest units") && en.contains("Not listed") && !en.contains("未登载") && !en.contains("最小单位"), "{en}");
         assert_eq!(library(Lang::Zh, raw), raw);
+    }
+
+    #[test]
+    fn an_order_record_names_each_event_in_the_chosen_language() {
+        use eravon_literals::json::Out;
+        let chinese = |x: &str| x.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        let seen = ["Opened", "Priced", "PanelFrozen", "Seated", "DrawArmed", "DeliveryClaimed", "Confirmed", "Disputed", "Settled", "Ruled", "Resigned", "Lapsed", "Refunded", "Closed", "Swept", "Committed", "Anchored", "Consented", "?"];
+        let record = Out::O(vec![("record", Out::A(seen.iter().map(|n| Out::O(vec![("at", Out::S("1".into())), ("say", Out::S(eravon_orders::detail::say(n).into())), ("tx", Out::S(String::new()))])).collect()))]);
+        for t in crate::lang::Tongue::ALL {
+            let (rows, failed) = crate::lang::speaking(t, || crate::house::shown::bo::record_rows(&record, t.base()));
+            assert!(failed.is_empty() && rows.len() == seen.len());
+            for (name, (_, say, _)) in seen.iter().zip(&rows) {
+                assert_eq!(chinese(say), t == crate::lang::Tongue::Zh, "victim: a buyer who opens the order record and reads {name} as {say} in {t:?}");
+            }
+            for (say, _) in LOCAL_ACTS {
+                assert_eq!(chinese(&crate::lang::speaking(t, || library(t.base(), say))), t == crate::lang::Tongue::Zh);
+            }
+        }
     }
 }

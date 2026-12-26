@@ -103,7 +103,21 @@ pub fn remember(
     o2.set_extra("settleBps", &of.buyer_bps.to_string());
     o2.set_extra("settleExpiry", &of.expiry.to_string());
     o2.set_extra("settleSig", &of.sig);
+    o2.set_extra(SETTLE_LINK, "");
     order::save(data, writer, now, me, &o2, &[])
+}
+
+const SETTLE_LINK: &str = "settleLink";
+
+pub fn keep_link(data: &str, writer: &str, now: u64, me: &str, id: &str, link: &str) -> Result<(), Why> {
+    let mut o = order::load(data, me, id)?;
+    o.set_extra(SETTLE_LINK, link);
+    order::save(data, writer, now, me, &o, &[])
+}
+
+pub fn link_kept(o: &Order, now: u64) -> Option<String> {
+    let (_, expiry, _) = remembered(o)?;
+    o.extra(SETTLE_LINK).filter(|l| !l.is_empty() && now < expiry).map(str::to_string)
 }
 
 pub fn remembered(o: &Order) -> Option<(u64, u64, String)> {
@@ -359,6 +373,18 @@ pub fn confirm_raw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_offers_link_is_found_again_until_it_expires() {
+        let mut o = Order { id: "o1".into(), case_id: String::new(), instance: String::new(), buyer_key: String::new(), buyer_payout: String::new(), verdict: String::new(), token: String::new(), need: String::new(), open_by: 0, candidate: 0, expiry: 0, state: order::State::Deployed, balance: String::new(), gap: String::new(), note: String::new(), notice: String::new(), notice_at: 0, deploy_tx: String::new(), expire_tx: String::new(), source: String::new(), opened: 0, extra: Vec::new() };
+        for (k, v) in [("settleBps", "4000"), ("settleExpiry", "100"), ("settleSig", "0x1b")] {
+            o.set_extra(k, v);
+        }
+        assert_eq!(link_kept(&o, 50), None, "an offer kept before links were kept has none to give");
+        o.set_extra(SETTLE_LINK, "eravon://open?e=S");
+        assert_eq!(link_kept(&o, 99).as_deref(), Some("eravon://open?e=S"), "victim: a seller who closed the sheet and pays for a second offer to get a link");
+        assert_eq!(link_kept(&o, 100), None, "an offer that has expired is not handed out");
+    }
 
     #[test]
     fn an_empty_paste_goes_on_under_a_settlement_and_is_refused_for_a_confirm() {

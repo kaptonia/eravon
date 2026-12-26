@@ -107,6 +107,7 @@ pub struct Detail {
     pub fee: eravon_orders::detail::Fee,
     pub chosen: Option<String>,
     pub advance: Option<Result<eravon_dispute::refund::Settling, Said>>,
+    pub auto: Option<eravon_goods::goods::auto::Plan>,
 }
 
 pub fn read_detail(data: &str, addr: &str, w: &eravon_watch::Wire<'_>, r: &Row) -> (Detail, Option<Said>) {
@@ -140,6 +141,7 @@ pub fn read_detail(data: &str, addr: &str, w: &eravon_watch::Wire<'_>, r: &Row) 
         fee: eravon_orders::detail::fee(r),
         chosen: None,
         advance: None,
+        auto: o.as_ref().and_then(|o| eravon_goods::goods::auto::plan(data, addr, &o.id).ok().flatten()),
     };
     (detail, refused)
 }

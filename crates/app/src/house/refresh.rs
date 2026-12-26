@@ -180,14 +180,18 @@ pub fn shown(book: Option<&Book>) -> Arc<Recall> {
 
 pub fn with_unread(mut notes: Vec<eravon_home::notes::Note>, chain: u64) -> Vec<eravon_home::notes::Note> {
     if let Some(f) = recall::current_on(chain).and_then(|r| r.failed().cloned()) {
-        notes.push(eravon_home::notes::chain_unread(chain, f.name(), &f.detail(), crate::house::i18n::filln));
+        notes.extend(eravon_home::notes::chain_unread(chain, f.name(), &f.detail(), crate::house::i18n::filln));
     }
     eravon_home::notes::dedupe(notes)
 }
 
-pub fn shown_on(sh: &crate::house::shell::Shell, key: &str, chain: u64) -> Arc<Recall> {
+pub fn unreached_on(chain: u64) -> Option<a2::fault::Fault> {
+    recall::current_on(chain).and_then(|r| r.unreached().cloned())
+}
+
+pub fn shown_on(sh: &crate::house::shell::Shell, data: &str, key: &str, chain: u64) -> Arc<Recall> {
     let book = sh.book_on(chain).filter(|b| b.key.eq_ignore_ascii_case(key));
-    Recall::over_failed(book.map_or_else(|| Arc::new(Store::fresh(chain)), |b| b.kept.clone()), sh.failed_on(chain).cloned())
+    Recall::over_failed(book.map_or_else(|| Arc::new(Store::fresh(chain)), |b| b.kept.clone()), sh.failed_on(chain).cloned(), crate::house::sync::unreached(sh, data, key, chain))
 }
 
 pub fn draw<X>(rs: &[Arc<Recall>], f: impl FnOnce() -> X) -> X {

@@ -16,7 +16,7 @@ pub enum Fault {
     Arg(String),
     SentVoid { tx_hash: String, nonce: u64 },
     Unheard { tx_hash: String, why: String },
-    Refused { tx_hash: String, why: String, used: bool },
+    Refused { tx_hash: String, why: String, used: bool, busy: bool },
     TxNotYet { tx_hash: String, waited: u64 },
     Named { name: &'static str, why: String },
     Group { stop: Box<Fault>, chains: Rows },
@@ -38,8 +38,9 @@ impl Fault {
             Fault::Unconfirmed { .. } => "E_V_UNCONFIRMED",
             Fault::Series { stop, .. } | Fault::Group { stop, .. } | Fault::Waits { stop, .. } | Fault::Told { stop, .. } => stop.name(),
             Fault::Arg(_) => "E_V_ARG",
-            Fault::SentVoid { .. } => "E_V_SENT_VOID",
+            Fault::SentVoid { .. } => E_SENT_VOID,
             Fault::Unheard { .. } => "E_UNREACHABLE",
+            Fault::Refused { busy: true, .. } => SEND_BUSY,
             Fault::Refused { .. } => SEND_REFUSED,
             Fault::TxNotYet { .. } => "E_TX_NOT_YET",
             Fault::Named { name, .. } => name,
@@ -65,7 +66,8 @@ impl Fault {
             }
             Fault::SentVoid { tx_hash, nonce } => format!("本机先前直发的这一笔 {tx_hash}(nonce {nonce})没有节点持有、那一个 nonce 已被用掉,再也上不了链;这一次什么也没发,已记为作废,再跑同一条命令即重新发出"),
             Fault::Unheard { why, .. } | Fault::Named { why, .. } | Fault::Told { why, .. } => why.clone(),
-            Fault::Refused { tx_hash, why, used: true } => format!("{tx_hash} 没有发出去:它的序号已被同一把钥的另一笔用掉,没有一家节点收下({why});再跑同一条命令即重新发出"),
+            Fault::Refused { tx_hash, why, used: true, .. } => format!("{tx_hash} 没有发出去:它的序号已被同一把钥的另一笔用掉,没有一家节点收下({why});再跑同一条命令即重新发出"),
+            Fault::Refused { tx_hash, why, busy: true, .. } => format!("{tx_hash} 没有发出去:节点都在限流,等过几次仍没有一家收下({why});与手续费无关,过一两分钟原样再跑同一条命令"),
             Fault::Refused { tx_hash, why, .. } => format!("{tx_hash} 交给的每一家节点都拒了,没有一家收下:{why};改正之后(例如调高 --max-fee)再发"),
             Fault::TxNotYet { tx_hash, waited } => format!("{tx_hash} 发出去了,等了 {waited} 秒还没上块;别再发这一笔,再跑同一条命令即先按哈希问它"),
             Fault::Group { stop, .. } | Fault::Waits { stop, .. } => stop.detail(),
@@ -120,7 +122,9 @@ impl Fault {
 
 pub type R<T> = Result<T, Fault>;
 
+pub const E_SENT_VOID: &str = "E_V_SENT_VOID";
 pub const SEND_REFUSED: &str = eravon_watch::send::SEND_REFUSED;
+pub const SEND_BUSY: &str = eravon_watch::send::SEND_BUSY;
 
 #[derive(Clone, Debug)]
 pub struct Rows(pub Vec<eravon_literals::json::Out>);

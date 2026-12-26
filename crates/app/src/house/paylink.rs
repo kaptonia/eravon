@@ -167,6 +167,8 @@ pub struct PayLink {
     pub batch: Option<Batch>,
     pub old_held: Option<OldOrder>,
     pub answer: Option<Result<Out, eravon_cli::fault::Fault>>,
+    pub fuel: Option<crate::house::ahead::Fuel>,
+    pub resume: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -422,10 +424,15 @@ pub fn link_open(data: &str, buyer: &str, chain: u64) -> Result<(), Said> {
     if eravon_vault::chains::is_wallet(&home, chain) {
         return Err(Said::bad(eravon_cli::deskops::chain::E_WALLET_CHAIN, format!("{name}(链 {chain})")));
     }
-    eravon_vault::chains::open_on(&home, chain).map_err(|x| match x {
+    eravon_vault::chains::open_on(&home, chain).map_err(|x| closed_said(chain, x))
+}
+
+pub fn closed_said(chain: u64, x: eravon_vault::chains::Closed) -> Said {
+    let name = crate::house::coin::chain_name(chain, None);
+    match x {
         eravon_vault::chains::Closed::NotAdded(_) => Said::bad(eravon_cli::deskops::chain::E_CHAIN_NOT_ADDED, crate::fill!(crate::house::i18n::Key::PlChainNotAdded; name.clone(), chain.to_string())),
         eravon_vault::chains::Closed::TestMode(_) => Said::bad(eravon_cli::deskops::chain::E_TEST_MODE_FIXED, crate::fill!(crate::house::i18n::Key::PlChainTestMode; name.clone(), chain.to_string())),
-    })
+    }
 }
 
 static PAID_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -461,8 +468,11 @@ impl PayLink {
     }
 
     pub fn gap_now(&self, o: &Opened, now: u64) -> Option<String> {
-        let n = if self.one_only(now).is_some() { self.count_now().min(1) } else { self.count_now() };
-        gap_of(o, n)
+        gap_of(o, self.orders_now(now))
+    }
+
+    pub fn orders_now(&self, now: u64) -> u64 {
+        if self.one_only(now).is_some() { self.count_now().min(1) } else { self.count_now() }
     }
 
     pub fn count_now(&self) -> u64 {
@@ -544,8 +554,7 @@ impl PayLink {
 
     fn pay_page(&mut self, now: u64, afford: &mut dyn FnMut(&Self, u64) -> Result<(eravon_pay::pay::Afford, u64, String), Said>, one: &mut dyn FnMut(&mut Self, u64), order_at: &dyn Fn(u64), halted: &dyn Fn() -> bool) {
         let open = self.open_batch().is_some();
-        let want = self.count_now();
-        let n = batch_n(if self.one_only(now).is_some() { want.min(1) } else { want });
+        let n = batch_n(self.orders_now(now));
         if self.company_on || (!open && n <= 1) {
             self.batch.take_if(|b| !b.open());
             one(self, now);
@@ -730,6 +739,113 @@ impl PayLink {
             Some(c) => Err(crate::fill!(crate::house::i18n::Key::PlCandBlocked; c.note.to_string())),
             None => Err(crate::fill!(crate::house::i18n::Key::PlNoCand; n.to_string())),
         }
+    }
+
+    fn fee_short(&self) -> bool {
+        matches!(&self.paid, Some(Ok(p)) if p.stop == "feeShort") || self.batch.as_ref().and_then(|b| b.short.as_ref()).is_some_and(|s| s.fee)
+    }
+
+    fn token_of(&self) -> Option<(u64, String, String)> {
+        let Some(Ok(o)) = self.verified() else { return None };
+        Some((o.chain_id, o.token.clone(), o.amount.clone()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn fuel_read(&mut self, s: &eravon_vault::session::Session, buyer: &str, registries: &[String], now: u64, typed: Option<&str>, on: bool) {
+        use k2::u256::U256;
+        self.fuel = None;
+        let n = batch_n(self.orders_now(now)).max(1);
+        let Some((chain, token, _)) = self.token_of() else { return };
+        if self.company_on || self.pay_key().is_err() {
+            return;
+        }
+        let Ok((a, ..)) = self.afford_now(s, buyer, registries, now, n, &|| false, &|_| {}) else { return };
+        let in_usdc = eravon_wallet::gasless::usdc_on(chain).is_some_and(|u| u.eq_ignore_ascii_case(&token));
+        if !in_usdc && a.by_token < n {
+            return;
+        }
+        let need = eravon_pay::pay::times(&a.fee_each, n);
+        let need = crate::house::ahead::Need { chain, need, have: a.native, path: need.overflowing_add(&eravon_pay::pay::times(&a.later_each, n)).0, goods: if in_usdc { eravon_pay::pay::times(&a.each, n) } else { U256::ZERO }, deposit: None };
+        if !need.short() {
+            return;
+        }
+        if let Ok(w) = crate::house::orders::wire_on(s.data(), buyer, chain) {
+            self.fuel = Some(crate::house::ahead::read(&w, buyer, &need, &U256::ZERO, typed, on));
+        }
+    }
+
+    pub fn errand(&self, now: u64) -> Option<Out> {
+        let (_, token, amount) = self.token_of()?;
+        let Some(Ok(o)) = self.verified() else { return None };
+        let who = o.cands.iter().find(|c| Some(c.n) == self.pick)?.address.clone();
+        Some(Out::O(vec![
+            ("amount", Out::S(amount)),
+            ("attached", Out::B(!self.held.is_empty())),
+            ("candidate", Out::S(who)),
+            ("count", Out::N(self.orders_now(now))),
+            ("link", Out::S(self.link.trim().to_string())),
+            ("payout", Out::S(self.payout.clone())),
+            ("token", Out::S(token)),
+        ]))
+    }
+
+    pub fn takes_errand(&mut self, body: &str, now: u64) -> bool {
+        use eravon_literals::json::Raw;
+        let Ok(v) = eravon_literals::json::read_raw(body.as_bytes()) else { return false };
+        let text = |k: &str| v.get(k).and_then(Raw::as_str).unwrap_or_default().to_string();
+        let same = self.token_of().is_some_and(|(_, token, amount)| token.eq_ignore_ascii_case(&text("token")) && amount == text("amount"));
+        if !same || !matches!(v.get("attached"), Some(Raw::Bool(false))) {
+            return false;
+        }
+        let who = text("candidate");
+        let Some(n) = self.verified().as_ref().and_then(|o| o.as_ref().ok()).and_then(|o| o.cands.iter().find(|c| c.address.eq_ignore_ascii_case(&who)).map(|c| c.n)) else { return false };
+        if self.choose(n).is_err() {
+            return false;
+        }
+        self.set_payout(&text("payout"));
+        let count = v.get("count").and_then(Raw::as_u64).unwrap_or(1);
+        self.payout_said.is_none() && self.set_count(count, now).is_ok()
+    }
+
+    pub fn fail(&mut self, s: Said) {
+        self.paid = Some(Err(s));
+        self.paid_gen = PAID_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn pay_ahead(&mut self, sw: &dyn crate::house::ahead::Swaps, flow: Option<String>, stage: &std::sync::atomic::AtomicU64, now: u64, pay: &mut dyn FnMut(&mut Self)) {
+        use crate::house::ahead as ah;
+        use std::sync::atomic::Ordering::SeqCst;
+        let id = match flow {
+            Some(id) => id,
+            None => {
+                let fuel = self.fuel.clone().filter(ah::Fuel::ready);
+                pay(self);
+                let Some(f) = fuel.filter(|_| self.fee_short()) else { return };
+                let Some(body) = self.errand(now) else { return };
+                stage.store(ah::STAGE_SWAP, SeqCst);
+                match sw.begin(&f, ah::FOR_PAY, body) {
+                    Ok(id) => id,
+                    Err(e) => return self.fail(e),
+                }
+            }
+        };
+        stage.store(ah::STAGE_SWAP, SeqCst);
+        loop {
+            match sw.turn(&id) {
+                Ok(true) => break,
+                Ok(false) => sw.nap(),
+                Err(e) => return self.fail(e),
+            }
+        }
+        match sw.hand(&id) {
+            Ok(true) => {}
+            Ok(false) => return self.fail(Said::bad(eravon_wallet::ahead::E_AHEAD_STOPPED, String::new())),
+            Err(e) => return self.fail(e),
+        }
+        stage.store(ah::STAGE_SWAPPED, SeqCst);
+        self.fuel = None;
+        pay(self);
+        sw.done(&id);
     }
 
     pub fn set_payout(&mut self, v: &str) {
@@ -939,6 +1055,9 @@ impl PayLink {
         m.push(("payKey", Out::O(vec![("enabled", Out::B(key.is_ok())), ("why", Out::S(key.err().unwrap_or_default().into()))])));
         if let Some(h) = crate::house::history::out(&self.history) {
             m.push(("history", h));
+        }
+        if let Some(f) = &self.fuel {
+            m.push(("ahead", crate::house::ahead::view(f, true, crate::lang::lang()).out()));
         }
         match &self.paid {
             Some(Ok(p)) => m.push(("paid", paid_rows(p))),
@@ -1262,6 +1381,10 @@ pub fn stays(was: Option<crate::house::seller::Page>, live: Option<&PayLink>, ow
     was == Some(crate::house::seller::Page::PayLink) && live.is_some_and(|p| p.owner.eq_ignore_ascii_case(owner))
 }
 
+pub fn failure<T>(said: &Option<Result<T, Said>>, again: bool) -> Option<&Said> {
+    said.as_ref().and_then(|r| r.as_ref().err()).filter(|_| !again)
+}
+
 pub fn away(from: Option<&PayLink>, live: Option<&PayLink>) -> bool {
     gone(from.map(|f| f.page), live)
 }
@@ -1281,6 +1404,18 @@ pub fn back_land(sh: &mut crate::house::shell::Shell) {
 }
 
 pub fn back_hold(sh: &mut crate::house::shell::Shell, got: &PayLink) {
+    if let Some(b) = got.batch.as_ref().filter(|b| !b.rows.is_empty()) {
+        if let Some(x) = sh.paylink.as_mut().filter(|x| x.opened_for == got.opened_for) {
+            x.batch = Some(b.clone());
+            x.taken = got.taken.clone();
+            x.again = got.again.clone();
+            x.paid = got.paid.clone();
+            x.paid_gen = got.paid_gen;
+        }
+        if b.open() {
+            return;
+        }
+    }
     let Some(Ok(p)) = &got.paid else { return };
     if !p.funded {
         return;
@@ -1377,8 +1512,8 @@ mod refused_refund {
 
 crate::house::merge::lands!(PayLink {
     whole: [owner, page],
-    data: [ticket, opened, opened_for, key_for, paid, form, company, company_on, co_open, ask, export_why, held, checked, payout_said, import, chain, back, taken, again, held_said, paid_gen, batch, old_held],
-    page: [tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for, count, count_bad, cap, answer],
+    data: [ticket, opened, opened_for, key_for, paid, form, company, company_on, co_open, ask, export_why, held, checked, payout_said, import, chain, back, taken, again, held_said, paid_gen, batch, old_held, fuel],
+    page: [resume, tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for, count, count_bad, cap, answer],
     keyed(|_: &PayLink| ()): [],
     nested: [],
     said: [],
@@ -1399,10 +1534,10 @@ mod verified_tests {
 }
 
 #[cfg(test)]
-mod reread_tests {
+pub(crate) mod reread_tests {
     use super::*;
 
-    pub(super) fn opened() -> Opened {
+    pub(crate) fn opened() -> Opened {
         Opened {
             steps: vec![(eravon_cli::deskops::paypage::PL_STEP_PAYLOAD, State::Pass)],
             title: "t".into(),
@@ -1725,7 +1860,7 @@ mod each_order_once_tests {
 
     fn pay(pl: &mut PayLink, now: u64, till: &std::cell::RefCell<Till>) {
         let much = eravon_terms::u256::U256::from_u64(1);
-        let mut afford = |_: &PayLink, n: u64| Ok((eravon_pay::pay::Afford { each: much, have: much, decimals: Some(6), fee_each: much, native: much, by_token: n, by_fee: n }, 1, String::new()));
+        let mut afford = |_: &PayLink, n: u64| Ok((eravon_pay::pay::Afford { each: much, have: much, decimals: Some(6), fee_each: much, native: much, later_each: k2::u256::U256::ZERO, by_token: n, by_fee: n }, 1, String::new()));
         let mut one = |pl: &mut PayLink, now: u64| {
             let mut t = till.borrow_mut();
             let held = pl.taken.as_ref().map(|(_, t)| t.signed.instance.clone());
@@ -1747,6 +1882,30 @@ mod each_order_once_tests {
             let t = till.borrow();
             t.halt_after.is_some_and(|k| t.transfers.len() >= k)
         });
+    }
+
+    #[test]
+    fn a_batch_cut_because_the_buyers_own_balance_ran_out_says_how_much_is_missing() {
+        use crate::house::shown::pay::stopped_line;
+        let one = eravon_terms::u256::U256::from_u64(1);
+        let mut pl = PayLink { opened: Some(Ok(Opened { decimals: Some(6), token: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48".into(), ..super::reread_tests::opened() })), ..page() };
+        assert_eq!(pl.set_count(3, 10), Ok(3));
+        let mut k = 0;
+        let mut pay = |pl: &mut PayLink, _: u64| {
+            k += 1;
+            let paid = PaidView { buyer_key: String::new(), bumped: false, instance: at(k), case_id: String::new(), id: String::new(), stop: "opened", pay_tx: "0x1".into(), open_tx: String::new(), short_address: String::new(), gap: String::new(), decimals: None, stale: None, chain: 1, receipt: String::new(), funded: true };
+            pl.paid = Some(Ok(if k < 3 { paid } else { PaidView { instance: String::new(), stop: "short", gap: "2500000".into(), short_address: at(9), pay_tx: String::new(), funded: false, ..paid } }));
+        };
+        pl.pay_page(10, &mut |_, n| Ok((eravon_pay::pay::Afford { each: one, have: one, decimals: Some(6), fee_each: one, native: one, later_each: k2::u256::U256::ZERO, by_token: n, by_fee: n }, 1, String::new())), &mut pay, &|_| {}, &|| false);
+        assert_eq!((placed(&pl).len(), left(&pl)), (2, 1));
+        let why = pl.batch.as_ref().and_then(|b| b.stopped.clone()).expect("why it stopped");
+        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+            let said = stopped_line(&pl, &why, lang);
+            assert!(said.contains("2.5 USDC") && said.contains(&at(9)), "victim: a buyer whose batch stops at the third with an empty line where the reason belongs: {said:?}");
+            pl.paid = None;
+            assert!(!stopped_line(&pl, &why, lang).is_empty());
+            pl.paid = Some(Ok(PaidView { buyer_key: String::new(), bumped: false, instance: String::new(), case_id: String::new(), id: String::new(), stop: "short", pay_tx: String::new(), open_tx: String::new(), short_address: at(9), gap: "2500000".into(), decimals: None, stale: None, chain: 1, receipt: String::new(), funded: false }));
+        }
     }
 
     fn placed(pl: &PayLink) -> Vec<String> {
@@ -1781,6 +1940,22 @@ mod each_order_once_tests {
         assert_eq!(till.borrow().transfers, vec![at(1)]);
         press(&mut pl, 1, 30, &till);
         assert_eq!((placed(&pl), pl.batch.as_ref().map(Batch::done)), (vec![at(1), at(2)], Some(true)));
+    }
+
+    #[test]
+    fn a_batch_cut_by_the_lock_is_on_the_page_when_it_opens_again_and_goes_on() {
+        let till = std::cell::RefCell::new(Till { halt_after: Some(1), ..Till::default() });
+        let mut sh = crate::house::shell::Shell::default();
+        sh.paylink = Some(page());
+        let mut worked = page();
+        assert_eq!(sh.paylink.as_mut().expect("a page").set_count(3, 10), Ok(3));
+        press(&mut worked, 3, 10, &till);
+        back_hold(&mut sh, &worked);
+        let pl = sh.paylink.as_mut().expect("a page");
+        assert_eq!((placed(pl), pl.count_now(), pl.landed_for.is_empty()), (vec![at(1)], 2, true), "victim: a buyer of three whose screen locked after the first, shown three still to pay");
+        till.borrow_mut().halt_after = None;
+        pay(pl, 20, &till);
+        assert_eq!(till.borrow().transfers, vec![at(1), at(2), at(3)], "victim: a buyer of three who pays for four");
     }
 
     #[test]
@@ -1989,3 +2164,5 @@ mod batch_more_tests {
 
 #[cfg(test)]
 mod cap_tests;
+#[cfg(test)]
+mod ahead_tests;

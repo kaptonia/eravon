@@ -1,15 +1,10 @@
 use eravon_store::settings::TokenRow;
-use eravon_vault::tokens::{self, Words};
+use eravon_vault::tokens;
 pub use eravon_vault::tokens::Form;
 
 use crate::house::i18n::Lang;
 
-pub fn words(lang: Lang) -> &'static Words<'static> {
-    match lang {
-        Lang::Zh => &tokens::ZH,
-        Lang::En => &tokens::EN,
-    }
-}
+pub use crate::lang::units as words;
 
 pub fn rows() -> std::sync::Arc<Vec<TokenRow>> {
     tokens::current_shared()
@@ -40,11 +35,15 @@ pub fn name(chain: u64, lang: Lang, token: &str) -> String {
 }
 
 pub fn amount(chain: u64, lang: Lang, raw: &str, recorded: Option<u64>, token: &str, form: Form) -> String {
-    eravon_orders::table::amount_in(&rows(), chain, words(lang), raw, recorded, token, form)
+    crate::lang::own_way(eravon_orders::table::amount_in(&rows(), chain, words(lang), raw, recorded, token, form))
+}
+
+fn both_ways((shown, whole): (String, String)) -> (String, String) {
+    (crate::lang::own_way(shown), crate::lang::own_way(whole))
 }
 
 pub fn pair(chain: u64, lang: Lang, raw: &str, recorded: Option<u64>, token: &str) -> (String, String) {
-    eravon_orders::table::amount_pair_in(&rows(), chain, words(lang), raw, recorded, token)
+    both_ways(eravon_orders::table::amount_pair_in(&rows(), chain, words(lang), raw, recorded, token))
 }
 
 pub fn parts(chain: u64, lang: Lang, raw: &str, recorded: Option<u64>, token: &str) -> ((String, String), String) {
@@ -58,7 +57,7 @@ pub fn have_need(chain: u64, lang: Lang, have: &str, need: &str, recorded: Optio
     let d = tokens::decimals_of(&rows, chain, token, recorded);
     let fig = |raw: &str| tokens::figure(raw, d, Form::Full, words(lang));
     let name = tokens::name(&rows, chain, token, words(lang));
-    if d.is_some() { format!("{} / {} {name}", fig(have), fig(need)) } else { format!("{} / {} · {name}", fig(have), fig(need)) }
+    crate::lang::own_way(if d.is_some() { format!("{} / {} {name}", fig(have), fig(need)) } else { format!("{} / {} · {name}", fig(have), fig(need)) })
 }
 
 pub fn known_decimals(chain: u64, token: &str) -> Option<u64> {
@@ -75,7 +74,7 @@ pub fn cut(chain: u64, lang: Lang, raw: &str, recorded: Option<u64>, token: &str
 }
 
 pub fn eth_cut(lang: Lang, wei: &str) -> Option<String> {
-    let (short, full) = eravon_literals::units::pair(wei, Some(eravon_literals::constants::NATIVE_DECIMALS), Some(eravon_literals::constants::NATIVE_SYMBOL), words(lang));
+    let (short, full) = both_ways(eravon_literals::units::pair(wei, Some(eravon_literals::constants::NATIVE_DECIMALS), Some(eravon_literals::constants::NATIVE_SYMBOL), words(lang)));
     (short != full).then_some(full)
 }
 
@@ -114,12 +113,12 @@ pub fn amount_tip(chain: u64, lang: Lang, raw: &str, recorded: Option<u64>, toke
 }
 
 pub fn native_tip(chain: u64, lang: Lang, wei: &str) -> eravon_ui::layer::Amount {
-    let (shown, whole) = eravon_literals::units::pair(wei, Some(eravon_literals::constants::NATIVE_DECIMALS), Some(&native_name(chain, lang)), words(lang));
+    let (shown, whole) = both_ways(eravon_literals::units::pair(wei, Some(eravon_literals::constants::NATIVE_DECIMALS), Some(&native_name(chain, lang)), words(lang)));
     eravon_ui::layer::Amount::new(shown, whole)
 }
 
 pub fn eth_tip(lang: Lang, wei: &str) -> eravon_ui::layer::Amount {
-    let (shown, whole) = eravon_literals::units::pair(wei, Some(eravon_literals::constants::NATIVE_DECIMALS), Some(eravon_literals::constants::NATIVE_SYMBOL), words(lang));
+    let (shown, whole) = both_ways(eravon_literals::units::pair(wei, Some(eravon_literals::constants::NATIVE_DECIMALS), Some(eravon_literals::constants::NATIVE_SYMBOL), words(lang)));
     eravon_ui::layer::Amount::new(shown, whole)
 }
 
@@ -132,7 +131,7 @@ pub fn native_name(chain: u64, lang: Lang) -> String {
 
 pub fn native(chain: u64, lang: Lang, wei: &str, form: Form) -> String {
     let c = eravon_literals::constants::NATIVE_DECIMALS;
-    tokens::amount(wei, Some(c), &native_name(chain, lang), form, words(lang))
+    crate::lang::own_way(tokens::amount(wei, Some(c), &native_name(chain, lang), form, words(lang)))
 }
 
 pub fn native_shown(chain: u64, lang: Lang, wei: &str) -> String {
@@ -147,7 +146,7 @@ pub fn usd(cents: &eravon_terms::u256::U256) -> String {
 
 pub fn eth(lang: Lang, wei: &str, form: Form) -> String {
     let c = eravon_literals::constants::NATIVE_DECIMALS;
-    tokens::amount(wei, Some(c), eravon_literals::constants::NATIVE_SYMBOL, form, words(lang))
+    crate::lang::own_way(tokens::amount(wei, Some(c), eravon_literals::constants::NATIVE_SYMBOL, form, words(lang)))
 }
 
 #[cfg(test)]

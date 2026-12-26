@@ -152,21 +152,24 @@ pub mod sign {
         WORKED.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    pub fn recover(digest: &[u8; 32], r: &[u8; 32], s: &[u8; 32], i: u8) -> Option<[u8; 20]> {
-        mark::mark(mark::FEATURE);
+    fn once(of: ([u8; 32], [u8; 32], [u8; 32], u8), work: impl FnOnce() -> Option<[u8; 20]>) -> Option<[u8; 20]> {
         let seen = || SEEN.lock().unwrap_or_else(|e| e.into_inner());
-        let of = (*digest, *r, *s, i);
         if let Some(got) = seen().get(&of) {
             return *got;
         }
         WORKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let got = galeed::cryptox::recover_address(digest, r, s, i);
+        let got = work();
         let mut held = seen();
         if held.len() >= SEEN_MOST {
             held.clear();
         }
         held.insert(of, got);
         got
+    }
+
+    pub fn recover(digest: &[u8; 32], r: &[u8; 32], s: &[u8; 32], i: u8) -> Option<[u8; 20]> {
+        mark::mark(mark::FEATURE);
+        once((*digest, *r, *s, i), || galeed::cryptox::recover_address(digest, r, s, i))
     }
 
     pub fn scalar_in_range(b: &[u8; 32]) -> bool {

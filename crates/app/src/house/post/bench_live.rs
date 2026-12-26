@@ -300,7 +300,7 @@ mod tests {
         let x = ops::Sending { s: &b.session, data: &b.data, me: &b.me, now: NOW, inline: false };
         let c = ops::CaseRef { case: super::super::bench::case(), title: INSTANCE.into(), seat: eravon_store::vault::Seat::Buyer };
         let code = |r: Result<ops::Out, String>| r.err().map(|e| e.split_once(':').map_or(e.clone(), |(n, _)| n.to_string()));
-        let resent = |only: Option<&str>| ops::resend(&x, &c, &id_of(&b), only).and_then(|(s, undone)| undone.map_or(Ok(s.out()), Err));
+        let resent = |only: Option<&str>| ops::resend(&x, &c, &id_of(&b), only).and_then(|r| r.undone.map_or(Ok(r.sent.out()), Err));
         b.refusing(&[jkey.clone(), b.seller_key()]);
         assert_eq!(code(ops::send(&x, &c, "all", "请两位查看", None)), Some(ops::E_UNSENT.to_string()), "no station took it");
         assert_eq!(code(resent(None)), Some(ops::E_UNSENT.to_string()), "victim: one told a resend went out that no station took");

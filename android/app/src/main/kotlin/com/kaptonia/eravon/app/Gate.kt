@@ -230,10 +230,6 @@ private fun RecoverKeys(host: Host, locked: Boolean) {
     val g = ui.gate
     val busy = ui.flying("vault")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        if (!g.fromBackup) {
-            OutlinedButton(onClick = { g.fromBackup = true; g.first = ""; g.pin = "" }, enabled = !busy) { Text(w("BackupRestoreTitle")) }
-        }
-        Spacer(Modifier.weight(1f))
         if (!locked || g.fromBackup || g.byFile) {
             TextButton(onClick = {
                 if (g.fromBackup || g.byFile) {
@@ -246,6 +242,10 @@ private fun RecoverKeys(host: Host, locked: Boolean) {
                     host.turn()
                 }
             }, enabled = !busy) { Text(w("CfBack")) }
+        }
+        Spacer(Modifier.weight(1f))
+        if (!g.fromBackup) {
+            OutlinedButton(onClick = { g.fromBackup = true; g.first = ""; g.pin = "" }, enabled = !busy) { Text(w("BackupRestoreTitle")) }
         }
     }
 }

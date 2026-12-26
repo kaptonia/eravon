@@ -168,6 +168,8 @@ const S_PLATFORM: &[&str] = &["chosen by this product: URL scheme and bundle ide
 const S_LAUNCH: &[&str] = &["chosen by this product: how another app calls it to pay and is returned to"];
 const S_ORDER: &[&str] = &["chosen by this product: how another app opens one order by its address"];
 const S_WEB: &[&str] = &["chosen by this product: how a website asks a user to prove an address, or to sign in with one"];
+const S_RECEIPT_LINK: &[&str] = &["chosen by this product: how a marketplace hands a paid order's receipt to the seller's program to open the case"];
+const S_CONSENT: &[&str] = &["chosen by this product: how a website asks a broker to consent to a replaced declaration (galeed.payout/1 §3.4, §5.3)"];
 const S_NAMES: &[&str] = &["chosen by this product: key store format and file name derivation"];
 const S_COMPANY_VIEW: &[&str] =
     &["CHELEK standard (Chelek.sol)", "chosen by this product: company mode views"];
@@ -254,7 +256,8 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::ZIKARON_KIT_PREFIX, "eravon_literals::literals::ZIKARON_KIT_PREFIX", Role::ZikaronSeam, S_ZIKARON),
     e(lit::ZIKARON_POINTER_FILE, "eravon_literals::literals::ZIKARON_POINTER_FILE", Role::ZikaronSeam, S_ZIKARON),
     e(lit::ZIKARON_DEFAULT_DIR, "eravon_literals::literals::ZIKARON_DEFAULT_DIR", Role::ZikaronSeam, S_ZIKARON),
-    e(lit::ZIKARON_LEGACY_DIR, "eravon_literals::literals::ZIKARON_LEGACY_DIR", Role::ZikaronSeam, S_ZIKARON),
+    e(lit::ZIKARON_DATA_ENV, "eravon_literals::literals::ZIKARON_DATA_ENV", Role::ZikaronSeam, S_ZIKARON),
+    e(lit::ZIKARON_WINDOWS_FOLDER, "eravon_literals::literals::ZIKARON_WINDOWS_FOLDER", Role::ZikaronSeam, S_ZIKARON),
     e(lit::ZIKARON_INDEX_PATH, "eravon_literals::literals::ZIKARON_INDEX_PATH", Role::ZikaronSeam, S_ZIKARON),
     e(lit::ZIKARON_INDEX_FORM, "eravon_literals::literals::ZIKARON_INDEX_FORM", Role::ZikaronSeam, S_ZIKARON),
     e("zikaron-kit-file/1\n", "eravon_recordkit::v2::tokens::ONE_FILE_MAGIC", Role::ZikaronSeam, S_ZIKARON),
@@ -269,6 +272,11 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::PREFIX_ORDER, "eravon_literals::literals::PREFIX_ORDER", Role::PlatformIdentifier, S_ORDER),
     e(lit::PREFIX_PROVE, "eravon_literals::literals::PREFIX_PROVE", Role::PlatformIdentifier, S_WEB),
     e(lit::PREFIX_LOGIN, "eravon_literals::literals::PREFIX_LOGIN", Role::PlatformIdentifier, S_WEB),
+    e(lit::PREFIX_CONSENT, "eravon_literals::literals::PREFIX_CONSENT", Role::PlatformIdentifier, S_CONSENT),
+    e(lit::PREFIX_RECEIPT_LINK, "eravon_literals::literals::PREFIX_RECEIPT_LINK", Role::PlatformIdentifier, S_RECEIPT_LINK),
+    e(lit::BACK_CONSENT_SENT, "eravon_literals::literals::BACK_CONSENT_SENT", Role::PlatformIdentifier, S_CONSENT),
+    e(lit::BACK_CONSENT_CANCELLED, "eravon_literals::literals::BACK_CONSENT_CANCELLED", Role::PlatformIdentifier, S_CONSENT),
+    e(lit::BACK_TX, "eravon_literals::literals::BACK_TX", Role::PlatformIdentifier, S_CONSENT),
     e(lit::BACK_PROVED, "eravon_literals::literals::BACK_PROVED", Role::PlatformIdentifier, S_WEB),
     e(lit::BACK_LOGIN, "eravon_literals::literals::BACK_LOGIN", Role::PlatformIdentifier, S_WEB),
     e(lit::BACK_ADDRESS, "eravon_literals::literals::BACK_ADDRESS", Role::PlatformIdentifier, S_WEB),
@@ -420,6 +428,7 @@ const FULL_ENTRIES: &[Entry] = &[
     e("eravon.chain.endpoints/1", "eravon_chain::table::V_TABLE", Role::DocumentForm, S_FORMS),
     e("eravon.goods.draft/1", "eravon_goods::draft::V_DRAFT", Role::DocumentForm, S_FORMS),
     e("eravon.goods.bundle/1", "eravon_goods::bundle::V_BUNDLE", Role::DocumentForm, S_FORMS),
+    e("eravon.goods.bundle/2", "eravon_goods::bundle::V_BUNDLE_2", Role::DocumentForm, S_FORMS),
     e("eravon.receipts/1", "eravon_cli::deskops::batch::DOC_RECEIPTS", Role::DocumentForm, S_FORMS),
     e("eravon.statement/1", "eravon_statement::V_STATEMENT", Role::DocumentForm, S_FORMS),
     e("eravon.compliance/1", "eravon_statement::V_COMPLIANCE", Role::DocumentForm, S_FORMS),
@@ -572,9 +581,9 @@ mod tests {
         assert_eq!(n(Role::TransportPrefix), 3, "运输三前缀:付款链接、回执与一批回执");
         assert_eq!(n(Role::TransactionKind), 23, "卷宗二十三个交易 kind");
         assert_eq!(n(Role::TerminalName), 6, "六终端名");
-        assert_eq!(n(Role::ZikaronSeam), 10, "ZIKARON 接点十条字面(借读,进 foreign 节):六条发现与索引,单档记录包的首行,更新读的发布页、发布者根与标准登记处");
+        assert_eq!(n(Role::ZikaronSeam), 11, "ZIKARON 接点十一条字面(借读,进 foreign 节):七条发现与索引,单档记录包的首行,更新读的发布页、发布者根与标准登记处");
         assert_eq!(n(Role::DeploySalt), 4, "四段部署盐原像(逻辑、名单簿、验证器、公告板)");
-        assert_eq!(n(Role::PlatformIdentifier), 20, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径与回跳参数十一条,订单链接的前缀一条,地址证明与登录链接的前缀两条与回跳参数五条");
+        assert_eq!(n(Role::PlatformIdentifier), 25, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径与回跳参数十一条,订单链接的前缀一条,地址证明与登录链接的前缀两条与回跳参数五条,同意链接的前缀一条与回跳参数三条,开案链接的前缀一条");
         assert_eq!(n(Role::LocalData), 20, "本机数据钥 info、备份魔数与后缀、封存魔数(两版)、封存层的删除标与主人域、位置域与位置摘要钥 info、密钥库格式字面第 2 版、绑定钥 info、金库的绑定域与成员和名两枚 info、命令行凭据域、直发记录封钥 info、已结单记录的形、块时刻记录与标准发射者记录的形,家设置里本家链附属格的成员名");
         assert_eq!(n(Role::LocalDataKind), lit::LOCAL_DATA_KINDS.len(), "档种类名表逐条登记");
         assert_eq!(n(Role::NameKind), lit::NAME_KINDS.len(), "出名函数的种类标签表逐条登记");

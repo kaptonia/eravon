@@ -219,6 +219,8 @@ fn a_still_round_unpacks_nothing_and_an_order_past_its_day_still_turns() {
         assert_eq!(orders(), ORDERS);
         st.put(&seller, Kind::Product, "p-0000", &[f("title", "q")], &[], NOW).expect("another box written");
         assert_eq!((orders(), boxes() - was), (ORDERS, 1), "victim: a buyer on several chains, whose every box is gone through again whenever one chain lands its own reading");
+        eravon_vault::reading::put(h.data_s(), &buyer, b"one chain's own reading").expect("the reading written beside the boxes");
+        assert_eq!((orders(), boxes() - was), (ORDERS, 1), "victim: a buyer on several chains, whose every box is gone through again whenever one chain lands its own reading");
         st.put(&buyer, Kind::OrderFile, "o-new", &[f("instance", &instance(99))], &[], NOW).expect("this box written");
         assert_eq!(orders(), ORDERS + 1, "victim: a buyer whose new order is missing from the round that wrote it");
     });

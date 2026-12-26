@@ -1,7 +1,13 @@
 use super::*;
 use crate::house::action::Action as Step;
 use crate::house::i18n::Key as K;
-use crate::house::seller::bundle::{Gap, View};
+use crate::house::seller::bundle::{Gap, Product, View};
+use eravon_cli::deskops::restock::{Fate, Move};
+
+enum Pick {
+    Keep(String, bool),
+    Back(String, bool),
+}
 
 fn chain_said(chain: u64) -> String {
     crate::house::coin::chain_name(chain, None)
@@ -47,6 +53,10 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: K| crate::house::i18n::get(lang, k).0;
         let mut go: Option<crate::house::seller::bundle::Gap> = None;
+        if let Some(s) = v.restock.as_ref().and_then(|r| r.stop.as_ref()) {
+            let line = crate::house::refusal::line(lang, &s.name, &s.detail);
+            states::banner(ui, states::Banner::Bad, &crate::house::i18n::filln(K::BundleStoppedN, &[&s.product, &chain_said(s.chain), &line]), |_| ());
+        }
         let mut copied = None;
         card::section(ui, &t(K::GoodsBasics), "", |ui| {
             card::form(ui, |ui, f| {
@@ -63,48 +73,14 @@ impl Win {
             });
         });
         tell_copied(ui.ctx(), copied);
-        card::section(ui, &crate::house::i18n::filln(K::BundleProductsN, &[&v.products.len().to_string()]), "", |ui| {
-            for p in &v.products {
-                let head = if p.stages > 1 { format!("{} · {}", p.name, crate::house::i18n::filln(K::GoodsSeriesStage, &[&p.stage.to_string(), &p.stages.to_string()])) } else { p.name.clone() };
-                card::group_title(ui, &head);
-                card::form(ui, |ui, f| {
-                    f.info(ui, &t(K::GoodsPrice), card::Show::Text(&format!("{} {}", p.price, v.token)));
-                    f.info(ui, &t(K::GoodsT1), card::Show::Text(&p.t1));
-                    f.info(ui, &t(K::GoodsT2), card::Show::Text(&p.t2));
-                    let ladder: Vec<String> = p.ladder.iter().map(|(n, pct)| format!("{n} {pct}%")).collect();
-                    f.info(ui, &t(K::GoodsLadder), card::Show::Text(&ladder.join(&t(K::ListJoin))));
-                    for (name, bytes) in &p.images {
-                        f.info(ui, &t(K::GoodsImages), card::Show::Text(&format!("{name} · {} · {}", crate::house::shown::figure::size_say(*bytes), t(K::PlSegHeld))));
-                    }
-                    if !p.description.trim().is_empty() {
-                        f.info(ui, &t(K::PlSegGoods), card::Show::Text(&p.description));
-                    }
-                    for chain in v.chains.iter().filter(|c| !p.pieces.iter().any(|(x, _)| x == *c)) {
-                        f.info(ui, &chain_said(*chain), card::Show::Mark(mark::Mark::Warn, &t(K::BundleNotSaved)));
-                    }
-                    for (chain, got) in &p.pieces {
-                        let state = match got {
-                            Ok(sv) if !sv.draft && !sv.pending.iter().any(|x| x == eravon_goods::goods::POST) => (mark::Mark::Ok, t(K::GoodsLinkLive)),
-                            Ok(sv) if !sv.draft => (mark::Mark::Busy, t(K::BundleSignedPosting)),
-                            Ok(_) if v.publishing => (mark::Mark::Busy, t(K::BundleSigning)),
-                            Ok(_) => (mark::Mark::Todo, t(K::GoodsDraft)),
-                            Err(e) if e.name == eravon_cli::deskops::bundle::E_BUNDLE_PREV_STAGE => (mark::Mark::Warn, t(K::BundlePrevFailed)),
-                            Err(e) => (mark::Mark::Bad, crate::house::i18n::filln(K::BundleFailedN, &[&crate::house::refusal::line(lang, &e.name, &e.detail)])),
-                        };
-                        f.info(ui, &chain_said(*chain), card::Show::Mark(state.0, &state.1));
-                        if let Ok(sv) = got {
-                            for fee in &sv.resolved.fees {
-                                let who = v.cands.iter().find(|c| fee.candidate.to_ascii_lowercase().ends_with(&c.address)).map_or_else(|| eravon_orders::table::short(&fee.candidate), |c| c.label.clone());
-                                if let Ok(q) = &fee.priced {
-                                    let m = |x: &eravon_terms::u256::U256| crate::house::coin::pair(*chain, lang, &x.to_dec(), fee.decimals, &fee.token).0;
-                                    f.info(ui, &format!("{} · {who}", chain_said(*chain)), card::Show::Text(&format!("{} {} · {} {} · {} {}", t(K::CandsQPremium), m(&q.premium), t(K::OrdersKvLf), m(&q.lf), t(K::OrdersKvBond), m(&q.deposit))));
-                                }
-                            }
-                        }
-                    }
-                });
-            }
-        });
+        let keep_pick = if v.restock.is_some() { self.restock_sections(ui, v) } else { None };
+        if v.restock.is_none() {
+            card::section(ui, &crate::house::i18n::filln(K::BundleProductsN, &[&v.products.len().to_string()]), "", |ui| {
+                for p in &v.products {
+                    product_card(ui, lang, v, p);
+                }
+            });
+        }
         card::section(ui, &t(K::CandsJudges), "", |ui| {
             card::form(ui, |ui, f| {
                 for c in &v.cands {
@@ -147,6 +123,8 @@ impl Win {
             t(K::GoodsPublishNewFees)
         } else if listed > 0 && listed < total {
             t(K::BundleRest)
+        } else if v.restock.is_some() {
+            t(K::GoodsPublish)
         } else {
             crate::house::i18n::filln(K::GoodsPublishToN, &[&v.chains.len().to_string()])
         };
@@ -169,6 +147,12 @@ impl Win {
         });
         if publish {
             self.step(Step::PeBundlePublish, &[]);
+        }
+        let word = |on: bool| if on { "true" } else { "false" };
+        match keep_pick {
+            Some(Pick::Keep(id, on)) => self.step(Step::PeBundleKeep, &[("id", &id), ("keep", word(on))]),
+            Some(Pick::Back(id, on)) => self.step(Step::PeBundleRelist, &[("id", &id), ("on", word(on))]),
+            None => {}
         }
         if keep {
             self.step(Step::PeBundleLeave, &[]);
@@ -235,5 +219,163 @@ fn gap_said(lang: crate::lang::Lang, g: &Gap, v: &View) -> (String, String) {
             (f(K::BundleFeeUnreadN, &[&chain_said(*chain), &who]), t(K::FlowRetry))
         }
         Gap::Cand { name, detail, .. } => (crate::house::refusal::line(lang, name, detail), t(K::GoCands)),
+    }
+}
+
+fn product_card(ui: &mut egui::Ui, lang: crate::lang::Lang, v: &View, p: &Product) {
+    let t = |k: K| crate::house::i18n::get(lang, k).0;
+    let head = if p.stages > 1 { format!("{} · {}", p.name, crate::house::i18n::filln(K::GoodsSeriesStage, &[&p.stage.to_string(), &p.stages.to_string()])) } else { p.name.clone() };
+    card::group_title(ui, &head);
+    card::form(ui, |ui, f| {
+        f.info(ui, &t(K::GoodsPrice), card::Show::Text(&format!("{} {}", p.price, v.token)));
+        f.info(ui, &t(K::GoodsT1), card::Show::Text(&p.t1));
+        f.info(ui, &t(K::GoodsT2), card::Show::Text(&p.t2));
+        let ladder: Vec<String> = p.ladder.iter().map(|(n, pct)| format!("{n} {pct}%")).collect();
+        f.info(ui, &t(K::GoodsLadder), card::Show::Text(&ladder.join(&t(K::ListJoin))));
+        for (name, bytes) in &p.images {
+            f.info(ui, &t(K::GoodsImages), card::Show::Text(&format!("{name} · {} · {}", crate::house::shown::figure::size_say(*bytes), t(K::PlSegHeld))));
+        }
+        if !p.description.trim().is_empty() {
+            f.info(ui, &t(K::PlSegGoods), card::Show::Text(&p.description));
+        }
+        chain_rows(ui, f, lang, v, p);
+    });
+}
+
+fn chain_rows(ui: &mut egui::Ui, f: &mut card::Form, lang: crate::lang::Lang, v: &View, p: &Product) {
+    let t = |k: K| crate::house::i18n::get(lang, k).0;
+    for chain in v.chains.iter().filter(|c| !p.pieces.iter().any(|(x, _)| x == *c)) {
+        f.info(ui, &chain_said(*chain), card::Show::Mark(mark::Mark::Warn, &t(K::BundleNotSaved)));
+    }
+    for (chain, got) in &p.pieces {
+        let state = match got {
+            Ok(sv) if v.restock.is_some() => restock_state(lang, v, sv),
+            Ok(sv) if !sv.draft && !sv.pending.iter().any(|x| x == eravon_goods::goods::POST) => (mark::Mark::Ok, t(K::GoodsLinkLive)),
+            Ok(sv) if !sv.draft => (mark::Mark::Busy, t(K::BundleSignedPosting)),
+            Ok(_) if v.publishing => (mark::Mark::Busy, t(K::BundleSigning)),
+            Ok(_) => (mark::Mark::Todo, t(K::GoodsDraft)),
+            Err(e) if e.name == eravon_cli::deskops::bundle::E_BUNDLE_PREV_STAGE => (mark::Mark::Warn, t(K::BundlePrevFailed)),
+            Err(e) => (mark::Mark::Bad, crate::house::i18n::filln(K::BundleFailedN, &[&crate::house::refusal::line(lang, &e.name, &e.detail)])),
+        };
+        f.key(("bundle-piece", &v.fingerprint, p.draft, chain));
+        f.info(ui, &chain_said(*chain), card::Show::Mark(state.0, &state.1));
+        if let Ok(sv) = got {
+            for fee in &sv.resolved.fees {
+                let who = v.cands.iter().find(|c| fee.candidate.to_ascii_lowercase().ends_with(&c.address)).map_or_else(|| eravon_orders::table::short(&fee.candidate), |c| c.label.clone());
+                if let Ok(q) = &fee.priced {
+                    let m = |x: &eravon_terms::u256::U256| crate::house::coin::pair(*chain, lang, &x.to_dec(), fee.decimals, &fee.token).0;
+                    f.info(ui, &format!("{} · {who}", chain_said(*chain)), card::Show::Text(&format!("{} {} · {} {} · {} {}", t(K::CandsQPremium), m(&q.premium), t(K::OrdersKvLf), m(&q.lf), t(K::OrdersKvBond), m(&q.deposit))));
+                }
+            }
+        }
+    }
+}
+
+fn restock_state(lang: crate::lang::Lang, v: &View, sv: &eravon_goods::goods::Saved) -> (mark::Mark, String) {
+    let t = |k: K| crate::house::i18n::get(lang, k).0;
+    let Some(r) = &v.restock else { return (mark::Mark::Todo, String::new()) };
+    if r.waiting.iter().any(|(_, id)| *id == sv.id) {
+        return if v.publishing { (mark::Mark::Busy, t(K::BundleSigning)) } else { (mark::Mark::Todo, t(K::GoodsWaiting)) };
+    }
+    if r.stop.as_ref().is_some_and(|s| s.id == sv.id) {
+        let up = r.leg(&sv.id).is_some_and(|l| !l.moves.contains(&Move::Post));
+        return (mark::Mark::Bad, t(if up { K::BundleOldWaits } else { K::GoodsWaiting }));
+    }
+    match r.leg(&sv.id) {
+        Some(l) if l.moves.contains(&Move::Post) => (mark::Mark::Todo, t(K::GoodsPostPending)),
+        Some(_) if r.held.contains(&sv.id) => (mark::Mark::Warn, t(K::BundleOldHeld)),
+        Some(_) => (mark::Mark::Todo, t(K::BundleOldWaits)),
+        None => (mark::Mark::Ok, t(K::GoodsLinkLive)),
+    }
+}
+
+fn each(ui: &mut egui::Ui, of: &[&Product], mut draw: impl FnMut(&mut egui::Ui, &Product)) {
+    for (i, p) in of.iter().enumerate() {
+        if i > 0 {
+            ui.add_space(eravon_ui::metrics::CARD_GAP);
+        }
+        draw(ui, p);
+    }
+}
+
+fn update_card(ui: &mut egui::Ui, lang: crate::lang::Lang, v: &View, p: &Product) {
+    let t = |k: K| crate::house::i18n::get(lang, k).0;
+    let Some((r, it)) = v.restock.as_ref().and_then(|r| r.board.held(p.draft).map(|x| (r, x))) else { return };
+    card::group_title(ui, &it.was.name);
+    card::form(ui, |ui, f| {
+        let chain = p.pieces.first().map_or(0, |(c, _)| *c);
+        let coin = crate::house::coin::name(chain, lang, &it.now.token);
+        for (label, line) in crate::house::seller::bundle::moved_rows(lang, r, it, chain, &coin) {
+            f.info(ui, &label, card::Show::Text(&line));
+        }
+        for a in &it.own {
+            f.info(ui, &r.who(a), card::Show::Pill(&t(K::BundleOwnKept), eravon_ui::palette::Tone::Blue));
+        }
+        if it.over_edit && p.pieces.iter().any(|(_, s)| s.as_ref().is_ok_and(|s| r.waiting.iter().any(|(_, id)| *id == s.id))) {
+            f.info(ui, &t(K::GoodsDraft), card::Show::Mark(mark::Mark::Warn, &t(K::BundleOverEdit)));
+        }
+        chain_rows(ui, f, lang, v, p);
+    });
+}
+
+impl Win {
+    fn restock_sections(&mut self, ui: &mut egui::Ui, v: &View) -> Option<Pick> {
+        let lang = crate::lang::lang();
+        let n = |k: K, n: usize| crate::house::i18n::filln_in(lang, k, &[&n.to_string()]);
+        let t = |k: K| crate::house::i18n::get(lang, k).0;
+        let off = |p: &&Product| v.restock.as_ref().and_then(|r| r.board.held(p.draft)).is_some_and(|x| x.off);
+        let of = |fate: Fate| v.products.iter().filter(|p| v.fate(p.draft) == fate && !off(p)).collect::<Vec<_>>();
+        let (update, new, same) = (of(Fate::Update), of(Fate::New), of(Fate::Same));
+        let mut pick = None;
+        if !update.is_empty() {
+            card::section(ui, &n(K::BundleUpdateN, update.len()), "", |ui| each(ui, &update, |ui, p| update_card(ui, lang, v, p)));
+        }
+        if !new.is_empty() {
+            card::section(ui, &n(K::BundleNewN, new.len()), "", |ui| each(ui, &new, |ui, p| product_card(ui, lang, v, p)));
+        }
+        let r = v.restock.as_ref()?;
+        if !r.board.gone.is_empty() {
+            let busy = v.publishing || self.shell.key_busy(crate::task::Kind::Goods, Step::PeBundleKeep);
+            let count = r.board.gone.iter().filter(|g| !g.keep).count();
+            card::section(ui, &n(K::BundleGoneN, count), "", |ui| {
+                card::form(ui, |ui, f| {
+                    for g in &r.board.gone {
+                        let done = !g.keep && !g.pieces.iter().any(|(_, id)| r.leg(id).is_some());
+                        f.key(("bundle-gone", &g.lead));
+                        if done {
+                            f.info(ui, &g.name, card::Show::Mark(mark::Mark::Ok, &t(K::GoodsLinkOff)));
+                        } else if g.pieces.iter().any(|(_, id)| r.held.contains(id)) {
+                            f.info(ui, &g.name, card::Show::Mark(mark::Mark::Warn, &t(K::BundleOldHeld)));
+                        } else if f.switch(ui, &g.name, "", !g.keep, !busy) {
+                            pick = Some(Pick::Keep(g.lead.clone(), !g.keep));
+                        }
+                    }
+                });
+            });
+        }
+        let back: Vec<&eravon_cli::deskops::restock::Item> = r.board.items.iter().filter(|x| x.off).collect();
+        if !back.is_empty() {
+            let busy = v.publishing || self.shell.key_busy(crate::task::Kind::Goods, Step::PeBundleRelist);
+            let count = back.iter().filter(|x| x.relist).count();
+            card::section(ui, &n(K::BundleBackN, count), "", |ui| {
+                card::form(ui, |ui, f| {
+                    for x in &back {
+                        let mine: Vec<&eravon_goods::goods::Saved> = v.products.iter().filter(|p| p.draft == x.draft).flat_map(|p| p.pieces.iter()).filter_map(|(_, s)| s.as_ref().ok()).collect();
+                        let waits = |s: &&eravon_goods::goods::Saved| r.waiting.iter().any(|(_, id)| *id == s.id);
+                        f.key(("bundle-back", x.draft));
+                        if x.relist && !mine.is_empty() && !mine.iter().any(|s| waits(s)) {
+                            let (m, w) = mine.iter().map(|s| restock_state(lang, v, s)).find(|(m, _)| *m != mark::Mark::Ok).unwrap_or((mark::Mark::Ok, t(K::GoodsLinkLive)));
+                            f.info(ui, &x.was.name, card::Show::Mark(m, &w));
+                        } else if f.switch(ui, &x.was.name, "", x.relist, !busy) {
+                            pick = Some(Pick::Back(mine.first().map(|s| s.id.clone()).unwrap_or_default(), !x.relist));
+                        }
+                    }
+                });
+            });
+        }
+        if !same.is_empty() {
+            states::hint(ui, &n(K::BundleSameN, same.len()));
+        }
+        pick
     }
 }

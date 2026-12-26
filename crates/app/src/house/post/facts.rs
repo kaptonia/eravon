@@ -267,7 +267,12 @@ pub fn read_case(data: &str, owner: &str, chain: u64, venue: &str, case_id: Opti
         before.as_ref().map_or((Vec::new(), 0, 0), |f| (f.events.clone(), f.block, f.ev_read))
     };
     let norm = |x: &str| x.to_ascii_lowercase();
-    let f = CaseFacts { chain, venue: norm(venue), case_id, roles: r.roles, parties: r.parties, seats: r.seats, accepted: r.accepted, current: r.current, phase: r.phase, events, block, read: started, ev_read };
+    let mut current = r.current;
+    let ours = keys(data, owner);
+    for by in ours.iter().chain(events.iter().filter(|e| e.name == "Committed").filter_map(|e| e.args.get(1))).filter(|by| !r.seats.iter().any(|(j, _)| j.eq_ignore_ascii_case(by))) {
+        current.extend(eravon_orders::detail::between_keys(&sw, &r.parties, &current, by));
+    }
+    let f = CaseFacts { chain, venue: norm(venue), case_id, roles: r.roles, parties: r.parties, seats: r.seats, accepted: r.accepted, current, phase: r.phase, events, block, read: started, ev_read };
     keep_case(data, owner, &f)?;
     Ok(f)
 }

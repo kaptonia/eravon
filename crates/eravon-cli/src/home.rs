@@ -101,7 +101,6 @@ pub fn open_ctx(data: String, now: u64, writer: String, seat: Seat, passcode: Op
         return Ctx { _reads: None, data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(None), chain: DEFAULT_CHAIN, nodes_on: DEFAULT_CHAIN, asked: None, chains: Vec::new(), trade: Vec::new() };
     }
     let reads = eravon_chain::action::open(eravon_chain::action::keeper());
-    eravon_scan::floor::seed_here();
     let mut s = h2::session::Session::locked(&data);
     let unlock_err = match passcode {
         Some(p) => {
@@ -295,6 +294,7 @@ fn keep_reads_sealed(data: &str) {
         eravon_chain::action::keep_in(std::sync::Arc::new(eravon_send::checked::Logs(eravon_send::checked::Sealed(m.clone()))));
         eravon_scan::judged::keep_in(Some(std::sync::Arc::new(eravon_send::checked::Sealed(m))));
     }
+    crate::deskops::direct::put_in_order(data);
 }
 
 pub fn keep_bare_reads(data: &str) {

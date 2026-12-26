@@ -46,6 +46,16 @@ import androidx.compose.ui.unit.sp
 
 const val PIN_LEN = 8
 
+fun asDigits(typed: String): String = typed.map { c ->
+    when (c) {
+        in '\u0660'..'\u0669' -> '0' + (c - '\u0660')
+        in '\u06f0'..'\u06f9' -> '0' + (c - '\u06f0')
+        '\u066b' -> '.'
+        '\u066c' -> ','
+        else -> c
+    }
+}.joinToString("")
+
 object Touch {
     @Volatile
     var hit: () -> Unit = {}
@@ -67,7 +77,7 @@ fun Secret(label: String, value: String, onChange: (String) -> Unit, modifier: M
         value = value,
         onValueChange = {
             Touch.hit()
-            onChange(it.filter { c -> !c.isWhitespace() }.take(max))
+            onChange(asDigits(it).filter { c -> !c.isWhitespace() }.take(max))
         },
         label = { Text(label) },
         singleLine = true,

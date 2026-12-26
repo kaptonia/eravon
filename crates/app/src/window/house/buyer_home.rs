@@ -223,7 +223,7 @@ impl Win {
                             }
                         }
                         let failed: Vec<String> = b.coins.iter().filter(|c| c.have.is_err()).map(|c| if c.symbol.is_empty() { super::short(&c.token) } else { c.symbol.clone() }).collect();
-                        if native_card(ui, p.chain, &b.native, &failed, pressable) {
+                        if native_card(ui, p.chain, &b.native, &failed, p.stale(&self.shell, lang), pressable) {
                             send_at = Some((p.chain, None));
                         }
                     }
@@ -344,15 +344,13 @@ impl Win {
         let (_, go, close) = Self::sheet_with(ctx, "wl-former", eravon_ui::metrics::MODAL_W, |ui, keys| {
             let word = t(crate::house::i18n::Key::WlFormerMove);
             Self::sheet_head(ui, &word, "");
-            let (old, on) = (t(crate::house::i18n::Key::LgOld), t(crate::house::i18n::Key::SetChain));
-            kv::kv(ui, &[(old.as_str(), kv::Val::Mono(short(&from))), (on.as_str(), kv::Val::Text(net.clone()))]);
+            ui.add_space(eravon_ui::metrics::CARD_GAP);
+            let mut rows: Vec<(String, kv::Val)> = vec![(t(crate::house::i18n::Key::LgOld), kv::Val::Mono(short(&from))), (t(crate::house::i18n::Key::SetChain), kv::Val::Text(net.clone()))];
+            rows.extend(ask.map(|a| crate::house::shown::wallet::former_rows(a, w, lang)).unwrap_or_default().into_iter().map(|(k, v)| (k, kv::Val::Amount(v))));
+            kv::kv(ui, &rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>());
             match ask.map(|a| &a.got) {
                 None => states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO),
-                Some(Ok(q)) => {
-                    let rows: Vec<(String, kv::Val)> = crate::house::shown::wallet::former_rows(q, w, chain, lang).into_iter().map(|(k, v)| (k, kv::Val::Amount(v))).collect();
-                    kv::kv(ui, &rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>());
-                    Self::sheet_said(ui, "wl-former-said", w.said.as_ref());
-                }
+                Some(Ok(_)) => Self::sheet_said(ui, "wl-former-said", w.said.as_ref().filter(|_| !busy)),
                 Some(Err(e)) => Self::sheet_said(ui, "wl-former-said", Some(e)),
             }
             Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&word, Role::Commit, !busy && ask.is_some_and(|a| a.got.is_ok()))));
@@ -627,7 +625,7 @@ fn coin_table(ui: &mut egui::Ui, id: &str, generation: u64, chain: u64, held: &[
     hit.key.map(|(i, _)| (i, held[i].token.clone()))
 }
 
-fn native_card(ui: &mut egui::Ui, chain: u64, native: &Result<String, eravon_wallet::fault::Fault>, failed: &[String], pressable: bool) -> bool {
+fn native_card(ui: &mut egui::Ui, chain: u64, native: &Result<String, eravon_wallet::fault::Fault>, failed: &[String], stale: Option<(String, String)>, pressable: bool) -> bool {
     let lang = crate::lang::lang();
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     let mut hit = false;
@@ -651,6 +649,9 @@ fn native_card(ui: &mut egui::Ui, chain: u64, native: &Result<String, eravon_wal
         }
         if !failed.is_empty() {
             f.info(ui, &t(crate::house::i18n::Key::WlUnread), card::Show::Mark(mark::Mark::Warn, &failed.join(&t(crate::house::i18n::Key::ListJoin))));
+        }
+        if let Some((said, when)) = &stale {
+            f.info(ui, said, card::Show::Mark(mark::Mark::Warn, when));
         }
     });
     hit

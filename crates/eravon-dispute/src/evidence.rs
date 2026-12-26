@@ -26,7 +26,7 @@ pub struct Evidence {
     pub origins: a4::origins::Origins,
 }
 
-pub use k6::listing::charset_refused;
+pub use k6::listing::{charset_refused, link_refused};
 
 pub fn listed(files: &[(String, Vec<u8>)]) -> Result<Items, Why> {
     let mut items = Vec::new();
@@ -42,7 +42,7 @@ pub fn listed(files: &[(String, Vec<u8>)]) -> Result<Items, Why> {
 
 fn list_why(e: k6::listing::ListError) -> Why {
     match e {
-        k6::listing::ListError::NameNotPortable(w) => why("E_DISPUTE_LIST", w),
+        k6::listing::ListError::NameNotPortable(w) | k6::listing::ListError::Link(w) => why("E_DISPUTE_LIST", w),
         e => why("E_DISPUTE_LIST", format!("无法读取文件:{e:?}")),
     }
 }
@@ -99,6 +99,17 @@ pub type Items = (Vec<k6::sheet::FileItem>, a4::origins::Origins);
 
 pub fn packable(name: &str) -> bool {
     k6::listing::name_packable(name).is_ok()
+}
+
+pub fn packed_name(i: usize, name: &str) -> String {
+    if packable(name) {
+        return name.to_string();
+    }
+    let ext = name.rsplit_once('.').map(|(_, e)| e).filter(|e| !e.is_empty() && e.len() <= 8 && e.bytes().all(|c| c.is_ascii_alphanumeric()));
+    match ext {
+        Some(e) => format!("file-{}.{e}", i + 1),
+        None => format!("file-{}", i + 1),
+    }
 }
 
 pub fn items(home: &str, manual: Option<&str>, kit: Option<&str>, drop: Option<&str>) -> Result<Items, Why> {

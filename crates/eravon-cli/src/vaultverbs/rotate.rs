@@ -317,7 +317,10 @@ fn coins_over(i: &In<'_>, seller: &str) -> Vec<Over> {
 }
 
 fn more_than_kept(have: &k2::u256::U256, kept: &[eravon_watch::kept::Kept], token: &str) -> Option<(k2::u256::U256, bool)> {
-    let k = eravon_watch::kept::sum(kept, token).ok()?;
+    if have.is_zero() {
+        return None;
+    }
+    let Ok(k) = eravon_watch::kept::sum(kept, token) else { return Some((*have, true)) };
     (have.cmp_u(&k) == std::cmp::Ordering::Greater).then(|| (have.overflowing_sub(&k).0, !k.is_zero()))
 }
 
@@ -1008,6 +1011,8 @@ pub struct Done {
     pub left: Vec<Left>,
     pub let_expire: Vec<String>,
     pub funds: Vec<(u64, String, a1::call::Call)>,
+    pub allowance_gone: Vec<(u64, String)>,
+    pub allowance_unread: Vec<u64>,
     pub swept: Vec<Swept>,
     pub owed: Vec<eravon_store::settings::HandOn>,
     pub owed_other: usize,
@@ -1152,6 +1157,14 @@ pub fn signed_to(key: &[u8; 32], old: &str) -> R<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_coin_whose_paid_order_could_not_be_read_is_named_before_the_keys_change() {
+        use eravon_terms::u256::U256;
+        let kept = [eravon_watch::kept::Kept { id: "o".into(), instance: String::new(), chain: 1, token: "0xaa".into(), deposit: Err(("E_UNREACHABLE".into(), String::new())) }];
+        let more = |have: u64| super::more_than_kept(&U256::from_u64(have), &kept, "0xaa");
+        assert_eq!((more(9), more(0)), (Some((U256::from_u64(9), true)), None), "victim: a seller whose coins stay on the key given up, with nobody saying so");
+    }
+
     #[test]
     fn the_deposit_of_a_paid_order_holds_up_no_key_change_and_what_is_beyond_it_does() {
         use eravon_terms::u256::U256;
@@ -2248,13 +2261,28 @@ fn vault_elsewhere(i: &In<'_>) -> Option<String> {
     eravon_goods::fund::elsewhere(i.data, i.old).filter(|fund| i.s.key_for(fund).is_err())
 }
 
+fn allowance_again(w: &Wire, i: &In<'_>, new: &str, done: &mut Done) {
+    let tokens: Vec<String> = eravon_vault::tokens::on_chain(&eravon_vault::tokens::list(i.data), w.chain_id).into_iter().map(|r| r.address.to_ascii_lowercase()).collect();
+    let given = |who: &str, token: &str| a1::chain::erc20_allowance(&w.t, &w.table, token, who, &w.logic).map(|r| r.value != [0u8; 32]);
+    for token in tokens {
+        match given(i.old, &token).and_then(|had| Ok(had && !given(new, &token)?)) {
+            Ok(true) => done.allowance_gone.push((w.chain_id, token)),
+            Ok(false) => {}
+            Err(_) => {
+                done.allowance_unread.push(w.chain_id);
+                return;
+            }
+        }
+    }
+}
+
 fn fund_new(w: &Wire, i: &In<'_>, new: &str, done: &mut Done) {
     if i.seat != Seat::Seller {
         return;
     }
     let Ok(ways) = eravon_payways::ways::read(i.data, i.old) else { return };
     if ways.own {
-        return;
+        return allowance_again(w, i, new, done);
     }
     let fund = ways.fund;
     if fund.is_empty() || fund.eq_ignore_ascii_case(new) {

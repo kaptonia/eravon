@@ -67,7 +67,7 @@ fn the_tools_are_read_off_the_verb_table_and_the_table_handed_in() {
 
     let handle = tool(&list, "seller-note-handle");
     assert_eq!(params(handle), ["desktop", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "chain", "logic", "address", "reminder"]);
-    assert_eq!(required_names(handle), ["desktop"], "a write needs its home, and nothing more: the desktop gives its own now");
+    assert_eq!(required_names(handle), ["desktop", "now"], "victim: an agent that calls as the tool says and is refused every time for a now it was never told of");
     assert_eq!((hint(handle, "readOnlyHint"), hint(handle, "destructiveHint"), hint(handle, "openWorldHint")), (Some(false), Some(true), Some(true)));
     assert_eq!(handle.member("description").and_then(Value::as_str), Some("one"));
 

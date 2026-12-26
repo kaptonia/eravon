@@ -133,7 +133,7 @@ fn a_read_floor_is_written_wherever_this_home_reads_its_own_transaction_landed()
         v
     };
     assert_eq!(count("floor::landed_here("), vec![("eravon-cli/src/send.rs".to_string(), 1), ("eravon-deliver/src/deliver.rs".to_string(), 1), ("eravon-dispute/src/settle.rs".to_string(), 1), ("eravon-goods/src/goods/relist.rs".to_string(), 2), ("eravon-watch/src/send.rs".to_string(), 1)], "the floor is kept through the send path's one door, the watch's own check, the seller's claim and settlement offer read back, and what this home posted, a listing or a successor record, read back in one place");
-    assert_eq!(count("send::landed("), vec![("eravon-cli/src/deskops/direct.rs".to_string(), 2), ("eravon-pay/src/pay.rs".to_string(), 1), ("eravon-wallet/src/flows.rs".to_string(), 1), ("eravon-wallet/src/tx.rs".to_string(), 1)], "a direct send checked later, a payment sent before, a move of money in flight, a wallet transaction read back");
+    assert_eq!(count("send::landed("), vec![("app/src/house/post/auto.rs".to_string(), 1), ("eravon-cli/src/deskops/direct.rs".to_string(), 2), ("eravon-pay/src/pay.rs".to_string(), 1), ("eravon-wallet/src/flows.rs".to_string(), 1), ("eravon-wallet/src/tx.rs".to_string(), 1)], "an automatic delivery's claim looked at again, a direct send checked later, a payment sent before, a move of money in flight, a wallet transaction read back");
     let send = code_only(&read_src_file("eravon-cli/src/send.rs").expect("读得出"));
     assert!(body_of(&send, "fn waited(").is_some_and(|b| b.contains("landed(w, r.block)")), "the receipt a send waited for is kept");
     let reading_only = ["eravon-after/src/act.rs", "eravon-cli/src/buyer/order.rs", "eravon-cli/src/deskops/follow.rs", "eravon-export/src/assemble.rs", "eravon-home/src/activity.rs", "eravon-recheck/src/check.rs", "eravon-recheck/src/read.rs", "eravon-scan/src/bin/erx.rs", "eravon-scan/src/board.rs", "eravon-scan/src/evidence.rs"];
@@ -144,8 +144,28 @@ fn a_read_floor_is_written_wherever_this_home_reads_its_own_transaction_landed()
         let keeps = code.contains("landed_here(") || code.contains("send::landed(") || code.contains("landed(w,");
         assert!(keeps || reading_only.contains(&name.as_str()), "{name} reads a receipt and keeps no floor; victim: one who sees the state before a transaction of their own that landed");
     }
+    assert_eq!(count("floor::held_here"), vec![("app/src/house/sync.rs".to_string(), 1), ("eravon-scan/src/evidence.rs".to_string(), 1)], "the floor is taken where every chain read finds its head and where the kept reading is handed out; victim: one whose reader forgot to ask for it");
     let floor = code_only(&read_src_file("eravon-scan/src/floor.rs").expect("读得出"));
     assert_eq!(floor.matches("landed(&m,").count(), 1, "the floor is written by its own function alone");
+}
+
+#[test]
+fn a_send_puts_nothing_on_disk_but_through_the_seal() {
+    const DISK: [&str; 11] = ["fs::write(", "File::create", "File::options", "OpenOptions", "Options::new", "fs::copy(", "fs::rename(", "write_all(", "land_over(", "land_bytes", "put_at("];
+    let puts = |code: &str| DISK.iter().flat_map(|d| std::iter::repeat_n(*d, code.matches(d).count())).collect::<Vec<_>>();
+    let of = |f: &str| code_only(&read_src_file(f).expect("读得出"));
+    let (direct, underway, send, sent) = (of("eravon-cli/src/deskops/direct.rs"), of("eravon-cli/src/deskops/underway.rs"), of("eravon-cli/src/send.rs"), of("eravon-send/src/sent.rs"));
+    let victim = "victim: a person whose machine is read by another while it is locked, who learns whom they paid and how much from the next file somebody adds";
+    assert_eq!(puts(&send), Vec::<&str>::new(), "{victim}");
+    assert_eq!(puts(&underway), vec!["land_over("], "{victim}");
+    assert!(body_of(&underway, "impl Sealed {").is_some_and(|b| b.contains("land_over(Readers::Owner, &self.at, &self.bytes)")), "the one write takes sealed bytes alone");
+    assert_eq!(callers(&underway, "Sealed { at:"), vec!["sealed".to_string(), "sealed_by".to_string()], "sealed bytes are made in two places");
+    assert_eq!(direct.matches("Sealed {").count(), 0, "and nowhere else");
+    assert_eq!(puts(&direct), vec!["fs::write("], "{victim}");
+    assert!(body_of(&direct, "impl Bare<'_> {").is_some_and(|b| b.contains("std::fs::write(&at, text)")), "the one bare write takes a closed list");
+    assert_eq!(body_of(&direct, "enum Bare<'a> {"), Some("enum Bare<'a> {\n    Chain(&'a Path, u64),\n    Tx(&'a str, u64, &'a str),\n}"), "a chain number, and a nonce with the sender's own account: neither says whom or how much");
+    assert_eq!(callers(&sent, "land_bytes("), vec!["land_next".to_string()], "the record of a send");
+    assert!(body_of(&sent, "fn land_next(").is_some_and(|b| b.contains("land_bytes(&dir.join(&next), &sealed)") && b.contains("let sealed = seal.seal(")), "sealed to the sending key");
 }
 
 #[test]

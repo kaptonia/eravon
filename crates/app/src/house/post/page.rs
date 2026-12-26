@@ -358,10 +358,11 @@ fn chain_rows(a: &Ask, m: Option<&eravon_casepost::member::Members>, f: &super::
     let handed = eravon_dispute::view::handed_over(&evs);
     let picked: Vec<(&eravon_dispute::view::Ev, u64)> = evs.iter().zip(f.events.iter().map(|e| e.at)).filter(|(e, at)| *at > 0 && (e.name == "Seated" || (e.name == "Committed" && !handed(e)))).collect();
     let marks = seat_marks(&picked.iter().map(|(e, _)| (e.name.as_str(), e.args.as_slice())).collect::<Vec<_>>());
+    let keys = super::facts::keys(&a.data, &a.me);
     let mut out = Vec::new();
     for ((e, at), (event, who)) in picked.into_iter().zip(marks) {
         let seat = m.map(|m| ops::role_word(m, &who)).filter(|w| !w.is_empty()).unwrap_or_else(|| f.seat_of(&who).to_string());
-        let mine = who.eq_ignore_ascii_case(&a.me);
+        let mine = keys.iter().any(|k| k.eq_ignore_ascii_case(&who));
         out.push((
             at,
             Out::O(vec![
@@ -485,8 +486,21 @@ pub fn ended_here(sh: &crate::shell::Shell, instance: &str) -> bool {
     }
 }
 
+pub const AIMED: &str = "aimed";
+
+pub const SENDING: &str = "sending";
+
+pub fn aimed_at(o: Out, at: Option<String>) -> Out {
+    let (Out::O(mut m), Some(at)) = (o.clone(), at) else { return o };
+    m.push((AIMED, Out::S(at)));
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    Out::O(m)
+}
+
 pub fn resent_said(o: &Out, only: Option<&str>) -> Option<String> {
     let rows = rows::list(o, "to");
+    let moved = rows::text(o, AIMED);
+    let only = only.map(|t| if moved.is_empty() { t } else { moved.as_str() });
     let picked: Vec<&Out> = rows.iter().filter(|r| only.is_none_or(|t| rows::text(r, "address").eq_ignore_ascii_case(t))).collect();
     if picked.iter().any(|r| matches!(rows::text(r, "state").as_str(), "delivered" | "received")) {
         return None;
@@ -584,6 +598,7 @@ pub fn land(sh: &mut crate::shell::Shell, d: Done) {
         let asked = sh.desk.post.resending.take();
         if let (Ok(o), None) = (&d.answer, &d.undone) {
             match resent_said(o, asked.as_ref().map(|(_, to)| to.as_str()).filter(|t| !t.is_empty())) {
+                None if rows::flag(o, SENDING) => sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Note, head: crate::house::i18n::t(crate::house::i18n::Key::MsgSending), next: String::new(), detail: None }),
                 None => sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Ok, head: crate::house::i18n::t(crate::house::i18n::Key::MsgResent), next: String::new(), detail: None }),
                 Some(why) => sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: why, next: String::new(), detail: None }),
             }

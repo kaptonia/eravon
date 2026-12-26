@@ -31,7 +31,7 @@ fn tools() -> Vec<(&'static str, Vec<&'static str>)> {
         .collect()
 }
 
-const AT_RELEASE: [&str; 258] = [
+const AT_RELEASE: [&str; 261] = [
     "seller-vault-derive",
     "seller-vault-accounts",
     "seller-payout-show",
@@ -62,6 +62,7 @@ const AT_RELEASE: [&str; 258] = [
     "seller-product-publish",
     "seller-product-list",
     "seller-product-show",
+    "seller-product-autodeliver",
     "seller-product-left",
     "seller-product-live",
     "seller-product-link",
@@ -73,6 +74,7 @@ const AT_RELEASE: [&str; 258] = [
     "seller-complaint-open",
     "seller-address-prove",
     "seller-login-sign",
+    "seller-consent-send",
     "seller-complaint-write",
     "seller-candidate-remove",
     "seller-order-list",
@@ -182,6 +184,7 @@ const AT_RELEASE: [&str; 258] = [
     "buyer-complaint-open",
     "buyer-address-prove",
     "buyer-login-sign",
+    "buyer-consent-send",
     "buyer-complaint-write",
     "buyer-confirm",
     "buyer-cancel",
@@ -319,7 +322,7 @@ fn the_write_tools_are_the_rows_the_door_takes_less_the_secret_and_the_key_turni
     assert_eq!(writes, WRITE_TOOLS);
 }
 
-const WRITE_TOOLS: usize = 194;
+const WRITE_TOOLS: usize = 197;
 
 #[test]
 fn the_door_reads_are_the_rows_that_write_send_and_sign_nothing() {

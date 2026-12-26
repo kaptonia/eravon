@@ -55,6 +55,10 @@ fn stand_in(instance: String, asked: std::sync::Arc<std::sync::Mutex<Vec<String>
 const NOW: &str = "1758412800";
 
 fn drive(d: &std::path::Path, steps: &str, passcode: Option<&str>) -> In {
+    drive_with(d, steps, passcode, None)
+}
+
+fn drive_with(d: &std::path::Path, steps: &str, passcode: Option<&str>, asks: Option<&std::path::Path>) -> In {
     let script = d.join("script.json");
     std::fs::write(&script, format!("{{\"steps\":[{steps}]}}")).expect("script");
     let data = d.join("data").display().to_string();
@@ -63,7 +67,13 @@ fn drive(d: &std::path::Path, steps: &str, passcode: Option<&str>) -> In {
     if let Some(p) = passcode {
         args.extend(["--passcode", p]);
     }
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_eravon-mobile-drive")).args(&args).env(eravon_os::HOME_VAR, d.join("home")).output().expect("the drive host runs");
+    let mut host = std::process::Command::new(env!("CARGO_BIN_EXE_eravon-mobile-drive"));
+    host.args(&args).env(eravon_os::HOME_VAR, d.join("home"));
+    match asks {
+        Some(p) => host.env("ERAVON_ASKS_OUT", p),
+        None => host.env_remove("ERAVON_ASKS_OUT"),
+    };
+    let out = host.output().expect("the drive host runs");
     assert!(out.status.success(), "{} {}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
     read(&out.stdout).expect("the drive answer is JSON")
 }
@@ -93,7 +103,7 @@ fn listed(d: &std::path::Path, instance: &str, url: String) -> (String, String) 
     use app::house::lookout::{write, Entry, Ev, List, Reach};
     let path = d.join("out").join(app::house::lookout::LOGICAL);
     let entry = Entry { chain: 31337, instance: instance.to_string(), case_id: format!("0x{}", "11".repeat(32)), seller: "0x00000000000000000000000000000000000000b2".into(), from: 0x10, phase: 1, seats: 1, accepted: 1_758_412_800, name: "精品文具钢笔".into(), acts: vec![Ev::Delivered, Ev::Offer], opened_tx: "0xopen".into(), ..Entry::default() };
-    let list = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: app::house::i18n::Lang::Zh, all: false, reach: vec![Reach { chain: 31337, nodes: vec![url], floor: 0, pace_ms: None, logic: "0x00000000000000000000000000000000000000d1".into(), log_indexes: Vec::new(), seeded: Vec::new() }], orders: vec![entry], sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
+    let list = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: app::lang::Tongue::Zh, all: false, reach: vec![Reach { chain: 31337, nodes: vec![url], floor: 0, pace_ms: None, logic: "0x00000000000000000000000000000000000000d1".into(), log_indexes: Vec::new(), seeded: Vec::new() }], orders: vec![entry], sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
     write(&path, &[9u8; 32], &list).expect("writes");
     (path.display().to_string(), format!("0x{}", "09".repeat(32)))
 }
@@ -111,6 +121,23 @@ fn a_watch_round_on_the_phone_drive_tells_a_delivery_once_and_then_nothing() {
     let told = notes(&r[0]);
     assert_eq!((told[0].0.as_str(), told[0].1.as_str()), ("delivered", instance), "the round names the happening and the order: {v:?}");
     assert_eq!(count(&r[1]), 0, "told once it is shown: {v:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn every_log_read_the_phone_drive_makes_is_a_line_where_asks_are_kept() {
+    let d = common::root("drive-watch-asks");
+    let instance = "0x00000000000000000000000000000000000000a7";
+    let asked: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let (path, key) = listed(&d, instance, stand_in(instance.to_string(), asked.clone()));
+    let step = format!(r#"{{"do":"watch-round","path":"{path}","key":"{key}"}}"#);
+    let at = d.join("asks.jsonl");
+    drive_with(&d, &step, None, Some(&at));
+    let reached = asked.lock().expect("log").iter().filter(|m| m.as_str() == "eth_getLogs").count();
+    let kept = std::fs::read_to_string(&at).unwrap_or_default();
+    let lines = kept.lines().filter(|l| l.contains("\"method\":\"eth_getLogs\"")).count();
+    assert!(reached > 0, "the round reads logs");
+    assert_eq!(lines, reached, "victim: a journey counting what following an old link asks, which reads none on the phone's body whatever it asked: {kept}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

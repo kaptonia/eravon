@@ -80,6 +80,10 @@ pub fn deal(data: &str, me: &str, o: &Order, w: &Wire<'_>) -> Result<Deal, Why> 
     let terms = order::part(data, me, &o.id, &order::part_terms())?;
     let p = k3::listing::listing(&listing).map_err(|f| why(f.token.name(), "订单数据无效"))?;
     let r = k3::receipt::receipt(&receipt).map_err(|f| why(f.token.name(), "订单回执无效"))?;
+    deal_of(data, me, o, &p, &r, &terms, w)
+}
+
+pub fn deal_of(data: &str, me: &str, o: &Order, p: &k3::listing::Listing, r: &k3::receipt::Receipt, terms: &[u8], w: &Wire<'_>) -> Result<Deal, Why> {
     let c = o.candidate as usize;
     let (sig, guild_addr) = if c < p.judges.len() {
         (p.judge_sigs.get(c).cloned().unwrap_or_default(), String::new())
@@ -88,7 +92,7 @@ pub fn deal(data: &str, me: &str, o: &Order, w: &Wire<'_>) -> Result<Deal, Why> 
         let el = p.guilds.get(g).ok_or_else(|| why("E_WATCH_CANDIDATE", format!("清单里没有第 {c} 位候选")))?;
         (p.guild_sigs.get(g).cloned().unwrap_or_default(), el.address.to_ascii_lowercase())
     };
-    let ao = crate::paste::order_of(&terms, o.candidate, &r.buyer_key, &r.buyer_payout, r.open_by, &r.prev)?;
+    let ao = crate::paste::order_of(terms, o.candidate, &r.buyer_key, &r.buyer_payout, r.open_by, &r.prev)?;
     let prev_until = (!ao.prev.eq_ignore_ascii_case(a1::order::NO_PREV))
         .then(|| order::all(data, me).ok())
         .flatten()
@@ -283,6 +287,7 @@ pub fn read(w: &Wire<'_>, o: &Order, d: &Deal, now: u64) -> Result<Reading, Why>
     Ok(Reading { balance: bal, phase, seats, expired, revoked, consent, act, prev, prev_lapsed })
 }
 
+
 pub fn read_consent(r: a1::consent::RegRead) -> Result<a1::consent::RegRead, Why> {
     match r.unread {
         true => Err(why(eravon_chain::fault::Fault::Unread(String::new()).name(), r.why)),
@@ -299,7 +304,7 @@ pub fn read_stage(r: a1::fault::R<a1::chain::Stage>) -> Result<Result<a1::chain:
 
 pub fn read_act(r: Result<eravon_cands::act::Passed, eravon_cands::act::Refused>) -> Result<Result<eravon_cands::act::Passed, eravon_cands::act::Refused>, Why> {
     match r {
-        Err(f) if crate::act::unread(&f.name) => Err((f.name, f.why)),
+        Err(f) if crate::act::unread_at(&f) => Err((f.name, f.why)),
         r => Ok(r),
     }
 }
@@ -463,6 +468,10 @@ mod tests {
         }
         for name in ["E_CHAIN_EXECUTION", "E_ACT_JUDGE_NONE", "E_A1_PRECHECK"] {
             assert!(read_act(refused(name)).is_ok_and(|r| r.is_err()), "the chain answered: a judgement, {name}");
+        }
+        for (gate, name) in [("chain", "E_A1_ABI"), ("guild", "E_POOL_BOOK_UNREAD")] {
+            let r = Err(eravon_cands::act::Refused { gate, name: name.into(), why: "x".into() });
+            assert!(read_act(r).is_err(), "victim: a seller told an order cannot open while an answer could not be read: {gate} {name}");
         }
         let unread = a1::fault::Fault::Chain { token: "E_CHAIN_ENDPOINT".into(), detail: "down".into() };
         assert_eq!(read_stage(Err(unread)).map(|_| ()), Err(("E_CHAIN_ENDPOINT".to_string(), "down".to_string())), "the stage before unread: no state, not even a lapse");

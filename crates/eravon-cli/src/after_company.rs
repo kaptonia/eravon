@@ -62,7 +62,7 @@ pub struct Fee {
 
 fn fee_of(w: &Wire, instance: &str, case_id: &str) -> Result<Fee, Why> {
     let sw = watch_wire(w);
-    let v = eravon_dispute::view::case(&sw, instance, case_id, 0)?;
+    let v = eravon_dispute::view::case_now(&sw, instance, case_id)?;
     let st = a1::chain::status(&w.t, &w.table, instance).map_err(a1w)?.value;
     let stray = eravon_watch::poll::stray(&sw, instance, &v.token, &st, &v.amount)?;
     let need = if v.lf.cmp_u(&stray) == std::cmp::Ordering::Greater { v.lf.overflowing_sub(&stray).0 } else { U256::from_be(&[0u8; 32]) };

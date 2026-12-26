@@ -195,6 +195,43 @@ pub(crate) fn limits_round(data: &str, addr: &str, now: u64, key: &Key) -> Vec<S
     eravon_watch::limit::round(data, crate::house::seam::WRITER, addr, now, &mut DeskTake { data, addr, key }).into_iter().map(|t| t.tx).collect()
 }
 
+pub(crate) struct AutoWays<'a> {
+    pub data: &'a str,
+    pub addr: &'a str,
+    pub key: &'a Key,
+}
+
+impl eravon_cli::deskops::autodeliver::Ways for AutoWays<'_> {
+    fn wire(&self, chain: u64) -> Result<eravon_cli::shared::Wire, (String, String)> {
+        wire_on(self.data, self.addr, chain).map_err(|s| (s.name, s.detail))
+    }
+
+    fn post(&self, chain: u64, w: &eravon_cli::shared::Wire, go: &mut dyn FnMut(&mut dyn Post)) {
+        if let Some(key) = self.key.get() {
+            go(&mut ShellPost { data: self.data, key, addr: self.addr, w, sent: None, opts: Default::default(), ours: ours_of(self.data, self.addr, chain), moved: None });
+        }
+    }
+}
+
+pub(crate) fn locked_said() -> Said {
+    bond_deliver::locked()
+}
+
+pub(crate) fn open_kept(data: &str, addr: &str, now: u64, key: &Key, chain: u64, id: &str) -> Result<eravon_watch::send::Ticked, Said> {
+    let w = wire_on(data, addr, chain)?;
+    let key = key.get().ok_or_else(locked_said)?;
+    let mut p = ShellPost { data, key, addr, w: &w, sent: None, opts: Default::default(), ours: ours_of(data, addr, chain), moved: None };
+    eravon_watch::send::tick(data, crate::house::seam::WRITER, now, addr, &sw(&w), id, eravon_watch::send::Opens::Yes, Some(&mut p)).map_err(said)
+}
+
+pub(crate) fn auto_round(session: &eravon_vault::session::Session, data: &str, addr: &str, now: u64, key: &Key) -> Option<Said> {
+    use eravon_goods::goods::auto::State;
+    let ways = AutoWays { data, addr, key };
+    let rows = crate::house::post::auto::round(&eravon_cli::deskops::autodeliver::Round { data, writer: crate::house::seam::WRITER, me: addr, now, session, ways: &ways });
+    let n = rows.iter().filter(|r| r.state == State::Claimed).count();
+    (n > 0).then(|| Said::ok(&crate::house::i18n::filln(crate::house::i18n::Key::AutoDoneN, &[&n.to_string()])))
+}
+
 pub(crate) fn with_revoked(said: Option<Said>, sent: &[String]) -> Option<Said> {
     if sent.is_empty() {
         return said;
@@ -458,6 +495,7 @@ pub struct Open {
     pub evidence: Option<EvidenceModal>,
     pub settle: Option<SettleModal>,
     pub offer: Option<(u64, u64)>,
+    pub offer_link: Option<String>,
     pub sig_settle: String,
     pub sig_confirm: String,
     pub face: Option<Result<FaceView, Said>>,

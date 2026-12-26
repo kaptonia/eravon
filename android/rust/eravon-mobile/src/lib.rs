@@ -4,7 +4,7 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
 use app::house::handset::{self, Hand, Start};
-use app::house::i18n::Lang;
+use app::lang::Tongue;
 use eravon_literals::json::{read, write, In, Out};
 
 fn shell_can_cross_threads<T: Send>() {}
@@ -73,8 +73,8 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".to_string())
 }
 
-fn lang_of(lang: &str) -> Result<Lang, MobileError> {
-    app::house::i18n::lang_of(lang).ok_or_else(|| refused(format!("lang is zh or en, not {lang}")))
+fn tongue_of(lang: &str) -> Result<Tongue, MobileError> {
+    Tongue::of(lang).ok_or_else(|| refused(format!("lang is not one of the six: {lang}")))
 }
 
 fn text(v: &Out) -> String {
@@ -233,8 +233,8 @@ impl Engine {
     }
 
     pub fn word(&self, lang: String, key: String) -> Result<String, MobileError> {
-        let lang = lang_of(&lang)?;
-        self.call(move |h| h.word(lang, &key).0)
+        let t = tongue_of(&lang)?;
+        self.call(move |h| app::lang::speaking(t, || h.word(t.base(), &key).0))
     }
 
     pub fn word_misses(&self) -> Result<Vec<String>, MobileError> {
@@ -259,7 +259,7 @@ impl Engine {
 
 impl Engine {
     pub fn start_at(home: String, data: Option<String>, outbox: String, lang: Option<String>, url: Option<String>, now_ms: u64, listener: Arc<dyn Listener>) -> Result<Arc<Engine>, MobileError> {
-        let lang = lang.as_deref().map(lang_of).transpose()?;
+        let lang = lang.as_deref().map(Tongue::of_system);
         host_ports(&outbox, &listener)?;
         let woken = listener.clone();
         let wake: handset::Wake = Arc::new(move || woken.wake());
@@ -386,22 +386,26 @@ pub fn word_keys() -> Vec<String> {
 
 #[uniffi::export]
 pub fn word(lang: String, key: String) -> Result<String, MobileError> {
-    Ok(handset::words::word(lang_of(&lang)?, &key).0)
+    let t = tongue_of(&lang)?;
+    Ok(app::lang::speaking(t, || handset::words::word(t.base(), &key).0))
 }
 
 #[uniffi::export]
 pub fn word_named(lang: String, name: String) -> Result<String, MobileError> {
-    Ok(handset::words::named(lang_of(&lang)?, &name))
+    let t = tongue_of(&lang)?;
+    Ok(app::lang::speaking(t, || handset::words::named(t.base(), &name)))
 }
 
 #[uniffi::export]
 pub fn day_range(lang: String, from: String, to: String) -> Result<String, MobileError> {
-    Ok(app::house::shown::figure::range_said(lang_of(&lang)?, &from, &to))
+    let t = tongue_of(&lang)?;
+    Ok(app::lang::speaking(t, || app::house::shown::figure::range_said(t.base(), &from, &to)))
 }
 
 #[uniffi::export]
 pub fn size_said(lang: String, bytes: u64) -> Result<String, MobileError> {
-    Ok(app::house::shown::figure::size_said(lang_of(&lang)?, bytes))
+    let t = tongue_of(&lang)?;
+    Ok(app::lang::speaking(t, || app::house::shown::figure::size_said(t.base(), bytes)))
 }
 
 #[uniffi::export]
@@ -521,6 +525,7 @@ mod tests {
             assert_ne!(super::word("en".into(), k.clone()).expect("en"), format!("⟦{k}⟧"));
         }
         assert_eq!(super::word("en".into(), "NoSuchWord".into()).expect("en"), "⟦NoSuchWord⟧", "a word not in the table comes back in the placeholder form");
-        assert!(super::word("fr".into(), "PinLockedTitle".into()).is_err());
+        assert_eq!(super::word("fr".into(), "Nothing".into()).expect("fr"), app::lang::speaking(app::lang::Tongue::Fr, || app::lang::both(app::lang::Key::Nothing).1));
+        assert!(super::word("pt".into(), "PinLockedTitle".into()).is_err());
     }
 }

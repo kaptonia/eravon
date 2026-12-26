@@ -104,7 +104,7 @@ pub(super) fn show(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
-    let (row, unopened, detail) = page_row(c, f, &who, &w, &instance)?;
+    let (row, unopened, detail, opened) = page_row(c, f, &who, &w, &instance)?;
     let mut rows = if unopened {
         vec![
             ("agreement", Out::Null),
@@ -116,8 +116,10 @@ pub(super) fn show(c: &Ctx, f: &Flags) -> R<Out> {
         ]
     } else {
         let (st, fq) = a1::chain::status_and_fee(&w.t, &w.table, &instance)?;
-        let from = f.int_or("--from-block", 0).map_err(|_| Fault::Arg("--from-block 要是整数".into()))?;
-        let hist = eravon_scan::scan::history(&w.t, &w.table, w.chain_id, &w.logic, &instance, eravon_chain::read::Deployed::Look, from, shared::upto(f)?)?;
+        let first = opened.map_or(0, |b| eravon_chain::read::instance_from(&w.table, b));
+        let from = f.int_or("--from-block", first).map_err(|_| Fault::Arg("--from-block 要是整数".into()))?;
+        let deployed = opened.map_or(eravon_chain::read::Deployed::Look, eravon_chain::read::Deployed::by);
+        let hist = eravon_scan::scan::history(&w.t, &w.table, w.chain_id, &w.logic, &instance, deployed, from, shared::upto(f)?)?;
         vec![
             ("agreement", Out::S(st.agreement.to_string())),
             ("feeQuoted", Out::A(fq.value.iter().map(word_row).collect())),
@@ -145,7 +147,7 @@ pub(super) fn show(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(rows))
 }
 
-fn page_row(c: &Ctx, f: &Flags, who: &str, w: &shared::Wire, instance: &str) -> R<(Out, bool, Option<Out>)> {
+fn page_row(c: &Ctx, f: &Flags, who: &str, w: &shared::Wire, instance: &str) -> R<(Out, bool, Option<Out>, Option<u64>)> {
     use crate::deskops::buyerpage as bp;
     let session = c.session(f.one("--passcode"))?;
     let tokens = eravon_vault::tokens::list(&c.data);
@@ -153,8 +155,8 @@ fn page_row(c: &Ctx, f: &Flags, who: &str, w: &shared::Wire, instance: &str) -> 
     let page = bp::Page { tokens: &tokens, private_goods: "", company_shut: &shut, company_row: bp::Page::company_row_of, column_holder: bp::column_holder };
     let mut owners = Vec::new();
     Ok(match bp::row_one(&session, &c.data, who, w, &page, &mut owners, instance) {
-        Ok(t) => t.rows.iter().find(|r| r.row.instance.eq_ignore_ascii_case(instance)).map_or((Out::Null, false, None), |r| (bp::row_out(r, &tokens, bp::read_only), r.budget.is_some(), Some(bp::detail_out(&c.data, r, w, &owners, bp::fee_line)))),
-        Err(s) => (s.out(), false, None),
+        Ok(t) => t.rows.iter().find(|r| r.row.instance.eq_ignore_ascii_case(instance)).map_or((Out::Null, false, None, None), |r| (bp::row_out(r, &tokens, bp::read_only), r.budget.is_some(), Some(bp::detail_out(&c.data, r, w, &owners, bp::fee_line)), eravon_orders::detail::opened_at(&r.row, None))),
+        Err(s) => (s.out(), false, None, None),
     })
 }
 

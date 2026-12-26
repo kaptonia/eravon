@@ -91,6 +91,7 @@ fn address(k: &[u8; 32]) -> String {
 
 struct Chain {
     judge: RefCell<usize>,
+    claimed: RefCell<bool>,
     reads: RefCell<usize>,
 }
 
@@ -182,6 +183,11 @@ impl Reads for Chain {
         Ok(true)
     }
 
+    fn claimed(&self, _s: &Staged) -> Result<bool, Why> {
+        *self.reads.borrow_mut() += 1;
+        Ok(*self.claimed.borrow())
+    }
+
     fn read(&self, _s: &Staged) -> Result<Option<PostRead>, Why> {
         *self.reads.borrow_mut() += 1;
         Ok(Some(self.post()))
@@ -223,7 +229,7 @@ fn a_new_judge_gets_evidence_sealed_to_them_and_a_mismatch_is_never_receipted() 
     let pick = |j: &str| -> Result<Pick, Why> { picks.iter().find(|(a, _)| a.eq_ignore_ascii_case(j)).map(|(_, r)| one(r)).ok_or_else(|| ("E_EVIDENCE_NO_RECIPIENT".to_string(), j.to_string())) };
     let at = Stations { directory: vec![st.relay.clone()], inbox: vec![st.relay.clone()], files: vec![st.files.clone()] };
     eravon_casepost::table::set_stations(Some(eravon_casepost::table::Stations { directory: vec![st.relay.clone()], inbox: vec![st.relay.clone()], files: vec![st.files.clone()] }));
-    let chain = Chain { judge: RefCell::new(0), reads: RefCell::new(0) };
+    let chain = Chain { judge: RefCell::new(0), claimed: RefCell::new(false), reads: RefCell::new(0) };
     let desk = |i: usize| Desk { identity: JUDGES[i], directory: vec![st.relay.clone()], inbox: vec![st.relay.clone()], files: vec![st.files.clone()], now: NOW };
     seat_party(&data);
     eravon_vault::store::open_write(&data, "test", NOW).expect("the store opens").init_identity(&me, NOW).expect("the party is in the store");
@@ -244,6 +250,15 @@ fn a_new_judge_gets_evidence_sealed_to_them_and_a_mismatch_is_never_receipted() 
     assert_eq!(desk(1).judged(&second, &opener(&ages[1]), &|_| false), Err(Unmatched::Chain), "a manifest the chain does not hold is not receipted");
     let reads = *chain.reads.borrow();
     assert!(reads > 0, "the delivery only reads the chain; it has no way to write to it");
+
+    let held = eravon_dispute::seal::held(&origins, &manifest).expect("the originals read");
+    let mut d = outbox::hold_delivery(&data, "test", NOW, &me, INSTANCE, 1, CASE, &held).expect("held as it is signed");
+    outbox::tick_one(&data, "test", NOW, &me, &stand::keys::Raw(BUYER), &chain, &at, &mut d, std::slice::from_ref(&me), &pick).expect("the case is disputed");
+    assert_eq!((d.state.as_str(), d.letter.as_str()), (outbox::HELD, ""), "victim: a judge handed a delivery the chain never took");
+    *chain.claimed.borrow_mut() = true;
+    outbox::tick_one(&data, "test", NOW, &me, &stand::keys::Raw(BUYER), &chain, &at, &mut d, std::slice::from_ref(&me), &pick).expect("the claim landed");
+    assert_eq!((d.state.as_str(), d.why.as_str()), (outbox::DELIVERED, ""), "victim: a seller whose claim landed late and whose files never reach the judge");
+    outbox::save(&data, "test", NOW, &me, &s).expect("the evidence stands as it was");
 
     let mut odd = s.clone();
     odd.manifest = format!("0x{}", "ab".repeat(32));

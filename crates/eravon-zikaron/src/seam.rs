@@ -8,8 +8,26 @@ pub fn default_dir(base: &str) -> String {
     std::path::Path::new(base).join(k7::ZIKARON_DEFAULT_DIR).to_string_lossy().into_owned()
 }
 
-pub fn legacy_dir(base: &str) -> String {
-    k7::ZIKARON_LEGACY_DIR.split('/').fold(std::path::PathBuf::from(base), |p, s| p.join(s)).to_string_lossy().into_owned()
+pub fn data_folder(home: &str) -> Result<String, String> {
+    folder_from(home, std::env::var_os(k7::ZIKARON_DATA_ENV))
+}
+
+pub(crate) fn folder_from(home: &str, named: Option<std::ffi::OsString>) -> Result<String, String> {
+    match named.filter(|v| !v.is_empty()).map(std::path::PathBuf::from) {
+        None => Ok(folder_in(home)),
+        Some(p) if p.is_absolute() => Ok(p.to_string_lossy().into_owned()),
+        Some(p) => Err(p.to_string_lossy().into_owned()),
+    }
+}
+
+#[cfg(windows)]
+fn folder_in(home: &str) -> String {
+    eravon_os::app_data_dir(std::path::Path::new(home)).with_file_name(k7::ZIKARON_WINDOWS_FOLDER).to_string_lossy().into_owned()
+}
+
+#[cfg(not(windows))]
+fn folder_in(home: &str) -> String {
+    home.to_string()
 }
 
 pub fn index_path(machine: &str) -> String {
@@ -42,5 +60,4 @@ pub const MEDIA_DEFAULT: &str = "application/octet-stream";
 
 pub const L_MANUAL: &str = "manual";
 pub const L_POINTER: &str = "pointer";
-pub const L_LEGACY: &str = "legacy";
 pub const L_DEFAULT: &str = "default";

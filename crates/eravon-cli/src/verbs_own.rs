@@ -11,7 +11,7 @@ pub const DATA: &str = "data";
 
 pub const KEYED_TOO: [&str; 0] = [];
 
-pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
+pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 304] = [
     ("contract", &[], &[], &[]),
     ("order-link-read", &[], &["link"], &[Need::Flag("link")]),
     ("mcp", &[], &["passcode-file", "rest-keys"], &[]),
@@ -66,12 +66,13 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
     ("seller-product-new", crate::verbwire::SHARED, &["address", "auto-open", "auto-relist", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-count", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
     ("seller-product-edit", crate::verbwire::SHARED, &["address", "auto-open", "auto-relist", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-count", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
     ("seller-product-save", crate::verbwire::SHARED, &["address", "auto-open", "auto-relist", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-count", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
-    ("seller-product-import", crate::verbwire::SHARED, &["address", "dry-run", "file", "registry", "reimport", "desktop"], &[]),
+    ("seller-product-import", crate::verbwire::SHARED, &["address", "dry-run", "file", "keep", "registry", "reimport", "relist", "desktop"], &[]),
     ("seller-product-updates", crate::verbwire::SHARED, &["address", "candidate", "id", "reason", "registry", "desktop"], &[]),
     ("seller-product-refresh", crate::verbwire::SENDING, &["address", "candidate", "fees-seen", "id", "reason", "registry", "desktop"], &[]),
     ("seller-product-publish", crate::verbwire::SENDING, &["address", "auto-open", "auto-relist", "bundle", "chain-token", "draft-file", "every-chain", "id", "limit-orders", "max-count", "max-orders", "note", "price", "publish-chain", "registry", "series-id", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m", "title", "desktop"], &[]),
     ("seller-product-list", crate::verbwire::SHARED, &["address", "draft", "desktop"], &[]),
     ("seller-product-show", crate::verbwire::SHARED, &["address", "id", "desktop"], &[]),
+    ("seller-product-autodeliver", crate::verbwire::SHARED, &["add", "address", "each-dir", "each-file", "file", "id", "mode", "text-file", "desktop"], &[]),
     ("seller-product-left", crate::verbwire::SHARED, &["address", "id", "orders-left", "desktop"], &[]),
     ("seller-product-live", crate::verbwire::SHARED, &["address", "id", "desktop"], &[]),
     ("seller-product-link", crate::verbwire::SHARED, &["address", "guild-panel", "guild-seq", "guild-sig", "id", "judge-sig", "out", "terms", "desktop"], &[]),
@@ -83,6 +84,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
     ("seller-complaint-open", crate::verbwire::SHARED, &["address", "instance", "registry", "desktop"], &[]),
     ("seller-address-prove", crate::verbwire::WEB, &["link", "wait", "desktop"], &[Need::Flag("link")]),
     ("seller-login-sign", crate::verbwire::WEB, &["address", "link", "wait", "desktop"], &[Need::Flag("link")]),
+    ("seller-consent-send", crate::verbwire::SHARED, &["link", "wait", "desktop"], &[Need::Flag("link")]),
     ("seller-complaint-write", crate::verbwire::SHARED, &["address", "attach", "guild", "instance", "out", "registry", "text", "wait", "desktop"], &[]),
     ("seller-candidate-remove", crate::verbwire::SHARED, &["address", "candidate", "desktop"], &[]),
     ("seller-order-list", crate::verbwire::SHARED, &["address", "from", "q", "tab", "to", "units-text", "desktop"], &[]),
@@ -165,7 +167,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
     ("seller-seal", crate::verbwire::SHARED, &["address", "home", "instance", "kit", "machine", "manifest", "manifest-dir", "manifest-file", "out", "registry", "desktop"], &[]),
     ("seller-direct-check", crate::verbwire::SHARED, &["address", "tx", "desktop"], &[]),
     ("seller-direct-give-up", crate::verbwire::SHARED, &["address", "tx", "desktop"], &[]),
-    ("seller-direct-resend", crate::verbwire::SHARED, &["address", "tx", "desktop"], &[]),
+    ("seller-direct-resend", crate::verbwire::SHARED, &["address", "tx", "wait", "desktop"], &[]),
     ("seller-payways-set", crate::verbwire::SHARED, &["address", "auto-open", "auto-relist", "buyer-may-open", "fund", "fund-own", "open-window", "desktop"], &[]),
     ("seller-fund-check", crate::verbwire::SHARED, &["address", "company", "fund", "id", "registry", "token", "usd", "desktop"], &[]),
     ("seller-fund-setup", crate::verbwire::SENDING, &["address", "amount", "company", "export-proposal", "fund", "time-check", "token", "desktop"], &[]),
@@ -214,6 +216,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
     ("buyer-complaint-open", crate::verbwire::SHARED, &["address", "instance", "registry", "desktop"], &[]),
     ("buyer-address-prove", crate::verbwire::WEB, &["link", "wait", "desktop"], &[Need::Flag("link")]),
     ("buyer-login-sign", crate::verbwire::WEB, &["address", "link", "wait", "desktop"], &[Need::Flag("link")]),
+    ("buyer-consent-send", crate::verbwire::SHARED, &["link", "wait", "desktop"], &[Need::Flag("link")]),
     ("buyer-complaint-write", crate::verbwire::SHARED, &["address", "attach", "guild", "instance", "out", "registry", "text", "wait", "desktop"], &[]),
     ("buyer-confirm", crate::verbwire::SENDING, &["address", "company", "export-proposal", "hand-over", "instance", "time-check", "desktop"], &[]),
     ("buyer-cancel", crate::verbwire::SENDING, &["address", "id", "desktop"], &[]),
@@ -312,7 +315,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
     ("buyer-seal", crate::verbwire::SHARED, &["address", "home", "instance", "kit", "machine", "manifest", "manifest-dir", "manifest-file", "out", "registry", "desktop"], &[]),
     ("buyer-direct-check", crate::verbwire::SHARED, &["address", "tx", "desktop"], &[]),
     ("buyer-direct-give-up", crate::verbwire::SHARED, &["address", "tx", "desktop"], &[]),
-    ("buyer-direct-resend", crate::verbwire::SHARED, &["address", "tx", "desktop"], &[]),
+    ("buyer-direct-resend", crate::verbwire::SHARED, &["address", "tx", "wait", "desktop"], &[]),
 ];
 
 pub const REPEATED: Repeated = Repeated;
@@ -326,13 +329,29 @@ impl Repeated {
 }
 
 pub fn required(verb: &str, homed: bool) -> Vec<Need> {
-    if homed && crate::doorverbs::HOME.iter().any(|(name, _)| *name == verb) {
+    if homed && at_home(verb) {
         return Vec::new();
     }
-    let Some((_, shared, _, own)) = ACCEPTS.iter().find(|(name, _, _, _)| *name == verb) else { return Vec::new() };
-    let mut out: Vec<Need> = crate::shared::ctx_musts().iter().map(|f| f.trim_start_matches("--")).filter(|f| shared.contains(f)).map(Need::Flag).collect();
+    let Some((_, _, _, own)) = ACCEPTS.iter().find(|(name, _, _, _)| *name == verb) else { return Vec::new() };
+    let mut out = musts(verb);
     out.extend(own.iter().copied());
     out
+}
+
+fn at_home(verb: &str) -> bool {
+    crate::doorverbs::HOME.iter().any(|(name, _)| *name == verb)
+}
+
+fn musts(verb: &str) -> Vec<Need> {
+    let Some((_, shared, _, _)) = ACCEPTS.iter().find(|(name, _, _, _)| *name == verb) else { return Vec::new() };
+    crate::shared::ctx_musts().iter().map(|f| f.trim_start_matches("--")).filter(|f| shared.contains(f)).map(Need::Flag).collect()
+}
+
+pub fn needed_told(verb: &str, homed: bool) -> Vec<Need> {
+    if homed && at_home(verb) {
+        return musts(verb).into_iter().filter(|n| !n.flags().contains(&DATA)).collect();
+    }
+    required(verb, homed)
 }
 
 pub const BY_HAND: [&str; 0] = [];
@@ -345,19 +364,20 @@ pub fn at_desk(verb: &str) -> bool {
 
 pub const RETIRED: [(&str, &str); 2] = [("seller-settings-network", "seller-chain-add"), ("buyer-settings-network", "buyer-chain-add")];
 
-pub(crate) const ALL_FLAGS: [&str; 171] = [
+pub(crate) const ALL_FLAGS: [&str; 178] = [
     "address", "advance", "again", "amanah", "amount", "amount-text", "asks", "attach", "auto-open", "base", "block", "buyer", "buyer-bps",
     "buyer-key", "buyer-may-open", "buyer-payout", "bundle", "by-call", "candidate", "case", "chain", "chain-kind", "chain-token", "coins", "company", "continue", "data",
     "decimals", "draft", "draft-file", "dry-run", "endpoint", "every-chain", "expiry", "expiry-word", "export-proposal", "file", "file-passcode",
     "deadline-mins", "flow", "former", "from", "from-block", "from-chain", "from-token", "fund", "fund-own", "gas-limit", "gasless", "guild", "guild-panel", "guild-seq", "guild-sig", "hand-over", "home", "id", "identity",
-    "instance", "judge-sig", "key", "kind", "kit", "label", "leave-coins", "let-expire", "limit-orders", "link", "listing", "log-index", "logic", "machine", "manifest",
+    "instance", "judge-sig", "keep", "key", "kind", "kit", "label", "leave-coins", "let-expire", "limit-orders", "link", "listing", "log-index", "logic", "machine", "manifest",
     "manifest-dir", "manifest-file", "max-count", "max-fee", "max-orders", "media-type", "member", "mnemonic-out", "new-home", "new-passcode", "nodes", "note", "now", "on", "once-more",
     "open-by", "open-window", "orders-left", "out", "out-pack", "out-receipt", "own", "pack", "passcode", "payout", "phrase", "price",
     "preset", "price-feed", "priority-fee", "proxy", "publish-chain", "pull", "rest-keys", "q", "queue", "receipt", "registry", "reminder", "rest-key-file", "role", "roots", "scan",
     "seat", "segment", "seller", "send", "slippage-bps", "series-id", "settle", "sig", "sig-buyer", "sig-seller", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m",
     "tab", "table", "terms", "terms-hash", "test-mode", "text", "time-check", "title", "to", "to-again", "to-block", "to-chain", "to-token", "token", "tx", "units-text", "usd", "via", "wait",
     "was", "way", "who", "writer", "zikaron-dir", "zone",
-    "after", "check", "line", "message", "messages", "through", "unread", "url", "count", "reimport", "fees-seen", "reason", "auto-relist",
+    "after", "check", "line", "message", "messages", "through", "unread", "url", "count", "reimport", "relist", "fees-seen", "reason", "auto-relist",
+    "add", "each-dir", "each-file", "mode", "text-file",
 ];
 
 pub(crate) const MORE_FLAGS: [&str; 7] = ["passcode-file", "new-passcode-file", "file-passcode-file", "again-file", "phrase-file", "key-file", "desktop"];
@@ -424,6 +444,7 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
         "seller-product-refresh" => crate::verbwire::run(a),
         "seller-product-list" => crate::verbwire::run(a),
         "seller-product-show" => crate::verbwire::run(a),
+        "seller-product-autodeliver" => crate::verbwire::run(a),
         "seller-product-left" => crate::verbwire::run(a),
         "seller-product-live" => crate::verbwire::run(a),
         "seller-product-link" => crate::verbwire::run(a),
@@ -435,6 +456,7 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
         "seller-complaint-open" => crate::verbwire::run(a),
         "seller-address-prove" => crate::verbwire::run(a),
         "seller-login-sign" => crate::verbwire::run(a),
+        "seller-consent-send" => crate::verbwire::run(a),
         "seller-complaint-write" => crate::verbwire::run(a),
         "seller-candidate-remove" => crate::verbwire::run(a),
         "seller-order-list" => crate::verbwire::run(a),
@@ -565,6 +587,7 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
         "buyer-complaint-open" => crate::verbwire::run(a),
         "buyer-address-prove" => crate::verbwire::run(a),
         "buyer-login-sign" => crate::verbwire::run(a),
+        "buyer-consent-send" => crate::verbwire::run(a),
         "buyer-complaint-write" => crate::verbwire::run(a),
         "buyer-show" => crate::verbwire::run(a),
         "buyer-confirm" => crate::verbwire::run(a),

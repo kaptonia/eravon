@@ -135,7 +135,7 @@ private fun SettingsHome(host: Host) {
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(me?.optString("name") ?: "", fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(ui.vault?.text("anchor")?.let { short(it) }, me?.optString("sub")).joinToString(" · "), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(ui.vault?.text("anchor")?.let { short(it) }, me?.optString("sub")).joinToString(" · "), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Chev()
     }
@@ -850,7 +850,7 @@ private fun GeneralPage(host: Host) {
     val ui = host.ui
     val st = rows(ui)
     Head(w("Language"))
-    for ((v, label) in listOf("zh" to "中文", "en" to "English")) Item(label, onClick = { host.family(JSONObject().put("do", "SetLang").put("lang", v), "settings") }, trailing = { RadioButton(selected = (ui.vault?.optString("lang") ?: "zh") == v, onClick = null) })
+    for ((v, label) in Words.offered) Item(label, onClick = { host.family(JSONObject().put("do", "SetLang").put("lang", v), "settings") }, trailing = { RadioButton(selected = ui.vault?.optString("lang") == v, onClick = null) })
     Head(w("SetZoneTitle"))
     for ((v, k) in listOf("system" to "ZoneSystem", "utc" to "ZoneUtc")) Item(w(k), onClick = { host.family(JSONObject().put("do", "SetZone").put("zone", v), "settings") }, trailing = { RadioButton(selected = st.optString("zone") == v, onClick = null) })
     Text(Words.fill("ZoneExample", shownSet(ui).optString("now")), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))

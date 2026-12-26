@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -70,21 +72,22 @@ fun Modifier.entering(motion: JSONObject?, instance: String, id: String): Modifi
     val p = remember(stamp) { Animatable(0f) }
     LaunchedEffect(stamp) { p.animateTo(1f, tween(if (calm) beats.fast else beats.mid, easing = LinearEasing)) }
     val lift = with(LocalDensity.current) { 8f * density }
-    val slide = with(LocalDensity.current) { 14f * density }
+    val turned = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val slide = with(LocalDensity.current) { 14f * density } * if (turned) -1f else 1f
     return graphicsLayer {
         val t = p.value
         if (calm) {
             alpha = beats.ease.transform(t)
         } else if (mine) {
             val k = beats.spring.transform(t)
-            transformOrigin = TransformOrigin(1f, 1f)
+            transformOrigin = TransformOrigin(if (turned) 0f else 1f, 1f)
             scaleX = 0.85f + 0.15f * k
             scaleY = 0.85f + 0.15f * k
             translationY = lift * (1f - k)
             alpha = beats.ease.transform((t * 1.6f).coerceAtMost(1f))
         } else {
             val k = beats.ease.transform(t)
-            transformOrigin = TransformOrigin(0f, 1f)
+            transformOrigin = TransformOrigin(if (turned) 1f else 0f, 1f)
             scaleX = 0.96f + 0.04f * k
             scaleY = 0.96f + 0.04f * k
             translationX = -slide * (1f - k)

@@ -22,11 +22,11 @@ pub fn day_or(t: u64) -> String {
 }
 
 pub fn short_at(t: u64) -> String {
-    eravon_orders::when::short(t)
+    crate::lang::own_way(eravon_orders::when::short(t))
 }
 
 pub fn date_of(secs: Option<u64>) -> String {
-    secs.map(eravon_orders::when::day).unwrap_or_default()
+    secs.map(|t| crate::lang::own_way(eravon_orders::when::day(t))).unwrap_or_default()
 }
 
 pub fn short(a: &str) -> String {

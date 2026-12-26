@@ -167,7 +167,7 @@ impl Win {
                 }
             }
             Tab::Record => {
-                let (marks, failed) = crate::house::shown::bo::record_rows(&d);
+                let (marks, failed) = crate::house::shown::bo::record_rows(&d, lang);
                 let empty = if failed.is_empty() { t(crate::house::i18n::Key::BoRecordNone) } else { failed.clone() };
                 self.record_table(ui, "bo-record", &marks, &empty);
             }

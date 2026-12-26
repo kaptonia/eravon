@@ -121,7 +121,7 @@ pub fn lane_for(from: u64, to: u64) -> Option<eb::WithdrawLane> {
     eb::withdraw_lane(from, to)
 }
 
-fn lane_takes(lane: &eb::WithdrawLane, coin: &str) -> bool {
+pub fn lane_takes(lane: &eb::WithdrawLane, coin: &str) -> bool {
     lane.takes(coin)
 }
 
@@ -135,7 +135,7 @@ pub fn goes_back(coin: Option<&str>, from: u64, to: u64) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn withdraw_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Session, me: &str, from: u64, to: u64, coin: Option<&str>, f: &Flags, now: u64, still: &dyn Fn() -> bool) -> CR<Done> {
+pub fn withdraw_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Session, me: &str, from: u64, to: u64, coin: Option<&str>, f: &Flags, held: crate::send::HeldOn<'_>, now: u64, still: &dyn Fn() -> bool) -> CR<Done> {
     let lane = lane_for(from, to).ok_or_else(|| p9(crate::cross::E_FLOW_NO_LANE, crate::cross::NO_LANE_SAY))?;
     if coin.is_some_and(|c| usdt0_on(c, from)) {
         return Err(p9(E_FLOW_USDT0, "USD₮0 does not go back to mainnet over the OP bridge"));
@@ -152,17 +152,23 @@ pub fn withdraw_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::S
         None => {
             let call = crate::send::call_of(wd::initiate_call(&lane, me, eb::WITHDRAW_MIN_GAS).map_err(a1::fault::Fault::Form)?);
             let e = crate::send::eth_out(&l2, me, f, &call)?;
+            rows.extend(e.rows(f));
             let v = e.want.to_dec();
             (call, v.clone(), v, k7::FLOW_ETH_WITHDRAW)
         }
         Some(c) => {
             let d = || eravon_cli::shared::decimals_for(k.data, from, Some(&l2), c);
-            let x = eravon_cli::shared::amount_flag(f, "--amount", "--amount-text", d)?.ok_or_else(|| Cf::Arg("--amount (or --amount-text) is needed".into()))?;
-            let a = U256::from_dec(&x).ok_or_else(|| Cf::Arg(format!("--amount takes a whole number: {x}")))?;
-            let held = U256::from_be(&a1::chain::erc20_balance(&l2.t, &l2.table, c, me)?.value);
-            if a.is_zero() || a.cmp_u(&held) == std::cmp::Ordering::Greater {
-                return Err(eravon_cli::former::p7("E_P7_OVER", format!("over what can be used: {} available, {} asked", held.to_dec(), a.to_dec())));
+            let have = U256::from_be(&a1::chain::erc20_balance(&l2.t, &l2.table, c, me)?.value);
+            let beside = crate::send::Beside::read(held, c, f)?;
+            let a = match eravon_cli::shared::amount_flag(f, "--amount", "--amount-text", d)? {
+                Some(x) => U256::from_dec(&x).ok_or_else(|| Cf::Arg(format!("--amount takes a whole number: {x}")))?,
+                None => beside.all(&have)?,
+            };
+            if a.is_zero() || a.cmp_u(&have) == std::cmp::Ordering::Greater {
+                return Err(eravon_cli::former::p7("E_P7_OVER", format!("over what can be used: {} available, {} asked", have.to_dec(), a.to_dec())));
             }
+            rows.extend(vec![("amount", Out::S(a.to_dec())), ("available", Out::S(crate::send::spendable(&have, &beside.held.sum).to_dec())), ("balance", Out::S(have.to_dec()))]);
+            rows.extend(beside.rows(&have, &a));
             (crate::send::call_of(wd::token_call(&lane, c, &a.to_be(), eb::WITHDRAW_MIN_GAS).map_err(a1::fault::Fault::Form)?), "0".to_string(), a.to_dec(), k7::FLOW_TOKEN_WITHDRAW)
         }
     };

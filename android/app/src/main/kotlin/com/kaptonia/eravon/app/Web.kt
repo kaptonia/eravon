@@ -23,10 +23,11 @@ private fun Warned(word: String, top: Int = 0) = Text(w(word), fontSize = 14.sp,
 fun WebCard(host: Host, act: MainActivity) {
     val c = host.ui.shell?.obj("shown")?.obj("web") ?: return
     val answer = { v: String -> host.step("web-answer", "v" to v) }
-    val login = c.optString("kind") == "login"
+    val kind = c.optString("kind")
+    val login = kind == "login"
     val done = c.obj("done")
     if (done != null) {
-        BottomSheet({ answer("cancel") }, w(if (login) "WlMined" else "PvDone"), c.optString("site")) {
+        BottomSheet({ answer("cancel") }, w(if (login) "WlMined" else if (kind == "consent") "PhoneOrdersNoteSentWaiting" else "PvDone"), c.optString("site")) {
             if (!done.optBoolean("opened")) Warned(if (login) "LgNoOpen" else "PvNoOpen")
             if (login) Warned("LgKeep", top = 8)
             FilledTonalButton(onClick = {
@@ -39,6 +40,10 @@ fun WebCard(host: Host, act: MainActivity) {
     }
     val who = c.arr("who").objects()
     val at = c.optInt("at")
+    c.obj("consent")?.let {
+        Consent(it, c.optString("site"), who.getOrNull(at), answer)
+        return
+    }
     BottomSheet({ answer("cancel") }, w(if (login) "LgTitle" else "PvTitle")) {
         SheetKv(w("WebSite"), c.optString("site"))
         if (login) Warned("LgWarn") else {
@@ -48,6 +53,19 @@ fun WebCard(host: Host, act: MainActivity) {
         if (login) Identities(host, who, at) else who.getOrNull(at)?.let { SheetKv(w("Address"), it.optString("name"), sub = it.optString("address")) }
         SheetKeys(w(if (login) "LgOk" else "GoodsTabConfirm"), { answer("go") }, back = w("CfBack"), onBack = { answer("cancel") })
     }
+}
+
+@Composable
+private fun Consent(x: JSONObject, site: String, who: JSONObject?, answer: (String) -> Unit) = BottomSheet({ answer("cancel") }, w("CsTitle")) {
+    SheetKv(w("WebSite"), site)
+    who?.let { SheetKv(w("CsFrom"), it.optString("name"), sub = it.optString("address")) }
+    SheetKv(w("CsNow"), x.optString("replaces"), mono = true)
+    SheetKv(w("CsNew"), x.optString("by"), mono = true)
+    SheetKv(w("SetChain"), x.optString("chain"))
+    SheetKv(w("WlFee"), x.optString("fee"))
+    Warned("CsWarn", top = 12)
+    Trouble(x.text("trouble"), inset = false)
+    SheetKeys(w("CsOk"), { answer("go") }, enabled = x.optBoolean("ready"), busy = x.optBoolean("sending"), back = w("CfBack"), onBack = { answer("cancel") })
 }
 
 @Composable

@@ -121,12 +121,21 @@ pub fn keep(dir: &Path, name: &str, folder: Option<Stands>, path: &Path, file: O
     h.by.entry(dir.to_path_buf()).or_default().insert(name.to_string(), One { folder, path: path.to_path_buf(), file, what });
 }
 
-pub fn forget(dir: &Path) {
-    crate::round::wrote_at(dir);
+fn drop_held(dir: &Path) {
     let mut h = held();
     if let Some(m) = h.by.remove(dir) {
         h.bytes = h.bytes.saturating_sub(m.values().map(|o| o.what.size()).sum());
     }
+}
+
+pub fn forget(dir: &Path) {
+    crate::round::wrote_at(dir);
+    drop_held(dir);
+}
+
+pub fn forget_file(path: &Path) {
+    crate::round::wrote_at(path);
+    path.parent().into_iter().chain([path]).for_each(drop_held);
 }
 
 pub fn let_go() {

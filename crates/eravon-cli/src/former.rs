@@ -70,7 +70,12 @@ impl Take {
 }
 
 pub fn takes(tokens: &[String], kept: &[eravon_watch::kept::Kept]) -> R<Vec<Take>> {
-    tokens.iter().map(|t| eravon_watch::kept::sum(kept, t).map(|keep| Take { token: t.clone(), keep }).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })).collect()
+    let take = |t: &String| match eravon_watch::kept::sum(kept, t) {
+        Ok(keep) => Ok(Take { token: t.clone(), keep }),
+        Err((name, _)) if !eravon_watch::act::unread(&name) => Ok(Take { token: t.clone(), keep: U256([u64::MAX; 4]) }),
+        Err((token, why)) => Err(Fault::Down { layer: "S4", token, why }),
+    };
+    tokens.iter().map(take).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -274,6 +279,24 @@ fn ether(w: &Wire, from: &str, to: &str, base: &Opts, m: &mut Moved, post: &mut 
             }
             Err(e) if lower_next(o.l1_fee.as_deref(), attempt, &e) => attempt += 1,
             Err(e) => return Err(e),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_coin_whose_paid_order_could_not_be_read_stops_the_move_and_one_that_waits_only_stays() {
+        let kept = |name: &str| [eravon_watch::kept::Kept { id: "o".into(), instance: String::new(), chain: 1, token: "0xaa".into(), deposit: Err((name.into(), String::new())) }];
+        let take = |name: &str| takes(&["0xaa".into(), "0xbb".into()], &kept(name));
+        for name in ["E_CHAIN_TRANSPORT", "E_CANDS_UNREACHABLE", "E_POOL_BOOK_UNREAD"] {
+            assert!(matches!(take(name), Err(Fault::Down { token, .. }) if token == name), "victim: a seller moving a former key's coins while a node does not answer, never told why one of them stays behind: {name}");
+        }
+        for name in [eravon_cands::act::E_JUDGE_PAUSED, "E_CHAIN_EXECUTION"] {
+            let got = take(name).expect("the other coins move");
+            assert_eq!((got[0].of(&U256::from_u64(9)), got[1].of(&U256::from_u64(9))), (U256::ZERO, U256::from_u64(9)), "victim: a seller whose paid order waits and whose deposit moves meanwhile: {name}");
         }
     }
 }

@@ -118,9 +118,18 @@ pub fn reading_of(r: crate::view::PostRead, case: eravon_casepost::letter::Case)
     Reading { case, roles: r.roles, parties: r.parties, seats: r.seats.into_iter().map(|(judge, state)| SeatRead { judge, state }).collect(), current: r.current }
 }
 
+pub fn awaits_claim(s: &Staged) -> bool {
+    s.delivery() && !matches!(s.state.as_str(), DELIVERED | RECEIVED)
+}
+
+pub fn claims(event: &str, args: &[String], s: &Staged) -> bool {
+    event == "DeliveryClaimed" && args.first().is_some_and(|m| m.eq_ignore_ascii_case(&s.manifest))
+}
+
 pub trait Reads {
     fn phase(&self, s: &Staged) -> Result<u64, Why>;
     fn committed(&self, s: &Staged, mine: &[String]) -> Result<bool, Why>;
+    fn claimed(&self, s: &Staged) -> Result<bool, Why>;
     fn read(&self, s: &Staged) -> Result<Option<crate::view::PostRead>, Why>;
 }
 
@@ -132,6 +141,11 @@ impl Reads for Wire<'_> {
     fn committed(&self, s: &Staged, mine: &[String]) -> Result<bool, Why> {
         let evs = crate::view::events(self, &s.instance, 0)?;
         Ok(evs.iter().any(|e| e.name == "Committed" && e.args.iter().any(|a| a.eq_ignore_ascii_case(&s.manifest)) && e.args.iter().any(|a| mine.iter().any(|m| m.eq_ignore_ascii_case(a)))))
+    }
+
+    fn claimed(&self, s: &Staged) -> Result<bool, Why> {
+        let evs = crate::view::events(self, &s.instance, 0)?;
+        Ok(evs.iter().any(|e| claims(&e.name, &e.args, s)))
     }
 
     fn read(&self, s: &Staged) -> Result<Option<crate::view::PostRead>, Why> {
@@ -162,6 +176,13 @@ impl eravon_casepost::outbox::Outbox for Chain<'_> {
     }
 
     fn reading(&self, _owner: &str, s: &Staged) -> Known<(Members, String)> {
+        if awaits_claim(s) {
+            match self.w.claimed(s) {
+                Ok(true) => {}
+                Ok(false) => return Known::NotYet,
+                Err(e) => return Known::No(e),
+            }
+        }
         let r = match self.w.read(s) {
             Ok(Some(r)) => r,
             Ok(None) => return Known::No(why("E_MSG_NO_CASE", s.instance.clone())),

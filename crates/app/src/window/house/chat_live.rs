@@ -175,7 +175,7 @@ mod tests {
         assert_eq!((tile_mark(&down.0), tile_mark(&up.0)), (TileMark::Ring(false, 45), TileMark::Ring(true, 60)), "the share is a ring in the icon tile with the way it goes, not a line along the card's edge");
         let after = states();
         assert!(matches!(after[0].0, FileState::Moving(false, _)) && matches!(after[1].0, FileState::Moving(true, _)), "with no bytes reported the card keeps its moving state: {after:?}");
-        assert_eq!(tile_mark(&after[0].0), TileMark::Turning, "with no length known the tile turns an arc");
+        assert_eq!(tile_mark(&after[0].0), TileMark::Working, "with no length known the tile shows the small track");
         assert_eq!(tile_mark(&FileState::Saved), TileMark::File, "once done the tile is the file icon again");
     }
 
@@ -291,6 +291,33 @@ mod tests {
             let field = d.ctx().read_response(egui::Id::new(("chat", INST.to_string())).with("draft")).map(|r| r.rect).expect("victim: one who cannot find where to type");
             assert!(field.bottom() <= size.y + 0.5, "victim: one whose input row is below the window in a {size:?} window: {field:?}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_party_who_closed_receiving_is_named_above_the_messages() {
+        const NAME: &str = "window::house::chat_live::tests::a_party_who_closed_receiving_is_named_above_the_messages";
+        if !alone(NAME, "ERAVON_CHAT_LIVE_SHUT") {
+            return;
+        }
+        let (root, sh) = home("shut", true, 3);
+        let mut d = WinDrive::start(sh, None).expect("the window starts");
+        to_messages(&mut d);
+        let said = crate::fill!(crate::house::i18n::Key::MsgMemberClosed; crate::house::post::words::seat_word("seller"));
+        let show = |d: &mut WinDrive, state: &str| {
+            let text = |s: &str| eravon_literals::json::Out::S(s.to_string());
+            let member = eravon_literals::json::Out::O(vec![("address", text("0x00000000000000000000000000000000000000c2")), ("label", text("")), ("lines", eravon_literals::json::Out::A(vec![text("all")])), ("me", eravon_literals::json::Out::B(false)), ("seat", text("seller")), ("state", text(state))]);
+            if let Some(Ok(eravon_literals::json::Out::O(m))) = d.shell_mut().desk.post.lines.as_mut() {
+                m.retain(|(k, _)| *k != "members");
+                m.push(("members", eravon_literals::json::Out::A(vec![member])));
+            }
+            d.frames(1);
+            d.texts()
+        };
+        assert!(!show(&mut d, "ok").contains(&said));
+        let shut = show(&mut d, "closed");
+        assert!(shut.contains(&said), "victim: a seller who writes where to send the goods to a buyer who no longer receives anything, with only a small mark to say so: {shut}");
+        assert!(d.ctx().read_response(egui::Id::new(("chat", INST.to_string())).with("draft")).is_some_and(|r| r.rect.bottom() <= d.size.y), "the input row stays inside the window");
         let _ = std::fs::remove_dir_all(&root);
     }
 

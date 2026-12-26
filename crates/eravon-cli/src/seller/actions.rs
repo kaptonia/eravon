@@ -62,7 +62,13 @@ pub(super) fn claim(c: &Ctx, f: &Flags) -> R<Out> {
 
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let mut post = ActPost::new(c, f, &w, &who);
-    let r = eravon_deliver::deliver::claim(&c.data, &c.writer, c.now, &who, &sw, &o, &s5, "", f.one("--note").unwrap_or(""), &mut post);
+    let mut kept = None;
+    let r = eravon_deliver::deliver::claim(&c.data, &c.writer, c.now, &who, &sw, &o, &s5, "", f.one("--note").unwrap_or(""), &mut post, &mut |held| {
+        if !held.origins().is_empty() {
+            kept = Some(eravon_dispute::outbox::hold_delivery(&c.data, &c.writer, c.now, &who, &o.instance, w.chain_id, &o.case_id, held)?);
+        }
+        Ok(())
+    });
     let sent = r.as_ref().ok().cloned();
     let mut rows = vec![
         ("action", Out::S("claimDelivery".into())),
@@ -71,11 +77,10 @@ pub(super) fn claim(c: &Ctx, f: &Flags) -> R<Out> {
     ];
     rows.extend(kit_rows);
     rows.extend(post.finish("S5", r.map(|x| x.tx))?);
-    if let Some(eravon_deliver::deliver::Claimed { tx, held }) = sent {
+    if let Some(eravon_deliver::deliver::Claimed { tx, .. }) = sent {
         rows.push(("handOver", hand_over_row(eravon_deliver::deliver::hand_over(&sw, &tx))));
-        if !held.origins().is_empty() {
-            let kept = eravon_dispute::outbox::after_send(&tx, eravon_dispute::outbox::hold_delivery(&c.data, &c.writer, c.now, &who, &o.instance, w.chain_id, &o.case_id, &held));
-            rows.push(("outbox", eravon_dispute::outbox::rows(&kept)));
+        if let Some(kept) = kept {
+            rows.push(("outbox", eravon_dispute::outbox::state_out(&kept)));
         }
     }
     rows.extend(w.rows());
@@ -275,6 +280,11 @@ pub(super) fn settle_offer(c: &Ctx, f: &Flags) -> R<Out> {
         eravon_dispute::settle::remember(&c.data, &c.writer, c.now, &who, &o, &of).map_err(s6)?;
     }
     let posted = post_offer(c, f, &who, &instance, &of.bytes)?;
+    if let Some(link) = posted.iter().find_map(|(k, v)| match v { Out::S(l) if *k == "link" => Some(l.clone()), _ => None }) {
+        if let Some(o) = eravon_watch::order::all(&c.data, &who).map_err(s4)?.into_iter().find(|o| o.instance.eq_ignore_ascii_case(&instance)) {
+            eravon_dispute::settle::keep_link(&c.data, &c.writer, c.now, &who, &o.id, &link).map_err(s6)?;
+        }
+    }
     Ok(ok(vec![("bytes", Out::N(of.bytes.len() as u64)), ("digest", Out::S(hex(&of.digest))), ("post", Out::O(posted)), ("sig", Out::S(of.sig))]))
 }
 

@@ -7,13 +7,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -213,8 +214,8 @@ private fun PayBar(host: Host, act: MainActivity, o: JSONObject, b: JSONObject, 
             main?.let { k -> Row { MainKey(k.optString("label"), { go(k) }, enabled = k.optBoolean("enabled"), busy = keyBusy(ui, "pay")) } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (k in rest) {
-                    OutlinedButton(onClick = { go(k) }, enabled = k.optBoolean("enabled") && !keyBusy(ui, k.optString("act")), contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(k.optString("label"), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    OutlinedButton(onClick = { go(k) }, enabled = k.optBoolean("enabled") && !keyBusy(ui, k.optString("act")), contentPadding = PaddingValues(8.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        KeyLabel(k.optString("label"), 14)
                     }
                 }
             }

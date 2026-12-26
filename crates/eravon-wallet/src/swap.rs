@@ -665,7 +665,7 @@ fn txs_said(txs: &[Out]) -> Vec<(String, &'static str)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn wrap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: &str, f: &Flags, unwrap: bool, still: &dyn Fn() -> bool) -> CR<Done> {
+pub fn wrap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: &str, f: &Flags, unwrap: bool, held: crate::send::HeldOn<'_>, still: &dyn Fn() -> bool) -> CR<Done> {
     mark();
     let chain = w.chain_id;
     let weth = k7::weth(chain).ok_or_else(|| p9(E_SWAP_NO_WETH, format!("链 {chain} 没有 WETH")))?.to_ascii_lowercase();
@@ -673,9 +673,10 @@ pub fn wrap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
     let mut rows: Vec<(&'static str, Out)> = vec![("action", Out::S(if unwrap { "unwrap" } else { "wrap" }.into())), ("weth", Out::S(weth.clone()))];
     let (call, value, o, source, amount) = if unwrap {
         let have = U256::from_be(&a1::chain::erc20_balance(&w.t, &w.table, &weth, me)?.value);
+        let beside = crate::send::Beside::read(held, &weth, f)?;
         let amount = match eravon_cli::shared::amount_flag(f, "--amount", "--amount-text", || Some(k7::NATIVE_DECIMALS))? {
             Some(x) => U256::from_dec(&x).ok_or_else(|| Cf::Arg(format!("--amount 要是十进制整数:{x}")))?,
-            None => have,
+            None => beside.all(&have)?,
         };
         eravon_cli::shared::send_amount(&amount, &amount.to_dec()).map_err(|(n, d)| eravon_cli::former::p7(&n, d))?;
         if amount.cmp_u(&have) == std::cmp::Ordering::Greater {
@@ -688,6 +689,7 @@ pub fn wrap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
             return Err(p9(E_UNWRAP_FEE, format!("解包也要 ETH 付手续费:这一笔最多要 {},手里 {}", c.need, c.balance)));
         }
         rows.extend(vec![("amount", Out::S(amount.to_dec())), ("balance", Out::S(have.to_dec()))]);
+        rows.extend(beside.rows(&have, &amount));
         (call, "0".to_string(), base, None, amount)
     } else {
         let call = a1::call::weth_deposit(&weth)?;

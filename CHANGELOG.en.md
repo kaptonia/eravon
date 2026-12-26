@@ -2,6 +2,249 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.6
+
+In this version: without ETH, fees can be paid in USDC to finish paying and publishing; a website's product bundle can update the products you already sell; products on sale update themselves when a judge changes the covenant; digital products can be delivered automatically; after a buyer pays, the seller opens the case with one click from the website; one payment link can buy several at once; case messages are kept the moment you press send and arrive at once; Android gains four languages.
+
+After a seller changes the key, product links sent out before that can no longer be paid.
+
+This version has every change up to preview 0.1.5.2 and the fixes made after it.
+
+### Paying and publishing without ETH
+
+- **Paying**: on Ethereum or Base, when there is not enough ETH for fees, the confirmation card has one more line, **Pay fees with USDC**, on by default. One press on **Pay** turns a little USDC into ETH first, through the outside service CoW Protocol, and pays once that is filled. The card shows the USDC used, the service fee, the least ETH you get and the most you can spend in total; the amount of ETH can be changed. On the desktop and on Android.
+- **Publishing**: the confirmation sheets for publishing, updating a product bundle, taking down and renewing have the same line, and each chain is handled on its own. Only the USDC in the wallet is used; the deposit vault is not touched.
+- **Closed halfway**: open Eravon again and unlock, and it goes on from there, without exchanging twice and without paying or publishing twice. After more than an hour it does not pay or publish by itself; press once more.
+- **When the exchange fails**: if it expires unfilled or is refused, nothing is paid or published and the reason is shown. Try again, or turn the line off and use your own ETH.
+- **OP Mainnet** is not supported; when ETH is short there, the ways to get ETH and move it are shown as before.
+
+### Product bundles
+
+- **Import a product bundle**: the Products page's main key is now **Import product bundle** (with **New product** beside it), and a bundle can be dropped on the page. A preview comes first: the site it came from, its fingerprint, each product's price, deadlines, ladder, images and description, each judge's fees and the deposit on each chain, and the judges the bundle adds; anything missing is listed with where to fix it. **Keep as drafts**, or publish to each chain; installments go in order, and a bundle partly published has **Publish the rest**.
+- **Updating products**: when the website numbers its products, importing its bundle again updates those products instead of making new ones. The bundle page lists updates, new products, take-downs and how many have no change, with old and new values side by side; variants the website has withdrawn are taken down by default, and each can be turned off.
+- **Publishing updates**: everything is signed first, then each new version goes up and its old one comes down. If one fails it stops, says which, and can go on from there. An old version with a paid order not yet opened is left up. When publishing to several chains, one that fails does not hold up the others; the chain that stopped has **Publish** on the product page, to go on from there.
+- **Restocking, renewing and putting back on sale**: when a product in the bundle has changed, its orders left are counted afresh from the bundle, and importing the same bundle again never brings back what was sold. A product that has ended or ends within 7 days can be renewed with nothing changed. One you took down yourself can be turned back on from the bundle page; it is off by default.
+- **Only the fees on screen are signed**: publishing signs the fees the page showed; if a judge changed the quote after the page opened, nothing is signed, and the page says the fees changed and shows the old fee.
+- **Where a judge came from**: a judge added from a product bundle shows on the candidate table which site it came from, with the fingerprint on hover.
+- **Up to 64 products in a bundle** when the website uses the new bundle format (the old format still holds 16). Bundles in the old format import as before; the previews up to 0.1.5.2 cannot import the new format.
+- **Command line**: new verb `seller-product-import` (`--dry-run true` previews only; the answer says for each product whether it is new, updated, unchanged or to be taken down; `--keep` leaves one on sale, and `--relist` puts one you took down back); `seller-product-publish --bundle <fingerprint>` publishes a whole bundle.
+
+### Products update themselves
+
+- **Relisted when a judge changes the covenant**: on the seller seat's timed refresh, with or without the Products page open, the client checks whether the chosen judges and guilds changed their covenant or quote, whether payment links are about to expire, and whether the payout or deposit address changed; any of these calls for re-signing. Notifications show one line per reason and open the **Update products** page.
+- **Update products page**: lists the products on sale each reason touches and their state; where fees changed, the previous and new fees are side by side. **Update and publish N** first adds up the gas per chain and sends nothing when it is short; when one product fails, the others stay done and you can continue. Company products still go through a proposal.
+- **Automatic**: the product edit page has a switch, **Re-sign and relist automatically**, one per product and on by default (the seat's default is set with `seller-payways-set --auto-relist`). A product whose fees did not change has its new version posted and its old one taken down by itself, and **this spends gas**; turn the switch off to stop it. A product whose fees changed is never updated by itself. A judge who changes only how orders are taken or the ruling window, with the fees unchanged, does not stop automatic updates.
+- **Old links lead to the latest version**: after a republish with the product unchanged, a buyer who opens an old link gets the seller's latest version, with **Old link** and how many updates there were at the top. Only versions signed by the same seller key count, and a version whose price, windows, refund ladder or descriptions differ is not followed.
+- **Old versions** are taken down with the update; one with a paid order not yet opened stays up for now. Old versions that have expired are not paid for any more.
+- **Changing the payout or deposit address**: when products on sale need re-signing and some are not set to update automatically, a dialog asks whether to update and publish.
+
+### Automatic delivery of digital products
+
+- **Automatic delivery**: fill in the content on the **Delivery** tab of the product editor. For orders opened from then on, it is sent to the buyer once the judge accepts, and delivery is submitted for you once the buyer has it. Every order can get the same text and files, or each order one unit of its own (a licence code, for example), never given twice.
+- **What is sent**: the content you filled in for that product, over the order's messages; then one transaction that submits delivery, with the fee paid by your key.
+- **When it cannot be sent**: if the buyer has not set up messages, it waits, delivery is not submitted, and it goes out once they do. When the units run out, the product is taken down and you are notified. When the delivery deadline is near and nothing has gone out, the notification says why.
+- **Off by default**: the content is stored encrypted on this machine, never on chain or in the terms. It runs only while the desktop app is open and unlocked, or when a timer calls `seller-watch --scan --send true`.
+- **Command line**: new verb `seller-product-autodeliver`; `seller-watch` also answers `delivered`.
+
+### Open a case from the website
+
+- **New link `eravon://receipt?`**: the website hands a paid order's receipt to Eravon, and the seller gets an **Open case** card with the product, the amount and whether it has arrived, the buyer, the order address, the chain, the time left to open, the deposit and the network fee. The order is written down and a transaction sent only when you press **Open case**; **Cancel** leaves nothing behind. This holds with **Open on payment** turned on too.
+- **Several at once**: up to 10 orders in one link, opened one after another. One that cannot be opened says why and holds up no other.
+- **Checked as before**: the receipt is checked against your product records here, and the payment and the order are read from the chain. Pasting a receipt works as it did, and takes the whole link too.
+- **Orders of another identity**: the card says which one, and you press **Switch and continue**.
+
+### Address proof, sign-in and consent
+
+- **Address proof**: a website can ask you to prove that an Eravon address is yours; confirm it in Eravon, and no transaction is sent. It can be used to review your own orders on Akhuzan Market. The key of any identity on this device can sign, former keys included.
+- **Sign in to a website with Eravon**: choose an identity in Eravon and confirm, and no transaction is sent.
+- **Only this text is signed**: it names the website, a one-time code, the time it ends and the SHA-256 of the return address, and it goes back only to the website it names. An expired link is not signed; neither link switches the current identity or leaves a record on this device.
+- **Consent to a new payout declaration** (new link `eravon://consent?`): a broker whose payout address is an Eravon identity can follow a link from the website and consent in Eravon to a new payout declaration. The card names the website, the identity it is sent from, the ids of the current and the new declaration, the chain and the network fee; once confirmed, one transaction goes out from the address the current declaration names, and the browser returns to the website with its hash. A former key works too. It cannot be withdrawn. The contract address, the call data and the amount are set by Eravon itself and are not in the link; Eravon does not read the declarations and does not judge for you whether to consent.
+- **Android**: tapping a link opens the same card; the scanner takes an address proof link, but not a sign-in or a consent link.
+- **Command line and MCP**: new verbs `<seat>-address-prove`, `<seat>-login-sign` and `<seat>-consent-send`. The first two need your agreement every time: given `--passcode` with the command, they sign at once; every other way goes to an approval card on the desktop.
+- How a website uses them and checks the signature is in section 5.13 of the user manual.
+
+### Buying
+
+- **Buying several at once**: the pay page adds **Quantity** (1 to 10), and an app's call can carry a quantity. Each is a separate order, signed, paid, opened and confirmed on its own; the confirmation card shows the quantity, the amount per order and the total. Before paying, the balance and fees are checked for the whole quantity; if short, no order is signed. **Stop** ends after the current order; orders already placed stay, and you can go on with the rest; one paid but not opened is opened first, never paid twice. A series, company mode and an offer whose opening deadline is fixed take 1 order at a time.
+- **Maximum quantity per purchase**: a seller can set 1 to 10 for each product, and the buyer's **Quantity** stops there. It holds at once, with no new publish; links already sent out do not carry it, so send buyers the new one. Suggested by [@SakuraRainn](https://github.com/SakuraRainn); thank you.
+- **Back to the app**: it returns once, after all are paid, with the quantity and every order's address; orders left for the seller to open share one batch receipt, which the seller pastes once.
+- **Opening a payment link again** points to the order already paid under it and waiting to be opened, with a key to open it.
+- **An order past its opening time is no longer paid**; the pay page checks on opening whether the version has expired. While a failed payment is being tried again, the earlier failure is no longer shown.
+- **Not read is no longer called failed**: when a node or a lookup service does not answer, a check says it was not read.
+- **Installment products**: after an earlier installment is refunded in full, the next one says **This installment will not open** and can be cancelled for a refund right away; the pay page says which installment it is.
+- **The only candidate is picked for you**; you still press pay.
+- **Opening with your own gas**: the gas limit of the opening is now set from the chain's estimate after the order's contract is deployed, so an opening with a long roster or a routed guild no longer fails on a limit set too low. The fee shown before paying is an upper bound and is higher than before; what is spent is the same.
+
+### Key changes
+
+- **Every old link ends**: the client no longer pays the old links of a seller whose key changed; the pay page says **The seller has changed the key, so this link no longer works**, on the desktop, on Android and on the command line alike. A change takes every version on sale down on chain; publish the products again with the new key and share the new links.
+- **Paid orders go on**: an order paid and not opened yet can still be topped up, opened or refunded at its deadline after the change, and the version it was bought from is not taken down. The deposit its opening needs stays on the old key; the card names the orders and the amount, and transferring the old key's balance leaves that part alone.
+- **Installment products**: after a change, installments the buyer has not paid can no longer be paid; those paid go on as before.
+- **Payments follow to the new key**: when the payout address is your own seller key, payments go to the new key after a change instead of staying with the old one. If you changed the key earlier and the payout is still the old key, after the update payments go to the key in office, and products on sale are listed for updating.
+- **An identity never used on chain** takes its new key on this machine, with no transaction and no fee.
+- **Not read means not changed**: when the key's record on a chain cannot be read, no key is changed and nothing is sent; try again later or change that chain's nodes.
+- **Finishing an interrupted change**: what it has to do is settled when it starts, so when a chain drops out midway and products change meanwhile, it still goes on as first settled.
+- **What is left to do is named**: the seat, the address and how much is missing when the fee is short; the chains where a deposit vault of your own has to register the new key; the chains where the new key has no allowance to the contract yet.
+- **Transferring an old key's balance** first shows a sheet with the old key, the chain, each amount and the most the fees can be, and sends only once confirmed. ETH too little to cover its own fee is no longer listed.
+
+### Paying and sending
+
+- **Locked or quit while paying through the desktop**: when the desktop locks or quits while the command line or an AI app pays through it, that transaction shows in the transaction records at once, and the answer carries its hash and says where to look first; running the same transfer again within a day answers with that transaction and pays nothing more. Swaps are not covered.
+- **Cancel means nothing was sent**: on the desktop's sheets, pressing **Cancel** before the first transaction goes out always means nothing was sent; after that the key becomes **Close**, and the sheet says it is sending.
+- **Sending everything**: with orders paid and not opened yet, **All** leaves the deposits their openings need and says how much and for which orders, a later installment included. When a deposit cannot be worked out, because a node does not answer, a price source is out of date for the moment or a judge has paused taking orders, **All** stops, says why and sends nothing. An amount you give is sent, and the orders whose deposits it takes are named. Unwrapping WETH, swapping, moving to another chain and withdrawing to mainnet work the same way.
+- Sending all ETH on an L2 leaves room for a moving fee, and is no longer refused for being a hair short.
+- **Transactions of one key** go out one after another and no longer take the same nonce; the records of transactions on their way are kept encrypted on this machine.
+- **Running a command again when its transaction is not on chain**: when no node holds it, the same command sends the very same transaction again; with higher fees or a new `--gas-limit`, it is signed again at the same nonce with what you gave.
+- **When every node limits requests**, a transaction is handed over again as it is after a few waits (about half a minute in all). If none takes it, you are told the nodes are busy and to send it again in a minute or two, not to raise the fee.
+- **Too little balance** is now said as such, not as a connection failure.
+
+### Orders and evidence
+
+- **Faster reads**: an order nobody touched is no longer looked up in the logs; the orders of several chains are read at the same time; one slow node no longer holds up the whole read.
+- **Evidence without a dispute**: evidence can be submitted from the opening of a case until it ends. Disclosure packages are told apart by file name and date. The same messages are submitted once; submitting them again gives the first transaction. An evidence folder that holds a link to a file is refused, naming it.
+- **Deliveries always reach the judge**: a delivery is queued for the judge as soon as its transaction is signed. If the transaction lands late and the case is disputed, the files are still sent once the claim is on chain.
+- **Sign to confirm receipt; seller submits**: it says that it only signs, sends no transaction, and that signing agrees to release the payment; then **Copy signature** and send it to the seller. One already signed can be shown again.
+- **Disputes**: once the buyer requests a refund, an open order page shows the Dispute tab and the key to submit evidence right away. After the settlement sheet is closed, **Settle proposal** has **Copy link** until the offer expires.
+- **Settling at the deadline** first lists what the buyer, the seller and the judge each receive.
+- **Return to the source page**: an order paid through another app's call can open the original return address from its details. It began as an outside pull request to this repository (<https://github.com/kaptonia/eravon/pull/6>, by [@SakuraRainn](https://github.com/SakuraRainn)); thank you.
+- **Order links**: another app can open one order with `eravon://order?…`; it only opens the orders page and never signs or pays. The form is in section 5.13 of the user manual.
+- **The seller's transaction records**: the seller's wallet now has them, and a transfer shows who was paid and on which chain.
+- **A name lands on the address you pressed**: a name given to a judge from an order used to be saved on the other party instead. Names already saved wrongly are not changed back; please go through your address book once.
+- **Transfers after an order closed**: what strangers send to a closed order, and transfers of zero, are no longer listed in its dossier and no longer make the dossier check read as incomplete.
+- **A program that quit while opening a case**: the order can be worked on at once, not after ten minutes.
+- In the refund confirmation, USDC is no longer shown as unlisted for an order on another chain than the home's main one; the sheet that adjusts an allowance names the chain.
+
+### Case messages
+
+- **Sending at once**: pressing send keeps the words on this machine and shows them in the conversation at once; the members are then checked on chain, and the message is signed and delivered to every recipient in parallel, a tick as each one gets it. After closing the window, restarting or locking, the next open or unlock finishes it. When the chain cannot be read, nothing is sent and the words go back to the input box with why. **Resend** seals anew with each member's current key.
+- **Receiving at once**: while unlocked the app keeps a live connection to each relay and shows a new message as it arrives, with no timed polling; a dropped connection reconnects and catches up. With one relay down, sending no longer waits long for it.
+- **Members stay current**: after the judge changes or anyone changes a key, the order's message members and the evidence still to deliver follow on the next refresh. A party who closed receiving is named above the messages and is not shown as having got them.
+- **When the judge cannot be reached**: it says whether the judge's document cannot be found, the judge's ledger cannot be read or has a gap, the judge's receiving key cannot be used, or the judge has none. When the judge changes, what the new judge has not received goes to the new judge.
+- **Deliverables**: the deliverable card on the judge line says it is waiting; when an order ends with no dispute, the originals kept here for it are cleared.
+- **Files too large**: a file over 16 MiB is refused before it is read; a file server refusing a file for its size is named on its own.
+- **Motion**: your own message springs from the lower right, others' slide in from the left, and delivery shows a tick. With reduced motion set in the system, only fades remain.
+
+### Wallet and other chains
+
+- **From Base to Ethereum**: ETH on Base and the USDT minted by Base's official bridge can be withdrawn to Ethereum over the official bridge (start, prove, claim), and Ethereum's USDT can be deposited to Base over the same bridge. The sheet and reminders say when it can be claimed. Withdrawing with another chain's token address on a chain is refused by name, nothing sent.
+- **A proof from the next node**: when withdrawing to mainnet, a proof that does not match its block is passed over for the next node, and it stops only when none matches. A withdrawal step that was lost says so and can be sent again.
+
+### Reading chains, nodes and networks
+
+- **Mainnet orders load**: Ethereum mainnet is read from the block this product's contracts were deployed in; before, the reads started at block 0 and orders did not load.
+- **Known chains use the preset log index node by default**: on Ethereum mainnet, OP Mainnet, Base and the three test networks, as long as the chain has one node on the public internet (your own included), logs are asked of the preset log index node `logs.galeed.xyz` first, and that service sees what you look up. A chain whose nodes are all on this machine or a private network does not use it. Each chain in **Settings › Network** can add its own and remove one; one you removed is not put back.
+- **A log counts once a node confirms it**: a log the log index gives counts on a public node only where that node's receipt of its transaction holds it. A read by event alone (the order list, the board, successor records) asks only the log index on a chain that has one; when it cannot be read, it is named: try again later or add another.
+- **Factory nodes**: on OP Mainnet, Ethereum Sepolia and OP Sepolia one node is now dRPC's. A home still on its factory nodes takes it when opened; it can be removed and is not put back. Nodes you changed yourself stay as they are.
+- **Nodes that answer in part**: when one node does not keep an older receipt, orders and records still read, and it is named; with a node that does not answer, the window no longer stays on Syncing.
+- **Test mode on three chains**: a home in test mode stands on Ethereum Sepolia, OP Sepolia and Base Sepolia, and an existing test home takes Base Sepolia when it is opened; it can add and remove custom networks.
+- **A custom network entered at the first run** is there for both the buyer and the seller seat.
+- Block explorer services other than Etherscan can be added without a key.
+- **Proxy**: changing the proxy in Settings takes effect after the command line or an AI app has gone through the desktop, too.
+
+### Preview releases
+
+- **Receive preview releases**: a new switch in **Settings › About** (Android too), off on a stable release. With it on, checking for updates also lists previews. A preview has no on-chain record: only the checksum is checked after download, and it is never downloaded by itself. A stable release still has to pass its on-chain record before it can be installed. A preview has four numbers, such as 0.1.5.2. If you used a preview, the switch stays as it was after moving to a stable release; turn it off if you want no more of them.
+
+### Android
+
+- **Four new languages**: Spanish, Arabic, French and Indonesian, with Chinese and English six in all. The first open follows the phone's system language, English when it is none of the six; change it any time in **Settings › Language and time**. If you had already chosen 中文 or English in settings, the update keeps it.
+- **Arabic runs right to left**; addresses, hashes, amounts and dates still read left to right. A passcode or an amount can be typed with Arabic digits (٠ to ٩).
+- **Background notifications** use the language chosen on the phone. What sellers write themselves (product names, descriptions, messages) is shown as written, not translated; exported dossiers, statements and transcripts are in English under these four languages.
+- **Pay page and order page**: the quantity, checks that were not read, old links that ended, and evidence before a dispute work as on the desktop; when something in a sheet cannot be done, the reason is written in the sheet.
+- **Key changes**: whether a fee is due is said at the top of the card; transferring an old key's balance first shows a sheet and sends only once confirmed.
+- The first-start banner sits at the foot of the page and no longer covers the content; turning the phone or switching between light and dark no longer clears what you filled in when adding a network.
+
+### Window and other
+
+- **Less power**: an idle window with nothing new reads no order again and writes nothing to the disk, and asks the nodes far less.
+- **Opening a link no longer freezes the window**: on macOS and Linux, opening a link or showing a file in its folder no longer waits once it is handed over. From an outside pull request to this repository (<https://github.com/kaptonia/eravon/pull/7>, by [@SakuraRainn](https://github.com/SakuraRainn)); thank you.
+- **Build and install with Nix** (Linux on x86_64 and aarch64): `nix run github:kaptonia/eravon`. From an outside pull request to this repository (<https://github.com/kaptonia/eravon/pull/9>, by [@SakuraRainn](https://github.com/SakuraRainn)); thank you.
+- **Dialog keys**: cancel, close, back, previous and exit always sit at the lower left of a dialog and confirm at the right; Android too. Work in progress is shown by a small moving track, no longer by a turning arc.
+- **Numbers as written**: numbered lines such as "1." and "2." in terms and descriptions keep their numbers instead of showing as dots. On the order records page in English, the names of events are no longer in Chinese.
+- **Errors say what happened first**: the first line of an error no longer repeats what to do about it, and a missing file or missing permission names the file.
+- **Product editor**: the product description and the delivery note are a card each; the tabs and **Publish** stay in place while the page scrolls. **Publish** and **Save** no longer turn grey every minute. Taking a product down first says how many transactions each chain needs and about what they cost.
+- **An identity or seat another window is writing** cannot be switched to, and it says why; once that window is closed, a read-only window goes on writing at one press.
+- A new identity says **Not backed up** until its recovery words are checked; an identity without a name is shown by the key of the seat in use.
+- Deleting a program key asks first; when the command line asks for a signature, the approval card names the product, the order and the chain.
+- **ZIKARON**: automatic discovery follows the way ZIKARON finds its own folder. A folder left by an older version is no longer used, and `ZIKARON_DATA` is honoured.
+- The key on a home page notification now reads **Mark handled**; long descriptions no longer run over the rows below.
+- The base of specifications carried with the source is at its current version, with `galeed.payout/1` and its split contract added.
+
+### Command line and AI apps
+
+- **New verbs**: `buyer-link-pay` (pays as the pay page does, `--count` for the quantity; without `--send true` it answers the total and whether the balance covers it), `seller-product-updates` and `seller-product-refresh` (the products to update, and updating them), `seller-product-import`, `seller-product-autodeliver`, `<seat>-address-prove`, `<seat>-login-sign`, `<seat>-consent-send`, `<seat>-settings-update-small`.
+- **Watching several chains**: `seller-watch --scan true` without `--chain` looks at every trade chain; one that cannot be read is named and the answer is not done. A product that could not be renewed says why on its own line, and the answer is still done when every order was seen to.
+- **An order number does not push out an older order**: when the `--id` given to `buyer-order-sign` or `buyer-import` already names another order that is paid, opened, may have a payment on its way or cannot be read, it is refused and nothing is signed (`E_ORDER_ID_HELD`).
+- **Key changes check before they act**: `<seat>-vault-rotate` with `--let-expire` but no `--continue true`, or naming an order this device does not have, is refused before any key changes.
+- **Earlier versions still on sale are named**: publishing a new version with `--id` does not take the earlier one down; the answer and `seller-product-updates` list the versions buyers can still pay and give the command that takes them down.
+- **A balance asked right after a transfer** is the one after it, or is refused by name, never the one before.
+- **`message-evidence`** only quotes without `--send true`; with it, it submits and keeps the originals in the data folder.
+- A command run through the desktop answers with its own result, whatever the window shows at that moment.
+- The MCP tool list says that `now` is required through the desktop too.
+- **Each node question in a file**: with `ERAVON_ASKS_OUT=<file>` set, one line is added to that file for each question to a node or a message station, with no address in the clear. At 8 MiB the file is moved to `<file>.1` and a new one is started.
+- `erc`, `erk`, `erx`, `erq` and `terms-export` take `--log-index`.
+
+### Answers and usage that changed
+
+Scripts that read these need a change:
+
+- **What was not done answers `ok:false`**: `seller-watch --send true`, `seller-deploy`, `seller-pending-bump`, `<seat>-vault-rotate`, `<seat>-chain-home`, `<seat>-commit` and `seller-claim` answer a refusal, exit code 1, when one item was not done or was done and not kept; the reason is in `downToken` (`E_SOME_UNDONE` when the reasons differ) and the members of what was done stay. Some of these answered `ok:true` before. What the command line or MCP refused before sending no longer answers done either.
+- **Sent and in no block yet**: `seller-deploy`, `seller-pending-bump`, `seller-product-publish` and `seller-product-post` answer `E_V_UNCONFIRMED` (exit code 3) with the transaction hash. When a node says the replacement is underpriced, the answer is `E_TX_NOT_YET` (exit code 4) and the first transaction is still on its way.
+- **Nodes that only limit requests**: `E_SEND_BUSY` (exit code 1); no node holds the transaction, so run the same command again in a minute or two.
+- **`--desktop`**: when the desktop locks or quits midway, a request that signs, sends or writes answers `E_OUTCOME_LOST` (exit code 4) and may already have been sent; one that only reads answers `CLOSED`.
+- **`buyer-confirm`**: only `--hand-over true` signs a confirmation for the seller (answered in `bySig`); `--send true` only sends; with neither, it answers only the transaction it would send.
+- **`buyer-pay`**: with `--to` alone, it also recognises the order kept on this device and checks it the same way; past the opening time it answers `E_ORDER_LATE` and pays nothing.
+- **`buyer-open`, `buyer-order-sign`, `buyer-choose`**: when the link's version cannot be paid and the seller has a newer one, they answer the newer one and say `followed`; when it cannot be read, `E_FOLLOW_UNREAD`.
+- **`<seat>-vault-rotate`**: `--revoke` is gone; the versions on sale are in `terms` and those left up in `kept`; the answer adds `usedOnChain`, `vaultsToRegister`, `allowanceGone` and `allowanceUnread`. Run again with nothing left to finish, it answers `E_V_ROTATE_NOTHING_LEFT`; add `--once-more true` to change once more. When only a balance is left to transfer, it answers `ok:true` with `unswept` and `unsweptWhy`. New refusals: `E_V_ROTATE_FEE`, `E_V_ROTATE_UNSURE`.
+- **`seller-wallet-send`**: without `--amount` it keeps the deposits back and says so in `depositsKept`; an amount that takes some of them names the orders in `depositsMoved`, and `depositsUnread` says when the deposits could not be read; when the balance is deposits only, `E_P7_DEPOSITS_ONLY`.
+- **`<seat>-wallet-former-move`**: adds `feeAtMost` and `kept`; when the fee cannot be paid it answers `E_P7_FORMER_FEE`.
+- **`<seat>-wallet-tx`**: a transaction is listed from before it goes out; an empty `status` means it is not seen on chain yet, `lost` that it is not on chain.
+- **`seller-watch`**: adds `chains` when it looks at several; `E_WATCH_ORDER_BUSY`, nothing sent, while another program is working on the order.
+- **`seller-order-show`**: an order not opened yet answers `ok:true` with `agreement` and `status` `null`; `dispute.evidence` no longer counts the delivery (`buyer-show` too).
+- **`seller-product-edit`, `seller-product-save`, `seller-product-publish --id`**: they start from the saved draft, not from the version on sale. `seller-product-publish` and `seller-product-updates` add `oldOnSale`.
+- **`seller-product-show`, `seller-product-qr`**: links from before a key change are no longer listed (`linksEnded` says how many); with a quantity limit set, `maxCount` and `call` are added.
+- **`<seat>-payout-set`**: an address that is this seat's own key turns `--own` on, and the answer adds `payoutOwn`.
+- **`message-send`, `message-send-file`, `message-resend`**: `E_MSG_UNSENT` (exit code 4) when a member did not get it, with `id`, `seq` and `to` kept: resend that `id`; `E_MSG_CHAIN_UNREAD` when the chain could not be read before sending, and the message is not kept. For a key no longer current, `message-resend` and `message-receiving` answer `E_MSG_NOT_CURRENT`.
+- **`<seat>-message-lines`, `<seat>-message-list`**: an order that is not this seat's answers `E_MSG_NO_CASE`; while the members are not read yet, `membersRead: false`.
+- **`message-evidence`**: without `--send true` it no longer writes files to the downloads folder and answers `quote`, `manifest`, `files`, `fee` and the transaction it would send; with it, the files are in the data folder's `evidence` folder and the answer has `folder`, `txHash` and `outbox`. When the originals kept were changed, or a file is missing or was added, `E_EVIDENCE_CHANGED`.
+- **`commit`**: a manifest already on chain is not sent again; it answers the first `txHash` with `already:true`.
+- **Commands that read by event alone** (order lists, the board): when the log index node cannot be read they answer `E_CHAIN_LOG_INDEX` (exit code 4) and do not turn to the public nodes. The verbs the desktop runs itself do not take `--log-index`.
+- **`settings-rest-remove`, `settings-log-index-remove`**: a row not in the list answers `E_NOT_IN_LIST`.
+- **The update verbs**: a new member `takesSmall`; `phase` has a new value `summed` (a preview downloaded, only its checksum checked); `version` can have four parts.
+- **`chain-list`, `chain-add`**: for a known chain that uses only your own public nodes, the preset log index node is now in `logIndexes` and no longer counts as idle; `chain-add` also answers `logIndexes`.
+- **`<seat>-order-label`**: `--to` names the address.
+- **Node addresses**: one with `?` or `#` right after the host (such as `https://host?key=…`) is no longer taken; a `/` must come first.
+
+### Upgrading from 0.1.5
+
+- **Install over it; existing data is used as it is**, with no step by hand; from 0.1.5.1 and 0.1.5.2 too. Export a whole-machine backup in **Settings › Local data** first.
+- On opening old data: the settings' records start block for Ethereum mainnet is rewritten from 0 to the block the succession book was deployed in on mainnet; a chain that uses only your own public nodes takes the preset log index node; OP Mainnet, Ethereum Sepolia and OP Sepolia still on their factory nodes each take one dRPC node; a home in test mode takes Base Sepolia.
+- **Re-sign and relist automatically** is on by default: after a judge updates the covenant, a link expires, or the payout or deposit address changes, products on sale whose fees did not change relist themselves and spend gas. To stop it, turn the switch off on the product edit page, or set the seat's default with `seller-payways-set --auto-relist false`.
+- **A seller who changed the key**: product links sent out before the change can no longer be paid; publish the products again with the new key and share the new links. In a change left half done, products it was to register again are taken down instead.
+- If the settings hold a node address with `?` or `#` right after the host, that chain says the address is wrong: remove it in **Settings › Network** and add it again with a `/` after the host.
+- A message 0.1.5 left half sent when it closed goes on being delivered after the upgrade. A reminder of a product about to expire that you marked as handled shows once more.
+- **Do not open the same data with an older version afterwards**: 0.1.5 and the two previews do not know the records this version adds and drop the new fields when they save a product draft; 0.1.5 also loses letters still waiting to be judged.
+- **Windows**: install this version's msi over the old one (choose the same install scope as 0.1.5).
+- **Android**: install over the old one (version code 10601, above 0.1.5's 10501 and 0.1.5.2's 10503; the package must be signed with the same key). If you never chose a language in settings, the app follows the phone's system language after the update.
+
+### Not verified yet
+
+- **These have been checked only in a test environment on one machine, and have not been walked through on a public test network or on mainnet; please try them with a small amount first**:
+  - **Paying and publishing without ETH**: not checked against CoW Protocol's live service either. When a node lags behind, it may still say the fees are short after the exchange for fees is done; press once more, and no money is lost.
+  - **Automatic delivery of digital products**.
+  - **Opening a case from the website** (`eravon://receipt`).
+  - **Consent to a new payout declaration** (`eravon://consent`).
+- **Updating products from a bundle**: updating and renewing on the command line have worked on public test networks; putting a product back on sale, and updating, renewing and putting back on sale in the window, have not been walked through on a public test network or on mainnet.
+- **Android**: the phone screens changed in this version have not been looked at on a phone; scanning was checked only with a picture chosen from the album, not with the camera.
+- **Back to mainnet**: on mainnet only the receipts of two public withdrawals were read; no withdrawal has been started for real. Depositing to an L2 was walked through on test networks.
+- **Nix**: building and installing with it has not been run.
+- **Finding the ZIKARON folder on Windows** automatically has not been run on Windows.
+- **Upgrading from an older version**: that old data reads was checked in the code, place by place; no upgrade was installed over real data to test it.
+
+### Thanks
+
+- [@SakuraRainn](https://github.com/SakuraRainn): [#9](https://github.com/kaptonia/eravon/pull/9), building and installing with Nix; [#7](https://github.com/kaptonia/eravon/pull/7), opening a link no longer freezes the window; [#6](https://github.com/kaptonia/eravon/pull/6), an order keeps the return address of the page it came from; the suggestion of a maximum quantity per purchase; [#5](https://github.com/kaptonia/eravon/pull/5), the command line without a window and the Linux server packages (released with 0.1.5, and in this version too).
+
 ## 0.1.5.2
 
 Since 0.1.5.1.

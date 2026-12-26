@@ -25,7 +25,7 @@ impl Door {
     }
 
     fn landed(&mut self) {
-        self.until("the payment's own work ends", |sh| !sh.tasks.in_flight(Kind::WalletSend));
+        self.until("the payment's own work ends, and the lock that waited for it is done", |sh| !sh.tasks.in_flight(Kind::WalletSend) && !sh.lock_pending);
     }
 
     fn cut_in_flight(&mut self, wait: &str) -> String {
@@ -49,6 +49,17 @@ impl Door {
         tx
     }
 
+    fn settled(&mut self, tx: &str) -> Option<Value> {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let row = self.listed(tx)?;
+            if !word(&row, "status").is_empty() || std::time::Instant::now() > end {
+                return Some(row);
+            }
+            self.quiet();
+        }
+    }
+
     fn listed(&mut self, tx: &str) -> Option<Value> {
         let v = self.ask("wallet-tx", &[]);
         assert!(v.member("txs").is_some(), "the list is read: {v:?}");
@@ -66,7 +77,7 @@ fn a_payment_cut_off_by_a_lock_is_listed_and_run_again_is_the_same_one() {
     s.d.chain.mine();
     s.landed();
     s.unlock();
-    let row = s.listed(&tx).expect("victim: an agent told to look at wallet-tx that finds nothing there, and pays again");
+    let row = s.settled(&tx).expect("victim: an agent told to look at wallet-tx that finds nothing there, and pays again");
     assert_eq!((word(&row, "kind").as_str(), word(&row, "amount").as_str(), word(&row, "status").as_str()), ("send", "5", "1"), "{row:?}");
     assert!(!eravon_cli::deskops::underway::holds(&tx), "it is among the wallet's own records now");
     let v = s.ask("wallet-send", &PAY);

@@ -1,5 +1,6 @@
 pub mod buyer;
 pub mod fam;
+pub mod speech;
 pub mod words;
 
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -30,7 +31,7 @@ pub const WALK: [crate::nav::Step; 4] = [crate::nav::Step::Pin, crate::nav::Step
 pub struct Start {
     pub home: String,
     pub data: Option<String>,
-    pub lang: Option<Lang>,
+    pub lang: Option<crate::lang::Tongue>,
     pub url: Option<String>,
     pub now_ms: u64,
     pub open: Open,
@@ -38,6 +39,7 @@ pub struct Start {
 
 pub struct Hand {
     pub shell: Shell,
+    home: String,
     open: Open,
     pin: Option<Receiver<Result<(), crate::fault::Fault>>>,
     backup: Option<Stash>,
@@ -93,8 +95,7 @@ pub fn boot(s: &Start, wake: Wake) -> Result<Hand, String> {
     eravon_scan::judged::keep_by(|| crate::chainx::sealed_room().map(|r| r as Arc<eravon_scan::judged::Room>));
     crate::own::update_host_taken();
     if let Some(l) = s.lang {
-        crate::house::i18n::set(l);
-        crate::lang::set(l);
+        crate::lang::speak(l);
     }
     if let Some(u) = &s.url {
         crate::house::openurl::push(u.clone());
@@ -109,12 +110,12 @@ pub fn boot(s: &Start, wake: Wake) -> Result<Hand, String> {
     sh.door_off = true;
     sh.desk.opens = Some(s.open.clone());
     crate::action::start(&mut sh);
-    if let Some(l) = sh.speaks() {
-        crate::lang::set(l);
+    if let Some(t) = speech::chosen(&s.home, sh.speaks()) {
+        crate::lang::speak(t);
     }
     crate::when::set(crate::when::chosen(sh.settings.zone));
     sh.desk.sh.last_input = s.now_ms / 1000;
-    Ok(Hand { shell: sh, open: s.open.clone(), pin: None, backup: None, key: None, deleting: None, seat_tried: None, misses: Vec::new() })
+    Ok(Hand { shell: sh, home: s.home.clone(), open: s.open.clone(), pin: None, backup: None, key: None, deleting: None, seat_tried: None, misses: Vec::new() })
 }
 
 pub struct Turned {
@@ -493,6 +494,16 @@ impl Hand {
                 other => other.name(),
             }));
         }
+        if matches!(f, Fam::SetLang { .. }) {
+            let t = fam::tongue(st)?;
+            let got = self.family(f);
+            if !matches!(got, Applied::Trouble(_)) {
+                speech::keep(&self.home, t)?;
+                crate::lang::speak(t);
+                self.shell.desk.flush();
+            }
+            return Ok(got);
+        }
         Ok(self.family(f))
     }
 
@@ -785,7 +796,7 @@ fn vault_out(sh: &Shell) -> Out {
         ("fresh", sh.new_words.as_ref().map_or(Out::Null, |f| Out::O(vec![("picks", Out::A(f.picks.iter().map(|i| Out::N(*i as u64)).collect()))]))),
         ("identities", Out::A(ids)),
         ("importWays", Out::A(crate::house::seam::IMPORT_WAYS.iter().map(|w| Out::S(w.name().to_string())).collect())),
-        ("lang", Out::S(crate::lang::lang().as_str().to_string())),
+        ("lang", Out::S(crate::lang::tongue().as_str().to_string())),
         ("look", Out::S(sh.machine.appearance.clone().unwrap_or_default())),
         ("primaryKind", sh.primary.as_ref().map_or(Out::Null, |(_, k)| Out::S(k.as_str().to_string()))),
         ("recoverable", Out::B(sh.vault_recoverable)),

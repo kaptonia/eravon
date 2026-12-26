@@ -182,18 +182,23 @@ pub fn after_post(c: &Ctx<'_>, id: &str) -> Result<Option<Row>, Fault> {
     let owner = super::view::owner_in(&s, c.data, c.me, id)?;
     let rec = s.get(&owner, Box_::Products, id)?;
     drop(s);
-    let current: u64 = rec.field(field::VERSION).and_then(|x| x.parse().ok()).unwrap_or(0);
-    let Some(row) = row_of(&versions(c.data, c.me, id)?, current, &keys) else { return Ok(None) };
+    let Some((row, text)) = owes_next(c, id, &rec, &keys)? else { return Ok(None) };
+    let w = eravon_vault::store::open_write(c.data, c.writer, c.now)?;
+    let rec = w.get(&owner, Box_::Products, id)?;
+    let mut fields: Vec<(String, String)> = rec.fields.iter().filter(|(k, _)| k != NEXT_OWED).cloned().collect();
+    fields.push((NEXT_OWED.to_string(), text));
+    w.put(&owner, Kind::Product, id, &fields, &[], c.now)?;
+    Ok(Some(row))
+}
+
+pub(super) fn owes_next(c: &Ctx<'_>, id: &str, rec: &eravon_store::record::Record, keys: &[String]) -> Result<Option<(Row, String)>, Fault> {
+    let Some(row) = row_of(&versions(c.data, c.me, id)?, version_in(rec), keys) else { return Ok(None) };
     let mut owed = crate::next::rows_of_text(rec.field(NEXT_OWED).unwrap_or_default());
     if !owed.iter().any(|r| r.from == row.from && r.to == row.to) {
         owed.push(row.clone());
     }
-    let w = eravon_vault::store::open_write(c.data, c.writer, c.now)?;
-    let rec = w.get(&owner, Box_::Products, id)?;
-    let mut fields: Vec<(String, String)> = rec.fields.iter().filter(|(k, _)| k != NEXT_OWED).cloned().collect();
-    fields.push((NEXT_OWED.to_string(), crate::next::rows_text(&owed)));
-    w.put(&owner, Kind::Product, id, &fields, &[], c.now)?;
-    Ok(Some(row))
+    let text = crate::next::rows_text(&owed);
+    Ok(Some((row, text)))
 }
 
 pub fn owed(data: &str, me: &str, chain: u64) -> Result<Vec<(String, Vec<Row>)>, Fault> {

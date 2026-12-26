@@ -14,6 +14,7 @@ impl Shell {
             return;
         }
         self.desk.web = None;
+        self.desk.receipt = None;
         let d = crate::house::link::dispatch(u);
         self.desk.sh.links.push((d.kind, d.bytes));
         if crate::house::link::route(&d) == crate::house::link::Route::Order {
@@ -22,8 +23,14 @@ impl Shell {
             self.desk.flush();
             return;
         }
-        if matches!(crate::house::link::route(&d), crate::house::link::Route::Prove | crate::house::link::Route::Login) {
+        if matches!(crate::house::link::route(&d), crate::house::link::Route::Prove | crate::house::link::Route::Login | crate::house::link::Route::Consent) {
             crate::house::web::take(self, u);
+            self.desk.tr.push(Step::Url, crate::house::mark::FEATURE, format!("{} · {} 字节", d.kind, d.bytes));
+            self.desk.flush();
+            return;
+        }
+        if crate::house::link::route(&d) == crate::house::link::Route::Receipt {
+            crate::house::receipt_link::take(self, u);
             self.desk.tr.push(Step::Url, crate::house::mark::FEATURE, format!("{} · {} 字节", d.kind, d.bytes));
             self.desk.flush();
             return;

@@ -77,7 +77,7 @@ pub fn action_of(a: &Asked) -> R<Action> {
         "link-pay" => Action::House(pay_act(a)?),
         "note-list" => Action::House(Act::of(Step::HomeRefresh)),
         "wallet-send" | "withdraw-to" => Action::House(send_act(a)),
-        "wallet-bridge" => Action::House(bridge_act(a)),
+        "wallet-bridge" => Action::House(bridge_act(a)?),
         "wallet-bridge-next" => Action::House(next_act(a)),
         "wallet-quote" => Action::House(swap_act(a, Step::WlQuote)?),
         "wallet-swap" => Action::House(swap_act(a, Step::WlSwap)?),
@@ -175,6 +175,8 @@ pub(crate) fn partly_sent(o: Out, only: Option<&str>) -> Out {
         _ => None,
     });
     let Out::O(m) = o else { return o };
+    let moved = text(&m, crate::house::post::page::AIMED);
+    let only = only.map(|t| moved.as_deref().unwrap_or(t));
     let undone: Vec<(String, String, String)> = m
         .iter()
         .filter(|(k, _)| *k == "to")
@@ -184,8 +186,13 @@ pub(crate) fn partly_sent(o: Out, only: Option<&str>) -> Out {
         })
         .filter_map(|r| match r {
             Out::O(f) if only.is_some_and(|t| !text(&f, "address").is_some_and(|a| a.eq_ignore_ascii_case(t))) => None,
-            Out::O(f) if text(&f, "state").as_deref() == Some(eravon_casepost::post::NOT_CURRENT) => Some((text(&f, "address").unwrap_or_default(), eravon_casepost::post::E_NOT_CURRENT.to_string(), "this seat's key was handed over on chain; the message was kept here and not sent".to_string())),
-            Out::O(f) if text(&f, "state").as_deref() == Some(eravon_casepost::post::FAILED) => Some((text(&f, "address").unwrap_or_default(), eravon_casepost::post::E_UNSENT.to_string(), format!("no relay took the message for this member{}", text(&f, "why").map(|w| format!(" ({w})")).unwrap_or_default()))),
+            Out::O(f) => crate::house::post::ops::not_sent(&text(&f, "state").unwrap_or_default()).map(|token| {
+                let why = match token {
+                    eravon_casepost::post::E_NOT_CURRENT => "this seat's key was handed over on chain; the message was kept here and not sent".to_string(),
+                    _ => format!("no relay took the message for this member{}", text(&f, "why").map(|w| format!(" ({w})")).unwrap_or_default()),
+                };
+                (text(&f, "address").unwrap_or_default(), token.to_string(), why)
+            }),
             _ => None,
         })
         .collect();
@@ -235,11 +242,20 @@ fn pay_act(a: &Asked) -> R<Act> {
         Some(v) => eravon_cli::deskops::launch::count_of(v).map_err(|_| Cf::Down { layer: "P3", token: eravon_cli::deskops::launch::E_COUNT_FORM.into(), why: format!("--count is 1 to {}: {v}", eravon_literals::literals::COUNT_MAX) })?,
     };
     let mut pairs = vec![("link".to_string(), link.to_string()), ("count".to_string(), count.to_string()), ("send".to_string(), (given("send") == Some("true")).to_string())];
+    if let Some((k, _)) = a.args.iter().find(|(k, _)| FEE_FLAGS.contains(&k.as_str())) {
+        return Err(uncarried(a, k));
+    }
     pairs.extend(a.args.iter().filter(|(k, _)| matches!(k.as_str(), "candidate" | "payout" | "registry")).cloned());
     Ok(Act { step: Step::PlPay, args: pairs })
 }
 
 pub const UNCARRIED: &str = "E_V_ARG";
+
+const FEE_FLAGS: [&str; 3] = ["gas-limit", "max-fee", "priority-fee"];
+
+fn uncarried(a: &Asked, flag: &str) -> Cf {
+    Cf::Down { layer: "desk", token: UNCARRIED.into(), why: format!("--{flag} is not taken by {}", bare(&a.verb)) }
+}
 
 fn swap_act(a: &Asked, step: Step) -> R<Act> {
     let mut pairs: Vec<(String, String)> = Vec::new();
@@ -251,7 +267,7 @@ fn swap_act(a: &Asked, step: Step) -> R<Act> {
             x @ "gasless" if matches!(step, Step::WlQuote | Step::WlSwap) => x,
             x if crate::house::exec::wallet::SEND_FLAGS.contains(&x) && x != "to" => x,
             x if CARRIED_ELSEWHERE.contains(&x) => continue,
-            x => return Err(Cf::Down { layer: "desk", token: UNCARRIED.into(), why: format!("--{x} is not taken by {}", bare(&a.verb)) }),
+            x => return Err(uncarried(a, x)),
         };
         pairs.push((name.to_string(), v.clone()));
     }
@@ -276,7 +292,10 @@ fn cancel_act(a: &Asked) -> Act {
     Act { step: Step::WlSwapCancel, args: pairs }
 }
 
-fn bridge_act(a: &Asked) -> Act {
+fn bridge_act(a: &Asked) -> R<Act> {
+    if let Some(on) = arg(a, "chain").filter(|on| arg(a, "from-chain").is_none_or(|from| from.trim() != on.trim())) {
+        return Err(Cf::Down { layer: "desk", token: UNCARRIED.into(), why: format!("--chain {on} is not taken by {}; the chain the coin leaves is --from-chain", bare(&a.verb)) });
+    }
     let mut pairs: Vec<(String, String)> = Vec::new();
     for (k, v) in &a.args {
         let name = match k.as_str() {
@@ -292,7 +311,7 @@ fn bridge_act(a: &Asked) -> Act {
     if !pairs.iter().any(|(k, _)| k == "send") {
         pairs.push(("send".to_string(), "false".to_string()));
     }
-    Act { step: Step::FlowDeposit, args: pairs }
+    Ok(Act { step: Step::FlowDeposit, args: pairs })
 }
 
 fn next_act(a: &Asked) -> Act {
@@ -520,7 +539,7 @@ fn wallet_out(w: Option<&crate::house::wallet::Wallet>, a: &Asked) -> R<Out> {
         };
         return Ok(ok(vec![("txs", Out::A(list))]));
     }
-    let m = rows_of(w.rows());
+    let m = rows_of(w.as_read().rows());
     if w.purses.is_empty() {
         if let Some(f) = m.iter().find(|(k, _)| *k == "native").and_then(|(_, v)| said_fault(v)) {
             return Err(f);
@@ -1186,6 +1205,16 @@ mod every_verb_tests {
         }
         let paid = super::action_of(&Asked { seat: Seat::Buyer, verb: "buyer-link-pay".into(), data: String::new(), who: String::new(), now: 0, passcode: None, sealed: Ok(false), args: vec![("link".into(), "eravon://open?e=AA".into()), ("count".into(), "2".into())], at_desk: true });
         assert!(matches!(paid, Ok(crate::action::Action::House(a)) if a.step == crate::house::action::Action::PlPay && a.opt("count") == Some("2") && a.opt("send") == Some("false")), "a link is priced unless asked to pay");
+        let asked = |verb: &str, args: &[(&str, &str)]| super::action_of(&Asked { seat: Seat::Buyer, verb: verb.into(), data: String::new(), who: String::new(), now: 0, passcode: None, sealed: Ok(false), args: args.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect(), at_desk: true });
+        for (verb, args) in [
+            ("buyer-link-pay", &[("link", "eravon://open?e=AA"), ("max-fee", "5")][..]),
+            ("buyer-link-pay", &[("link", "eravon://open?e=AA"), ("gas-limit", "5")]),
+            ("buyer-wallet-bridge", &[("chain", "10"), ("amount-text", "0.5")]),
+            ("buyer-wallet-bridge", &[("chain", "10"), ("from-chain", "1"), ("amount-text", "0.5")]),
+        ] {
+            assert!(matches!(asked(verb, args), Err(eravon_cli::fault::Fault::Down { token, .. }) if token == super::UNCARRIED), "victim: a script whose fee cap or chain is dropped without a word and whose money moves another way: {verb} {args:?}");
+        }
+        assert!(asked("buyer-wallet-bridge", &[("chain", "10"), ("from-chain", "10"), ("to-chain", "1"), ("amount-text", "0.5")]).is_ok());
     }
 }
 
@@ -1215,6 +1244,8 @@ mod partly_sent_tests {
         let gone = said(&super::partly_sent(sent(&["notCurrent"]), None));
         assert!(gone.contains(r#""downToken":"E_MSG_NOT_CURRENT""#) && gone.contains(r#""id":"m""#), "{gone}");
         assert!(said(&super::partly_sent(sent(&["delivered", "failed"]), Some("0x0"))).contains(r#""ok":true"#), "a letter sent again to one member answers for that member");
+        let moved = crate::house::post::page::aimed_at(sent(&["delivered", "failed"]), Some("0x1".into()));
+        assert!(said(&super::partly_sent(moved, Some("0x9"))).contains(r#""downToken":"E_MSG_UNSENT""#), "victim: a script that sends a letter again to a member by the address they had before a key change, told it went out while no station took it");
         let v = super::partly_sent(sent(&["delivered", "failed", "failed"]), None);
         let s = said(&v);
         assert!(s.contains(r#""downToken":"E_MSG_UNSENT""#) && s.contains("0x1:") && s.contains("0x2:"), "two members missed are the same refusal as one, each named: {s}");

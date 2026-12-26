@@ -113,10 +113,10 @@ pub fn fee_total(txs: &[Tx], instance: &str) -> Option<(String, usize)> {
     Some((sum.to_dec(), mine.len()))
 }
 
-pub fn order_fee(data: &str, owners: &[String], instance: &str) -> Result<Option<(String, usize)>, Said> {
+pub fn order_fee(data: &str, owners: &[String], chain: u64, instance: &str) -> Result<Option<(String, usize)>, Said> {
     let mut all = Vec::new();
     for o in owners {
-        all.extend(list(data, o)?);
+        all.extend(list_on(data, o, Some(chain))?);
     }
     Ok(fee_total(&all, instance))
 }

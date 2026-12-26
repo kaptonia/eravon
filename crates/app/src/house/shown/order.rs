@@ -13,7 +13,7 @@ pub fn state_shade(r: &eravon_orders::table::Row) -> Shade {
             Some(L::Blocked) => Shade::Bad,
             Some(L::PriceStale | L::DepositShort | L::PendingConsent | L::AwaitPrev) => Shade::Warn,
             Some(L::Ready) if r.note == eravon_watch::send::OPEN_OFF_NOTE => Shade::Blue,
-            Some(L::Ready) if r.note == eravon_watch::limit::LIMIT_FULL_SAYS => Shade::Warn,
+            Some(L::Ready) if [eravon_watch::limit::LIMIT_FULL_SAYS, eravon_watch::limit::AUTO_OUT_SAYS].contains(&r.note.as_str()) => Shade::Warn,
             _ => Shade::Ok,
         },
         Ok(_) => Shade::Ok,
@@ -46,7 +46,7 @@ pub fn staged(name: String, series: Option<&eravon_terms::doc::Series>, lang: cr
 
 pub fn kit_lines(k: &crate::house::settings::Kit, lang: crate::lang::Lang) -> (String, String) {
     let name = std::path::Path::new(&k.path).file_name().map_or_else(|| k.id.clone(), |n| n.to_string_lossy().into_owned());
-    let mut sub = vec![eravon_orders::when::day(k.created), crate::house::i18n::filln_in(lang, crate::house::i18n::Key::BoFilesN, &[&k.count.to_string()])];
+    let mut sub = vec![super::figure::date_of(Some(k.created)), crate::house::i18n::filln_in(lang, crate::house::i18n::Key::BoFilesN, &[&k.count.to_string()])];
     if let Some(note) = k.note.lines().map(str::trim).find(|l| !l.is_empty()) {
         sub.push(note.to_string());
     }
@@ -100,27 +100,46 @@ pub fn state_why(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> Opti
         }
         return r.status.as_ref().ok().filter(|s| !s.reason.is_empty()).map(|s| crate::house::i18n::library(lang, &s.reason));
     }
-    let before = r.series.as_ref().filter(|x| x.stage > 1).map(|x| (x.stage - 1).to_string());
-    Some(match r.local? {
+    let local = r.local?;
+    if !matches!(local, L::PriceStale | L::DepositShort) && r.status.as_ref().is_ok_and(|s| s.word.busy()) {
+        return None;
+    }
+    local_why(local, &r.note, r.series.as_ref().map(|x| x.stage), lang)
+}
+
+pub fn local_why(local: eravon_watch::order::State, note: &str, stage: Option<u64>, lang: crate::lang::Lang) -> Option<String> {
+    use crate::house::i18n::Key as K;
+    use eravon_watch::order::State as L;
+    let t = |k: K| crate::house::i18n::get(lang, k).0;
+    let before = stage.filter(|n| *n > 1).map(|n| (n - 1).to_string());
+    Some(match local {
         L::PriceStale => t(K::OrdersWhyPrice),
         L::DepositShort => t(K::OrdersWhyDeposit),
-        _ if r.status.as_ref().is_ok_and(|s| s.word.busy()) => return None,
         L::PendingConsent => t(K::OrdersWhyConsent),
         L::AwaitPrev => before.map_or_else(|| t(K::OrdersWhyPrevAny), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyPrev, &[&n])),
-        L::Blocked if r.note.contains(eravon_watch::poll::STAGE_LAPSED) => before.map_or_else(|| t(K::OrdersStateBlocked), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyStageLapsed, &[&n])),
-        L::Blocked => match stage_share(&r.note) {
-            Some(bps) => stage_off_why(r, bps, lang),
-            None => named_in(&r.note).and_then(|n| crate::house::refusal::what(lang, n)).unwrap_or_else(|| t(K::OrdersStateBlocked)),
+        L::Blocked if note.contains(eravon_watch::poll::STAGE_LAPSED) => before.map_or_else(|| t(K::OrdersStateBlocked), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyStageLapsed, &[&n])),
+        L::Blocked => match stage_share(note) {
+            Some(bps) => stage_off_of(before, bps, lang),
+            None => named_in(note).and_then(|n| crate::house::refusal::what(lang, n)).unwrap_or_else(|| t(K::OrdersStateBlocked)),
         },
-        L::Ready if r.note == eravon_watch::send::OPEN_OFF_NOTE => t(K::OrdersWhyOpenOff),
-        L::Ready if r.note == eravon_watch::limit::LIMIT_FULL_SAYS => t(K::OrdersLimitFull),
+        L::Ready if note.starts_with(eravon_watch::send::UNSENT_AGAIN) => {
+            let (name, detail) = eravon_watch::send::missed_parts(note)?;
+            let (name, detail) = eravon_cli::fault::down_of(detail).map_or((name, detail), |(_, token, why)| (token, why));
+            crate::house::i18n::filln_in(lang, K::OrdersWhyAgain, &[&crate::house::refusal::what(lang, name).unwrap_or_else(|| crate::house::refusal::line(lang, name, detail))])
+        }
+        L::Ready if note == eravon_watch::send::OPEN_OFF_NOTE => t(K::OrdersWhyOpenOff),
+        L::Ready if note == eravon_watch::limit::LIMIT_FULL_SAYS => t(K::OrdersLimitFull),
+        L::Ready if note == eravon_watch::limit::AUTO_OUT_SAYS => t(K::AutoOut),
         _ => return None,
     })
 }
 
 pub fn stage_off_why(r: &eravon_orders::table::Row, bps: u64, lang: crate::lang::Lang) -> String {
+    stage_off_of(r.series.as_ref().filter(|x| x.stage > 1).map(|x| (x.stage - 1).to_string()), bps, lang)
+}
+
+fn stage_off_of(before: Option<String>, bps: u64, lang: crate::lang::Lang) -> String {
     use crate::house::i18n::Key as K;
-    let before = r.series.as_ref().filter(|x| x.stage > 1).map(|x| (x.stage - 1).to_string());
     match (bps, before) {
         (10_000, Some(n)) => crate::house::i18n::filln_in(lang, K::OrdersWhyStageRefunded, &[&n]),
         (bps, Some(n)) => crate::house::i18n::filln_in(lang, K::OrdersWhyStageShare, &[&n, &crate::house::shown::figure::pct(bps)]),
@@ -733,7 +752,7 @@ mod named_tests {
 
     #[test]
     fn a_kit_is_told_from_another_by_its_file_its_day_and_its_files() {
-        let kit = |note: &str| Kit { id: "9f3c".into(), note: note.into(), count: 1, created: 1_758_412_800, path: "/home/a/作品披露.zk".into() };
+        let kit = |note: &str| Kit { id: "9f3c".into(), note: note.into(), count: 1, created: 1_758_412_800, path: "/w/作品披露.zk".into() };
         let (name, sub) = super::kit_lines(&kit(" \n"), Lang::Zh);
         assert_eq!(name, "作品披露.zk", "victim: a party who picks the wrong kit by its number, and whose evidence goes to the other side and the judge for good");
         assert_eq!(sub.split(" · ").count(), 2, "an empty note leaves no lone mark: {sub}");

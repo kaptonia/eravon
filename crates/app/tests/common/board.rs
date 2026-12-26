@@ -109,6 +109,9 @@ impl Board {
             let len = u64::from_be_bytes(d[88..96].try_into().expect("a length")) as usize;
             self.posts.push(Post { tx: tx.clone(), block, poster: self.seller.clone(), key: d[..32].try_into().expect("a key"), doc: d[96..96 + len].to_vec() });
         }
+        if let Some(i) = raw.windows(4).position(|w| w == eravon_standard::sol::REVOKE.selector()) {
+            self.revoked.extend(raw.get(i + 36..i + 68).map(hex));
+        }
         tx
     }
 

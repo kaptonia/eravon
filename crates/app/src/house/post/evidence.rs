@@ -79,9 +79,9 @@ pub fn paper(x: &super::page::Ask, ids: &[String], c: &super::ops::CaseRef) -> R
     }
     let made = picked.iter().map(|e| e.letter.created_at).max().unwrap_or(0);
     let bindings = eravon_casepost::post::bindings_of(&keys_of, made);
-    let people = people_of(&m, crate::house::i18n::current());
+    let (people, words) = crate::lang::plain(|| (people_of(&m, crate::house::i18n::current()), words(&picked[0].line, &c.title)));
     let zone_minutes = i32::try_from(eravon_orders::when::offset_at(made) / 60).unwrap_or(0);
-    let sheet = Paper { params: Params { zone_minutes, made, line: picked[0].line.word(), by: me.to_string(), people, words: words(&picked[0].line, &c.title) }, letters, bindings };
+    let sheet = Paper { params: Params { zone_minutes, made, line: picked[0].line.word(), by: me.to_string(), people, words }, letters, bindings };
     let html = eravon_casepost::transcript::render(&sheet).map_err(ops::refused)?;
     let mut out = vec![(super::rows::TRANSCRIPT.to_string(), html.into_bytes())];
     for (i, (n, b)) in files.into_iter().enumerate() {
@@ -98,16 +98,7 @@ pub fn people_of(m: &eravon_casepost::member::Members, lang: crate::house::i18n:
     m.parties.iter().chain(m.judges.iter()).map(|p| Person { address: p.address.clone(), role: super::words::seat_word_in(lang, &ops::role_word(m, &p.address)), label: String::new() }).collect()
 }
 
-pub fn packed_name(i: usize, name: &str) -> String {
-    if eravon_dispute::evidence::packable(name) {
-        return name.to_string();
-    }
-    let ext = name.rsplit_once('.').map(|(_, e)| e).filter(|e| !e.is_empty() && e.len() <= 8 && e.bytes().all(|c| c.is_ascii_alphanumeric()));
-    match ext {
-        Some(e) => format!("file-{}.{e}", i + 1),
-        None => format!("file-{}", i + 1),
-    }
-}
+pub use eravon_dispute::evidence::packed_name;
 
 fn said_of(s: crate::house::seller::Said) -> String {
     format!("{}: {}", s.name, s.detail)
@@ -326,6 +317,10 @@ pub fn run(x: super::page::Ask, q: &Asked) -> Result<Out, String> {
         ];
         if let Some(tx) = tx {
             m.push(("already", Out::B(true)));
+            let id = eravon_dispute::outbox::record_id(&instance, &eravon_standard::order::hex_of(&manifest));
+            if eravon_dispute::outbox::list(&x.data, &x.me).is_ok_and(|all| all.iter().all(|s| s.id != id)) {
+                m.push(("owed", Out::B(true)));
+            }
             m.push(("txHash", Out::S(tx)));
         }
         m.extend(eravon_cli::shared::tx_rows(&call, "0"));
@@ -405,5 +400,19 @@ pub fn landed(sh: &mut Shell, out: &Out) {
     sh.desk.post.evidence_sent = Some(instance.clone());
     if !sh.desk.one_act {
         let _ = crate::house::exec::run(sh, &Act::with(crate::house::action::Action::MsgLine, &[("instance", &instance), ("line", "judge")]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::lang::{speaking, Tongue};
+
+    #[test]
+    fn the_transcript_a_judge_reads_is_headed_in_english_under_the_phones_other_languages() {
+        let heads = |t| speaking(t, || crate::lang::plain(|| super::words(&eravon_casepost::letter::Line::Group, "Tea")));
+        let en = heads(Tongue::En);
+        for t in [Tongue::Es, Tongue::Ar, Tongue::Fr, Tongue::Id] {
+            assert_eq!(heads(t), en, "victim: a judge handed evidence headed in {t:?}");
+        }
     }
 }

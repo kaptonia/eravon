@@ -278,6 +278,11 @@ pub(crate) fn deposit(sh: &mut Shell, a: &Act) -> Said {
     Ok(say)
 }
 
+fn pays_on(f: &eravon_store::settings::Flow) -> u64 {
+    let withdraws = matches!(k7::FlowKind::of(&f.kind), Some(k7::FlowKind::EthWithdraw | k7::FlowKind::TokenWithdraw));
+    if withdraws || wf::proof_kept(f) { f.to } else { f.from }
+}
+
 pub(crate) fn next(sh: &mut Shell, a: &Act) -> Said {
     let me = me_of(sh)?;
     let id = a.opt("flow").map(str::trim).filter(|x| !x.is_empty()).ok_or_else(|| "E_ARG:要 --flow(流程号)".to_string())?.to_string();
@@ -285,7 +290,7 @@ pub(crate) fn next(sh: &mut Shell, a: &Act) -> Said {
     if eravon_cli::send::asked(&flags) {
         let rec = wf::read(&sh.desk.data, &me).ok().and_then(|l| l.into_iter().find(|f| f.id == id));
         if let Some(f) = rec {
-            let chain = if wf::proof_kept(&f) { f.to } else { f.from };
+            let chain = pays_on(&f);
             if let Some(w) = sh.send_why(chain) {
                 return Err(format!("E_APP_WRITE:{w}"));
             }
@@ -698,5 +703,17 @@ mod tests {
     #[test]
     fn the_no_lane_sentence_on_the_window_is_the_one_the_command_line_refuses_with() {
         assert_eq!(get(Lang::Zh, Key::XNoLane).0, eravon_wallet::cross::NO_LANE_SAY, "one sentence, two faces");
+    }
+}
+
+#[cfg(test)]
+mod pays_on_tests {
+    use super::*;
+
+    #[test]
+    fn a_withdrawal_goes_on_by_the_chain_its_next_step_is_paid_on() {
+        let flow = |kind: &str| eravon_store::settings::Flow { kind: kind.into(), from: 10, to: 1, ..Default::default() };
+        assert_eq!((pays_on(&flow(k7::FLOW_ETH_WITHDRAW)), pays_on(&flow(k7::FLOW_TOKEN_WITHDRAW))), (1, 1), "victim: a person whose claim on mainnet is due and is refused because the other chain does not answer");
+        assert_eq!(pays_on(&flow(k7::FLOW_CCTP)), 10, "with no proof kept there is nothing to pay on the other chain yet");
     }
 }

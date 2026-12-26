@@ -151,6 +151,40 @@ pub fn items(data: &str, me: &str) -> Result<Vec<Item>, super::No> {
     Ok(out)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Old {
+    pub chain: u64,
+    pub id: String,
+    pub name: String,
+    pub version: u64,
+    pub terms_hash: String,
+    pub until: u64,
+    pub bundle: Option<String>,
+}
+
+impl Old {
+    pub fn take_down(&self) -> Option<String> {
+        self.bundle.as_ref().map(|fp| format!("seller-product-publish --bundle {fp} --send true"))
+    }
+}
+
+pub fn old_on_sale(data: &str, me: &str, only: Option<&str>, now: u64) -> Result<Vec<Old>, super::No> {
+    let goods = |e: g1::Fault| super::No::new(e.name(), vec![e.detail()]);
+    let recs = g1::records(data, me).map_err(goods)?;
+    let mut out = Vec::new();
+    for r in g1::list(data, me, "").map_err(goods)?.iter().filter(|r| !r.draft && !r.revoked && only.is_none_or(|id| r.id == id)) {
+        let rec = recs.iter().map(|(_, x)| x).find(|x| x.id == r.id);
+        if rec.is_some_and(g1::of_company) {
+            continue;
+        }
+        let bundle = rec.and_then(eravon_goods::goods::origin::swap_bundle).map(str::to_string);
+        for v in g1::payable(data, me, &r.id, now).map_err(goods)?.into_iter().filter(|v| v.version < r.version) {
+            out.push(Old { chain: r.chain, id: r.id.clone(), name: r.name.clone(), version: v.version, terms_hash: v.terms_hash, until: v.outside.unwrap_or(0), bundle: bundle.clone() });
+        }
+    }
+    Ok(out)
+}
+
 pub fn fee_line(i: &Item) -> String {
     format!("{}|{}", i.id, eravon_goods::resolve::fees_text(&i.fees_new))
 }
@@ -171,16 +205,59 @@ pub trait Chains {
     fn ready(&self) -> Result<(), (String, String)>;
 }
 
-struct Through<'a> {
-    chains: &'a dyn Chains,
-    chain: u64,
-    w: &'a crate::shared::Wire,
-    last: Option<String>,
+pub(super) struct Through<'a> {
+    pub chains: &'a dyn Chains,
+    pub chain: u64,
+    pub w: &'a crate::shared::Wire,
+    pub last: Option<String>,
+}
+
+#[cfg(test)]
+mod through_tests {
+    use super::*;
+
+    struct Voids(std::cell::RefCell<Vec<Result<String, (String, String)>>>);
+
+    impl Chains for Voids {
+        fn wire(&self, _chain: u64) -> Result<crate::shared::Wire, (String, String)> {
+            Err(("E_NONE".into(), String::new()))
+        }
+
+        fn send(&self, _chain: u64, _w: &crate::shared::Wire, _call: &eravon_standard::call::Call) -> Result<String, (String, String)> {
+            self.0.borrow_mut().remove(0)
+        }
+
+        fn ready(&self) -> Result<(), (String, String)> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_renewal_whose_earlier_transaction_is_void_goes_out_in_the_same_round() {
+        use g1::Sender;
+        let void = || Err((crate::fault::E_SENT_VOID.to_string(), "0xdead".to_string()));
+        let table = eravon_chain::endpoints::Table::new(1, vec!["http://127.0.0.1:9".into()]).expect("a table");
+        let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
+        let w = crate::shared::Wire { t, table, source: crate::home::Source::Inline, chain_id: 1, logic: String::new(), registries: Vec::new() };
+        let call = eravon_standard::call::Call { to: "0x00000000000000000000000000000000000000a1".into(), data: vec![1, 2, 3, 4] };
+        let sent = |answers: Vec<Result<String, (String, String)>>| {
+            let chains = Voids(std::cell::RefCell::new(answers));
+            let got = Through { chains: &chains, chain: 1, w: &w, last: None }.send(&call);
+            (got, chains.0.borrow().len())
+        };
+        assert_eq!(sent(vec![void(), Ok("0x2".into())]), (Ok("0x2".to_string()), 0), "victim: a seller whose product runs out while each round only marks the lost transaction");
+        assert_eq!(sent(vec![void(), void(), Ok("0x3".into())]), (void(), 1), "once: a second loss is told");
+        let other = || Err(("E_V_DOWN".to_string(), "x".to_string()));
+        assert_eq!(sent(vec![other(), Ok("0x2".into())]), (other(), 1), "anything else is told as it is");
+    }
 }
 
 impl g1::Sender for Through<'_> {
     fn send(&mut self, call: &eravon_standard::call::Call) -> Result<String, (String, String)> {
-        let got = self.chains.send(self.chain, self.w, call);
+        let got = match self.chains.send(self.chain, self.w, call) {
+            Err((n, _)) if n == crate::fault::E_SENT_VOID => self.chains.send(self.chain, self.w, call),
+            other => other,
+        };
         if let Ok(tx) = &got {
             self.last = Some(tx.clone());
         }
@@ -210,6 +287,13 @@ impl Gas {
     }
 }
 
+fn longer(a: Option<eravon_standard::call::Call>, b: Option<eravon_standard::call::Call>) -> Option<eravon_standard::call::Call> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(if b.data.len() > a.data.len() { b } else { a }),
+        (a, b) => a.or(b),
+    }
+}
+
 fn times(each: &U256, n: u64) -> U256 {
     (0..n).fold(U256::ZERO, |s, _| s.overflowing_add(each).0)
 }
@@ -226,6 +310,11 @@ pub fn gas(data: &str, me: &str, chain: u64, on: &[&Item], ch: &dyn Chains) -> G
         _ => relist::versions(data, me, &i.id).map_or(0, |v| v.iter().any(|x| x.posted.is_some() && !x.revoked) as u64),
     }).sum::<u64>();
     let next = todo.iter().any(|i| matches!(i.state, State::Unsigned | State::Fees | State::Ready | State::Next));
+    let ids: Vec<&str> = todo.iter().map(|i| i.id.as_str()).collect();
+    gas_of(data, me, chain, (posts, revokes, next), &ids, ch)
+}
+
+pub(super) fn gas_of(data: &str, me: &str, chain: u64, (posts, revokes, next): (u64, u64, bool), ids: &[&str], ch: &dyn Chains) -> Gas {
     let mut g = Gas { chain, posts, revokes, next, need: "0".into(), have: "0".into(), enough: true, unread: None };
     if g.sends() == 0 {
         return g;
@@ -239,9 +328,9 @@ pub fn gas(data: &str, me: &str, chain: u64, on: &[&Item], ch: &dyn Chains) -> G
         }
     };
     let (mut post, mut revoke) = (None, None);
-    for i in &todo {
-        let (p, r) = relist::estimate_calls(data, me, &i.id);
-        post = post.or(p);
+    for id in ids {
+        let (p, r) = relist::estimate_calls(data, me, id);
+        post = longer(post, p);
         revoke = revoke.or(r);
     }
     let rows: Vec<eravon_goods::next::Row> = (0..posts.max(1)).map(|k| eravon_goods::next::Row { from: format!("0x{:064x}", k), to: format!("0x{:064x}", k + 1), nonce: k + 2, tx: format!("0x{:064x}", k), hash: format!("0x{:064x}", k) }).collect();
@@ -285,6 +374,7 @@ pub struct Moved {
     pub link: Option<String>,
     pub next_tx: Option<String>,
     pub revoked: Vec<String>,
+    pub max: Option<u64>,
     pub held: Vec<String>,
     pub done: bool,
     pub vault: Option<Option<bool>>,
@@ -381,6 +471,7 @@ fn on_chain(r: &Run<'_>, chain: u64, on: &[&Item]) -> Vec<Done> {
         got.push((i.id.clone(), step));
     }
     let next = relist::post_next(&c, &mut send).map_err(said);
+    let watching = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     for (id, step) in got.iter_mut() {
         let Ok(m) = step else { continue };
         let owes = relist::owed(r.data, r.me, chain).map(|o| o.iter().any(|(x, _)| x == id)).unwrap_or(true);
@@ -394,7 +485,7 @@ fn on_chain(r: &Run<'_>, chain: u64, on: &[&Item]) -> Vec<Done> {
             _ => {}
         }
         for v in relist::superseded(r.data, r.me, id).unwrap_or_default() {
-            if (r.held)(&v.terms_hash) {
+            if (r.held)(&v.terms_hash) || eravon_watch::limit::paid_on(&watching, r.data, r.me, &v.terms_hash) {
                 m.held.push(v.terms_hash.clone());
                 continue;
             }
@@ -430,6 +521,7 @@ fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, send: &mut dyn g1::Sender) -> Re
     if now.pending.iter().any(|p| p == g1::POST) {
         let p = g1::post(c, &i.id, send).map_err(said)?;
         m.link = Some(p.link);
+        m.max = g1::load(r.data, r.me, &i.id).ok().and_then(|d| d.max_count);
     } else if now.pending.iter().any(|p| p != g1::POST) {
         let why = g1::view(r.data, r.me, &i.id, c.now).map(|v| v.link_state).unwrap_or_default();
         return Err((if why.is_empty() { E_RELIST_NONE.to_string() } else { why }, format!("{}: not signed again; the version on sale is kept", i.name)));

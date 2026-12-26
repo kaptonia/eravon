@@ -292,6 +292,25 @@ fn a_record_package_that_cannot_be_found_is_refused_by_name_and_nothing_is_sent(
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_folder_holding_a_link_is_refused_by_the_link_s_name_and_nothing_is_sent() {
+    for (seat, verb) in [("seller", "claim"), ("seller", "commit"), ("buyer", "commit")] {
+        let b = bench(&format!("link-{seat}-{verb}"), seat);
+        let private = b.h.root.join("private.txt");
+        std::fs::write(&private, b"never chosen").expect("a file outside the folder");
+        for (at, extra) in [(b.drop.join("b.txt"), vec!["--manifest-dir", &b.dir()]), (b.kit.join("files/z.txt"), vec!["--manifest-dir", &b.dir(), "--kit", KIT])] {
+            std::os::unix::fs::symlink(&private, &at).expect("a link");
+            let r = b.run(verb, &extra);
+            let name = at.file_name().and_then(|n| n.to_str()).expect("a name");
+            assert!(r.code == 1 && b.chain.sent() == 0, "victim: one whose file, never chosen, goes to the other side and the judge for good: {}", r.text);
+            assert!(format!("{} {}", r.text, r.err).contains(name), "victim: one told the folder does not read, and not which file to take out: {} {}", r.text, r.err);
+            std::fs::remove_file(&at).expect("the link is taken out");
+        }
+        stands(&b, &b.run(verb, &["--manifest-dir", &b.dir()]), if verb == "claim" { "held" } else { "staged" }, 1);
+    }
+}
+
 #[test]
 fn originals_taken_away_while_the_send_is_waited_for_are_kept_all_the_same() {
     for (seat, verb, held) in [("seller", "claim", "held"), ("seller", "commit", "staged"), ("buyer", "commit", "staged")] {

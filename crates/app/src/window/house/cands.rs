@@ -456,7 +456,7 @@ impl Win {
                     let c = eravon_cands::quote::cells(q.chain, x, &q.token, decimals, lang);
                     let clocks = eravon_cands::lapse::clocks(x);
                     let foot = crate::house::i18n::filln(crate::house::i18n::Key::CandsQExampleAt, &[&c.example_amount]);
-                    card::section(ui, &crate::house::coin::name(crate::house::coin::home(&self.shell.settings), lang, &q.token), &foot, |ui| {
+                    card::section(ui, &crate::house::coin::name(q.chain, lang, &q.token), &foot, |ui| {
                         card::form(ui, |ui, f| {
                             f.info(ui, &t(crate::house::i18n::Key::CandsQPremium), card::Show::Text(&format!("{} · {} {}", c.premium, t(crate::house::i18n::Key::CandsQExample), c.example_premium)));
                             f.info(ui, &t(crate::house::i18n::Key::OrdersKvLf), card::Show::Text(&format!("{} · {} {}", c.lawsuit, t(crate::house::i18n::Key::CandsQExample), c.example_lawsuit)));

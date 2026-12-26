@@ -337,6 +337,7 @@ impl Orders {
                 .map_err(|(n, d)| Said::bad(&n, d))?;
             settle::posted(&sw(&w), &tx, &case_id, &of.bytes).map_err(said)?;
             let link = eravon_goods::link::link_of(chain_id, &tx, &of.bytes).map_err(|(n, d)| Said::bad(&n, d))?;
+            settle::keep_link(data, seam::WRITER, now, addr, &o.id, &link).map_err(said)?;
             Ok((of, link))
         });
         let view = made.map(|(of, link)| OfferView { preview: Ok(link), digest: eravon_standard::order::hex_of(&of.digest) });

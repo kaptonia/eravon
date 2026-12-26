@@ -85,6 +85,7 @@ fn forget_on(sh: &mut Shell, data: &str, addr: &str, reads: bool, chain: u64) {
     o.sync.agreement = None;
     o.sync.read_at = None;
     o.late = false;
+    o.whole = None;
     if !reads {
         o.sync.table = crate::house::shell::Table::Unread;
         return;
@@ -140,6 +141,11 @@ pub fn read(table: Table, refresh: Refresh) -> (Option<Tick>, Option<a2::fault::
 pub fn land(sh: &mut Shell, data: &str, chain: u64, name: &str, got: Option<Tick>, failed: Option<&a2::fault::Fault>) -> bool {
     let read = got.is_some();
     sh.on_mut(chain).late = false;
+    match &got {
+        Some(t) if t.pass.as_ref().is_some_and(|p| p.only.is_none()) => sh.on_mut(chain).whole = Some(Ok(t.block)),
+        Some(_) => {}
+        None => sh.on_mut(chain).whole = failed.cloned().map(Err),
+    }
     if let Some(t) = got {
         head(sh, data, chain, t);
     }
@@ -148,6 +154,22 @@ pub fn land(sh: &mut Shell, data: &str, chain: u64, name: &str, got: Option<Tick
         return false;
     }
     read
+}
+
+fn unread_yet(chain: u64) -> a2::fault::Fault {
+    a2::fault::Fault::Unread(format!("链 {chain} 这一趟还没读到"))
+}
+
+pub fn unreached(sh: &Shell, data: &str, key: &str, chain: u64) -> Option<a2::fault::Fault> {
+    let stood = match sh.on(chain).and_then(|o| o.whole.as_ref()) {
+        None => return Some(unread_yet(chain)),
+        Some(Err(why)) => return Some(why.clone()),
+        Some(Ok(block)) => *block,
+    };
+    let Endpoints::Ready(t) = table_on(data, key, chain) else { return None };
+    let nodes: Vec<&str> = t.list.iter().map(String::as_str).collect();
+    let floor = eravon_scan::floor::held_here(chain, &nodes).into_iter().flatten().max()?;
+    (stood < floor).then(|| a2::fault::Fault::Disagree(format!("behind 读数停在块 {stood},还没到本机见过回执的块 {floor}")))
 }
 
 fn head(sh: &mut Shell, data: &str, chain: u64, t: Tick) {
@@ -177,7 +199,9 @@ pub fn late(sh: &mut Shell, chain: u64, name: &str) {
     let o = sh.on_mut(chain);
     o.late = true;
     o.sync.table = crate::house::shell::Table::Unread;
-    o.failed = Some(a2::fault::Fault::Unread(format!("链 {chain} 在时限里没读完")));
+    let why = a2::fault::Fault::Unread(format!("链 {chain} 在时限里没读完"));
+    o.failed = Some(why.clone());
+    o.whole = Some(Err(why));
     sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: crate::fill!(crate::house::i18n::Key::SyncReadFailOn; name), next: crate::house::i18n::t(crate::house::i18n::Key::SyncNextLate), detail: None });
 }
 
@@ -687,5 +711,34 @@ mod by_chain_tests {
         assert_eq!(got.short, vec![10, 42]);
         let said = got.said.expect("the chains not read are told");
         assert!(said.detail.contains("down") && said.detail.contains("half"), "victim: a buyer whose second failing chain was hidden behind the first: {}", said.detail);
+    }
+}
+
+#[cfg(test)]
+mod whole_tests {
+    use super::*;
+
+    #[test]
+    fn a_reading_is_this_moments_only_once_a_whole_pass_landed_and_until_one_fails() {
+        let mut sh = Shell::default();
+        let pass = |only: Option<&str>, block: u64| {
+            let p = crate::house::refresh::Pass { cause: crate::house::refresh::Cause::Period, keep: false, left: None, book: None, tick: None, failed: None, stored: false, filled: 0, from: None, only: only.map(str::to_string), ms: 0 };
+            Tick { block, chain_time: 100, agreement: "agreed", endpoints: 1, at: 1, pass: Some(Box::new(p)) }
+        };
+        let name = |sh: &Shell| unreached(sh, "", "0xa", 10).map(|f| f.name().to_string());
+        let unread = a2::fault::Fault::Unread(String::new()).name().to_string();
+        assert_eq!(name(&sh), Some(unread.clone()), "victim: one shown what an earlier run kept as what the chain holds now");
+        land(&mut sh, "", 10, "", Some(pass(Some("0xb"), 9)), None);
+        assert_eq!(name(&sh), Some(unread.clone()), "a pass over one order reads no balance");
+        land(&mut sh, "", 10, "", Some(pass(None, 9)), None);
+        assert_eq!(name(&sh), None);
+        let down = a2::fault::Fault::Transport("down".into());
+        land(&mut sh, "", 10, "", None, Some(&down));
+        assert_eq!(name(&sh), Some(down.name().to_string()), "victim: one whose node went away after the page was read");
+        land(&mut sh, "", 10, "", Some(pass(Some("0xb"), 10)), None);
+        assert_eq!(name(&sh), Some(down.name().to_string()), "one order read again leaves the balance as it was");
+        land(&mut sh, "", 10, "", Some(pass(None, 11)), None);
+        late(&mut sh, 10, "");
+        assert_eq!(name(&sh), Some(unread), "a pass that ran out of time");
     }
 }

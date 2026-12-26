@@ -290,12 +290,24 @@ fn first_read_owed(shell: &Shell) -> bool {
     shell.house_in_flight(crate::task::Kind::Sync) && shell.desk.sh.on.iter().any(|o| shell.desk.sh.table_on(o.chain) == crate::house::shell::Table::Unread)
 }
 
+fn whole_read_owed(shell: &mut Shell, step: &crate::house::act::Act) -> bool {
+    let d = &shell.desk;
+    if step.step != crate::house::action::Action::WlReload || !d.sh.on.iter().any(|o| crate::house::sync::unreached(&d.sh, &d.data, &d.addr, o.chain).is_some()) {
+        return false;
+    }
+    if !shell.house_in_flight(crate::task::Kind::Sync) {
+        shell.refresh_for(crate::house::refresh::Cause::Key, None);
+    }
+    shell.house_in_flight(crate::task::Kind::Sync)
+}
+
 fn house_at_desk(shell: &mut Shell, answer: &std::sync::mpsc::Sender<eravon_cli::door::Reply>, a: Asked, step: crate::house::act::Act) {
     if let Some(f) = other_seat(shell, &a) {
         shell.door_send(answer, body(Err(f)));
         return;
     }
-    let (kind, also, plan) = door_plan(wait_kinds(shell, &step), unopened(shell, &step), first_read_owed(shell));
+    let owed = whole_read_owed(shell, &step) || first_read_owed(shell);
+    let (kind, also, plan) = door_plan(wait_kinds(shell, &step), unopened(shell, &step), owed);
     if let Plan::LoadFirst(page) = plan {
         load(shell, page);
     }

@@ -1,10 +1,10 @@
 use super::*;
 use crate::deskops::relist as rl;
 
-struct CliChains<'a> {
-    c: &'a Ctx,
-    f: &'a Flags,
-    who: &'a str,
+pub(super) struct CliChains<'a> {
+    pub c: &'a Ctx,
+    pub f: &'a Flags,
+    pub who: &'a str,
 }
 
 impl rl::Chains for CliChains<'_> {
@@ -46,6 +46,25 @@ fn item_out(i: &rl::Item) -> Out {
     ])
 }
 
+pub(super) fn old_out(o: &rl::Old) -> Out {
+    Out::O(vec![
+        ("chainId", Out::N(o.chain)),
+        ("id", Out::S(o.id.clone())),
+        ("name", Out::S(o.name.clone())),
+        ("takeDown", o.take_down().map_or(Out::Null, Out::S)),
+        ("termsHash", Out::S(o.terms_hash.clone())),
+        ("until", Out::N(o.until)),
+        ("version", Out::N(o.version)),
+    ])
+}
+
+pub(super) fn old_rows(c: &Ctx, who: &str, id: &str) -> Vec<(&'static str, Out)> {
+    match rl::old_on_sale(&c.data, who, Some(id), c.now) {
+        Ok(v) if !v.is_empty() => vec![("oldOnSale", Out::A(v.iter().map(old_out).collect()))],
+        _ => Vec::new(),
+    }
+}
+
 pub(crate) fn line_out(l: &rl::Line) -> Out {
     Out::O(vec![("candidate", l.cand.clone().map_or(Out::Null, Out::S)), ("done", Out::N(l.done as u64)), ("reason", Out::S(l.reason.clone())), ("waiting", Out::N(l.waiting as u64))])
 }
@@ -65,6 +84,7 @@ pub fn done_out(d: &rl::Done) -> Out {
             m.push(("done", Out::B(x.done)));
             m.push(("held", Out::A(x.held.iter().map(|h| Out::S(h.clone())).collect())));
             m.push(("link", x.link.clone().map_or(Out::Null, Out::S)));
+            m.extend(x.link.as_ref().map(|l| super::goods::call_rows(Some(l), x.max)).unwrap_or_default());
             m.push(("nextTx", x.next_tx.clone().map_or(Out::Null, Out::S)));
             m.push(("ok", Out::B(true)));
             m.push(("revoked", Out::A(x.revoked.iter().map(|t| Out::S(t.clone())).collect())));
@@ -104,7 +124,8 @@ fn read(c: &Ctx, f: &Flags, who: &str) -> R<(Vec<rl::Item>, Vec<(&'static str, O
 
 pub(super) fn product_updates(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
-    let (_, rows) = read(c, f, &who)?;
+    let (_, mut rows) = read(c, f, &who)?;
+    rows.push(("oldOnSale", Out::A(rl::old_on_sale(&c.data, &who, None, c.now)?.iter().map(old_out).collect())));
     Ok(ok(rows))
 }
 
@@ -114,8 +135,11 @@ pub(super) fn product_refresh(c: &Ctx, f: &Flags) -> R<Out> {
     let signer = eravon_goods::sign::Signer::of(Some(&session), &who);
     let registries = f.many("--registry");
     let make = |chain: u64| goods_ctx_on(c, f, &who, &signer, &registries, chain);
-    sweep_all(c, &who, &make);
+    let unswept = sweep_all(c, &who, &make);
     let (picked, mut rows) = read(c, f, &who)?;
+    if !unswept.is_empty() {
+        rows.push(("unswept", Out::A(unswept.iter().map(|(chain, n, w)| Out::O(vec![("chainId", Out::N(*chain)), ("detail", Out::S(w.clone())), ("token", Out::S(n.clone()))])).collect())));
+    }
     if !crate::send::asked(f) {
         rows.push(("sent", Out::B(false)));
         rows.sort_by(|a, b| a.0.cmp(b.0));
@@ -123,6 +147,9 @@ pub(super) fn product_refresh(c: &Ctx, f: &Flags) -> R<Out> {
     }
     let refs: Vec<&rl::Item> = picked.iter().filter(|i| i.owes()).collect();
     if refs.is_empty() {
+        if let Some((chain, token, why)) = unswept.into_iter().next() {
+            return Err(Fault::Down { layer: "S1", token, why: format!("chain {chain} was not read, so nobody knows whether a judge or guild there changed its terms: {why}") });
+        }
         return Err(Fault::Down { layer: "S1", token: rl::E_RELIST_NONE.into(), why: "no product is waiting for an update".into() });
     }
     let digest = rl::fees_digest(&refs);
@@ -147,17 +174,26 @@ pub(super) fn product_refresh(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(rows))
 }
 
-fn sweep_all<'a>(c: &Ctx, who: &str, make: &dyn Fn(u64) -> eravon_goods::goods::Ctx<'a>) {
+fn sweep_all<'a>(c: &Ctx, who: &str, make: &dyn Fn(u64) -> eravon_goods::goods::Ctx<'a>) -> Vec<(u64, String, String)> {
     let mut on: Vec<u64> = eravon_goods::goods::list(&c.data, who, "").map(|rows| rows.iter().filter(|r| eravon_goods::goods::row_on_sale(r)).map(|r| r.chain).collect()).unwrap_or_default();
     on.sort_unstable();
     on.dedup();
+    let mut unswept = Vec::new();
     for chain in on {
-        let _ = eravon_goods::goods::sweep(&make(chain));
+        if let Some(e) = match eravon_goods::goods::sweep_told(&make(chain)) {
+            Ok((_, unread)) => unread,
+            Err(e) => Some(e),
+        } {
+            unswept.push((chain, e.name().to_string(), e.detail()));
+        }
     }
-    let _ = eravon_payways::ways::mark_swept(&c.data, &c.writer, c.now, who);
+    if unswept.is_empty() {
+        let _ = eravon_payways::ways::mark_swept(&c.data, &c.writer, c.now, who);
+    }
+    unswept
 }
 
-pub(super) fn watch_round(c: &Ctx, f: &Flags, who: &str) -> Option<(Out, Vec<(String, String, String)>)> {
+pub(super) fn watch_round(c: &Ctx, f: &Flags, who: &str) -> Option<Out> {
     let session = c.session(f.one("--passcode")).ok()?;
     let signer = eravon_goods::sign::Signer::of(Some(&session), who);
     let registries = f.many("--registry");
@@ -171,7 +207,7 @@ pub(super) fn watch_round(c: &Ctx, f: &Flags, who: &str) -> Option<(Out, Vec<(St
     let chains = CliChains { c, f, who };
     let held = rl::held_by_orders(&c.data, who);
     let rep = rl::run(&rl::Run { data: &c.data, me: who, make: &make, chains: &chains, fees_seen: &[], held: &held }, &picked);
-    Some((Out::A(rep.done.iter().map(done_out).collect()), undone_of(&rep)))
+    Some(Out::A(rep.done.iter().map(done_out).collect()))
 }
 
 fn undone_of(rep: &rl::Report) -> Vec<(String, String, String)> {
@@ -184,7 +220,7 @@ mod tests {
 
     #[test]
     fn a_product_the_update_could_not_send_counts_as_not_done_and_one_held_by_orders_does_not() {
-        let moved = |done: bool| rl::Moved { link: None, next_tx: None, revoked: Vec::new(), held: Vec::new(), done, vault: None };
+        let moved = |done: bool| rl::Moved { link: None, next_tx: None, revoked: Vec::new(), max: None, held: Vec::new(), done, vault: None };
         let rep = rl::Report {
             done: vec![
                 rl::Done { id: "p1".into(), chain: 1, got: Ok(moved(true)) },

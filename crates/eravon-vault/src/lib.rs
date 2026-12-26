@@ -36,7 +36,10 @@ pub mod home;
 pub mod kept;
 pub mod identity;
 pub mod landwire;
+#[path = "tongue/mod.rs"]
 pub mod lang;
+#[path = "lang.rs"]
+pub mod table;
 pub mod local;
 pub mod machine;
 pub mod names;

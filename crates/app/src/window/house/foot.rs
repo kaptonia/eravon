@@ -23,7 +23,7 @@ fn go_key(ui: &mut egui::Ui, label: &str, tone: Role, on: bool, first: bool, act
     key::show(ui, key::Key::new(label, tone).enabled(on).phase(if busy { key::Phase::Busy { frac: None } } else { key::Phase::Idle }))
 }
 
-pub(super) const SENT_FROM: [(&str, &[&str]); 22] = [
+pub(super) const SENT_FROM: [(&str, &[&str]); 24] = [
     ("goods-gas", &["goods-save"]),
     ("goods-leave", &["goods-leave"]),
     ("goods-confirm", &["goods-confirm"]),
@@ -46,6 +46,8 @@ pub(super) const SENT_FROM: [(&str, &[&str]); 22] = [
     ("orders-evidence", &["evidence"]),
     ("orders-settle", &["settle"]),
     ("chat-evidence", &[crate::house::post::evidence::SHEET]),
+    ("web-ask", &[crate::house::consent::SHEET]),
+    ("receipt-ask", &[crate::house::receipt_link::SHEET]),
 ];
 
 pub(super) fn sent_from(sheet: &str) -> &'static [&'static str] {

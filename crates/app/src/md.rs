@@ -2,6 +2,7 @@
 pub enum Block {
     Heading(usize, String),
     Item(String),
+    Numbered(String, String),
     Quote(String),
     Row(Vec<String>),
     Para(String),
@@ -27,8 +28,8 @@ pub fn blocks(md: &str) -> Vec<Block> {
             if let Some(rest) = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")) {
                 return Block::Item(rest.to_string());
             }
-            if let Some(rest) = numbered(l) {
-                return Block::Item(rest);
+            if let Some((number, rest)) = numbered(l) {
+                return Block::Numbered(number, rest);
             }
             if l.starts_with('|') && l.ends_with('|') && l.len() > 2 {
                 return Block::Row(l.trim_matches('|').split('|').map(|c| c.trim().to_string()).collect());
@@ -38,9 +39,9 @@ pub fn blocks(md: &str) -> Vec<Block> {
         .collect()
 }
 
-fn numbered(line: &str) -> Option<String> {
+fn numbered(line: &str) -> Option<(String, String)> {
     let digits = line.chars().take_while(char::is_ascii_digit).count();
-    (digits > 0 && line[digits..].starts_with(". ")).then(|| line[digits + 2..].to_string())
+    (digits > 0 && line[digits..].starts_with(". ")).then(|| (line[..digits + 1].to_string(), line[digits + 2..].to_string()))
 }
 
 fn is_rule(line: &str) -> bool {
@@ -60,9 +61,15 @@ mod tests {
         assert_eq!(got[0], Block::Heading(1, "判词".into()));
         assert!(got.contains(&Block::Para("正文一段。".into())));
         assert!(got.contains(&Block::Item("第一项".into())));
-        assert!(got.contains(&Block::Item("第二项".into())), "`1.` 那一形也是列表项");
+        assert!(got.contains(&Block::Numbered("2.".into(), "第二项".into())), "编号条带着原文的号");
         assert!(got.contains(&Block::Quote("引一句".into())));
         assert_eq!(got.iter().filter(|b| matches!(b, Block::Row(_))).count(), 2, "表头与一行体,分隔线不成块");
+    }
+
+    #[test]
+    fn a_numbered_line_keeps_the_number_the_signed_text_has() {
+        let of = |md: &str| blocks(md).into_iter().map(|b| match b { Block::Numbered(n, s) => format!("{n} {s}"), other => format!("{other:?}") }).collect::<Vec<_>>();
+        assert_eq!(of("3. 三\n3. 又三\n07. 七\n12. 十二"), ["3. 三", "3. 又三", "07. 七", "12. 十二"], "victim: one who cites a clause by the number they signed under");
     }
 
     #[test]

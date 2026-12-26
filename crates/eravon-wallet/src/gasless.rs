@@ -41,6 +41,7 @@ pub const NAMES: [&str; 11] = [E_GL_CHAIN, E_GL_LOW, E_GL_FEE, E_GL_CHECK, E_GL_
 const ENDED_FILLED: &str = "filled";
 const ENDED_EXPIRED: &str = "expired";
 pub const KEEP_CANCEL_ASKED: &str = "cancelAsked";
+const DUPLICATED: &str = "DuplicatedOrder";
 
 fn p9(token: &str, why: impl Into<String>) -> Cf {
     Cf::Down { layer: "P9", token: token.to_string(), why: why.into() }
@@ -186,6 +187,7 @@ pub struct Ask<'a> {
     pub send: bool,
     pub held: U256,
     pub flags: &'a eravon_cli::shared::Flags,
+    pub ahead: Option<&'a crate::ahead::Ahead>,
 }
 
 fn sign(s: &eravon_vault::session::Session, me: &str, digest: &[u8; 32]) -> CR<Vec<u8>> {
@@ -207,8 +209,11 @@ fn placed_of(f: &Flow) -> CR<api::Placed> {
 fn submit(w: &Wire, data: &str, me: &str, f: &Flow) -> CR<String> {
     let (at, ..) = at_of(f.from)?;
     eravon_cli::stop::leave()?;
-    let uid = said(api::place(&k7::cow_host(&at), at.net, &placed_of(f)?))?;
     let mine = f.kept(KEEP_UID).unwrap_or_default();
+    let uid = match api::place(&k7::cow_host(&at), at.net, &placed_of(f)?) {
+        Said::Refused(kind, _) if kind == DUPLICATED => mine.to_string(),
+        s => said(s)?,
+    };
     if !uid.eq_ignore_ascii_case(mine) {
         return Err(p9(E_GL_UID, format!("the service answered order {uid}, not the order signed here {mine}")));
     }
@@ -234,7 +239,10 @@ pub fn order_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me:
     }
     checked(w, me)?;
     let (token_domain, nonce) = a1::chain::permit_facts(&w.t, &w.table, usdc, me)?.ok_or_else(|| p9(E_GL_PERMIT, "the token gives no permit facts; nothing was signed"))?;
-    let offer = quote(w, me, &a.amount, a.slippage)?;
+    let mut offer = quote(w, me, &a.amount, a.slippage)?;
+    if let Some(x) = a.ahead {
+        offer = x.stands(offer)?;
+    }
     let mut rows: Vec<(&'static str, Out)> = vec![("action", Out::S("gasless".into())), ("offer", offer.out())];
     if !a.send {
         rows.push(("sent", Out::B(false)));
@@ -258,6 +266,9 @@ pub fn order_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me:
     let id = fl::id_of(me, now, &uid);
     let mut f = record(&id, w.chain_id, me, usdc, &a.amount, &offer, &uid, &app, &a1::order::hex_of(&sig), now);
     f.put(KEEP_BLOCK, &eravon_chain::read::height(&w.t, &w.table)?.0.to_string());
+    if let Some(x) = a.ahead {
+        x.keep(&mut f);
+    }
     fl::begin(k.data, me, f.clone()).map_err(|(n, d)| p9(&n, d))?;
     let _signing = fl::signing_until_return(&id);
     rows.push(("flow", Out::S(id.clone())));
@@ -337,6 +348,9 @@ pub fn judge(data: &str, me: &str, wires: Wires<'_>, now: u64, mut f: Flow) -> O
         let explorer = f.kept(KEEP_FILL_TX).and_then(|tx| k7::explorer_tx(f.from, tx));
         Some(Row { flow: f, state, explorer, unread, resume: false })
     };
+    if f.kept(KEEP_ENDED) == Some(ENDED_FILLED) && f.kept(crate::ahead::KEEP_FOR).is_some() {
+        return row(f, State::Filled, None);
+    }
     if f.kept(KEEP_ENDED).is_some() {
         let _ = fl::done(data, me, &f.id);
         return None;
@@ -484,6 +498,21 @@ mod tests {
         assert_eq!(low_of(&said), Some(U256::from_u64(29_280_000_000_000_000)), "victim: one told the service's price is low without seeing the price it was held to");
         assert_eq!(low_of(&format!("E_GL_LOW: {said}")), Some(U256::from_u64(29_280_000_000_000_000)));
         assert_eq!(low_of("the service answered 500"), None);
+    }
+
+    #[test]
+    fn a_filled_order_with_a_payment_still_to_make_stays_until_it_is_made() {
+        let me = "0x1111111111111111111111111111111111111111";
+        let dir = std::env::temp_dir().join(format!("gasless-kept-{}", std::process::id()));
+        let wires = |_: u64| -> Result<Wire, String> { Err("no node in this test".into()) };
+        let mut f = Flow { id: "g1".into(), kind: k7::FLOW_GASLESS.into(), from: 8453, to: 8453, key: me.into(), ..Flow::default() };
+        f.put(KEEP_ENDED, ENDED_FILLED);
+        assert!(judge(&dir.to_string_lossy(), me, &wires, 0, f.clone()).is_none(), "a plain swap is over once it filled");
+        f.put(crate::ahead::KEEP_FOR, "pay");
+        let r = judge(&dir.to_string_lossy(), me, &wires, 0, f.clone()).expect("victim: a buyer whose app was closed right after the fill and who is never paid on");
+        assert_eq!(r.state, State::Filled);
+        f.put(KEEP_ENDED, ENDED_EXPIRED);
+        assert!(judge(&dir.to_string_lossy(), me, &wires, 0, f).is_none(), "one that lapsed holds nothing back");
     }
 
     #[test]

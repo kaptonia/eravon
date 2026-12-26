@@ -219,7 +219,7 @@ impl Shell {
             let before = o.open_follow();
             o.list_tables(&data, &addr, &views);
             let (whole, shape) = (o.read_whole(), o.open_follow());
-            if o.follow.moved(whole, before, shape, reread) {
+            if o.follow.moved(whole, before, shape, reread) || o.detail_behind() {
                 o.reread_detail(&data, &addr);
             } else {
                 o.readvance(&data, &addr);

@@ -305,10 +305,10 @@ pub fn run(j: &Job, still: &dyn Fn() -> bool) -> Result<Outcome, Said> {
     let o = eravon_cli::deskops::export::run(&job, &w, still).map_err(said_no)?;
     let report = o.report.map(|r| r.map_err(|n| Said::bad(&n.name, n.detail())));
     let facts = crate::house::transcript::Facts { lang: j.lang, buyer: j.buyer, now: j.now, chain: j.chain, report: report.clone() };
-    let made = match j.tab {
+    let made = crate::lang::plain(|| match j.tab {
         Tab::Dossier => o.files.first().map(|d| crate::house::transcript::dossier(d, &facts)).unwrap_or_default(),
         Tab::Statement => crate::house::transcript::statement(&o.files, &facts),
-    };
+    });
     Ok(Outcome {
         tab: j.tab,
         files: o.files,

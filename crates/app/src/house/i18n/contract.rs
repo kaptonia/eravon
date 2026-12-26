@@ -104,7 +104,7 @@ pub const WORDS: [(&str, &str, &str); 98] = [
 pub fn said(lang: Lang, name: &str) -> Option<&'static str> {
     WORDS.iter().find(|(n, _, _)| *n == name).map(|(_, zh, en)| match lang {
         Lang::Zh => *zh,
-        Lang::En => *en,
+        Lang::En => crate::lang::shown(en),
     })
 }
 

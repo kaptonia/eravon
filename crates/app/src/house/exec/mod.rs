@@ -20,6 +20,12 @@ mod terms;
 pub(crate) mod wallet;
 
 pub(crate) use goods::follow;
+pub(crate) use paylink::resumed as resumed_pay;
+
+pub(crate) fn resume_ahead(sh: &mut Shell) {
+    paylink::resume(sh);
+    goods::resume(sh);
+}
 
 pub fn run(sh: &mut Shell, a: &Act) -> Said {
     let was = sh.desk.acting.replace(a.step);
@@ -75,7 +81,7 @@ mod gate_on_chain_tests {
     fn goods_on(sh: &mut crate::shell::Shell) {
         sh.desk.sh.set_seat(Seat::Seller);
         let piece = |chain: u64, id: &str| ShownPiece { chain, id: id.into(), state: g1::PieceState::Unsent, view: Ok(view(chain, id)) };
-        let shown = Shown { id: "a".into(), group: "g".into(), every: false, pieces: vec![piece(1, "a"), piece(SECOND, "b")], waiting: Vec::new(), state: (g1::PieceState::Unsent, 0, 2), qr_chain: None, view: Ok(view(1, "a")), qr: None, opened: None, copied: None, hashes: Vec::new(), taken: None, regs: None, exported: None, inner: None, checked: None, left: None, left_open: None };
+        let shown = Shown { digital: false, id: "a".into(), group: "g".into(), every: false, pieces: vec![piece(1, "a"), piece(SECOND, "b")], waiting: Vec::new(), state: (g1::PieceState::Unsent, 0, 2), qr_chain: None, view: Ok(view(1, "a")), qr: None, opened: None, copied: None, hashes: Vec::new(), taken: None, regs: None, exported: None, inner: None, checked: None, left: None, left_open: None };
         let mut g = Goods::blank("0x00000000000000000000000000000000000000a1");
         g.shown = Some(shown);
         sh.desk.sh.seller.goods = Some(g);
@@ -124,6 +130,21 @@ mod gate_on_chain_tests {
     }
 
     #[test]
+    fn a_chain_left_as_a_draft_can_be_published_from_its_own_row() {
+        let mut sh = two_chains(Table::Ready, Table::Ready);
+        goods_on(&mut sh);
+        let g = sh.desk.sh.seller.goods.as_mut().expect("the products");
+        let p = &mut g.shown.as_mut().expect("one open").pieces[1];
+        p.state = g1::PieceState::Held;
+        p.view.as_mut().expect("read").row.draft = true;
+        assert_eq!(g.held_on(SECOND), Some((SECOND, "a".to_string())), "victim: a seller whose second chain says it stopped at a draft and gives nowhere to go on from");
+        assert_eq!(g.held_on(1), None);
+        let s = g.shown.as_ref().expect("one open");
+        assert_eq!(crate::house::seller::goods::lands_on(s, true, true, Some(SECOND)), [SECOND], "its row publishes that chain");
+        assert_eq!(crate::house::seller::goods::lands_on(s, true, true, None), [1], "publishing all sends only what is signed");
+    }
+
+    #[test]
     fn the_payment_page_asks_the_gate_for_the_chain_of_its_link() {
         let mut sh = two_chains(Table::Unread, Table::Ready);
         sh.desk.sh.paylink = Some(crate::house::paylink::PayLink { chain: Some(SECOND), ..Default::default() });
@@ -163,7 +184,7 @@ mod gate_on_chain_tests {
         let mut gd = sh.desk.sh.seller.goods.clone().expect("goods");
         let key = crate::house::orders::Key::of(&sh.desk.session, "0x00000000000000000000000000000000000000a1");
         let blocked = vec![(1, unread.clone()), (SECOND, unread.clone())];
-        gd.revoke("", "0x00000000000000000000000000000000000000a1", 0, &key, &|| true, "w", Ok(String::new()), "at", &blocked);
+        gd.revoke("", "0x00000000000000000000000000000000000000a1", 0, &key, &|| true, "w", Ok(String::new()), "at", &blocked, None);
         let said = gd.said.expect("said");
         assert!(said.name == "E_APP_WRITE" && said.detail.ends_with(&unread) && said.detail.starts_with(&crate::house::coin::chain_name(1, None)), "a piece on a chain held is named with its chain, not sent: {said:?}");
     }

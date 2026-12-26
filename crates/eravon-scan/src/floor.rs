@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 pub const FRESH_SECS: u64 = 120;
 
+pub const FAR_SECS: u64 = 86_400;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Landed {
     pub chain: u64,
@@ -80,32 +82,44 @@ pub fn landed(machine: &Path, chain: u64, block: u64, table: &eravon_chain::endp
     let kept = read(machine);
     let Some(salt) = Some(kept.salt).filter(|s| !s.is_empty()).or_else(new_salt) else { return };
     let marks: Vec<String> = table.list.iter().map(|n| eravon_chain::read::node_mark(&salt, n)).collect();
-    let mut all: Vec<Landed> = kept.rows.into_iter().filter(|l| l.chain != chain && fresh(l, at)).collect();
+    let mut all: Vec<Landed> = kept.rows.into_iter().filter(|l| l.chain != chain && within(l, at, at, FAR_SECS)).collect();
     all.push(Landed { chain, block, at, marks });
     all.sort_by_key(|l| l.chain);
     write(machine, &salt, &all);
 }
 
-pub fn fresh(l: &Landed, now: u64) -> bool {
-    now >= l.at && now - l.at <= FRESH_SECS
+fn within(l: &Landed, asked_at: u64, now: u64, secs: u64) -> bool {
+    now >= l.at && asked_at.saturating_sub(l.at) <= secs
 }
 
-pub fn seed(machine: &Path, now: u64) {
+pub fn held(machine: &Path, chain: u64, nodes: &[&str], asked_at: u64, now: u64) -> Vec<Option<u64>> {
     let kept = read(machine);
-    if kept.salt.is_empty() {
-        return;
-    }
-    eravon_chain::read::marks_salted_by(&kept.salt);
-    for l in kept.rows.iter().filter(|l| fresh(l, now)) {
-        for m in &l.marks {
-            eravon_chain::action::landed(m, l.block);
-        }
-    }
+    nodes
+        .iter()
+        .map(|n| {
+            let mark = eravon_chain::read::node_mark(&kept.salt, n);
+            let nearby = eravon_chain::read::node_nearby(n);
+            let secs = |l: &Landed| match l.marks.contains(&mark) {
+                true if nearby => Some(FRESH_SECS),
+                true => Some(FAR_SECS),
+                false => (l.chain == chain && !nearby).then_some(FRESH_SECS),
+            };
+            kept.rows.iter().filter(|l| secs(l).is_some_and(|s| within(l, asked_at, now, s))).map(|l| l.block).max()
+        })
+        .collect()
 }
 
-pub fn seed_here() {
-    if let Ok(m) = eravon_store::writer::machine_dir() {
-        seed(&m, now());
+static ASKED_AT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+pub fn one_command() {
+    let _ = ASKED_AT.set(now());
+}
+
+pub fn held_here(chain: u64, nodes: &[&str]) -> Vec<Option<u64>> {
+    let now = now();
+    match eravon_store::writer::machine_dir() {
+        Ok(m) => held(&m, chain, nodes, ASKED_AT.get().copied().unwrap_or(now), now),
+        Err(_) => vec![None; nodes.len()],
     }
 }
 
@@ -162,10 +176,19 @@ mod tests {
         d
     }
 
-    fn height_in_a_new_action(m: &Path, now: u64, t: &Heads, table: &Table) -> eravon_chain::fault::R<u64> {
+    thread_local! {
+        static ASKED: std::cell::RefCell<Option<(PathBuf, u64, u64)>> = const { std::cell::RefCell::new(None) };
+    }
+
+    fn height_asked_at(m: &Path, asked_at: u64, now: u64, t: &Heads, table: &Table) -> eravon_chain::fault::R<u64> {
+        eravon_chain::read::floors_held_by(|chain, nodes| ASKED.with(|a| a.borrow().as_ref().map_or_else(|| vec![None; nodes.len()], |(m, asked_at, now)| held(m, chain, nodes, *asked_at, *now))));
+        ASKED.with(|a| *a.borrow_mut() = Some((m.to_path_buf(), asked_at, now)));
         let _a = eravon_chain::action::open(None);
-        seed(m, now);
         eravon_chain::read::height(t, table).map(|(h, _)| h)
+    }
+
+    fn height_in_a_new_action(m: &Path, now: u64, t: &Heads, table: &Table) -> eravon_chain::fault::R<u64> {
+        height_asked_at(m, now, now, t, table)
     }
 
     const AT: u64 = 1_790_000_000;
@@ -186,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn a_floor_past_its_time_is_not_seeded_and_a_home_with_no_floor_reads_as_before() {
+    fn a_floor_past_its_time_is_not_held_and_a_home_with_no_floor_reads_as_before() {
         eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
         let m = machine("stale");
         let wrote = table(&[30521, 30522]);
@@ -195,6 +218,59 @@ mod tests {
         assert!(!file(&m).exists(), "a read writes no floor");
         landed(&m, 31_337, 50, &wrote, AT);
         assert_eq!(height_in_a_new_action(&m, AT + FRESH_SECS + 1, &stuck, &wrote).expect("a head"), 7, "victim: one whose local chain restarted from zero and whose reads would wait out every time");
+        let _ = std::fs::remove_dir_all(&m);
+    }
+
+    #[test]
+    fn a_floor_does_not_run_out_while_the_command_that_began_under_it_waits() {
+        eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let m = machine("own-wait");
+        let wrote = table(&[30561]);
+        let stuck = Heads(Arc::new(Mutex::new(vec![(30561, 49, 0)])));
+        landed(&m, 31_337, 50, &wrote, AT);
+        for waited in [0, 61, FRESH_SECS + 1, 3 * FRESH_SECS] {
+            let f = height_asked_at(&m, AT + 5, AT + 5 + waited, &stuck, &wrote).expect_err("victim: one who reads the balance after a transfer and, once the command has waited two minutes, is answered the state before it as read");
+            assert!(f.detail().starts_with("behind"), "{waited}: {}", f.detail());
+        }
+        landed(&m, 31_337, 51, &wrote, AT + 100);
+        assert!(height_asked_at(&m, AT + 5, AT + 101, &stuck, &wrote).is_err(), "what landed after the command began holds it too");
+        assert_eq!(height_asked_at(&m, AT + 5, AT + 99, &stuck, &wrote).expect("a head"), 49, "a floor kept in the future, the clock set back since, holds nothing");
+        let _ = std::fs::remove_dir_all(&m);
+    }
+
+    #[test]
+    fn a_node_elsewhere_is_held_for_a_day_and_one_nearby_for_two_minutes() {
+        eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let m = machine("elsewhere");
+        let far = Table::new(31_337, vec!["https://eth.node.example:30571".into()]).expect("a table");
+        let _ = far.chain.set(31_337);
+        let stuck = Heads(Arc::new(Mutex::new(vec![(30571, 49, 0)])));
+        landed(&m, 31_337, 50, &far, AT);
+        for after in [FRESH_SECS + 1, FAR_SECS] {
+            assert!(height_in_a_new_action(&m, AT + after, &stuck, &far).is_err(), "victim: one whose node is stuck for longer than two minutes, {after}: the next command answers the balance before the transfer");
+        }
+        assert_eq!(height_in_a_new_action(&m, AT + FAR_SECS + 1, &stuck, &far).expect("a head"), 49, "victim: one on a public test chain that was started again, refused for good");
+        landed(&m, 10, 9, &table(&[30572]), AT + FRESH_SECS + 1);
+        assert_eq!(read(&m).rows.len(), 2, "a landing on another chain drops no floor still held");
+        let _ = std::fs::remove_dir_all(&m);
+    }
+
+    #[test]
+    fn a_node_taken_on_after_the_landing_is_held_for_two_minutes_unless_it_is_nearby() {
+        eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let m = machine("taken-on");
+        let far = |on: u64, port: u16| {
+            let t = Table::new(on, vec![format!("https://eth.other.example:{port}")]).expect("a table");
+            let _ = t.chain.set(on);
+            t
+        };
+        landed(&m, 31_337, 50, &far(31_337, 30581), AT);
+        let behind = Heads(Arc::new(Mutex::new(vec![(30582, 49, 0), (30583, 49, 0)])));
+        let h = |after: u64, t: &Table| height_in_a_new_action(&m, AT + after, &behind, t);
+        let f = h(5, &far(31_337, 30582)).expect_err("victim: one who sent, changed a slow node for another and is answered the balance before the transfer as read");
+        assert!(f.detail().starts_with("behind") && f.detail().contains("50"), "{}", f.detail());
+        assert_eq!(h(FRESH_SECS + 1, &far(31_337, 30582)).expect("a head"), 49, "victim: one who took on a node of a test chain with this number, refused for a day");
+        assert_eq!(h(5, &table(&[30583])).expect("a head"), 49, "a chain on this machine with the same number is another chain");
         let _ = std::fs::remove_dir_all(&m);
     }
 

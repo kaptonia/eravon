@@ -255,7 +255,7 @@ impl Book {
     pub fn land(&mut self, id: &str, row: Delivery) {
         let mut ds = self.deliveries(id);
         match ds.iter_mut().find(|d| d.same_seat(&row)) {
-            Some(d) if d.state == RECEIVED && row.state == DELIVERED => {}
+            Some(d) if (d.state == RECEIVED && row.state == DELIVERED) || (d.done() && !row.done()) => {}
             Some(d) => *d = row,
             None => ds.push(row),
         }
@@ -812,34 +812,16 @@ fn upload_first(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, set: &Set, me:
 
 #[allow(clippy::too_many_arguments)]
 fn reach_rows(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, e: &Stored, m: &Members, me: &Me, pick: &dyn Fn(&Delivery) -> bool, own: Option<Vec<String>>, fan: &dyn Fan) -> Result<Book, Said> {
-    let b = book_of(h, owner, c)?;
-    let rows = b.deliveries(id);
     let mut todo: Vec<Delivery> = Vec::new();
-    let mut settled: Vec<Delivery> = Vec::new();
-    for r in rows.iter().filter(|r| pick(r)) {
-        match seat_member(m, r) {
-            Some(x) if closed_out(&b, &x.address) => {
-                let mut d = row(m, x, CLOSED);
-                d.seat = r.seat.clone();
-                settled.push(d);
-            }
-            Some(x) => {
-                let mut d = row(m, x, SENDING);
-                d.seat = r.seat.clone();
-                todo.push(d);
-            }
-            None => {
-                let mut d = r.clone();
-                d.state = STOPPED.into();
-                d.why = Some(WHY_JUDGE_CHANGED.into());
-                settled.push(d);
+    settle_rows(h, owner, c, id, |b| {
+        let (due, mut ds): (Vec<Delivery>, Vec<Delivery>) = b.deliveries(id).into_iter().partition(|r| pick(r));
+        for r in due {
+            match seat_member(m, &r) {
+                Some(x) if closed_out(b, &x.address) => ds.push(Delivery { seat: r.seat.clone(), ..row(m, x, CLOSED) }),
+                Some(x) => todo.push(Delivery { seat: r.seat.clone(), ..row(m, x, SENDING) }),
+                None => ds.push(Delivery { state: STOPPED.into(), why: Some(WHY_JUDGE_CHANGED.into()), ..r }),
             }
         }
-    }
-    let replaced: Vec<Delivery> = rows.iter().filter(|r| pick(r)).cloned().collect();
-    settle_rows(h, owner, c, id, |b| {
-        let mut ds: Vec<Delivery> = b.deliveries(id).into_iter().filter(|d| !replaced.iter().any(|r| r == d)).collect();
-        ds.extend(settled.iter().cloned());
         ds.extend(todo.iter().cloned());
         b.set_deliveries(id, ds);
     })?;
@@ -1423,6 +1405,17 @@ pub fn live_filter(keys: &[[u8; 32]], since: u64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{Book, Mine};
+
+    #[test]
+    fn one_who_has_the_letter_is_not_taken_for_one_still_owed_by_a_try_that_ran_beside() {
+        let row = |state: &str| super::Delivery { address: "0x0b".into(), seat: "seller".into(), state: state.into(), why: None, stands_for: String::new() };
+        let mut b = Book::default();
+        b.set_deliveries("m", vec![row(super::SENDING)]);
+        b.land("m", row(super::DELIVERED));
+        b.land("m", row(super::FAILED));
+        assert_eq!(b.deliveries("m"), vec![row(super::DELIVERED)], "victim: a sender told a letter the other party holds was not delivered, and sending it again for ever");
+        assert!(!b.sending("m"));
+    }
 
     #[test]
     fn a_station_mark_moves_only_when_that_station_answered() {

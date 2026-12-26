@@ -274,7 +274,8 @@ pub fn land_link(sh: &mut crate::house::shell::Shell, data: &str, text: &str, d:
 pub fn deposit_gap(why: &str) -> Option<(String, String, String)> {
     let (who, rest) = why.split_once(" 上有 ")?;
     let (have, need) = rest.split_once(",这一笔要 ")?;
-    Some((who.trim().to_string(), have.trim().to_string(), need.trim().to_string()))
+    let vault = who.rsplit(':').next().unwrap_or(who);
+    Some((vault.trim().to_string(), have.trim().to_string(), need.trim().to_string()))
 }
 
 #[cfg(test)]
@@ -283,6 +284,7 @@ mod gap_tests {
     fn a_deposit_shortfall_names_the_vault_and_the_gap() {
         let why = "0x1850000000000000000000000000000000000001 上有 0 WETH,这一笔要 0.000006 WETH";
         assert_eq!(super::deposit_gap(why), Some(("0x1850000000000000000000000000000000000001".into(), "0 WETH".into(), "0.000006 WETH".into())));
+        assert_eq!(super::deposit_gap(&format!("funds:{why}")).map(|g| g.0).as_deref(), Some("0x1850000000000000000000000000000000000001"), "victim: a buyer shown the name of a check where the vault's address belongs");
         assert_eq!(super::deposit_gap("授权了 0 WETH,这一步要 1 WETH"), None);
         assert_eq!(super::deposit_gap("未绑定"), None);
     }

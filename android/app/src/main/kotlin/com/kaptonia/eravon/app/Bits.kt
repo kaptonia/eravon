@@ -4,18 +4,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,15 +45,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -101,7 +106,7 @@ fun Head(text: String, tags: List<Pair<String, String>> = emptyList(), trailing:
     }
 }
 
-fun longValue(v: String): Boolean = v.length > 14 || v.contains('\n')
+fun longValue(v: String): Boolean = v.count { it != '\u2068' && it != '\u2069' } > 14 || v.contains('\n')
 
 @Composable
 fun Kv(k: String, v: String, mono: Boolean = false, quiet: Boolean = false, copy: String? = null, onClick: (() -> Unit)? = null, act: MainActivity? = null, chevron: Boolean = false, sub: String = "", stacked: Boolean? = null) {
@@ -121,9 +126,9 @@ fun Kv(k: String, v: String, mono: Boolean = false, quiet: Boolean = false, copy
                 value(TextAlign.Start)
             }
         } else {
-            Text(k, fontSize = 16.sp, lineHeight = 24.sp, color = MaterialTheme.colorScheme.onSurface)
+            Text(k, fontSize = 16.sp, lineHeight = 24.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) { value(TextAlign.End) }
+            Column(horizontalAlignment = Alignment.End) { value(TextAlign.End) }
         }
         if (copy != null && act != null) {
             IconButton(onClick = { act.copy(copy) }, modifier = Modifier.padding(start = 8.dp).size(40.dp)) { Icon(Sym.contentCopy, contentDescription = w("OrdersCopy"), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -258,8 +263,8 @@ fun Divided(n: Int, item: @Composable (Int) -> Unit) {
 fun Spin(size: Int = 20, stroke: Int = 2) = CircularProgressIndicator(Modifier.size(size.dp), strokeWidth = stroke.dp)
 
 @Composable
-fun BusyButton(busy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
-    Button(onClick = onClick, enabled = enabled && !busy, modifier = modifier) {
+fun BusyButton(busy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, pad: PaddingValues = ButtonDefaults.ContentPadding, content: @Composable RowScope.() -> Unit) {
+    Button(onClick = onClick, enabled = enabled && !busy, contentPadding = pad, modifier = modifier) {
         if (busy) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
             Spacer(Modifier.width(8.dp))
@@ -278,18 +283,23 @@ fun BotBar(hint: String? = null, content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
+fun KeyLabel(label: String, size: Int = 16) = Text(label, fontSize = size.sp, lineHeight = (size + 4).sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+private val KEY_PAD = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+
+@Composable
 fun RowScope.MainKey(label: String, onClick: () -> Unit, enabled: Boolean = true, busy: Boolean = false) {
-    BusyButton(busy, onClick, enabled = enabled, modifier = Modifier.weight(1f).height(48.dp)) { Text(label, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    BusyButton(busy, onClick, enabled = enabled, modifier = Modifier.weight(1f).heightIn(min = 48.dp), pad = KEY_PAD) { KeyLabel(label) }
 }
 
 @Composable
 fun RowScope.SubKey(label: String, onClick: () -> Unit, enabled: Boolean = true, icon: ImageVector? = null) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.weight(1f).height(48.dp)) {
+    OutlinedButton(onClick = onClick, enabled = enabled, contentPadding = KEY_PAD, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(label, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        KeyLabel(label)
     }
 }
 
@@ -373,9 +383,9 @@ fun SheetKv(k: String, v: String, mono: Boolean = false, sub: String = "") {
         }
     } else {
         Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(k, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(k, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(16.dp))
-            Selectable(Modifier.weight(1f)) { Text(v, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = if (mono) FontFamily.Monospace else null, textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth()) }
+            Selectable { Text(v, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = if (mono) FontFamily.Monospace else null, textAlign = TextAlign.End) }
         }
     }
 }
@@ -442,10 +452,14 @@ fun Prose(text: String, mono: Boolean = false) {
     }
 }
 
-fun splitAmount(shown: String): Pair<String, String> {
+fun splitAmount(told: String): Pair<String, String> {
+    val shown = told.filter { it != '\u2068' && it != '\u2069' }
     val at = shown.lastIndexOf(' ')
     return if (at > 0) shown.substring(0, at) to shown.substring(at + 1) else shown to ""
 }
+
+@Composable
+fun LeftToRight(content: @Composable () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, content = content)
 
 @Composable
 fun BigAmount(shown: String, size: Int = 32) {
@@ -470,7 +484,7 @@ fun Timeline(rows: List<Pair<String, String>>) {
         rows.forEachIndexed { i, (name, at) ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 Box(Modifier.width(24.dp).fillMaxHeight().drawBehind {
-                    val c = Offset(11.dp.toPx(), 12.dp.toPx())
+                    val c = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - 11.dp.toPx() else 11.dp.toPx(), 12.dp.toPx())
                     if (i == 0) drawCircle(dot, 5.dp.toPx(), c) else drawCircle(ring, 4.dp.toPx(), c, style = Stroke(2.dp.toPx()))
                     if (i < rows.lastIndex) drawLine(line, Offset(c.x, 22.dp.toPx()), Offset(c.x, size.height + 4.dp.toPx()), 1.dp.toPx())
                 })

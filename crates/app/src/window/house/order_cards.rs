@@ -28,9 +28,9 @@ impl Win {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let said = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.said.clone());
         let Some(c) = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.open.card.clone()) else { return };
-        let order = self.shell.desk.sh.seller.orders.as_ref().and_then(|o| o.order.clone());
-        let m = |x: &str| crate::house::orders::money_tip(crate::house::coin::home(&self.shell.settings), lang, order.as_ref(), x);
-        let full = |x: &str| format!("{} · {x}", crate::house::orders::money(crate::house::coin::home(&self.shell.settings), lang, order.as_ref(), x));
+        let (order, chain) = self.shell.desk.sh.seller.orders.as_ref().map(|o| (o.order.clone(), o.chain())).unwrap_or_default();
+        let m = |x: &str| crate::house::orders::money_tip(chain, lang, order.as_ref(), x);
+        let full = |x: &str| format!("{} · {x}", crate::house::orders::money(chain, lang, order.as_ref(), x));
         let lf_back = !c.lf_back.trim_start_matches('0').is_empty();
         let (_, send, close) = Self::sheet_with(ctx, "orders-refund", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, &t(crate::house::i18n::Key::OrdersCardTitle), "");
@@ -333,5 +333,69 @@ mod pct {
         assert_eq!(super::pct_to_bps("1.234"), None);
         assert_eq!(super::bps_to_pct("1250"), "12.5");
         assert_eq!(super::bps_to_pct("10000"), "100");
+    }
+}
+
+#[cfg(test)]
+pub(super) mod drawn_tests {
+    use super::super::super::{fresh_win, Typed, Ux, Win};
+    use crate::house::orders::{CardView, Open, Orders};
+    use crate::shell::Shell;
+    use eravon_ui::egui;
+
+    pub(crate) fn drawn(sh: Shell, mut draw: impl FnMut(&mut Win, &egui::Context)) -> String {
+        fn into(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| into(s, out)),
+                egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let mut w = fresh_win(sh, Typed::default(), Ux::default());
+        let mut words = Vec::new();
+        for i in 0..20 {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 760.0))), time: Some(f64::from(i) * 0.1), ..Default::default() };
+            let out = ctx.run_ui(raw, |ui| draw(&mut w, ui.ctx()));
+            words.clear();
+            out.shapes.iter().for_each(|c| into(&c.shape, &mut words));
+        }
+        words.join("\n")
+    }
+
+    #[test]
+    fn a_refund_on_another_chain_names_its_coin_as_that_chain_does() {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::find(), missing: Vec::new() });
+        let base = eravon_literals::constants::network_of(84_532).expect("Base Sepolia is a chain of the table");
+        let usdc = eravon_vault::tokens::on_chain(&crate::house::coin::rows(), base.chain_id).into_iter().find(|t| t.label == "USDC").expect("its USDC").address;
+        let o = eravon_watch::order::Order {
+            id: "o1".into(),
+            case_id: String::new(),
+            instance: "0x00000000000000000000000000000000000000b1".into(),
+            buyer_key: String::new(),
+            buyer_payout: String::new(),
+            verdict: String::new(),
+            token: usdc,
+            need: "1200000".into(),
+            open_by: 0,
+            candidate: 0,
+            expiry: 0,
+            state: eravon_watch::order::State::Deployed,
+            balance: String::new(),
+            gap: String::new(),
+            note: String::new(),
+            notice: String::new(),
+            notice_at: 0,
+            deploy_tx: String::new(),
+            expire_tx: String::new(),
+            source: "paste".into(),
+            opened: 0,
+            extra: vec![(eravon_watch::units::FIELD.to_string(), "6".to_string())],
+        };
+        let card = CardView { amount: "1200000".into(), accepted: true, judge_fee: "50000".into(), to_buyer: "1200000".into(), bond_back: "60000".into(), lf_back: "0".into() };
+        sh.desk.sh.seller.orders = Some(Orders { sel_chain: Some(base.chain_id), order: Some(o), open: Open { card: Some(card), ..Open::default() }, ..Orders::default() });
+        let said = drawn(sh, |w, ctx| w.refund_card(ctx));
+        assert!(said.contains("1.2") && said.contains("USDC") && !said.contains(crate::lang::units(crate::lang::Lang::Zh).unlisted) && !said.contains(crate::lang::units(crate::lang::Lang::En).unlisted), "victim: a seller confirming a refund of a coin the card does not know: {said}");
     }
 }

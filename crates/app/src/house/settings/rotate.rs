@@ -37,6 +37,8 @@ pub struct RotView {
     pub local: Vec<eravon_store::vault::Seat>,
     pub used: Vec<eravon_store::vault::Seat>,
     pub vaults: Vec<(u64, String)>,
+    pub allowance_gone: Vec<u64>,
+    pub allowance_unread: Vec<u64>,
     pub goods_left: bool,
 }
 
@@ -185,6 +187,12 @@ impl RotView {
         for f in funds {
             let on: Vec<String> = self.vaults.iter().filter(|(_, x)| x == f).map(|(c, _)| name(*c)).collect();
             out.push(crate::house::i18n::filln_in(lang, Key::IdRotateVault, &[&eravon_orders::table::short(f), &on.join(&crate::house::i18n::get(lang, Key::ListJoin).0)]));
+        }
+        for (key, chains) in [(Key::IdRotateAllow, &self.allowance_gone), (Key::IdRotateAllowUnread, &self.allowance_unread)] {
+            if !chains.is_empty() {
+                let on: Vec<String> = chains.iter().map(|c| name(*c)).collect();
+                out.push(crate::house::i18n::filln_in(lang, key, &[&on.join(&crate::house::i18n::get(lang, Key::ListJoin).0)]));
+            }
         }
         if self.goods_left {
             out.push(crate::house::i18n::get(lang, Key::IdRotateGoods).0);
@@ -340,6 +348,13 @@ impl Settings {
             backup_again: d.backup_again,
             left_on: left_on.clone(),
             vaults: d.funds.iter().map(|(c, f, _)| (*c, f.clone())).collect(),
+            allowance_gone: d.allowance_gone.iter().map(|(c, _)| *c).fold(Vec::new(), |mut on, c| {
+                if !on.contains(&c) {
+                    on.push(c);
+                }
+                on
+            }),
+            allowance_unread: d.allowance_unread.clone(),
             goods_left,
             ..RotView::default()
         }));
@@ -370,6 +385,11 @@ mod tests {
             assert!(said[0].contains("chain-1") && said[0].contains("chain-10") && said[0].contains(&eravon_orders::table::short(vault)), "victim: a seller whose new goods nobody can pay for and who is not told the vault has to register the new key: {said:?}");
         }
         assert!(RotView::default().after_lines(Lang::Zh, &|c| c.to_string()).is_empty(), "nothing to say, nothing said");
+        let v = RotView { allowance_gone: vec![1, 10], allowance_unread: vec![8453], ..RotView::default() };
+        for lang in [Lang::Zh, Lang::En] {
+            let said = v.after_lines(lang, &|c| format!("chain-{c}"));
+            assert!(said.len() == 2 && said[0].contains("chain-1") && said[0].contains("chain-10") && said[1].contains("chain-8453"), "victim: a seller who changed a key and learns at the next order that no deposit can be pulled: {said:?}");
+        }
     }
 
     #[test]

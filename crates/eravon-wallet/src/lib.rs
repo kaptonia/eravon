@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod ahead;
 pub mod balance;
 pub mod cross;
 pub mod fault;

@@ -4,6 +4,7 @@ pub mod handset;
 pub mod act;
 pub mod addrbook;
 pub mod approve;
+pub mod ahead;
 pub mod audits;
 pub mod forms;
 pub mod drive;
@@ -60,6 +61,8 @@ pub mod sync;
 pub mod text;
 pub mod vocab;
 pub mod wallet;
+pub mod consent;
+pub mod receipt_link;
 pub mod web;
 
 #[macro_export]

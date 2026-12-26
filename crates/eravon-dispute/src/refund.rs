@@ -136,7 +136,7 @@ pub fn settling(w: &Wire<'_>, instance: &str, token: &str, amount: &U256, due: D
 pub const CLAIMED: u64 = 2;
 
 pub fn dispute_open(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<(), Why> {
-    let v = crate::view::case(w, instance, case_id, 0)?;
+    let v = crate::view::case_now(w, instance, case_id)?;
     let now = a1::precheck::chain_now(w.t, w.table).map_err(a1w)?;
     if v.phase != CLAIMED || now > v.window_end {
         return Err(why("E_DISPUTE_WINDOW", format!("申请退款只在待确认期内(已申报交付、T2 至 {} 前);现在阶段 {},链上时刻 {now}", v.window_end, v.phase)));

@@ -39,7 +39,7 @@ pub fn family_said_started(sh: &mut Shell, a: crate::action::Action) -> crate::a
 
 pub(crate) fn said_as_family(sh: &mut Shell, got: crate::action::Applied) -> crate::action::Applied {
     if let crate::action::Applied::Trouble(f) = &got {
-        sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: f.human().to_string(), next: f.next().to_string(), detail: Some(f.shown()) });
+        sh.desk.sh.toast(crate::house::shell::Toast::of_fault(f));
     }
     got
 }

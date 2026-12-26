@@ -30,6 +30,8 @@ pub enum Landed {
     ChainChecked(Box<crate::action::chain::Checked>),
     SyncOn(u64, String, Option<Box<crate::house::sync::Tick>>, Option<eravon_chain::fault::Fault>, bool),
     Post(Box<crate::house::post::page::Done>),
+    Consent(Box<crate::house::consent::Got>),
+    Receipt(Box<crate::house::receipt_link::Got>),
     For(crate::house::slip::Slip, Box<Landed>),
 }
 
@@ -55,6 +57,8 @@ impl std::fmt::Debug for Landed {
             Landed::FirstSeat(..) => "first-seat",
             Landed::FirstPayout(_) => "first-payout",
             Landed::Direct(..) => "direct",
+            Landed::Consent(_) => "consent",
+            Landed::Receipt(_) => "receipt",
             Landed::ChainChecked(_) => "chain-checked",
             Landed::SyncOn(..) => "sync-on",
             Landed::For(_, own) => return own.fmt(f),
@@ -92,6 +96,8 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
             sh.site_done(site, ok);
             crate::house::exec::post::next_queued(sh);
         }
+        Landed::Consent(g) => crate::house::consent::land(sh, *g, stale),
+        Landed::Receipt(g) => crate::house::receipt_link::land(sh, *g),
         Landed::SyncOn(..) if stale => {}
         Landed::SyncOn(chain, name, tick, fault, late) => land_sync_on(sh, chain, &name, tick, fault, late),
         Landed::FirstSeat(seat, got) => crate::house::exec::first::land_seat(sh, seat, got),
@@ -267,7 +273,10 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
             }
             sh.desk.flush();
         }
-        Landed::PayLink(pl) => land_paylink(sh, kind, *pl, stale, site, act, failed),
+        Landed::PayLink(pl) => {
+            land_paylink(sh, kind, *pl, stale, site, act, failed);
+            crate::house::exec::resumed_pay(sh);
+        }
         Landed::Bo(b) => {
             if stale {
                 if kind != Kind::BoRead && kind.page_of() == Kind::Bo && sh.desk.bo_opening.is_some() {
@@ -391,6 +400,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                 sh.spawn_bhome();
                 sh.spawn_home();
             }
+            crate::house::exec::resume_ahead(sh);
             sh.desk.flush();
         }
         Landed::Book(b) => {

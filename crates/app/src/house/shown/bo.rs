@@ -218,10 +218,10 @@ pub fn dispute_rows(r: Option<&BRow>, d: &Out, lang: Lang) -> Option<Vec<(String
     ])
 }
 
-pub fn record_rows(d: &Out) -> (Vec<(u64, String, String)>, String) {
+pub fn record_rows(d: &Out, lang: Lang) -> (Vec<(u64, String, String)>, String) {
     let marks: Vec<(u64, String, String)> = match d {
         Out::O(m) => match m.iter().find(|(k, _)| *k == "record").map(|(_, v)| v) {
-            Some(Out::A(v)) => v.iter().map(|x| (pick(x, &["at"]).parse::<u64>().unwrap_or(0), pick(x, &["say"]), pick(x, &["tx"]))).collect(),
+            Some(Out::A(v)) => v.iter().map(|x| (pick(x, &["at"]).parse::<u64>().unwrap_or(0), crate::house::i18n::library(lang, &pick(x, &["say"])), pick(x, &["tx"]))).collect(),
             _ => Vec::new(),
         },
         _ => Vec::new(),
@@ -631,7 +631,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
         Some(Err(e)) => obj(vec![("said", said(lang, e))]),
         None => Out::Null,
     }));
-    let (rec, failed) = record_rows(&d);
+    let (rec, failed) = record_rows(&d, lang);
     let rec: Vec<(String, String)> = rec.into_iter().map(|(at, say, _)| (super::figure::short_at(at), say)).collect();
     m.push(("record", obj(vec![("empty", s(if failed.is_empty() { w(lang, Key::BoRecordNone) } else { failed })), ("rows", rows_out(&rec))])));
     let (fee, split) = fee_rows(r, &d, lang);

@@ -1,5 +1,9 @@
+use super::underway::{self, Held, Sealed};
 use super::No;
+use crate::fault::R;
 use crate::shared::Wire;
+use eravon::json::Value;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Direct {
@@ -86,19 +90,45 @@ fn read(machine: &std::path::Path, me: &str, secret: &[u8; 32]) -> Result<Vec<Di
 
 pub const CHAIN_DIR: &str = "sent-direct-chain";
 
-fn chain_at(machine: &std::path::Path, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+enum Bare<'a> {
+    Chain(&'a Path, u64),
+    Tx(&'a str, u64, &'a str),
+}
+
+impl Bare<'_> {
+    fn at(&self, machine: &Path) -> Option<PathBuf> {
+        Some(match self {
+            Bare::Chain(dir, _) => chain_at(machine, dir)?,
+            Bare::Tx(tx, ..) => tx_at(machine, tx),
+        })
+    }
+
+    fn put(&self, machine: &Path) -> Result<(), String> {
+        let at = self.at(machine).ok_or_else(|| machine.display().to_string())?;
+        if let Some(up) = at.parent() {
+            std::fs::create_dir_all(up).map_err(|e| e.to_string())?;
+        }
+        let text = match self {
+            Bare::Chain(_, chain) => chain.to_string(),
+            Bare::Tx(_, nonce, from) => format!("{nonce}\n{}", from.to_ascii_lowercase()),
+        };
+        std::fs::write(&at, text).map_err(|e| e.to_string())
+    }
+}
+
+fn chain_at(machine: &Path, dir: &Path) -> Option<PathBuf> {
     Some(machine.join(CHAIN_DIR).join(dir.file_name()?))
 }
 
+fn tx_at(machine: &Path, tx: &str) -> PathBuf {
+    machine.join(TX_DIR).join(tx.trim().to_ascii_lowercase())
+}
+
 pub fn note_chain(machine: &std::path::Path, dir: &std::path::Path, chain: u64) -> Result<(), String> {
-    let at = chain_at(machine, dir).ok_or_else(|| dir.display().to_string())?;
     if chain_of(machine, dir) == Some(chain) {
         return Ok(());
     }
-    if let Some(up) = at.parent() {
-        std::fs::create_dir_all(up).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&at, chain.to_string()).map_err(|e| e.to_string())
+    Bare::Chain(dir, chain).put(machine)
 }
 
 pub fn chain_of(machine: &std::path::Path, dir: &std::path::Path) -> Option<u64> {
@@ -117,31 +147,205 @@ pub struct Call {
     pub value: String,
 }
 
-fn put(at: &std::path::Path, text: &str) -> Result<(), String> {
-    if let Some(up) = at.parent() {
-        std::fs::create_dir_all(up).map_err(|e| e.to_string())?;
+type Handed = (u64, String);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Kept {
+    call: Call,
+    sent: Vec<Handed>,
+}
+
+impl Kept {
+    fn bytes(&self) -> Vec<u8> {
+        let s = |v: &str| Value::Str(v.to_string());
+        eravon::json::canon_bytes(&Value::Obj(vec![
+            ("data".to_string(), s(&eravon::hexfmt::encode(&self.call.data))),
+            ("sent".to_string(), Value::Arr(self.sent.iter().map(|(n, tx)| Value::Arr(vec![s(&n.to_string()), s(tx)])).collect())),
+            ("to".to_string(), s(&self.call.to)),
+            ("value".to_string(), s(&self.call.value)),
+        ]))
     }
-    std::fs::write(at, text).map_err(|e| e.to_string())
+
+    fn of_bytes(b: &[u8]) -> Option<Kept> {
+        let Ok(v) = eravon::json::parse(b) else { return Kept::of_lines(std::str::from_utf8(b).ok()?) };
+        let g = |k: &str| v.member(k).and_then(|x| x.as_str());
+        let row = |x: &Value| -> Option<Handed> {
+            match x.as_arr()?.as_slice() {
+                [n, tx] => Some((n.as_str()?.parse().ok()?, tx.as_str()?.to_string())),
+                _ => None,
+            }
+        };
+        let sent = v.member("sent")?.as_arr()?.iter().map(row).collect::<Option<Vec<_>>>()?;
+        Some(Kept { call: Call { to: g("to")?.to_string(), data: eravon::hexfmt::decode(g("data")?)?, value: g("value")?.to_string() }, sent })
+    }
+
+    fn of_lines(text: &str) -> Option<Kept> {
+        let mut l = text.lines();
+        let (to, data, value) = (l.next()?.to_string(), eravon::hexfmt::decode(l.next()?)?, l.next()?.to_string());
+        Some(Kept { call: Call { to, data, value }, sent: Vec::new() })
+    }
+
+    fn held(at: &Path) -> R<Held> {
+        underway::held(at, |b| Kept::of_bytes(b).is_some())
+    }
 }
 
-pub fn note_call(machine: &std::path::Path, dir: &std::path::Path, call: &Call) -> Result<(), String> {
-    let name = dir.file_name().ok_or_else(|| dir.display().to_string())?;
-    put(&machine.join(CALL_DIR).join(name), &format!("{}\n{}\n{}", call.to, eravon::hexfmt::encode(&call.data), call.value))
+fn call_at(machine: &Path, dir: &Path) -> Option<PathBuf> {
+    Some(machine.join(CALL_DIR).join(dir.file_name()?))
 }
 
-pub fn call_of(machine: &std::path::Path, dir: &std::path::Path) -> Option<Call> {
-    let text = std::fs::read_to_string(machine.join(CALL_DIR).join(dir.file_name()?)).ok()?;
-    let mut l = text.lines();
-    let (to, data, value) = (l.next()?.to_string(), eravon::hexfmt::decode(l.next()?)?, l.next()?.to_string());
-    Some(Call { to, data, value })
+pub struct Keeps {
+    at: PathBuf,
+    call: Call,
+}
+
+impl Keeps {
+    pub fn of(machine: &Path, dir: &Path, call: Call) -> Result<Keeps, String> {
+        Ok(Keeps { at: call_at(machine, dir).ok_or_else(|| dir.display().to_string())?, call })
+    }
+
+    pub fn sealed(&self, sent: Vec<Handed>) -> R<Sealed> {
+        underway::sealed(&self.at, &Kept { call: self.call.clone(), sent }.bytes())
+    }
+}
+
+pub fn call_of(machine: &Path, dir: &Path) -> Result<Option<Call>, No> {
+    let Some(at) = call_at(machine, dir) else { return Ok(None) };
+    match Kept::held(&at).map_err(io)? {
+        Held::Plain(b) | Held::Open(b) => Ok(Kept::of_bytes(&b).map(|k| k.call)),
+        Held::Absent | Held::Unread => Ok(None),
+        Held::Locked => Err(No::new(underway::LOCKED, vec![at.display().to_string()])),
+    }
+}
+
+pub fn tidy(machine: &Path, dir: &Path, seal: &eravon_send::sent::Seal) {
+    if let (Some(at), Ok([])) = (call_at(machine, dir), eravon_send::sent::records(dir, seal).as_deref()) {
+        let _ = std::fs::remove_file(at);
+    }
+}
+
+pub fn call_landed(tx: &str) {
+    let Ok(machine) = eravon_store::writer::machine_dir() else { return };
+    for at in within(&machine.join(CALL_DIR)) {
+        let Ok(Held::Plain(b) | Held::Open(b)) = Kept::held(&at) else { continue };
+        let Some(mut kept) = Kept::of_bytes(&b) else { continue };
+        let Some(nonce) = kept.sent.iter().find(|(_, t)| t.eq_ignore_ascii_case(tx)).map(|(n, _)| *n) else { continue };
+        kept.sent.retain(|(n, _)| *n != nonce);
+        if kept.sent.is_empty() {
+            let _ = std::fs::remove_file(&at);
+        } else {
+            let _ = underway::sealed(&at, &kept.bytes()).and_then(|s| s.land());
+        }
+    }
+}
+
+fn within(dir: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.path()).collect();
+    all.sort();
+    all
+}
+
+type Keys = Vec<(String, Option<[u8; 32]>)>;
+
+fn keys_here(data: &str) -> Option<Keys> {
+    let mut out = Keys::new();
+    for i in eravon_vault::vault::read(data).ok()?.identities {
+        for k in eravon_vault::store::keys_of(data, &i.address).ok()? {
+            if out.iter().any(|(a, _)| a.eq_ignore_ascii_case(&k)) {
+                continue;
+            }
+            match eravon_vault::vault::open_key(data, &k) {
+                Err(eravon_vault::vfault::Fault::Locked) => return None,
+                got => out.push((k, got.ok())),
+            }
+        }
+    }
+    Some(out)
+}
+
+fn in_words(b: &[u8]) -> Option<Value> {
+    eravon::json::parse(b).ok()
+}
+
+pub fn put_in_order(data: &str) {
+    if !underway::SEALS {
+        return;
+    }
+    let Ok(machine) = eravon_store::writer::machine_dir() else { return };
+    let root = machine.join(eravon_send::sent::DIR);
+    let sends: Vec<PathBuf> = within(&root).into_iter().filter(|d| std::fs::read(d.join("0")).is_ok_and(|b| in_words(&b).is_some())).collect();
+    let calls: Vec<(PathBuf, Held)> = within(&machine.join(CALL_DIR)).into_iter().filter_map(|at| Kept::held(&at).ok().map(|h| (at, h))).filter(|(_, h)| matches!(h, Held::Plain(_) | Held::Unread)).collect();
+    if sends.is_empty() && calls.is_empty() {
+        return;
+    }
+    let Some(mut keys) = keys_here(data) else { return };
+    sends.iter().for_each(|dir| rows_in_order(dir, &keys));
+    calls.into_iter().for_each(|(at, held)| call_in_order(&root, &at, held, &keys));
+    keys.iter_mut().filter_map(|(_, k)| k.as_mut()).for_each(|k| eravon_os::wipe(k));
+}
+
+fn rows_in_order(dir: &Path, keys: &Keys) {
+    use eravon_send::sent;
+    let rows = within(dir);
+    if standing(dir, keys).is_some_and(|r| r.is_empty()) {
+        return cleared(dir, rows);
+    }
+    let plain: Vec<(&PathBuf, Vec<u8>, Value)> = rows.iter().filter_map(|at| std::fs::read(at).ok().and_then(|b| in_words(&b).map(|v| (at, b, v)))).collect();
+    let from = |v: &Value| v.member("from").and_then(|x| x.as_str()).map(str::to_string);
+    let Some(secret) = plain.iter().filter_map(|(_, _, v)| from(v)).find_map(|f| secret_of(keys, &f)) else { return };
+    let seal = sent::Seal::of(secret, dir);
+    let mut key = [0u8; 32];
+    let name = |at: &Path| at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if eravon_seal::crypto::hkdf_sha256(secret, &[sent::SEAL_INFO.as_bytes(), name(dir).as_bytes()].concat(), &mut key) {
+        for (at, b, _) in &plain {
+            if let Some(s) = underway::sealed_by(&key, at, b).ok().filter(|s| seal.open(&name(at), s.bytes()).as_ref() == Some(b)) {
+                let _ = s.land();
+            }
+        }
+    }
+    eravon_os::wipe(&mut key);
+}
+
+fn cleared(dir: &Path, mut rows: Vec<PathBuf>) {
+    rows.sort_by_key(|at| at.file_name().and_then(|n| n.to_string_lossy().parse::<u64>().ok()));
+    for at in rows {
+        let _ = std::fs::remove_file(at);
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+fn secret_of<'a>(keys: &'a Keys, address: &str) -> Option<&'a [u8; 32]> {
+    keys.iter().find(|(a, _)| a.eq_ignore_ascii_case(address)).and_then(|(_, s)| s.as_ref())
+}
+
+fn standing(dir: &Path, keys: &Keys) -> Option<Vec<eravon_send::sent::Rec>> {
+    use eravon_send::sent;
+    if matches!(dir.try_exists(), Ok(false)) {
+        return Some(Vec::new());
+    }
+    let recs = keys.iter().filter_map(|(_, s)| s.as_ref()).find_map(|s| sent::records(dir, &sent::Seal::of(s, dir)).ok())?;
+    let sealed = || within(dir).iter().any(|at| std::fs::read(at).is_ok_and(|b| in_words(&b).is_none()));
+    (recs.is_empty() || recs.iter().any(|r| secret_of(keys, &r.carried.from).is_some()) || sealed()).then_some(recs)
+}
+
+fn call_in_order(root: &Path, at: &Path, held: Held, keys: &Keys) {
+    let Some(recs) = at.file_name().and_then(|n| standing(&root.join(n), keys)) else { return };
+    if recs.is_empty() {
+        let _ = std::fs::remove_file(at);
+    } else if let Held::Plain(b) = held
+        && let Some(mut kept) = Kept::of_bytes(&b)
+    {
+        kept.sent = recs.iter().map(|r| (r.nonce, r.tx_hex())).collect();
+        let _ = underway::sealed(at, &kept.bytes()).and_then(|s| s.land());
+    }
 }
 
 pub fn note_tx(machine: &std::path::Path, tx: &str, nonce: u64, from: &str) -> Result<(), String> {
-    put(&machine.join(TX_DIR).join(tx.trim().to_ascii_lowercase()), &format!("{nonce}\n{}", from.to_ascii_lowercase()))
+    Bare::Tx(tx, nonce, from).put(machine)
 }
 
 fn tx_of(machine: &std::path::Path, tx: &str) -> Option<(u64, String)> {
-    let text = std::fs::read_to_string(machine.join(TX_DIR).join(tx.trim().to_ascii_lowercase())).ok()?;
+    let text = std::fs::read_to_string(tx_at(machine, tx)).ok()?;
     let mut l = text.lines();
     Some((l.next()?.trim().parse().ok()?, l.next()?.trim().to_string()))
 }
@@ -199,7 +403,16 @@ fn sw(w: &Wire) -> eravon_watch::Wire<'_> {
 
 fn void(dir: &std::path::Path, d: &Direct, secret: &[u8; 32]) -> Result<(), No> {
     let txs = d.txs.iter().map(|t| crate::send::hash_of(t).map(|h| (d.at.nonce, h))).collect::<Result<Vec<_>, _>>().map_err(io)?;
-    eravon_send::sent::void(dir, &eravon_send::sent::Seal::of(secret, dir), &txs).map_err(|e| io(crate::send::record_fault(e)))
+    let seal = eravon_send::sent::Seal::of(secret, dir);
+    eravon_send::sent::void(dir, &seal, &txs).map_err(|e| io(crate::send::record_fault(e)))?;
+    closed(dir, &seal);
+    Ok(())
+}
+
+fn closed(dir: &Path, seal: &eravon_send::sent::Seal) {
+    if let Ok(machine) = eravon_store::writer::machine_dir() {
+        tidy(&machine, dir, seal);
+    }
 }
 
 fn io(e: crate::fault::Fault) -> No {
@@ -212,7 +425,9 @@ pub fn check(w: &Wire, d: &Direct, secret: &[u8; 32], sole: bool) -> Result<Chec
     for tx in &d.txs {
         if let Some(r) = eravon_chain::sending::receipt(&w.t, &w.table, tx).map_err(|e| No::new(e.name(), vec![e.detail()]))? {
             crate::send::landed(w, r.block);
-            eravon_send::sent::done(dir, &eravon_send::sent::Seal::of(secret, dir), &crate::send::hash_of(tx).map_err(io)?).map_err(|e| io(crate::send::record_fault(e)))?;
+            let seal = eravon_send::sent::Seal::of(secret, dir);
+            eravon_send::sent::done(dir, &seal, &crate::send::hash_of(tx).map_err(io)?).map_err(|e| io(crate::send::record_fault(e)))?;
+            closed(dir, &seal);
             return Ok(Checked::Done { tx: tx.clone(), block: r.block, status: r.status });
         }
     }
@@ -236,11 +451,12 @@ fn lost_state(tx: &str) -> Checked {
 
 fn resend_only(w: &Wire, d: &Direct, key: &[u8; 32], sole: bool) -> Result<Checked, No> {
     let machine = eravon_store::writer::machine_dir().map_err(No::store)?;
-    let call = call_of(&machine, std::path::Path::new(&d.dir)).ok_or_else(|| No::new(E_NO_CALL, vec![d.last().to_string()]))?;
+    let call = call_of(&machine, std::path::Path::new(&d.dir))?;
     match check(w, d, key, sole)? {
         Checked::Lost(_) => {}
         other => return Err(No::new(eravon_watch::send::NOT_VOID, vec![d.last().to_string(), other.word().to_string()])),
     }
+    let call = call.ok_or_else(|| No::new(E_NO_CALL, vec![d.last().to_string()]))?;
     let key = *key;
     let sent = crate::send::direct(&|| Ok(key), &crate::send::Opts::default(), w, &d.from, &eravon_standard::call::Call { to: call.to, data: call.data }, &call.value).map_err(io)?;
     Ok(match sent.receipt {

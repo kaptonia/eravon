@@ -31,7 +31,7 @@ pub fn run(a: &Args) -> Answer {
     eravon_literals::misuse::keep_arguments(&argv);
     if crate::deskops::web::by_hand(verb) && !argv.iter().any(|x| x == "--passcode") {
         if let Some(data) = a.one("data") {
-            return crate::desk::ask(&at_the_desktop(&argv, &data));
+            return by_a_person(crate::desk::ask(&at_the_desktop(&argv, &data)));
         }
     }
     let argv = keyed(a, argv);
@@ -41,6 +41,7 @@ pub fn run(a: &Args) -> Answer {
     };
     eravon_literals::trace::entry("eravon", feature, a.verb());
     eravon_scan::evidence::keep_blocks_on_machine();
+    eravon_scan::floor::one_command();
     let mut f = Flags::read(argv.get(1..).unwrap_or_default()).unwrap_or_else(|m| misused(m, &argv));
     f.own_chain = crate::schema::chain_is_own(verb);
     f.pick = crate::schema::pick_of(seat, verb);
@@ -60,6 +61,23 @@ pub fn run(a: &Args) -> Answer {
             None => answer_of(&v),
         },
         Err(m) => misused(m, &argv),
+    }
+}
+
+fn by_a_person(got: Answer) -> Answer {
+    if got.told.as_deref() == Some(out::Said::DoorAlone.text()) { got.telling(crate::deskops::web::by_hand_says().to_string()) } else { got }
+}
+
+#[cfg(test)]
+mod by_hand_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_a_person_confirms_is_not_told_to_drop_a_flag_nobody_wrote() {
+        let refused = |said: out::Said| out::denied(Reason::Desktop, vec![]).telling(said.text().to_string());
+        let told = |said: out::Said| by_a_person(refused(said)).told.unwrap_or_default();
+        assert!(!told(out::Said::DoorAlone).contains("--desktop") && told(out::Said::DoorAlone).contains("--passcode"), "victim: an agent told to leave out --desktop, which it never gave");
+        assert_eq!(told(out::Said::DesktopLocked), out::Said::DesktopLocked.text(), "any other reason is told as it is");
     }
 }
 

@@ -1248,6 +1248,7 @@ impl Shell {
         let _ = self.desk.session.opened();
         let data = self.desk.data.clone();
         crate::notifier::clear_stale(std::path::Path::new(&data));
+        eravon_cli::deskops::direct::put_in_order(&data);
         self.desk.sh.adopt(&data);
         self.moved();
         self.take_addr();
@@ -1336,6 +1337,8 @@ impl Shell {
         crate::house::post::page::locked(crate::house::post::clock(self.desk.clock));
         self.desk.post = crate::house::post::page::Page::default();
         self.desk.web = None;
+        self.desk.web_consent = None;
+        self.desk.receipt = None;
         self.desk.session.lock();
         self.moved();
         self.desk.sh.lock_reads();
@@ -1343,6 +1346,7 @@ impl Shell {
         self.desk.probes.clear();
         self.desk.missed_at = None;
         self.desk.chased.clear();
+        self.desk.ahead_tried.clear();
         self.desk.period_at = None;
         eravon_chain::read::forget_checked();
         crate::house::audits::renew();
@@ -1383,6 +1387,7 @@ impl Shell {
             self.desk.swept_at = now;
         }
         let (signer, field) = (eravon_goods::sign::Signer::of(Some(&self.desk.session), &addr), self.desk.sh.seller.field.clone());
+        let session = self.desk.session.fork();
         let went = self.spawn_orders(Site::Page, false, move |mut cur, t| {
             let key = key.bound(t);
             let tt = *t;
@@ -1395,6 +1400,9 @@ impl Shell {
                 if cur.fresh_for(&addr) && cur.table.is_some() {
                     cur.list_table(&data, &addr);
                 }
+            }
+            if let Some(s) = session.as_ref().ok().filter(|_| key.is_open()).and_then(|x| crate::house::orders::auto_round(x, &data, &addr, now, &key)) {
+                cur.said = Some(s);
             }
             if sweep && let Some(s) = crate::house::seller::relist::period(&data, &addr, now, &field, &signer, &key, sweep) {
                 cur.said = Some(s);
@@ -1599,6 +1607,8 @@ impl Shell {
         if open {
             self.relist_turn();
             self.loading_turn();
+            crate::house::consent::turn(self);
+            crate::house::receipt_link::turn(self);
         }
         self.rotate_list_due();
         if open && self.page_stale() {
@@ -1616,7 +1626,7 @@ impl Shell {
         if self.desk.sync_said_at.is_some_and(|at| wall >= at.saturating_add(crate::house::refresh::SYNC_SAID_SECS)) {
             self.desk.sync_said_at = None;
         }
-        if !self.desk.pending_url.is_empty() && !self.house_in_flight(Kind::PayLink) && !self.page_in_flight(Kind::Bo) && !self.covered() && !crate::house::web::waits_for_a_person(self) {
+        if !self.desk.pending_url.is_empty() && !self.tasks.in_flight(Kind::Seat) && !self.house_in_flight(Kind::PayLink) && !self.page_in_flight(Kind::Bo) && !self.covered() && !crate::house::web::waits_for_a_person(self) {
             if let Some(u) = self.desk.pending_url.pop_front() {
                 self.take_url(&u);
             }
@@ -1702,7 +1712,7 @@ impl Shell {
         if kind == Kind::Settings && !self.tasks.in_flight(kind) {
             self.rekeying = false;
         }
-        self.desk.sh.toast(Toast { tone: Tone::Bad, head: f.human().to_string(), next: f.next().to_string(), detail: Some(f.shown()) });
+        self.desk.sh.toast(Toast::of_fault(f));
     }
 
     pub(crate) fn chains_moved(&mut self) {

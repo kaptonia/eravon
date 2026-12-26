@@ -142,6 +142,9 @@ fn token_chains(c: &Ctx, token: &str) -> Vec<u64> {
 }
 
 pub(crate) fn link_chain(text: &str) -> R<u64> {
+    if let Some(Ok(l)) = crate::deskops::web::consent_of(text.trim()) {
+        return Ok(l.chain);
+    }
     let bytes = match home::read_bounded(text) {
         Ok(b) => match k3::settle::settle(&b) {
             Ok(st) => return Ok(st.chain_id),
@@ -711,7 +714,10 @@ pub fn commit_in_flight(w: &Wire, who: &str, secret: &[u8; 32], instance: &str, 
     let no = |n: crate::deskops::No| Fault::Down { layer: "S4", token: n.name.to_string(), why: n.detail() };
     let machine = eravon_store::writer::machine_dir().map_err(|e| Fault::Io(e.detail()))?;
     for d in direct::open(who, secret).map_err(no)? {
-        let Some(call) = direct::call_of(&machine, std::path::Path::new(&d.dir)).filter(|x| direct::judges_on(&d, w.chain_id, false) && x.to.eq_ignore_ascii_case(instance)) else { continue };
+        if !direct::judges_on(&d, w.chain_id, false) {
+            continue;
+        }
+        let Some(call) = direct::call_of(&machine, std::path::Path::new(&d.dir)).map_err(no)?.filter(|x| x.to.eq_ignore_ascii_case(instance)) else { continue };
         let Some(manifest) = call.data.len().checked_sub(32).and_then(|i| <[u8; 32]>::try_from(&call.data[i..]).ok()) else { continue };
         let named = eravon_standard::order::hex_of(&manifest);
         let ours = eravon_standard::call::Action::Commit { case_id: *case_id, manifest }.call(instance)?;
@@ -1059,7 +1065,7 @@ mod staged_tests {
         let v = super::staged_answer("S6", vec![("ok", Out::B(true)), ("txHash", Out::S("0x1".into())), ("outbox", refused)]);
         let s = said(&v);
         assert!(s.contains(r#""ok":false"#) && s.contains(r#""downToken":"E_OUTBOX_PLACE""#) && s.contains(r#""txHash":"0x1""#), "victim: a party told its evidence went out while the outbox never took it: {s}");
-        let kept = Out::O(vec![("id", Out::S("e1".into()))]);
+        let kept = Out::O(vec![("id", Out::S("kept".into()))]);
         assert!(said(&super::staged_answer("S6", vec![("ok", Out::B(true)), ("outbox", kept)])).contains(r#""ok":true"#));
     }
 }

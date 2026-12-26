@@ -267,6 +267,7 @@ pub struct Afford {
     pub decimals: Option<u64>,
     pub fee_each: k2::u256::U256,
     pub native: k2::u256::U256,
+    pub later_each: k2::u256::U256,
     pub by_token: u64,
     pub by_fee: u64,
 }
@@ -323,7 +324,8 @@ pub fn afford(i: &PayIn<'_>, n: u64) -> R<Afford> {
     let plan = eravon_cli::send::plan(&c.w, &me, &legs, &eravon_cli::send::Opts::default()).map_err(Fault::from)?;
     let fee_each = k2::u256::U256::from_dec(&plan.cost.need).unwrap_or(k2::u256::U256::ZERO);
     let native = k2::u256::U256::from_dec(&plan.cost.balance).unwrap_or(k2::u256::U256::ZERO);
-    Ok(Afford { by_token: fits(&each, &bal.have, n), by_fee: fits(&fee_each, &native, n), each, have: bal.have, decimals: bal.decimals, fee_each, native })
+    let later_each = k2::u256::U256::from_be(&plan.cost.max_fee).mul_wide(&k2::u256::U256::from_u64(eravon_wallet::ahead::LATER_GAS)).narrow().unwrap_or(k2::u256::U256::MAX);
+    Ok(Afford { later_each, by_token: fits(&each, &bal.have, n), by_fee: fits(&fee_each, &native, n), each, have: bal.have, decimals: bal.decimals, fee_each, native })
 }
 
 fn open_work(seat: Option<&eravon_cands::act::Seat>) -> u64 {

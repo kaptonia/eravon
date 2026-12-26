@@ -100,6 +100,7 @@ impl Win {
                     trail_h = trail_h.max(card::status_size(ui, row.lead, &row.line, &row.small).y);
                 }
                 f.trail_height(trail_h);
+                f.key("update-row");
                 f.with(ui, t(Key::UpdateRow), "", |ui| {
                     if let Some((k, p, role)) = row.key {
                         let phase = if busy { key::Phase::Busy { frac: None } } else { key::Phase::Idle };

@@ -50,16 +50,24 @@ pub fn set(data: &str, who: &str, address: &str, again: &str) -> R<String> {
     }
     let ok = accept(address)?;
     crate::store::identity_turn(data, who, crate::store::read_identity, |s| {
-        given(s, &ok);
+        given(s, who, &ok);
         (true, Ok(()))
     })
     .map_err(Fault::from)?;
-    Ok(ok)
+    effective(data, who)
 }
 
-pub fn given(t: &mut eravon_store::settings::Identity, address: &str) {
-    t.payout = address.to_string();
+pub fn given(t: &mut eravon_store::settings::Identity, who: &str, address: &str) {
     t.extra.retain(|(n, _)| n != OWN);
+    if ours(t, who, address) {
+        t.extra.push((OWN.to_string(), eravon_literals::json::In::Bool(true)));
+    } else {
+        t.payout = address.to_string();
+    }
+}
+
+fn ours(t: &eravon_store::settings::Identity, who: &str, address: &str) -> bool {
+    !address.is_empty() && (address.eq_ignore_ascii_case(who) || t.former.iter().any(|k| k.eq_ignore_ascii_case(address)))
 }
 
 pub fn get(data: &str, who: &str) -> R<String> {
@@ -68,12 +76,12 @@ pub fn get(data: &str, who: &str) -> R<String> {
 
 pub const OWN: &str = "payoutOwn";
 
-pub fn own_of(t: &eravon_store::settings::Identity) -> bool {
-    matches!(t.extra.iter().find(|(n, _)| n == OWN).map(|(_, v)| v), Some(eravon_literals::json::In::Bool(true)))
+pub fn own_of(t: &eravon_store::settings::Identity, who: &str) -> bool {
+    ours(t, who, &t.payout) || matches!(t.extra.iter().find(|(n, _)| n == OWN).map(|(_, v)| v), Some(eravon_literals::json::In::Bool(true)))
 }
 
 pub fn effective_of(t: &eravon_store::settings::Identity, who: &str) -> String {
-    if own_of(t) { who.to_ascii_lowercase() } else { t.payout.clone() }
+    if own_of(t, who) { who.to_ascii_lowercase() } else { t.payout.clone() }
 }
 
 fn identity_or_blank(data: &str, who: &str) -> R<eravon_store::settings::Identity> {
@@ -85,7 +93,7 @@ fn identity_or_blank(data: &str, who: &str) -> R<eravon_store::settings::Identit
 }
 
 pub fn own(data: &str, who: &str) -> R<bool> {
-    Ok(own_of(&identity_or_blank(data, who)?))
+    Ok(own_of(&identity_or_blank(data, who)?, who))
 }
 
 pub fn effective(data: &str, who: &str) -> R<String> {
@@ -96,6 +104,9 @@ pub fn set_own(data: &str, who: &str, on: bool) -> R<String> {
     crate::store::change_identity(data, who, |t| {
         t.extra.retain(|(n, _)| n != OWN);
         t.extra.push((OWN.to_string(), eravon_literals::json::In::Bool(on)));
+        if !on && ours(t, who, &t.payout) {
+            t.payout = String::new();
+        }
     })
     .map_err(Fault::from)?;
     effective(data, who)
@@ -141,7 +152,7 @@ mod tests {
         let me = "0x00000000000000000000000000000000000000a1";
         let kept = "0x00000000000000000000000000000000000000b2";
         let mut t = eravon_store::settings::Identity { payout: kept.into(), ..Default::default() };
-        assert!(!own_of(&t));
+        assert!(!own_of(&t, me));
         assert_eq!(effective_of(&t, me), kept, "off by default: the address kept");
         t.extra.push((OWN.into(), eravon_literals::json::In::Bool(true)));
         assert_eq!(effective_of(&t, "0x00000000000000000000000000000000000000A1"), me, "on: the key in office itself");
@@ -157,9 +168,36 @@ mod tests {
         let given_to = "0x00000000000000000000000000000000000000d4";
         let mut t = eravon_store::settings::Identity::default();
         t.extra.push((OWN.into(), eravon_literals::json::In::Bool(true)));
-        given(&mut t, given_to);
+        given(&mut t, me, given_to);
         assert_eq!(effective_of(&t, me), given_to, "victim: a seller who set a payout address from the command line and is paid to the key instead");
-        assert!(!own_of(&t));
+        assert!(!own_of(&t, me));
+    }
+
+    #[test]
+    fn a_payout_that_is_the_sellers_own_key_follows_a_key_change() {
+        let k = |n: &str| format!("0x{n:0>40}");
+        let (one, two, three, other) = (k("a1"), k("b2"), k("c3"), k("d4"));
+        let after = |mut old: eravon_store::settings::Identity, from: &str| {
+            let mut next = eravon_store::settings::Identity::default();
+            next.take_over(from, &old);
+            old = next;
+            old
+        };
+        let mut t = eravon_store::settings::Identity::default();
+        given(&mut t, &one, &one.to_uppercase().replace("0X", "0x"));
+        assert!(own_of(&t, &one));
+        assert_eq!(effective_of(&after(t, &one), &two), two, "victim: a seller who typed their own key as the payout, changed a leaked key, and is still paid to it");
+        let old = eravon_store::settings::Identity { payout: one.clone(), ..Default::default() };
+        assert_eq!(effective_of(&old, &one), one, "written by an earlier version");
+        let second = after(old, &one);
+        assert_eq!((second.payout.clone(), effective_of(&second, &two)), (one.clone(), two.clone()), "a key changed before this version: the setting on disk still names the old key");
+        assert_eq!(effective_of(&after(second.clone(), &two), &three), three, "and through a second change");
+        let mut again = second;
+        given(&mut again, &two, &one);
+        assert_eq!(effective_of(&again, &two), two, "the old key typed after the change means the key in office");
+        given(&mut again, &two, &other);
+        assert_eq!((effective_of(&again, &two), own_of(&again, &two)), (other.clone(), false), "anyone else's address stays as given");
+        assert_eq!(effective_of(&after(again, &two), &three), other);
     }
 
     #[test]

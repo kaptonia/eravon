@@ -1997,32 +1997,32 @@ pub fn proved_code(chain: u64, block_hash: &[u8; 32], who: &[u8; 20], number: u6
 }
 
 pub fn floor_of(table: &Table) -> Option<u64> {
-    let nodes = table.nodes();
-    floor_among(nodes.iter().map(|n| n.written()))
+    crate::action::current()?;
+    let at = table.nodes();
+    let nodes: Vec<&str> = at.iter().map(|n| n.written()).collect();
+    let by = HELD.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for (n, held) in nodes.iter().zip(by.map(|h| h(table.on, &nodes)).unwrap_or_default()) {
+        if let Some(block) = held.filter(|b| crate::action::floor_among([*n]).is_none_or(|f| f < *b)) {
+            crate::action::landed(n, block);
+        }
+    }
+    crate::action::floor_among(nodes)
 }
 
 pub fn node_mark(salt: &str, written: &str) -> String {
     eravon::hexfmt::encode(&eravon::cryptox::sha256(format!("node mark\n{salt}\n{written}").as_bytes()))
 }
 
-static SALTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-const SALTS_KEPT: usize = 32;
-
-pub fn marks_salted_by(salt: &str) {
-    let mut kept = SALTS.lock().unwrap_or_else(|e| e.into_inner());
-    if !kept.iter().any(|s| s == salt) {
-        if kept.len() == SALTS_KEPT {
-            kept.remove(0);
-        }
-        kept.push(salt.to_string());
-    }
+pub fn node_nearby(written: &str) -> bool {
+    seam::parse_url(written).is_ok_and(|u| eravon_net::only_nearby(&u.host))
 }
 
-fn floor_among<'a>(written: impl Iterator<Item = &'a str>) -> Option<u64> {
-    crate::action::current()?;
-    let salts = SALTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let names: Vec<String> = written.flat_map(|w| std::iter::once(w.to_string()).chain(salts.iter().map(|s| node_mark(s, w))).collect::<Vec<_>>()).collect();
-    crate::action::floor_among(names.iter().map(String::as_str))
+type Held = dyn Fn(u64, &[&str]) -> Vec<Option<u64>> + Send + Sync;
+
+static HELD: std::sync::Mutex<Option<std::sync::Arc<Held>>> = std::sync::Mutex::new(None);
+
+pub fn floors_held_by(held: impl Fn(u64, &[&str]) -> Vec<Option<u64>> + Send + Sync + 'static) {
+    *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(held));
 }
 
 fn head_at<T: Transport>(t: &T, table: &Table, tag: &str) -> R<u64> {
@@ -2030,7 +2030,7 @@ fn head_at<T: Transport>(t: &T, table: &Table, tag: &str) -> R<u64> {
         return Err(Fault::Usage("端点表是空的".into()));
     }
     let nodes = table.nodes();
-    let floor = floor_among(nodes.iter().map(|n| n.written())).filter(|_| tag == seam::TAG_LATEST);
+    let floor = floor_of(table).filter(|_| tag == seam::TAG_LATEST);
     let empty = Value::Arr(Vec::new());
     let held = || -> Option<Vec<(NodeAt, u64)>> {
         if tag != seam::TAG_LATEST {
@@ -2120,7 +2120,7 @@ static PASSED: std::sync::Mutex<std::collections::BTreeMap<String, Passed>> = st
 
 pub(crate) fn passed_over(written: &str) -> Option<Trouble> {
     let (table_of, was, at) = PASSED.lock().unwrap_or_else(|e| e.into_inner()).get(written).map(|p| (p.table_of.clone(), p.head, p.floor))?;
-    let floor = floor_among(table_of.iter().map(String::as_str))?;
+    let floor = crate::action::floor_among(table_of.iter().map(String::as_str))?;
     let head = crate::action::head_of(written).or((floor == at).then_some(was))?;
     (head < floor).then(|| Trouble::Transport(crate::rpc::Broke::HeadBehind { node: eravon_net::sayable(written), block: floor }))
 }

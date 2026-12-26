@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
         host.start()
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0 && !Install.landed(this, host, intent)) take(intent)
         host.activity = this
-        setContent { EravonTheme(host.ui.vault?.optString("look") ?: "") { Root(host, this) } }
+        setContent { EravonTheme(host.ui.vault?.optString("look") ?: "", host.ui.vault?.optString("lang") ?: Words.lang) { Root(host, this) } }
     }
 
     override fun onDestroy() {

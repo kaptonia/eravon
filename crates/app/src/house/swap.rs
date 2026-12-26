@@ -226,13 +226,13 @@ impl Wallet {
         let k = eravon_wallet::tx::Keep { data, writer: crate::house::seam::WRITER, owner: me };
         let mut asked = String::new();
         let got = crate::house::wallet::wire_once(data, me, chain, &ask.flags).and_then(|w| {
-            let held = held_on(data, me, chain, ask.pay.as_deref(), seller).map_err(|e| eravon_cli::fault::Fault::Down { layer: "P9", token: e.name.clone(), why: e.detail.clone() })?;
+            let (held, unread) = held_beside(data, me, chain, ask.pay.as_deref(), seller, &ask.flags)?;
             let d = || ask.pay.as_deref().and_then(|t| eravon_cli::shared::decimals_for(data, chain, Some(&w), t));
             let raw = eravon_cli::shared::amount_given(&ask.flags, d)?.ok_or_else(|| eravon_cli::fault::Fault::Arg("--amount (or --amount-text) is needed".into()))?;
             asked = raw.clone();
             let amount = U256::from_dec(&raw).ok_or_else(|| eravon_cli::fault::Fault::Arg(format!("--amount takes a whole number: {raw}")))?;
-            let a = eravon_wallet::gasless::Ask { amount, slippage: ask.slippage, send: eravon_cli::send::asked(&ask.flags), held, flags: &ask.flags };
-            eravon_wallet::gasless::order_out(&k, &w, s, me, &a, now, still)
+            let a = eravon_wallet::gasless::Ask { amount, slippage: ask.slippage, send: eravon_cli::send::asked(&ask.flags), held, flags: &ask.flags, ahead: None };
+            eravon_wallet::gasless::order_out(&k, &w, s, me, &a, now, still).map(|d| said_unread(d, unread))
         });
         if let Err(f) = &got {
             let said = crate::house::wallet::bad(eravon_wallet::fault::lift(f.clone()));
@@ -271,11 +271,11 @@ impl Wallet {
         let route = sw::route(chain, ask.pay.as_deref(), ask.get.as_deref());
         let wire = || crate::house::wallet::wire_once(data, me, chain, &ask.flags);
         let got = match route {
-            sw::Route::Wrap | sw::Route::Unwrap => wire().and_then(|w| sw::wrap_out(&k, &w, s, me, &ask.flags, route == sw::Route::Unwrap, still).map(|d| (d, route))),
+            sw::Route::Wrap | sw::Route::Unwrap => wire().and_then(|w| sw::wrap_out(&k, &w, s, me, &ask.flags, route == sw::Route::Unwrap, &|t| held_fault(held_with(data, me, chain, Some(t), seller)), still).map(|d| (d, route))),
             _ => wire().and_then(|w| {
-                let held = held_on(data, me, chain, ask.pay.as_deref(), seller).map_err(|e| eravon_cli::fault::Fault::Down { layer: "P9", token: e.name.clone(), why: e.detail.clone() })?;
+                let (held, unread) = held_beside(data, me, chain, ask.pay.as_deref(), seller, &ask.flags)?;
                 let a = sw::SwapAsk { flags: &ask.flags, pay: ask.pay.clone(), get: ask.get.clone(), slippage: ask.slippage, minutes: ask.minutes, via_table: ask.via_table, seen: ask.seen.clone(), held };
-                sw::swap_out(&k, &w, s, me, &a, now, still).map(|(d, _)| (d, route))
+                sw::swap_out(&k, &w, s, me, &a, now, still).map(|(d, _)| (said_unread(d, unread), route))
             }),
         };
         let said = match route {
@@ -334,6 +334,21 @@ impl Wallet {
 
 pub(crate) fn held_on(data: &str, me: &str, chain: u64, pay: Option<&str>, seller: bool) -> Result<U256, Said> {
     held_with(data, me, chain, pay, seller).map(|h| h.sum)
+}
+
+pub(crate) fn held_fault<T>(got: Result<T, Said>) -> eravon_cli::fault::R<T> {
+    got.map_err(|e| eravon_cli::fault::Fault::Down { layer: "P9", token: e.name.clone(), why: e.detail.clone() })
+}
+
+pub(crate) fn held_beside(data: &str, me: &str, chain: u64, pay: Option<&str>, seller: bool, flags: &eravon_cli::shared::Flags) -> eravon_cli::fault::R<(U256, Option<String>)> {
+    let Some(token) = pay else { return Ok((U256::ZERO, None)) };
+    let b = eravon_wallet::send::Beside::read(&|t| held_fault(held_with(data, me, chain, Some(t), seller)), token, flags)?;
+    Ok((b.held.sum, b.unread))
+}
+
+pub(crate) fn said_unread(mut d: eravon_wallet::send::Done, unread: Option<String>) -> eravon_wallet::send::Done {
+    d.rows.extend(unread.map(|e| ("depositsUnread", eravon_literals::json::Out::S(e))));
+    d
 }
 
 pub(crate) fn held_with(data: &str, me: &str, chain: u64, pay: Option<&str>, seller: bool) -> Result<eravon_wallet::send::Held, Said> {

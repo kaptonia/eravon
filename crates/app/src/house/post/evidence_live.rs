@@ -172,9 +172,15 @@ fn a_submission_sent_and_not_yet_in_a_block_is_answered_and_not_sent_again() {
     let (tx, manifest) = d.chain.on(|t| t.commits[0].clone());
     assert!(stop.contains(&tx) && d.chain.sent() == 1, "{stop}");
     d.resign(NOW + 40);
+    let quote = d.give(NOW + 45, &[&id], &[]).expect("quoted");
+    assert_eq!((super::rows::flag(&quote, "already"), super::rows::flag(&quote, "owed")), (true, true), "victim: a party told the evidence is submitted, its originals never sent to the judge and no key left to send them: {}", said(&quote));
     let two = d.lodge(NOW + 50, &[&id]);
     assert_eq!((super::rows::flag(&two, "already"), text(&two, "txHash"), text(&two, "manifest"), d.chain.sent()), (true, tx.clone(), format!("0x{manifest}"), 1), "victim: a party on a slow network whose second press sends a second transaction: {}", said(&two));
     let quote = d.give(NOW + 55, &[&id], &[]).expect("quoted");
+    assert!(!super::rows::flag(&quote, "owed"), "they are on their way now: {}", said(&quote));
+    let again = |id: &str| super::ops::evidence_again(&d.b.session, &d.b.data, &d.b.me, &d.b.case(), id, NOW + 56);
+    let none = again("outbox-0000").expect_err("victim: a script told evidence that does not exist was sent again");
+    assert!(none.starts_with(post::E_NO_MESSAGE), "{none}");
     assert_eq!((super::rows::flag(&quote, "already"), text(&quote, "txHash")), (true, tx.clone()), "{}", said(&quote));
     d.chain.mine();
     let three = d.lodge(NOW + 60, &[&id]);

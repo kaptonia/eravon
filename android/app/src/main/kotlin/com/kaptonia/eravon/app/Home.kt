@@ -189,10 +189,12 @@ fun HomePage(host: Host) {
                     Text(s.optString("balanceTitle"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     for (p in 0 until s.arr("balance").length()) {
                         val pair = s.arr("balance").optJSONArray(p) ?: continue
-                        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 4.dp)) {
-                            Text(pair.optString(0), fontSize = 36.sp, lineHeight = 44.sp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(pair.optString(1), fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+                        LeftToRight {
+                            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 4.dp)) {
+                                Text(pair.optString(0), fontSize = 36.sp, lineHeight = 44.sp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(pair.optString(1), fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+                            }
                         }
                     }
                     s.text("balanceSub")?.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }

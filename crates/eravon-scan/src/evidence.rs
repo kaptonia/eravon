@@ -113,6 +113,7 @@ mod kept {
 pub use kept::{KEPT_BLOCKS, KEPT_DIR};
 
 pub fn keep_blocks_on_machine() {
+    eravon_chain::read::floors_held_by(crate::floor::held_here);
     kept::set(eravon_os::machine::here().ok().map(|(m, _)| m).filter(|m| m.is_dir()).map(|m| m.join(KEPT_DIR)));
 }
 

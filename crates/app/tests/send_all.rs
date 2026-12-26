@@ -101,7 +101,21 @@ fn all_leaves_what_is_owed_to_paid_orders_and_a_short_fee_is_tried_lower_and_sai
     assert!(said.contains("o-1") && said.contains("o-2"), "and the orders whose deposit it takes are named: {into:?}");
     let unread = |_: &str| Err(Fault::Io("no node".into()));
     assert!(token_send(&h, &w, &s, None, &unread).is_err(), "all of an unknown rest is not guessed");
-    assert!(token_send(&h, &w, &s, Some("5"), &unread).is_ok(), "victim: a person whose written amount waits on a read it does not need");
+    let small = token_send(&h, &w, &s, Some("5"), &unread).expect("victim: a person whose written amount waits on a read it does not need");
+    assert!(says(&small, "depositsUnread").is_some_and(|d| d.contains("no node")), "and it is said that nobody could tell whose deposit it takes: {small:?}");
+    n.set(Scene { chain: Some(1), call: Some(format!("{:064x}", 1000)), ..scene(&h, 1) });
+    let main = wire(1, &[&n]);
+    let unwrapped = |amount: Option<&str>, held: &dyn Fn(&str) -> eravon_cli::fault::R<Held>| {
+        let args: Vec<(&str, &str)> = amount.map(|a| ("amount", a)).into_iter().collect();
+        let f = eravon_cli::shared::Flags::named(&args);
+        let k = eravon_wallet::tx::Keep { data: h.data_s(), writer: "t", owner: &h.address };
+        eravon_wallet::swap::wrap_out(&k, &main, &s, &h.address, &f, true, held, &|| true).map(|d| answer(&eravon_literals::json::write(&eravon_cli::answer::ok(d.rows))))
+    };
+    let all = unwrapped(None, &two).expect("all");
+    assert_eq!((says(&all, "amount").as_deref(), says(&all, "depositsKept").as_deref()), (Some("700"), Some("300")), "victim: a seller paid in WETH who unwraps it all and whose paid orders can no longer open: {all:?}");
+    let into = unwrapped(Some("701"), &two).expect("written out");
+    assert!(format!("{:?}", into.member("depositsMoved")).contains("o-2"), "{into:?}");
+    assert!(unwrapped(None, &unread).is_err() && unwrapped(Some("5"), &unread).is_ok());
     ether_shown_as_all(&h);
 }
 

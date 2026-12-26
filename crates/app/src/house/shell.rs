@@ -134,6 +134,7 @@ pub struct On {
     pub sync: Sync,
     pub book: Option<crate::house::book::Book>,
     pub failed: Option<eravon_chain::fault::Fault>,
+    pub whole: Option<Result<u64, eravon_chain::fault::Fault>>,
     pub late: bool,
     pub left: Option<eravon_vault::chains::Left>,
 }
@@ -244,6 +245,7 @@ impl Shell {
         for o in &mut self.on {
             o.book = None;
             o.failed = None;
+            o.whole = None;
             o.late = false;
         }
     }
@@ -298,6 +300,12 @@ impl Default for Shell {
 }
 
 pub struct Door(());
+
+impl Toast {
+    pub fn of_fault(f: &crate::fault::Fault) -> Toast {
+        Toast { tone: crate::house::seller::Tone::Bad, head: crate::house::notice::head_of(f), next: f.next(), detail: Some(f.shown()) }
+    }
+}
 
 fn titled(t: Toast) -> Toast {
     if !t.head.trim().is_empty() {
@@ -371,6 +379,7 @@ impl Shell {
     }
 
     pub fn set_seat(&mut self, s: Seat) {
+        crate::house::notice::applied::seat_in_use(s == Seat::Buyer);
         self.seat = s;
     }
 

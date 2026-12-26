@@ -52,7 +52,7 @@ impl<'a> Landing<'a> {
 
 
     fn keep_unless_refused(&self, o: &mut Order, e: &Why) -> bool {
-        e.0 != SEND_REFUSED && self.keep(o)
+        !none_holds(&e.0) && self.keep(o)
     }
 
 
@@ -67,7 +67,7 @@ impl<'a> Landing<'a> {
     }
 }
 
-enum Seen {
+pub(crate) enum Seen {
     Mined,
     Reverted,
     Held,
@@ -75,7 +75,7 @@ enum Seen {
     Unused,
 }
 
-fn seen(w: &Wire<'_>, from: &str, tx: &str, at: Option<&Broadcast>) -> Result<Seen, Why> {
+pub(crate) fn seen(w: &Wire<'_>, from: &str, tx: &str, at: Option<&Broadcast>) -> Result<Seen, Why> {
     if w.table.list.is_empty() {
         return Err(why(crate::E_NO_ENDPOINT, "未配置节点"));
     }
@@ -136,6 +136,11 @@ fn held(o: &mut Order, n: &str, what: &str, p: &dyn Post) {
 }
 
 pub const SEND_REFUSED: &str = "E_SEND_REFUSED";
+pub const SEND_BUSY: &str = "E_SEND_BUSY";
+
+pub fn none_holds(name: &str) -> bool {
+    name == SEND_REFUSED || name == SEND_BUSY
+}
 
 fn sent_anyway(n: &str) -> bool {
     matches!(n, "E_V_UNCONFIRMED" | "E_LOCAL_AFTER_SEND")
@@ -149,6 +154,7 @@ fn missed(head: &str, n: &str, detail: &str, landed: bool) -> String {
     }
 }
 
+pub const UNSENT_AGAIN: &str = "未发送,稍后自动再试";
 const SENT_UNCONFIRMED: &str = "已发出,等待确认";
 const SENT_UNKNOWN: &str = "已签已记,交没交出去未知,下一轮先按哈希问";
 
@@ -173,7 +179,7 @@ fn act_refused(r: &poll::Reading) -> Option<(String, String)> {
 
 pub const GUILD_NOTE: &str = "行会候选:名单与判法词没读成,S4 不自发;经命令行 deploy 递 --member 与 --amanah";
 
-fn ready_panel(w: &Wire<'_>, d: &Deal) -> Result<Option<crate::pool::Panel>, Why> {
+pub(crate) fn ready_panel(w: &Wire<'_>, d: &Deal) -> Result<Option<crate::pool::Panel>, Why> {
     if !d.guild {
         return Ok(None);
     }
@@ -284,12 +290,12 @@ fn told(n: String, detail: String) -> (Told, Told) {
     if sent_anyway(&n) { (None, Some((n, detail))) } else { (Some((n, detail)), None) }
 }
 
-fn deploy_call(w: &Wire<'_>, d: &Deal) -> Result<a1::call::Call, Why> {
+pub(crate) fn deploy_call(w: &Wire<'_>, d: &Deal) -> Result<a1::call::Call, Why> {
     let _ = w;
     a1::call::deploy_instance(&d.derived.salt, &d.logic).map_err(a1w)
 }
 
-fn init_call(w: &Wire<'_>, d: &Deal, quote: &[u8], instance: &str, panel: Option<&crate::pool::Panel>) -> Result<a1::call::Call, Why> {
+pub(crate) fn init_call(w: &Wire<'_>, d: &Deal, quote: &[u8], instance: &str, panel: Option<&crate::pool::Panel>) -> Result<a1::call::Call, Why> {
     let _ = w;
     let (members, hashes): (&[String], &[[u8; 32]]) = match panel {
         Some(p) => (&p.members, &p.amanah_hashes),
@@ -299,7 +305,7 @@ fn init_call(w: &Wire<'_>, d: &Deal, quote: &[u8], instance: &str, panel: Option
 }
 
 
-fn deployed_code(w: &Wire<'_>, instance: &str) -> Result<bool, Why> {
+pub(crate) fn deployed_code(w: &Wire<'_>, instance: &str) -> Result<bool, Why> {
     let (code, _) = eravon_chain::read::code(w.t, w.table, instance, eravon_chain::seam::TAG_LATEST).map_err(|e| why(e.name(), e.detail()))?;
     Ok(!code.is_empty())
 }
@@ -725,16 +731,17 @@ pub fn tick(
     o.note = note;
     let mut sent = None;
     let (mut refused, mut unsure): (Told, Told) = (None, None);
-    let full = state == State::Ready && !d.past && opens != Opens::Read && crate::limit::full(data, me, &a1::order::hex_of(&d.o.offer.terms_hash));
+    let full = Some(()).filter(|()| state == State::Ready && !d.past && opens != Opens::Read).and_then(|()| crate::limit::full(data, me, &a1::order::hex_of(&d.o.offer.terms_hash)));
     match state {
         State::Ready if d.past => {
             o.note = format!("未发送:{}", a1::fault::PAST_LISTING_SAYS);
             refused = Some((a1::fault::PAST_LISTING.to_string(), a1::fault::PAST_LISTING_SAYS.to_string()));
         }
-        State::Ready if full => {
-            o.note = crate::limit::LIMIT_FULL_SAYS.to_string();
+        State::Ready if full.is_some() => {
+            let (name, says) = full.unwrap_or((crate::limit::LIMIT_FULL, crate::limit::LIMIT_FULL_SAYS));
+            o.note = says.to_string();
             if asked == Opens::Yes {
-                refused = Some((crate::limit::LIMIT_FULL.to_string(), crate::limit::LIMIT_FULL_SAYS.to_string()));
+                refused = Some((name.to_string(), says.to_string()));
             }
         }
         State::Ready if opens == Opens::Off => o.note = OPEN_OFF_NOTE.to_string(),
@@ -760,7 +767,7 @@ pub fn tick(
                         if !landed {
                             held(&mut o, &n, PENDING_INIT, p);
                         }
-                        o.note = missed("未发送", &n, &detail, landed);
+                        o.note = missed(if opens_for(data, me, &d) == Opens::Yes { UNSENT_AGAIN } else { "未发送" }, &n, &detail, landed);
                         (refused, unsure) = told(n, detail);
                     }
                 }

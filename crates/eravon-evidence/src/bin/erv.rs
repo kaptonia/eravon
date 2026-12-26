@@ -135,6 +135,7 @@ fn list_said(e: &k6::listing::ListError) -> eravon_literals::misuse::Said {
         ListError::Unreadable => said("文件夹里有一份档读不出", "a file in the folder cannot be read"),
         ListError::NameNotUtf8 => said("文件夹里有一个名字不是 UTF-8", "a name in the folder is not UTF-8"),
         ListError::TooBig => said("文件夹里有一份档超过 16 MiB 的上限", "a file in the folder is past the 16 MiB limit"),
+        ListError::Link(_) => said("文件夹里有一个符号链接,清单不收", "the folder holds a symbolic link, which the list does not take"),
         ListError::Unlisted(_) => said("文件夹里有一份档证据核心不收(名不是包内相对路径,或媒体类型空)", "the evidence core does not list a file in the folder (its name is no package-relative path, or the media type is empty)"),
         ListError::NameNotPortable(why) => {
             let table = [

@@ -73,6 +73,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "show" => Ok(one(f, show)?),
         "complaint-open" => Ok(one(f, |c, f| crate::complaintverbs::open(c, f, true))?),
         "address-prove" => Ok(one(f, crate::deskops::web::prove)?),
+        "consent-send" => Ok(one(f, crate::deskops::consent::run)?),
         "login-sign" => Ok(one(f, |c, f| crate::deskops::web::login(c, f, Seat::Buyer))?),
         "complaint-write" => Ok(one(f, |c, f| crate::complaintverbs::write(c, f, true))?),
         "confirm" => Ok(one(f, confirm)?),

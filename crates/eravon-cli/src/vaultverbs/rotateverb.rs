@@ -180,6 +180,7 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
     let i = rotate::In { data: &c.data, s: &s, reach: &reach, seat: c.seat, old: &who, now: c.now, let_expire: &let_expire, coins: None, sends: &rotate::BOTH_SEATS };
     rotate::on_home(&i)?;
     let listing = if told && !keep { None } else { Some(rotate::listed(&i)?) };
+    let known = |id: &String| listing.as_ref().is_some_and(|(_, _, l)| l.orders.iter().any(|x| &x.0 == id) || l.offers.iter().any(|x| &x.0 == id) || l.handed.iter().any(|x| &x.0 == id)) || kept_here(&c.data, &who, id);
     let part = match &listing {
         Some((from, _, l)) => rotate::part_way(&c.data, &who, from, l)?,
         None => false,
@@ -187,6 +188,7 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
     if !told {
         keep = part;
     }
+    named_first(&let_expire, keep, &known)?;
     if send && keep && !part && !flag_on(f, "--once-more")? && rotate::turned_before(&c.data, &who) {
         return Err(rotate::named(rotate::E_ROTATE_NOTHING_LEFT, format!("没有要续做的:上一次换钥已经办完,现行钥是 {}。要再换一次,加 --once-more true", rotate::in_office(&c.data, &who))));
     }
@@ -223,10 +225,33 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
     if let Some(p) = d.phrase {
         rows.push(("phrase", Out::S(p)));
     }
+    if !d.allowance_gone.is_empty() {
+        rows.push(("allowanceGone", Out::A(d.allowance_gone.iter().map(|(c, t)| Out::O(vec![("chainId", Out::N(*c)), ("token", Out::S(t.clone()))])).collect())));
+    }
+    if !d.allowance_unread.is_empty() {
+        rows.push(("allowanceUnread", Out::A(d.allowance_unread.iter().map(|c| Out::N(*c)).collect())));
+    }
     if !left_on.is_empty() {
         rows.push(("leftOn", Out::A(left_on.into_iter().map(Out::S).collect())));
     }
     Ok(sent_answer(&d.left, rows))
+}
+
+fn kept_here(data: &str, who: &str, id: &str) -> bool {
+    eravon_vault::store::archive_of(data, who).unwrap_or_else(|_| vec![who.to_string()]).iter().any(|k| eravon_watch::order::load(data, k, id).is_ok())
+}
+
+pub fn named_first(named: &[String], keep: bool, known: &dyn Fn(&String) -> bool) -> R<()> {
+    if named.is_empty() {
+        return Ok(());
+    }
+    if !keep {
+        return Err(rotate::named(rotate::E_ROTATE_UNUSED, "--let-expire 只在延续身份时有用:要延续加 --continue true,不延续就去掉 --let-expire;没有换钥".to_string()));
+    }
+    match named.iter().find(|id| !known(id)) {
+        Some(id) => Err(rotate::named(rotate::E_ROTATE_UNUSED, format!("--let-expire 收的是订单号,本机没有 {id} 这一单;没有换钥"))),
+        None => Ok(()),
+    }
 }
 
 fn sent_answer(left: &[rotate::Left], rows: Vec<(&'static str, Out)>) -> Out {
@@ -271,8 +296,21 @@ fn company(c: &Ctx, f: &Flags, who: &str, dir: &str) -> R<Out> {
 
 #[cfg(test)]
 mod tests {
-    use super::rotate::{unused_named, Done, Left};
+    use super::rotate::{unused_named, Done, Left, E_ROTATE_UNUSED};
     use eravon_literals::json::Out;
+
+    #[test]
+    fn a_name_that_fits_no_order_is_refused_before_any_key_changes() {
+        let known = |id: &String| id == "o1";
+        let no = |named: &[&str], keep: bool| super::named_first(&named.iter().map(|x| x.to_string()).collect::<Vec<_>>(), keep, &known).map_err(|e| match e {
+            crate::fault::Fault::Down { token, .. } => token,
+            other => other.name().to_string(),
+        });
+        assert_eq!(no(&["true"], false), Err(E_ROTATE_UNUSED.to_string()), "victim: a seller who left out --continue, was told it failed, and whose identity had already moved to a new key");
+        assert_eq!(no(&["true"], true), Err(E_ROTATE_UNUSED.to_string()));
+        assert_eq!(no(&["o1"], true), Ok(()));
+        assert_eq!(no(&[], false), Ok(()), "starting afresh without names goes on as before");
+    }
 
     fn said(v: &Out) -> String {
         String::from_utf8(eravon_literals::json::write(v)).unwrap_or_default()

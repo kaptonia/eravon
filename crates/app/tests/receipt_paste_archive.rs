@@ -119,6 +119,24 @@ fn a_receipt_pasted_without_the_files_takes_them_from_the_archive() {
 }
 
 #[test]
+fn a_whole_case_opening_link_pasted_is_the_receipt_it_carries() {
+    let h = seller_home("paste-link");
+    let (listing, _) = archived(&h);
+    let r = receipt(&h, &listing);
+    let plain = paste(&h, &r, "plain", &[]);
+    assert_eq!(plain.code, 0, "{}", plain.text);
+    let text = eravon_link::transport::encode_receipt(&std::fs::read(&r).expect("the receipt"));
+    let link = format!("eravon://receipt?r={text}");
+    let got = paste(&h, &link, "link", &[]);
+    assert_eq!(got.code, 0, "victim: a script handed the website's link: {}", got.text);
+    assert_eq!(face(&got), face(&plain));
+    let bad = paste(&h, "eravon://receipt?r=x", "bad", &[]);
+    assert_eq!((bad.code, bad.get("downToken")), (1, "E_RECEIPT_LINK_FORM".to_string()), "{}", bad.text);
+    let pay = h.run(&["buyer-open", "--data", h.data_s(), "--now", NOW, "--writer", "t", "--passcode", PIN, "--link", &link], |_| {});
+    assert_eq!((pay.code, pay.get("reason")), (1, "E_LINK_IS_RECEIPT".to_string()), "{}", pay.text);
+}
+
+#[test]
 fn a_receipt_whose_product_this_machine_never_saved_is_refused_naming_the_verbs_flags() {
     let maker = seller_home("paste-maker");
     let (listing, _) = archived(&maker);

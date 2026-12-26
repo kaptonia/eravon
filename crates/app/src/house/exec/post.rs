@@ -356,15 +356,15 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
                 if evidence {
                     if !x.one_act {
                         crate::house::post::listen::poke();
-                        return Done::of(step, Ok(Out::O(vec![("ok", Out::B(true))])));
+                        return Done::of(step, Ok(Out::O(vec![("ok", Out::B(true)), (page::SENDING, Out::B(true))])));
                     }
-                    return Done::of(step, ops::pull_all(&x.s, &x.data, x.now).map(|_| Out::O(vec![("ok", Out::B(true))])));
+                    return Done::of(step, ops::evidence_again(&x.s, &x.data, &x.me, &c, &id, x.now).map(|()| Out::O(vec![("ok", Out::B(true))])));
                 }
                 x.pulled();
-                let mut undone = None;
-                let r = ops::resend(&x.sending(), &c, &id, only.as_deref()).map(|(s, e)| {
-                    undone = e;
-                    s
+                let (mut undone, mut aimed) = (None, None);
+                let r = ops::resend(&x.sending(), &c, &id, only.as_deref()).map(|r| {
+                    (undone, aimed) = (r.undone, r.aimed);
+                    r.sent
                 }).map(|s| match s {
                     eravon_casepost::post::Sent::Done(o) => page::out_of(&o),
                     eravon_casepost::post::Sent::Pending(o) => {
@@ -372,6 +372,7 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
                         page::out_of(&o)
                     }
                 });
+                let r = r.map(|o| page::aimed_at(o, aimed));
                 Done { undone, ..Done::of(step, r) }
             })
         }

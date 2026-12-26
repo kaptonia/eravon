@@ -45,6 +45,13 @@ pub struct Plan {
     pub adding: Vec<usize>,
     pub having: Vec<usize>,
     pub imported: Vec<String>,
+    pub board: super::restock::Board,
+}
+
+impl Plan {
+    pub fn asks_again(&self) -> bool {
+        !self.imported.is_empty() && (self.bundle.form == bundle::Form::One || (0..self.bundle.drafts.len()).any(|i| self.bundle.key(i).is_none()))
+    }
 }
 
 pub fn side_of(kind: &str) -> Side {
@@ -78,7 +85,7 @@ fn from_of(b: &Bundle) -> Option<eravon_store::record::From> {
 }
 
 
-pub fn plan(data: &str, me: &str, b: Bundle) -> Result<Plan, No> {
+pub fn plan(data: &str, me: &str, b: Bundle, now: u64) -> Result<Plan, No> {
     let home = eravon_cands::table::home_chains(data, me).map_err(cands)?;
     let chains: Vec<u64> = b.chains.iter().copied().filter(|c| home.contains(c)).collect();
     let skipped: Vec<u64> = b.chains.iter().copied().filter(|c| !home.contains(c)).collect();
@@ -105,7 +112,9 @@ pub fn plan(data: &str, me: &str, b: Bundle) -> Result<Plan, No> {
         return Err(No::Bundle(Refused { name: bundle::E_BUNDLE_CANDS_FULL, args: vec![cap.to_string(), rows.len().to_string(), adding.len().to_string()], detail: format!("the candidate table holds at most {cap}; it has {} and the bundle adds {}", rows.len(), adding.len()) }));
     }
     let imported = imported(data, me, &b.fingerprint).into_iter().map(|(id, _)| id).collect();
-    Ok(Plan { bundle: b, chains, skipped, token_missing, adding, having, imported })
+    let on: Vec<u64> = chains.iter().copied().filter(|c| !token_missing.contains(c)).collect();
+    let board = super::restock::judge(data, me, &b, &on, now)?;
+    Ok(Plan { bundle: b, chains, skipped, token_missing, adding, having, imported, board })
 }
 
 #[derive(Clone, Debug)]
@@ -122,11 +131,26 @@ pub fn order(b: &Bundle) -> Vec<usize> {
     idx
 }
 
+fn site_of(b: &Bundle, i: usize) -> Option<g1::origin::Origin> {
+    b.host().map(|site| g1::origin::Origin {
+        site,
+        key: b.key(i).unwrap_or_default().to_string(),
+        group: b.group(i).unwrap_or_default().to_string(),
+        cands: b.candidates.iter().map(|c| c.address.to_ascii_lowercase()).collect(),
+        draft: b.draft_digest(i),
+        digital: b.digital(i),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn import<'a>(p: &Plan, make: &dyn Fn(u64) -> Ctx<'a>, route: &eravon_goods::company::Route, registries: &[String], still: &dyn Fn() -> bool) -> Result<Imported, No> {
     let first = make(p.chains[0]);
     let (data, me, writer, now) = (first.data, first.me, first.writer, first.now);
     let b = &p.bundle;
+    if p.chains.iter().all(|c| p.token_missing.contains(c)) {
+        let on = p.chains.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
+        return Err(No::Bundle(Refused { name: bundle::E_BUNDLE_NO_CHAIN, args: vec![on.clone()], detail: format!("the token {} is not known here on any of the bundle's chains: {on}", b.token) }));
+    }
     let mut adding: Vec<eravon_cands::table::Adding> = Vec::new();
     for i in &p.adding {
         let c = &b.candidates[*i];
@@ -146,18 +170,25 @@ pub fn import<'a>(p: &Plan, make: &dyn Fn(u64) -> Ctx<'a>, route: &eravon_goods:
     let series = if b.series() { Some(eravon_goods::series::fresh().map_err(|e| No::Goods("E_GOODS_SERIES".into(), e))?) } else { None };
     let chains: Vec<u64> = p.chains.iter().copied().filter(|c| !p.token_missing.contains(c)).collect();
     let mut pieces = Vec::new();
-    if chains.is_empty() {
-        return Ok(Imported { fingerprint: b.fingerprint.clone(), added, pieces, series });
-    }
     let set: Vec<(u64, String)> = chains.iter().filter_map(|c| g1::pick_token(data, *c, &b.token).ok().map(|t| (*c, t))).collect();
     for i in order(b) {
+        let mut from = g1::origin::Source { bundle: format!("{}:{i}", b.fingerprint), origin: site_of(b, i), swap: p.board.named };
+        if let Some(it) = p.board.held(i) {
+            from.swap = it.fate != super::restock::Fate::Same;
+            pieces.push((i, super::restock::write(it, make, &chains, &set, &from).map_err(goods)?));
+            continue;
+        }
         let mut d = bundle::draft_of(b, i, chains[0], &addresses).map_err(No::Bundle)?;
         if let Some(s) = &series {
             d.series_id = s.clone();
         }
-        let mark = format!("{}:{i}", b.fingerprint);
-        let (done, _) = g1::save_group_marked(make, None, &d, chains[0], &chains, false, &set, &[], Act::Save, Some(&mark)).map_err(goods)?;
+        let (done, _) = g1::save_group_marked(make, None, &d, chains[0], &chains, false, &set, &[], Act::Save, Some(&from)).map_err(goods)?;
         pieces.push((i, done));
+    }
+    for g in &p.board.gone {
+        for (chain, id) in &g.pieces {
+            g1::origin::drop_with(&make(*chain), id, (!g.keep).then_some(b.fingerprint.as_str())).map_err(goods)?;
+        }
     }
     Ok(Imported { fingerprint: b.fingerprint.clone(), added, pieces, series })
 }
@@ -165,16 +196,20 @@ pub fn import<'a>(p: &Plan, make: &dyn Fn(u64) -> Ctx<'a>, route: &eravon_goods:
 pub const E_BUNDLE_IMPORTED: &str = "E_BUNDLE_IMPORTED";
 
 pub fn again_gate(p: &Plan, again: bool) -> Result<(), No> {
-    if p.imported.is_empty() || again {
+    if !p.asks_again() || again {
         return Ok(());
     }
     Err(No::Goods(E_BUNDLE_IMPORTED.into(), format!("this bundle was imported before as {}; pass --reimport true to import it once more", p.imported.join(", "))))
 }
 
 pub fn live_of(pieces: &[g1::Row], lead: &str) -> Option<(u64, Vec<u64>)> {
-    let on: Vec<u64> = pieces.iter().filter(|r| !r.revoked).map(|r| r.chain).collect();
+    live_on(pieces, lead, &|r| !r.revoked)
+}
+
+pub fn live_on(pieces: &[g1::Row], lead: &str, takes: &dyn Fn(&g1::Row) -> bool) -> Option<(u64, Vec<u64>)> {
+    let on: Vec<u64> = pieces.iter().filter(|r| takes(r)).map(|r| r.chain).collect();
     let first = *on.first()?;
-    Some((pieces.iter().find(|r| r.id == lead && !r.revoked).map_or(first, |r| r.chain), on))
+    Some((pieces.iter().find(|r| r.id == lead && takes(r)).map_or(first, |r| r.chain), on))
 }
 
 #[derive(Clone, Debug)]
@@ -192,8 +227,9 @@ pub const E_BUNDLE_PREV_STAGE: &str = "E_BUNDLE_PREV_STAGE";
 pub fn groups(data: &str, me: &str, fingerprint: &str) -> Vec<(usize, String)> {
     let mut seen_groups: Vec<String> = Vec::new();
     let mut out: Vec<(usize, String)> = Vec::new();
+    let Ok(all) = g1::list(data, me, "") else { return out };
     for (id, i) in imported(data, me, fingerprint) {
-        let Ok(pieces) = g1::pieces_of(data, me, &id) else { continue };
+        let Ok(pieces) = g1::pieces_in(&all, &id) else { continue };
         let Some(g) = pieces.first().map(|r| r.group.clone()) else { continue };
         if seen_groups.contains(&g) {
             continue;
@@ -205,10 +241,14 @@ pub fn groups(data: &str, me: &str, fingerprint: &str) -> Vec<(usize, String)> {
 }
 
 pub fn sign<'a>(data: &str, me: &str, fingerprint: &str, make: &dyn Fn(u64) -> Ctx<'a>) -> Result<Vec<Signed>, No> {
-    let mut list = groups(data, me, fingerprint);
+    let list = groups(data, me, fingerprint);
     if list.is_empty() {
         return Err(No::Goods("E_GOODS_NOTHING".into(), format!("no product came from bundle {fingerprint}")));
     }
+    sign_these(data, me, list, make, &|r| !r.revoked)
+}
+
+pub fn sign_these<'a>(data: &str, me: &str, mut list: Vec<(usize, String)>, make: &dyn Fn(u64) -> Ctx<'a>, on: &dyn Fn(&g1::Row) -> bool) -> Result<Vec<Signed>, No> {
     let stage_of = |id: &str| g1::load_edit(data, me, id).ok().and_then(|d| d.stage.parse::<u64>().ok()).unwrap_or(0);
     list.sort_by_key(|(_, id)| stage_of(id));
     let mut out: Vec<Signed> = Vec::new();
@@ -217,7 +257,7 @@ pub fn sign<'a>(data: &str, me: &str, fingerprint: &str, make: &dyn Fn(u64) -> C
         let d = g1::load_edit(data, me, &lead).map_err(goods)?;
         let stage = d.stage.parse::<u64>().unwrap_or(0);
         let pieces = g1::pieces_of(data, me, &lead).map_err(goods)?;
-        let Some((from, chains)) = live_of(&pieces, &lead) else { continue };
+        let Some((from, chains)) = live_on(&pieces, &lead, on) else { continue };
         if stage > 1 && !broke.is_empty() {
             for r in &pieces {
                 out.push(Signed { draft: i, stage, chain: r.chain, id: r.id.clone(), got: Err((E_BUNDLE_PREV_STAGE.into(), "the previous installment did not publish".into())) });
@@ -250,12 +290,23 @@ pub fn sign<'a>(data: &str, me: &str, fingerprint: &str, make: &dyn Fn(u64) -> C
 mod tests {
     #[test]
     fn a_bundle_imported_before_is_imported_again_only_when_asked() {
-        let b = eravon_goods::bundle::Bundle { fingerprint: "f".repeat(64), from: eravon_goods::bundle::From { name: String::new(), url: String::new() }, chains: vec![1], token: String::new(), candidates: Vec::new(), drafts: Vec::new(), files: Vec::new() };
-        let plan = |imported: Vec<String>| super::Plan { bundle: b.clone(), chains: vec![1], skipped: Vec::new(), token_missing: Vec::new(), adding: Vec::new(), having: Vec::new(), imported };
+        let b = eravon_goods::bundle::Bundle { form: Default::default(), whole: false, fingerprint: "f".repeat(64), from: eravon_goods::bundle::From { name: String::new(), url: String::new() }, chains: vec![1], token: String::new(), candidates: Vec::new(), drafts: Vec::new(), files: Vec::new() };
+        let plan = |imported: Vec<String>| super::Plan { bundle: b.clone(), chains: vec![1], skipped: Vec::new(), token_missing: Vec::new(), adding: Vec::new(), having: Vec::new(), imported, board: Default::default() };
         assert!(super::again_gate(&plan(Vec::new()), false).is_ok());
         let e = super::again_gate(&plan(vec!["p1".into()]), false).expect_err("victim: a seller left with two drafts of one bundle from the command line");
         assert_eq!(e.said().0, super::E_BUNDLE_IMPORTED);
         assert!(super::again_gate(&plan(vec!["p1".into()]), true).is_ok());
+    }
+
+    #[test]
+    fn a_bundle_whose_token_is_known_on_none_of_its_chains_is_refused_and_adds_nothing() {
+        let b = eravon_goods::bundle::Bundle { form: Default::default(), whole: false, fingerprint: "f".repeat(64), from: eravon_goods::bundle::From { name: String::new(), url: String::new() }, chains: vec![1, 10], token: "ZZZ".into(), candidates: Vec::new(), drafts: Vec::new(), files: Vec::new() };
+        let plan = super::Plan { bundle: b, chains: vec![1, 10], skipped: Vec::new(), token_missing: vec![1, 10], adding: Vec::new(), having: Vec::new(), imported: Vec::new(), board: Default::default() };
+        let signer = eravon_goods::sign::Signer::locked();
+        let route: eravon_goods::company::Route = Err(("E_X".to_string(), String::new()));
+        let make = |chain: u64| eravon_goods::goods::Ctx { data: "", me: "0x00", writer: "t", now: 1, chain, route: route.clone(), registries: &[], signer: &signer, mark: None };
+        let e = super::import(&plan, &make, &route, &[], &|| true).expect_err("victim: a seller told a bundle was imported while no product of it was");
+        assert_eq!(e.said().0, eravon_goods::bundle::E_BUNDLE_NO_CHAIN);
     }
 
     #[test]

@@ -20,6 +20,24 @@ fn fees_line(lang: crate::lang::Lang, chain: u64, fees: &[eravon_goods::resolve:
         .join("; ")
 }
 
+pub(super) fn gas_form(ui: &mut egui::Ui, lang: crate::lang::Lang, gas: &[rl::Gas], apart: bool, under: &mut dyn FnMut(&mut egui::Ui, u64)) {
+    for g in gas {
+        card::form(ui, |ui, f| {
+            let coin = crate::house::coin::words(lang);
+            let need = eravon_literals::units::pair(&g.need, Some(eravon_literals::constants::NATIVE_DECIMALS), None, coin).0;
+            let line = match &g.unread {
+                Some((name, detail)) => crate::house::refusal::line(lang, name, detail),
+                None if g.enough && apart => crate::house::i18n::filln(K::BundleGasN, &[&g.posts.to_string(), &g.revokes.to_string(), &need]),
+                None if g.enough => crate::house::i18n::filln(K::RelistGasN, &[&g.sends().to_string(), &need]),
+                None => crate::house::i18n::filln(K::RelistGasShortN, &[&g.sends().to_string(), &need]),
+            };
+            f.key(("gas-form", g.chain));
+            f.info(ui, &chain_said(g.chain), card::Show::Mark(if g.enough { mark::Mark::Ok } else { mark::Mark::Warn }, &line));
+        });
+        under(ui, g.chain);
+    }
+}
+
 impl Win {
     pub(super) fn goods_updates(&mut self, ui: &mut egui::Ui, u: &Updates) {
         let lang = crate::lang::lang();
@@ -61,6 +79,7 @@ impl Win {
                         None if i.state == rl::State::Fees || i.state == rl::State::Company => (mark::Mark::Warn, crate::house::seller::relist::state_said(lang, i)),
                         None => (mark::Mark::Todo, crate::house::seller::relist::state_said(lang, i)),
                     };
+                    f.key(("relist-item", i.chain, &i.id));
                     f.info(ui, &format!("{} · {}", i.name, chain_said(i.chain)), card::Show::Mark(state.0, &state.1));
                     if i.fees_moved() {
                         f.info(ui, &t(K::GoodsFeesWas), card::Show::Text(&fees_line(lang, i.chain, &i.fees_old)));
@@ -69,6 +88,9 @@ impl Win {
                 }
             });
         });
+        for line in u.report.as_ref().map(|r| crate::house::seller::goods::vaults_said(lang, &r.vaults(), &chain_said)).unwrap_or_default() {
+            states::note_box(ui, &line);
+        }
         let links = u.links();
         let sendable = u.sendable().len();
         let busy = self.shell.key_busy(crate::task::Kind::Goods, Step::RelistSend);
@@ -99,24 +121,18 @@ impl Win {
     fn relist_sheet(&mut self, ctx: &egui::Context, u: &Updates) {
         let lang = crate::lang::lang();
         let n = u.sendable().len();
-        let enough = u.gas.iter().all(|g| g.enough);
+        let enough = self.may_send();
+        let reading = self.fuel_busy();
+        let mut asked = None;
         let (_, go, back) = Self::sheet_with(ctx, "relist-ask", eravon_ui::metrics::MODAL_W, |ui, keys| {
             eravon_ui::sheet::title(ui, &crate::house::i18n::filln(K::RelistSendN, &[&n.to_string()]), "");
-            card::form(ui, |ui, f| {
-                for g in &u.gas {
-                    let coin = crate::house::coin::words(lang);
-                    let need = eravon_literals::units::pair(&g.need, Some(eravon_literals::constants::NATIVE_DECIMALS), None, coin).0;
-                    let line = match &g.unread {
-                        Some((name, detail)) => crate::house::refusal::line(lang, name, detail),
-                        None if g.enough => crate::house::i18n::filln(K::RelistGasN, &[&g.sends().to_string(), &need]),
-                        None => crate::house::i18n::filln(K::RelistGasShortN, &[&g.sends().to_string(), &need]),
-                    };
-                    f.info(ui, &chain_said(g.chain), card::Show::Mark(if g.enough { mark::Mark::Ok } else { mark::Mark::Warn }, &line));
-                }
-            });
+            gas_form(ui, lang, &u.gas, false, &mut |ui, c| super::ahead::under(ui, &self.shell, c, !reading, &mut asked));
+            super::ahead::common(ui, &self.shell);
             Self::sheet_keys(keys, &crate::house::i18n::t(K::CfBack), Some((&crate::house::i18n::filln(K::RelistSendN, &[&n.to_string()]), Role::Primary, enough && n > 0)));
         });
-        if go {
+        if let Some((c, a)) = asked {
+            self.fuel_ask(Step::PeGas, c, a);
+        } else if go {
             self.step(Step::RelistSend, &[]);
         } else if back {
             self.step(Step::RelistClose, &[]);

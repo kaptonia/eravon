@@ -11,6 +11,7 @@ eravon-evidence = { path = "../eravon-evidence" }
 eravon-galeed = { path = "../eravon-galeed" }
 eravon-glue = { path = "../eravon-glue" }
 eravon-literals = { path = "../eravon-literals" }
+eravon-os = { path = "../eravon-os" }
 eravon-store = { path = "../eravon-store" }
 
 [[bin]]

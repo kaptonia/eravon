@@ -30,6 +30,7 @@ const VERBS: &[Verb] = &[Verb::new(seam::V_DRIVE, SCENE, &["E_APP_SCRIPT"], &[C_
 
 fn main() -> ExitCode {
     eravon_ui::trace::install(eravon_literals::trace::mark_code);
+    app::cli_port::asks::install();
     let Some(args) = std::env::args_os().skip(1).map(|a| a.into_string().ok()).collect::<Option<Vec<String>>>() else {
         return misuse(&Misuse::not_text());
     };

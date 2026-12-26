@@ -1,6 +1,6 @@
 use crate::house::i18n::{self, Lang};
 
-pub const NAMES: [&str; 389] = [
+pub const NAMES: [&str; 395] = [
     "E_FLOW_CLAIM_FAILS",
     "E_FLOW_L1_CODE",
     "E_GL_CHAIN",
@@ -14,6 +14,11 @@ pub const NAMES: [&str; 389] = [
     "E_GL_DOWN",
     "E_GL_NOT_CANCELLED",
     "E_GL_FILLED",
+    "E_AHEAD_SMALL",
+    "E_AHEAD_MOVED",
+    "E_AHEAD_EXPIRED",
+    "E_AHEAD_STOPPED",
+    "E_AHEAD_UNDER",
     "E_FLOW_UNKNOWN",
     "E_FLOW_L1_SHORT",
     "E_FLOW_USDT0",
@@ -83,6 +88,7 @@ pub const NAMES: [&str; 389] = [
     "E_V_DESKTOP",
     "E_V_SENT_VOID",
     "E_SEND_REFUSED",
+    "E_SEND_BUSY",
     "E_WATCH_ORDER_BUSY",
     "E_SEND_STOPPED",
     "E_UNREACHABLE",
@@ -482,9 +488,15 @@ fn words(lang: Lang, name: &str, tail: &str) -> Option<String> {
     form_of(name).map(|f| i18n::get_named(lang, &format!("err.form.{f}{tail}")).0)
 }
 
+fn file_refused(lang: Lang, detail: &str) -> Option<String> {
+    use eravon_dispute::evidence::{charset_refused, link_refused};
+    let (key, file) = charset_refused(detail).map(|f| (i18n::Key::EvidenceNameCharset, f)).or_else(|| link_refused(detail).map(|f| (i18n::Key::EvidenceNameLink, f)))?;
+    Some(i18n::filln_in(lang, key, &[file]))
+}
+
 pub fn line(lang: Lang, name: &str, detail: &str) -> String {
-    if let Some(file) = eravon_dispute::evidence::charset_refused(detail) {
-        return i18n::filln_in(lang, i18n::Key::EvidenceNameCharset, &[file]);
+    if let Some(w) = file_refused(lang, detail) {
+        return w;
     }
     first(lang, name, detail).unwrap_or_else(|| said(lang, name, detail))
 }
@@ -498,7 +510,7 @@ fn first(lang: Lang, name: &str, detail: &str) -> Option<String> {
             let (coin, short) = fee_short_of(lang, &rest)?;
             Some(i18n::filln_in(lang, i18n::Key::IdRotateFeeShort, &[&seat, &key, &coin, &short]))
         }),
-        "E_A1_PRECHECK" => detail.split_once(':').and_then(|(g, _)| gate(lang, g)),
+        "E_A1_PRECHECK" => detail.split_once(':').and_then(|(g, _)| if eravon_cli::buyer::deposit_short_gate(g) { Some(deposit_said(lang, i18n::Key::OrdersStateDepositShort, detail)) } else { gate(lang, g) }),
         "E_CHAIN_EXECUTION" => eravon_chain::fault::contract_said(detail).map(|c| match c {
             eravon_chain::fault::Contract::Named(n) => i18n::filln_in(lang, i18n::Key::ToastContractRefused, &[i18n::contract::said(lang, n).unwrap_or(n)]),
             eravon_chain::fault::Contract::NoData => i18n::get(lang, i18n::Key::ContractNoReasonLine).0,
@@ -510,11 +522,26 @@ fn first(lang: Lang, name: &str, detail: &str) -> Option<String> {
     by_cause.or_else(|| own(name).map(|k| i18n::get(lang, k).0)).or_else(|| what(lang, name))
 }
 
+pub fn deposit_said(lang: Lang, head: i18n::Key, why: &str) -> String {
+    let head = i18n::get(lang, head).0;
+    let gap = crate::house::paylink::deposit_gap(why).map(|(vault, have, need)| i18n::filln_in(lang, i18n::Key::PlDepositGap, &[&crate::house::shown::figure::short(&vault), &have, &need]));
+    let unapproved = || why.split(':').next().filter(|g| *g == eravon_standard::precheck::GATE_ALLOWANCE).and_then(|g| gate(lang, g));
+    match gap.or_else(unapproved) {
+        Some(tail) => i18n::joined(&head, &tail),
+        None => head,
+    }
+}
+
 fn fee_short_of(lang: Lang, detail: &str) -> Option<(String, String)> {
     let gap = eravon_cli::send::fee_gap(detail)?;
     let coin = gap.native.unwrap_or_else(|| i18n::get(lang, i18n::Key::WlNative).0);
     let short = eravon_literals::units::pair(&gap.wei, Some(eravon_literals::constants::NATIVE_DECIMALS), Some(&coin), crate::house::coin::words(lang)).0;
     Some((coin, short))
+}
+
+pub fn fee_line_to(lang: Lang, address: &str, detail: &str) -> Option<String> {
+    let (_, short) = fee_short_of(lang, detail)?;
+    Some(format!("{} {address} · {} {short}", i18n::get(lang, i18n::Key::PlGapTo).0, i18n::get(lang, i18n::Key::PlGapShort).0))
 }
 
 pub fn fee_line(lang: Lang, detail: &str) -> Option<String> {
@@ -556,17 +583,24 @@ fn gate(lang: Lang, g: &str) -> Option<String> {
 }
 
 fn own(name: &str) -> Option<i18n::Key> {
+    use eravon_cli::deskops::autodeliver as ad;
     match name {
         eravon_goods::link::E_GOODS_LINK_UNPOSTED => Some(i18n::Key::GoodsPostPending),
         eravon_goods::goods::E_GOODS_FEES_CHANGED => Some(i18n::Key::GoodsFeesNewTitle),
         eravon_watch::limit::LIMIT_FULL => Some(i18n::Key::OrdersLimitFull),
+        eravon_watch::limit::AUTO_OUT => Some(i18n::Key::AutoOut),
+        ad::E_AUTO_COMPANY => Some(i18n::Key::AutoErrCompany),
+        ad::E_AUTO_EMPTY => Some(i18n::Key::AutoNothing),
+        ad::E_AUTO_FILE => Some(i18n::Key::AutoErrFile),
+        ad::E_AUTO_TEXT => Some(i18n::Key::AutoErrText),
+        ad::E_AUTO_MANY => Some(i18n::Key::AutoErrMany),
         _ => None,
     }
 }
 
 pub fn said(lang: Lang, name: &str, detail: &str) -> String {
-    if let Some(file) = eravon_dispute::evidence::charset_refused(detail) {
-        return i18n::filln_in(lang, i18n::Key::EvidenceNameCharset, &[file]);
+    if let Some(w) = file_refused(lang, detail) {
+        return w;
     }
     if lang == Lang::Zh || !detail.chars().any(han) {
         return detail.to_string();
@@ -811,7 +845,12 @@ mod tests {
                 let w = line(lang, f.name(), &f.detail());
                 assert!(!w.is_empty() && w != general && !w.contains("0x") && !w.starts_with('\u{27e6}'), "{g} {lang:?}: {w}");
                 assert!(lang == Lang::En || !w.contains(g), "a Chinese page never shows the gate's name: {w}");
-                assert_eq!(line(lang, "E_A1_PRECHECK", &format!("{g}:为什么")), w, "{g}: eravon-standard's own precheck says the same gate the same way");
+                let own = line(lang, "E_A1_PRECHECK", &format!("{g}:为什么"));
+                if eravon_cli::buyer::deposit_short_gate(g) {
+                    assert!(own.starts_with(&i18n::get(lang, i18n::Key::OrdersStateDepositShort).0), "victim: a buyer told a balance is short, who tops up their own while the seller's deposit is what is missing: {g} {lang:?}: {own}");
+                } else {
+                    assert_eq!(own, w, "{g}: eravon-standard's own precheck says the same gate the same way");
+                }
             }
             let other = F::Precheck { gate: "unlisted".into(), why: "x".into() };
             assert_eq!(line(lang, other.name(), &other.detail()), general, "a gate not listed: the precheck's own words");
@@ -839,6 +878,29 @@ mod tests {
             }
         }
         assert!(!cjk(&line(Lang::En, "E_DISPUTE_LIST", &w).replace("聊天记录", "")), "英文页除文件名外没有中文");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_a_folder_of_evidence_is_said_with_its_name_wherever_a_folder_is_handed_over() {
+        let d = std::env::temp_dir().join(format!("eravon-refusal-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("drop/chat")).expect("a folder");
+        std::fs::write(d.join("private.txt"), b"x").expect("a file outside");
+        std::os::unix::fs::symlink(d.join("private.txt"), d.join("drop/chat/a.txt")).expect("a link");
+        let at = d.join("drop").display().to_string();
+        let kit = eravon_zikaron::index::Kit { id: String::new(), created: 0, root: String::new(), contents: Vec::new(), note_md: String::new(), path: at.clone(), link: String::new(), sealed: false };
+        let said = [
+            eravon_dispute::evidence::items(&at, None, None, Some(&at)).map(|_| ()).expect_err("evidence"),
+            eravon_deliver::deliver::items(&at, None).map(|_| ()).expect_err("a delivery"),
+            eravon_zikaron::pack::packed(&kit, "x").map(|_| ()).map_err(|e| (e.name().into(), e.detail())).expect_err("a record kit"),
+        ];
+        let _ = std::fs::remove_dir_all(&d);
+        for (n, w) in said {
+            for lang in [Lang::Zh, Lang::En] {
+                assert_eq!(line(lang, &n, &w), i18n::filln_in(lang, i18n::Key::EvidenceNameLink, &["chat/a.txt"]), "victim: a party told only that the folder does not read, and not which file to take out: {n} {w}");
+            }
+        }
     }
 
     fn eravon_evidence_said(name: &str) -> String {

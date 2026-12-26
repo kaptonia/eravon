@@ -22,6 +22,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::PlCount
             | Step::PlStop
             | Step::PlFresh
+            | Step::PlGas
             | Step::PlForm
             | Step::PlCompanyOpen
     ) {
@@ -39,6 +40,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     Some(match s {
         Step::PlOpen => open(sh, a),
         Step::PlPay => pay(sh, a),
+        Step::PlGas => gas(sh, a),
         Step::PlBack => back(sh),
         Step::PlCount => {
             let now = sh.desk.now();
@@ -161,6 +163,11 @@ fn pay(sh: &mut Shell, a: &Act) -> Said {
     step.store(0, std::sync::atomic::Ordering::SeqCst);
     let order = sh.desk.pay_order.clone();
     order.store(0, std::sync::atomic::Ordering::SeqCst);
+    let stage = sh.desk.ahead_stage.clone();
+    stage.store(crate::house::ahead::STAGE_NONE, std::sync::atomic::Ordering::SeqCst);
+    let me = crate::house::shell::current_key(&sh.desk.data, Seat::Buyer).unwrap_or_default();
+    let link = sh.desk.sh.paylink.as_ref().map(|p| p.link.trim().to_string()).unwrap_or_default();
+    let flow = if company { None } else { crate::house::ahead::owed_for(&sh.desk.data, &me, &link) };
     let halt = sh.desk.pay_halt.clone();
     halt.store(false, std::sync::atomic::Ordering::SeqCst);
     sh.spawn_pl_act(site, move |pl, s, buyer, t| {
@@ -169,10 +176,74 @@ fn pay(sh: &mut Shell, a: &Act) -> Said {
             asked.set(asked.get() + 1);
             cancel.load(std::sync::atomic::Ordering::SeqCst) || !t.live() || matches!((at.as_str(), asked.get()), ("before", 1) | ("between", 2))
         };
-        pl.pay_batch(s, buyer, &registries, now, &stop, &|n| step.store(n, std::sync::atomic::Ordering::SeqCst), &|k| order.store(k, std::sync::atomic::Ordering::SeqCst), &|| halt.load(std::sync::atomic::Ordering::SeqCst));
+        let began = crate::house::desk::wall_now();
+        let still = || t.live() && !cancel.load(std::sync::atomic::Ordering::SeqCst);
+        let c = crate::house::ahead::Ctx { s, data: s.data(), me: buyer, still: &still };
+        pl.pay_ahead(&c, flow, &stage, now, &mut |pl| {
+            let at_now = now.saturating_add(crate::house::desk::wall_now().saturating_sub(began));
+            pl.pay_batch(s, buyer, &registries, at_now, &stop, &|n| step.store(n, std::sync::atomic::Ordering::SeqCst), &|k| order.store(k, std::sync::atomic::Ordering::SeqCst), &|| halt.load(std::sync::atomic::Ordering::SeqCst));
+        });
+        stage.store(crate::house::ahead::STAGE_NONE, std::sync::atomic::Ordering::SeqCst);
     });
     sh.desk.tr.push(Step::PlPay, eravon_pay::mark::FEATURE, String::new());
     Ok(if company { "pl-company" } else { "pl-pay" }.into())
+}
+
+fn gas(sh: &mut Shell, a: &Act) -> Said {
+    let held = sh.desk.sh.paylink.as_ref().ok_or_else(|| "先打开付款链接页".to_string())?.fuel.clone();
+    let on = a.opt("on").map_or(held.as_ref().is_none_or(|f| f.on), |v| v == "true");
+    let typed = match a.opt("eth") {
+        Some(v) => Some(v.trim().to_string()).filter(|v| !v.is_empty()),
+        None => held.filter(|_| a.opt("on").is_some()).and_then(|f| f.typed),
+    };
+    let (registries, now) = (sh.desk.sh.seller.field.registries.clone(), sh.desk.now());
+    let go = sh.spawn_pl_act(Site::Page, move |pl, s, buyer, _| pl.fuel_read(s, buyer, &registries, now, typed.as_deref(), on));
+    sh.desk.tr.push(Step::PlGas, eravon_pay::mark::FEATURE, String::new());
+    if go { Ok("pl-gas".into()) } else { Err(format!("E_IN_FLIGHT: {}", crate::task::Kind::PayLinkGas.as_str())) }
+}
+
+pub(crate) fn resume(sh: &mut Shell) {
+    use crate::house::ahead as ah;
+    use crate::house::seller::{Leave, Page};
+    let me = crate::house::shell::current_key(&sh.desk.data, Seat::Buyer).unwrap_or_default();
+    if !sh.unlocked() || sh.desk.seat() != Seat::Buyer || me.is_empty() || sh.house_in_flight(crate::task::Kind::PayLink) {
+        return;
+    }
+    let Some(f) = ah::waiting(sh.desk.sh.flows.as_ref(), &me, &[ah::FOR_PAY]).filter(|f| !sh.desk.ahead_tried.contains(&f.id)) else { return };
+    let link = ah::link_of(&f);
+    let elsewhere = sh.desk.sh.paylink.as_ref().is_some_and(|p| !p.link.trim().is_empty() && p.link.trim() != link);
+    if link.is_empty() || elsewhere || !sh.desk.sh.go(Leave::Page(Some(Page::PayLink))) {
+        return;
+    }
+    sh.desk.ahead_tried.push(f.id.clone());
+    let mut pl = crate::house::paylink::PayLink::open(&sh.desk.sh.seller.field.home, &sh.desk.data, &me);
+    pl.link = link;
+    pl.wants_open = true;
+    pl.resume = Some(f.id);
+    sh.desk.sh.paylink = Some(pl);
+    sh.desk.goto = Some(Some(Page::PayLink));
+    sh.spawn_paylink_open();
+}
+
+pub(crate) fn resumed(sh: &mut Shell) {
+    use crate::house::ahead as ah;
+    let now = sh.desk.now();
+    let Some(pl) = sh.desk.sh.paylink.as_mut().filter(|p| p.resume.is_some() && p.verified().is_some()) else { return };
+    let id = pl.resume.take().unwrap_or_default();
+    let me = crate::house::shell::current_key(&sh.desk.data, Seat::Buyer).unwrap_or_default();
+    let Some(f) = ah::waiting(sh.desk.sh.flows.as_ref(), &me, &[ah::FOR_PAY]).filter(|f| f.id == id) else { return };
+    if matches!(pl.verified(), Some(Err(_))) {
+        return;
+    }
+    let body = eravon_wallet::ahead::errand_of(&f).map(|e| e.body).unwrap_or_default();
+    let on = !eravon_wallet::ahead::handed(&f) && eravon_wallet::ahead::fresh(&f, crate::house::desk::wall_now()) && pl.again().is_none() && pl.takes_errand(&body, now);
+    if on {
+        if let Err(e) = pay(sh, &Act::with(Step::PlPay, &[])) {
+            sh.desk.tr.push(Step::PlPay, eravon_pay::mark::FEATURE, e);
+        }
+    } else {
+        let _ = eravon_wallet::ahead::done(&sh.desk.data, &me, &id);
+    }
 }
 
 fn by_link(sh: &mut Shell, a: &Act) -> Said {

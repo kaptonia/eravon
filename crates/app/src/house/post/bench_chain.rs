@@ -22,6 +22,13 @@ pub(crate) mod stub {
         pub base_fee: Option<u64>,
         pub headless: bool,
         pub methods: Vec<String>,
+        pub logs: Vec<String>,
+        pub opened: Option<u64>,
+        pub phase: Option<u64>,
+        pub placed: Option<String>,
+        pub claims: Vec<String>,
+        pub paid: Vec<(String, u128)>,
+        pub balances: Vec<String>,
     }
 
     impl Told {
@@ -58,7 +65,7 @@ pub(crate) mod stub {
     fn view(data: &[u8], p: &Parties, t: &Told) -> String {
         let is = |d: &[u8]| data.get(..4) == d.get(..4);
         if is(&call::view(sol::STATUS).expect("status")) {
-            return [word(3), word(t.seats.len().max(1) as u64)].into_iter().chain((2..16).map(|_| word(0))).collect();
+            return [word(t.phase.unwrap_or(3)), word(t.seats.len().max(1) as u64)].into_iter().chain((2..16).map(|_| word(0))).collect();
         }
         if is(&call::view(sol::STAGE).expect("stage")) {
             return [addr(&p.seller), addr(&p.buyer), word(0), word(0), word(0), word(7)].concat();
@@ -85,6 +92,10 @@ pub(crate) mod stub {
         if is(&eravon_terms::derive::keccak(b"getEthBalance(address)")) {
             let who = format!("0x{}", hex(data.get(16..36).unwrap_or(&[0; 20])).trim_start_matches("0x"));
             return format!("{:064x}", t.natives.iter().find(|(a, _)| *a == who).map_or(1_000_000_000_000_000_000, |(_, n)| *n));
+        }
+        if is(&eravon_terms::derive::keccak(b"balanceOf(address)")) {
+            let who = format!("0x{}", hex(data.get(16..36).unwrap_or(&[0; 20])).trim_start_matches("0x"));
+            return format!("{:064x}", t.paid.iter().find(|(a, _)| *a == who).map_or(0, |(_, n)| *n));
         }
         if is(&eravon_terms::derive::keccak(b"getBasefee()")) {
             return word(0);
@@ -136,17 +147,22 @@ pub(crate) mod stub {
         }
     }
 
-    fn row(p: &Parties, topics: &[String], data: &str, tx: &str, index: usize) -> String {
+    fn row(p: &Parties, block: u64, topics: &[String], data: &str, tx: &str, index: usize) -> String {
         let topics = topics.iter().map(|t| format!("\"{t}\"")).collect::<Vec<_>>().join(",");
-        format!("{{\"address\":\"{}\",\"blockHash\":\"0x{}\",\"blockNumber\":\"0x30\",\"data\":\"0x{data}\",\"logIndex\":\"0x{index:x}\",\"removed\":false,\"topics\":[{topics}],\"transactionHash\":\"{tx}\",\"transactionIndex\":\"0x0\"}}", p.instance, "ab".repeat(32))
+        format!("{{\"address\":\"{}\",\"blockHash\":\"0x{}\",\"blockNumber\":\"0x{block:x}\",\"data\":\"0x{data}\",\"logIndex\":\"0x{index:x}\",\"removed\":false,\"topics\":[{topics}],\"transactionHash\":\"{tx}\",\"transactionIndex\":\"0x0\"}}", p.instance, "ab".repeat(32))
     }
 
     fn logs(t: &Told, p: &Parties, asked: &str) -> String {
-        let opened = row(p, &[hex(&sol::OPENED.topic0()), hex(&p.case_id), format!("0x{}", addr(&p.seller)), format!("0x{}", addr(&p.buyer))], &[addr(&p.seller), word(1000), word(0)].concat(), &format!("0x{}", "11".repeat(32)), 0);
+        let block = t.opened.unwrap_or(0x30);
+        let opened = row(p, block, &[hex(&sol::OPENED.topic0()), hex(&p.case_id), format!("0x{}", addr(&p.seller)), format!("0x{}", addr(&p.buyer))], &[addr(&p.seller), word(1000), word(0)].concat(), &format!("0x{}", "11".repeat(32)), 0);
         let committed = sol::event_by_topic(&eravon_terms::derive::keccak(b"Committed(bytes32,address,bytes32)")).expect("the event");
         let mut all = vec![(sol::OPENED.topic0(), opened)];
         for (i, (tx, manifest)) in t.commits.iter().take(t.seen()).enumerate().filter(|(_, (tx, manifest))| !manifest.is_empty() && !t.reverted.contains(tx)) {
-            all.push((committed.topic0(), row(p, &[hex(&committed.topic0()), hex(&p.case_id), format!("0x{}", addr(&p.sender))], manifest, tx, i + 1)));
+            all.push((committed.topic0(), row(p, block, &[hex(&committed.topic0()), hex(&p.case_id), format!("0x{}", addr(&p.sender))], manifest, tx, i + 1)));
+        }
+        let claimed = sol::event_by_topic(&eravon_terms::derive::keccak(b"DeliveryClaimed(bytes32)")).expect("the event");
+        for (i, manifest) in t.claims.iter().enumerate() {
+            all.push((claimed.topic0(), row(p, block, &[hex(&claimed.topic0())], manifest.trim_start_matches("0x"), &format!("0x{:064x}", 0xc1a1 + i), 64 + i)));
         }
         let named = all.iter().any(|(t0, _)| asked.contains(&hex(t0)));
         format!("[{}]", all.into_iter().filter(|(t0, _)| !named || asked.contains(&hex(t0))).map(|(_, r)| r).collect::<Vec<_>>().join(","))
@@ -160,15 +176,21 @@ pub(crate) mod stub {
         let mut t = told.lock().unwrap_or_else(|e| e.into_inner());
         let place = t.commits.iter().position(|(tx, _)| *tx == first);
         t.methods.push(method.clone());
+        if body.contains("70a08231") {
+            t.balances.push(body.to_ascii_lowercase());
+        }
         match method.as_str() {
             "eth_chainId" => "\"0x1\"".to_string(),
             "eth_blockNumber" => format!("\"0x{:x}\"", 0x40 + t.mined),
             "eth_getBlockByNumber" if t.headless && first != "latest" => "null".to_string(),
             "eth_getBlockByNumber" | "eth_getBlockByHash" => format!("{{\"baseFeePerGas\":\"0x{:x}\",\"hash\":\"0x{}\",\"number\":\"0x{:x}\",\"parentHash\":\"0x{}\",\"timestamp\":\"0x{AT:x}\"}}", t.base_fee.unwrap_or(1_000_000_000), "ab".repeat(32), 0x40 + t.mined, "aa".repeat(32)),
             "eth_feeHistory" => "{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".to_string(),
-            "eth_getCode" if first == p.instance => format!("\"{}\"", hex(&eravon_terms::derive::runtime(eravon_literals::constants::STANDARD_TABLE.logic))),
+            "eth_getCode" if first == p.instance || t.placed.as_ref() == Some(&first) => format!("\"{}\"", hex(&eravon_terms::derive::runtime(eravon_literals::constants::STANDARD_TABLE.logic))),
             "eth_getCode" => "\"0x\"".to_string(),
-            "eth_getLogs" => logs(&t, p, &body.to_ascii_lowercase()),
+            "eth_getLogs" => {
+                t.logs.push(body.to_ascii_lowercase());
+                logs(&t, p, &body.to_ascii_lowercase())
+            }
             "eth_call" => {
                 let data = params.first().and_then(|x| x.member("data").or_else(|| x.member("input"))).and_then(|v| v.as_str()).and_then(eravon::hexfmt::decode).unwrap_or_default();
                 format!("\"0x{}\"", many(&data, p, &t).unwrap_or_else(|| view(&data, p, &t)))

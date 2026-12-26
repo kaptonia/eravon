@@ -96,7 +96,7 @@ impl BHome {
                 self.notes = Some(Err(e));
                 return self;
             }
-            Some(Err(e)) => vec![notes::chain_unread(self.chain, &e.name, &e.detail, crate::house::i18n::filln)],
+            Some(Err(e)) => notes::chain_unread(self.chain, &e.name, &e.detail, crate::house::i18n::filln).into_iter().collect(),
             None => Vec::new(),
         };
         v.extend(claims);
@@ -129,7 +129,7 @@ impl BHome {
         if many {
             for h in &mut parts {
                 if let Some(Err(e)) = &h.notes {
-                    h.notes = Some(Ok(vec![notes::chain_unread(h.chain, &e.name, &e.detail, crate::house::i18n::filln)]));
+                    h.notes = Some(Ok(notes::chain_unread(h.chain, &e.name, &e.detail, crate::house::i18n::filln).into_iter().collect()));
                 }
             }
         }
@@ -251,7 +251,7 @@ impl BHome {
         h.others = others.pending;
         let ns = ns.map(|v| crate::house::refresh::with_unread(v, chain));
         let unread = ns.as_ref().err().cloned();
-        let ns = ns.or_else(|e| Ok::<Vec<Note>, Said>(vec![notes::chain_unread(chain, &e.name, &e.detail, crate::house::i18n::filln)]));
+        let ns = ns.or_else(|e| Ok::<Vec<Note>, Said>(notes::chain_unread(chain, &e.name, &e.detail, crate::house::i18n::filln).into_iter().collect()));
         let ns = ns.map(|mut v| {
             v.extend(h.others.iter().map(|(id, name, n)| other_note(id, name, *n)));
             v
@@ -703,7 +703,7 @@ mod own_tx_tests {
         let base = vec![Entry { chain: 1, instance: ended.row.instance.clone(), phase: 3, from: 10, name: "钢笔".into(), ..Entry::default() }];
         let log = |name: &str| eravon_dispute::view::Ev { name: name.into(), block: 12, log_index: 0, tx: "0xmine".into(), args: Vec::new() };
         let seen = Seen { entry: Entry { chain: 1, instance: ended.row.instance.clone(), name: "钢笔".into(), ..Entry::default() }, now: Now { logs: vec![log("Settled"), log("Closed")], ..Now::default() }, live: false };
-        let (_, told) = advance(Some(&base), &[seen], &hashes, 100, crate::house::i18n::Lang::Zh, true);
+        let (_, told) = advance(Some(&base), &[seen], &hashes, 100, crate::lang::Tongue::Zh, true);
         assert!(told.is_empty(), "victim: a buyer on all activity notified of the settlement they accepted themselves");
     }
 }

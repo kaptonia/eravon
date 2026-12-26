@@ -116,6 +116,7 @@ fn sent_each(c: &Ctx, f: &Flags, how: Sending) -> R<Out> {
                     let max = eravon_goods::goods::load(&c.data, &who, &r.id).ok().and_then(|d| d.max_count);
                     let mut x = call_rows(Some(&p.link), max);
                     x.extend([("expiry", Out::N(p.expiry)), ("link", Out::S(p.link)), ("postedHash", Out::S(p.hash)), ("postedTx", Out::S(p.tx)), ("sent", Out::B(true))]);
+                    x.extend(super::relist::old_rows(c, &who, &r.id));
                     x
                 }),
                 Sending::Revoke => eravon_goods::goods::revoke(&g, &r.id, &mut s).map(|tx| vec![("revoked", Out::S(tx)), ("sent", Out::B(true))]),
@@ -351,6 +352,7 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
                                     sv.link_state = None;
                                     sv.pending.retain(|q| q != eravon_goods::goods::POST);
                                     post_rows.extend([("postedHash", Out::S(p.hash)), ("postedTx", Out::S(p.tx))]);
+                                    post_rows.extend(super::relist::old_rows(c, &who, &sv.id));
                                 }
                                 Err(eravon_goods::goods::Fault::Unsent { name, .. }) if name == NOT_SENT => post_rows.extend(held_rows(&s.held)),
                                 Err(eravon_goods::goods::Fault::Proposes(_)) => proposed = true,
@@ -491,7 +493,7 @@ fn saved_rows(sv: &eravon_goods::goods::Saved, d: &eravon_goods::draft::Draft) -
     rows
 }
 
-fn call_rows(link: Option<&str>, max: Option<u64>) -> Vec<(&'static str, Out)> {
+pub(super) fn call_rows(link: Option<&str>, max: Option<u64>) -> Vec<(&'static str, Out)> {
     let Some(n) = max else { return Vec::new() };
     let call = link.map(|l| ("call", Out::S(eravon_goods::link::given(l, max))));
     call.into_iter().chain([(eravon_goods::draft::MAX_COUNT, Out::N(n))]).collect()

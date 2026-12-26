@@ -6,6 +6,8 @@ use crate::{Why, why};
 
 pub const LIMIT_FULL: &str = "E_ORDERS_LIMIT_FULL";
 pub const LIMIT_FULL_SAYS: &str = "该商品的下单次数已满";
+pub const AUTO_OUT: &str = "E_ORDERS_AUTO_OUT";
+pub const AUTO_OUT_SAYS: &str = "交付内容已用完";
 pub const E_LIMIT_LEFT: &str = "E_GOODS_ORDERS_LEFT";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,7 +60,19 @@ pub fn holds(o: &Order) -> bool {
 
 pub fn held_on(data: &str, me: &str, terms_hash: &str) -> bool {
     let want = limit::bare(terms_hash);
-    order::all(data, me).unwrap_or_default().iter().filter(|o| holds(o)).any(|o| terms_of(data, me, o).is_some_and(|h| h == want))
+    order::all(data, me).map_or(true, |all| all.iter().filter(|o| holds(o)).any(|o| terms_of(data, me, o).is_some_and(|h| h == want)))
+}
+
+pub fn paid_on(w: &crate::Wire<'_>, data: &str, me: &str, terms_hash: &str) -> bool {
+    let want = limit::bare(terms_hash);
+    let Ok(all) = order::all(data, me) else { return true };
+    all.iter().filter(|o| matches!(o.state, State::Awaiting | State::Short)).filter(|o| terms_of(data, me, o).is_some_and(|h| h == want)).any(|o| {
+        let need = eravon_terms::u256::U256::from_dec(&o.need).unwrap_or(eravon_terms::u256::U256::ZERO);
+        eravon_standard::chain::erc20_balance(w.t, w.table, &o.token, &o.instance).map_or(true, |b| {
+            let there = eravon_terms::u256::U256::from_be(&b.value);
+            !there.is_zero() && there.cmp_u(&need) != std::cmp::Ordering::Less
+        })
+    })
 }
 
 pub fn in_turn(all: &mut [Order]) {
@@ -73,8 +87,8 @@ fn sold(data: &str, me: &str, id: Option<&str>) -> Option<Limit> {
     id.and_then(|i| limit::item(data, me, i).ok().flatten()).filter(Limit::published)
 }
 
-pub fn full(data: &str, me: &str, terms_hash: &str) -> bool {
-    limit::of_terms(data, me, terms_hash).is_some_and(|l| tally(data, me, &l).taken() >= l.cap)
+pub fn full(data: &str, me: &str, terms_hash: &str) -> Option<(&'static str, &'static str)> {
+    limit::of_terms(data, me, terms_hash).filter(|l| tally(data, me, l).taken() >= l.cap).map(|l| if l.short { (AUTO_OUT, AUTO_OUT_SAYS) } else { (LIMIT_FULL, LIMIT_FULL_SAYS) })
 }
 
 
@@ -215,9 +229,18 @@ fn taken_of(data: &str, me: &str, id: Option<&str>) -> Option<(u64, bool)> {
     sold(data, me, id).map(|l| (tally(data, me, &l).taken(), l.revoked()))
 }
 
+pub fn taken(data: &str, me: &str, id: &str) -> u64 {
+    taken_of(data, me, Some(id)).map_or(0, |(t, _)| t)
+}
+
+fn stock_of(data: &str, me: &str, id: Option<&str>) -> Option<u64> {
+    let r = eravon_goods::goods::record(data, me, id?).ok()?;
+    eravon_goods::goods::auto::cap_of(data, me, &eravon_goods::goods::group_of(&r))
+}
+
 pub fn shown(data: &str, me: &str, id: Option<&str>, d: &eravon_goods::draft::Draft) -> Option<Left> {
-    eravon_goods::opening::cap_of(d)?;
-    Some(shown_of(d.cap(), taken_of(data, me, id)))
+    let own = eravon_goods::opening::cap_of(d)?;
+    Some(shown_of(limit::least(Some(own), stock_of(data, me, id)).unwrap_or(own), taken_of(data, me, id)))
 }
 
 pub fn left_of(data: &str, me: &str, id: &str) -> Option<Left> {
@@ -271,10 +294,13 @@ pub fn turned_on(data: &str, writer: &str, me: &str, now: u64, id: Option<&str>)
 }
 
 pub fn publishable(data: &str, me: &str, id: Option<&str>, d: &eravon_goods::draft::Draft) -> Result<(), Why> {
-    if eravon_goods::opening::cap_of(d).is_none() {
-        return Ok(());
+    let stock = stock_of(data, me, id);
+    let Some(cap) = limit::least(eravon_goods::opening::cap_of(d), stock) else { return Ok(()) };
+    let taken = taken_of(data, me, id).map(|(t, _)| t);
+    if stock.is_some_and(|s| s <= taken.unwrap_or(0)) {
+        return Err(why(AUTO_OUT, AUTO_OUT_SAYS));
     }
-    publish_of(d.cap(), taken_of(data, me, id).map(|(t, _)| t))
+    publish_of(cap, taken)
 }
 
 #[cfg(test)]
@@ -442,7 +468,7 @@ mod tests {
     }
 
     fn full(pieces: Vec<eravon_goods::goods::limit::Piece>) -> Limit {
-        Limit { group: "g1".into(), cap: 1, pieces, ever: Vec::new() }
+        Limit { group: "g1".into(), cap: 1, short: false, pieces, ever: Vec::new() }
     }
 
     fn step(chain: u64, id: &str, version: Option<&str>) -> Step {

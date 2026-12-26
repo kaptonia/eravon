@@ -5,16 +5,16 @@ use eravon_ui::paint::wrapped;
 use eravon_ui::palette::{c, C};
 use eravon_ui::tokens::{self, Type};
 
-const ROW_GAP: f32 = 16.0;
+pub(super) const ROW_GAP: f32 = 16.0;
 const LABEL_GAP: f32 = 16.0;
 const LINE_GAP: f32 = 4.0;
 const PAD: f32 = 10.0;
 
-fn words(ui: &mut egui::Ui, s: &str, ty: Type, ink: C) {
+pub(super) fn words(ui: &mut egui::Ui, s: &str, ty: Type, ink: C) {
     eravon_ui::paint::text(ui, s, ty, c(ink));
 }
 
-fn rows(ui: &mut egui::Ui, labels: &[String], mut each: impl FnMut(&mut egui::Ui, usize)) {
+pub(super) fn rows(ui: &mut egui::Ui, labels: &[String], mut each: impl FnMut(&mut egui::Ui, usize)) {
     let wide = labels.iter().map(|l| ui.painter().layout_no_wrap(l.clone(), Type::Body.font(), c(C::Ink2)).size().x).fold(0.0, f32::max).ceil();
     ui.add_space(ROW_GAP);
     for (i, l) in labels.iter().enumerate() {
@@ -37,7 +37,7 @@ fn rows(ui: &mut egui::Ui, labels: &[String], mut each: impl FnMut(&mut egui::Ui
     }
 }
 
-fn who_lines(ui: &mut egui::Ui, name: &str, address: &str) {
+pub(super) fn who_lines(ui: &mut egui::Ui, name: &str, address: &str) {
     if !name.is_empty() {
         words(ui, name, Type::Body, C::Ink);
     }
@@ -47,6 +47,24 @@ fn who_lines(ui: &mut egui::Ui, name: &str, address: &str) {
 fn warned(ui: &mut egui::Ui, s: &str, warn: Key) {
     words(ui, s, Type::Body, C::Ink);
     words(ui, &t(warn), Type::Note, C::WarnInk);
+}
+
+fn consent_rows(ui: &mut egui::Ui, sh: &crate::shell::Shell, l: &eravon_cli::deskops::web::ConsentLink, h: &eravon_cli::deskops::web::Held, x: &crate::house::consent::Shown) {
+    let labels = [Key::WebSite, Key::CsFrom, Key::CsNow, Key::CsNew, Key::SetChain, Key::WlFee].map(t);
+    rows(ui, &labels, |ui, i| match i {
+        0 => words(ui, &l.site, Type::Body, C::Ink),
+        1 => who_lines(ui, &w::named(h), &l.address),
+        2 => words(ui, &l.replaces, Type::MonoSmall, C::Ink2),
+        3 => words(ui, &l.by, Type::MonoSmall, C::Ink2),
+        4 => words(ui, &crate::house::consent::chain_name(sh, l.chain), Type::Body, C::Ink),
+        _ => words(ui, &x.fee, Type::Body, C::Ink),
+    });
+    ui.add_space(ROW_GAP);
+    words(ui, &t(Key::CsWarn), Type::Note, C::WarnInk);
+    if let Some(s) = &x.trouble {
+        ui.add_space(ROW_GAP);
+        states::banner(ui, states::Banner::Bad, s, |_| ());
+    }
 }
 
 fn chosen(ui: &mut egui::Ui, card: &Card) -> Option<usize> {
@@ -92,6 +110,7 @@ impl Win {
     }
 
     fn web_ask(&mut self, ctx: &egui::Context, card: &Card) {
+        let sh = &self.shell;
         let (picked, go, back) = Self::sheet_with(ctx, "web-ask", eravon_ui::metrics::MODAL_W, |ui, keys| match &card.want {
             Want::Prove(l) => {
                 Self::sheet_head(ui, &t(Key::PvTitle), "");
@@ -113,6 +132,13 @@ impl Win {
                 Self::sheet_keys(keys, &t(Key::CfBack), Some((&t(Key::LgOk), Role::Primary, true)));
                 picked
             }
+            Want::Consent(l) => {
+                let x = crate::house::consent::shown(sh, l);
+                Self::sheet_head(ui, &t(Key::CsTitle), "");
+                consent_rows(ui, sh, l, &card.ids[card.at], &x);
+                Self::sheet_keys(keys, &t(Key::CfBack), Some((&t(Key::CsOk), Role::Commit, x.ready)));
+                None
+            }
         });
         if let Some(i) = picked {
             self.step(Step::WebPick, &[("n", &i.to_string())]);
@@ -127,7 +153,12 @@ impl Win {
     fn web_done(&mut self, ctx: &egui::Context, card: &Card, d: &w::Done) {
         let login = matches!(card.want, Want::Login(_));
         let (_, hit, back) = Self::sheet_pick(ctx, "web-done", eravon_ui::metrics::MODAL_W, |ui, keys| {
-            Self::sheet_head(ui, &t(if login { Key::WlMined } else { Key::PvDone }), &card.want.ask().site);
+            let head = match card.want {
+                Want::Prove(_) => Key::PvDone,
+                Want::Login(_) => Key::WlMined,
+                Want::Consent(_) => Key::PhoneOrdersNoteSentWaiting,
+            };
+            Self::sheet_head(ui, &t(head), card.want.site());
             let mut said = Vec::new();
             if !d.opened {
                 said.push(if login { Key::LgNoOpen } else { Key::PvNoOpen });
@@ -153,6 +184,21 @@ impl Win {
                 self.step(Step::WebAnswer, &[("v", "cancel")]);
             }
             None => {}
+        }
+    }
+
+    pub(super) fn consent_approve(&mut self, ctx: &egui::Context, l: &eravon_cli::deskops::web::ConsentLink, h: &eravon_cli::deskops::web::Held) {
+        let sh = &self.shell;
+        let (_, go, back) = Self::sheet_with(ctx, "door-ask", eravon_ui::metrics::MODAL_W, |ui, keys| {
+            let x = crate::house::consent::shown(sh, l);
+            Self::sheet_head(ui, &t(Key::CsTitle), "");
+            consent_rows(ui, sh, l, h, &x);
+            Self::sheet_keys(keys, &t(Key::DoorAskDecline), Some((&t(Key::CsOk), Role::Commit, x.ready)));
+        });
+        if go {
+            self.step(Step::DoorApprove, &[]);
+        } else if back {
+            self.step(Step::DoorDecline, &[]);
         }
     }
 

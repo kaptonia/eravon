@@ -22,7 +22,7 @@ pub(super) struct Door {
     pub(super) sh: Shell,
 }
 
-pub(super) struct Told(std::thread::JoinHandle<Option<Vec<u8>>>);
+pub(super) struct Told(std::thread::JoinHandle<Option<Vec<u8>>>, usize);
 
 impl Told {
     pub(super) fn done(&self) -> bool {
@@ -81,7 +81,7 @@ impl Door {
     pub(super) fn until(&mut self, what: &str, done: impl Fn(&Shell) -> bool) {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !done(&self.sh) {
-            assert!(std::time::Instant::now() < end, "{what}: flying {:?}, door {:?}", self.sh.tasks.flying(), self.sh.door_why());
+            assert!(std::time::Instant::now() < end, "{what}: flying {:?}, door {:?}, unlocked {}", self.sh.tasks.flying(), self.sh.door_why(), self.sh.unlocked());
             self.frame();
         }
     }
@@ -96,17 +96,18 @@ impl Door {
         let place = eravon_cli::door::place(&here, &home);
         let seat = if self.sh.desk.seat() == crate::house::shell::Seat::Buyer { "buyer" } else { "seller" };
         let req = Request { verb: format!("{seat}-{verb}"), home: home.display().to_string(), args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
-        Told(std::thread::spawn(move || {
+        let before = self.sh.door.as_ref().map_or(0, |d| d.came());
+        let told = std::thread::spawn(move || {
             let mut s = eravon_os::door::connect(&place).ok()?;
             eravon_cli::door::put(&mut s, &req.to_bytes()).ok()?;
             eravon_cli::door::take(&mut s).ok()
-        }))
+        });
+        Told(told, before)
     }
 
     pub(super) fn taken(&mut self, args_of: &str, told: &Told) {
-        let came = self.sh.door.as_ref().map_or(0, |d| d.came());
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while self.sh.door.as_ref().map_or(0, |d| d.came()) == came && !told.done() && self.sh.desk.door_local.is_none() {
+        while self.sh.door.as_ref().map_or(0, |d| d.came()) == told.1 && !told.done() && self.sh.desk.door_local.is_none() {
             assert!(std::time::Instant::now() < end, "{args_of}: the request never reached the door");
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -645,7 +646,7 @@ impl Door {
         assert_eq!(crate::action::apply(&mut self.sh, crate::action::Action::Lock), crate::action::Applied::LockedUp);
     }
 
-    fn queue_only(&mut self) {
+    pub(super) fn queue_only(&mut self) {
         let to = crate::machine::CliAnchor::Queue;
         assert_eq!(crate::action::apply(&mut self.sh, crate::action::Action::SetCliAnchor { to }), crate::action::Applied::CliAnchorSet(to));
     }

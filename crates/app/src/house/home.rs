@@ -96,7 +96,7 @@ impl Home {
         if parts.len() > 1 {
             for h in &mut parts {
                 if let Err(e) = &h.notes {
-                    h.notes = Ok(vec![notes::chain_unread(h.chain, &e.name, &e.detail, crate::house::i18n::filln)]);
+                    h.notes = Ok(notes::chain_unread(h.chain, &e.name, &e.detail, crate::house::i18n::filln).into_iter().collect());
                 }
             }
         }
@@ -259,7 +259,7 @@ impl Home {
                 self.notes = Err(e);
                 return self;
             }
-            Err(e) => vec![notes::chain_unread(self.chain, &e.name, &e.detail, crate::house::i18n::filln)],
+            Err(e) => notes::chain_unread(self.chain, &e.name, &e.detail, crate::house::i18n::filln).into_iter().collect(),
         };
         v.extend(add);
         let v = notes::dedupe(v);
@@ -385,6 +385,7 @@ fn goods_of(data: &str, addr: &str) -> (Result<u64, Said>, Box<dyn Fn(u64) -> Ve
             let shelf = eravon_goods::goods::relist::Shelf::of(data, addr).ok();
             let items = eravon_cli::deskops::relist::items(data, addr).unwrap_or_default();
             let cands = cands_of(data, addr).1;
+            let spent = eravon_cli::deskops::autodeliver::notes(data, addr);
             let make = move |now: u64| -> Vec<Goods> {
                 let lead = u64::from(eravon_literals::constants::RESIGN_LEAD_DAYS) * 86_400;
                 let mut out: Vec<Goods> = Vec::new();
@@ -408,6 +409,7 @@ fn goods_of(data: &str, addr: &str) -> (Result<u64, Said>, Box<dyn Fn(u64) -> Ve
                         expiring += 1;
                     }
                 }
+                out.extend(spent.iter().cloned());
                 out.extend(crate::house::seller::relist::note_rows(&items, expiring, &cands, crate::lang::lang()));
                 out
             };

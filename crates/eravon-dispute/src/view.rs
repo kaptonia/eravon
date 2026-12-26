@@ -83,6 +83,10 @@ pub fn case(w: &Wire<'_>, instance: &str, case_id: &str, opened: u64) -> Result<
     case_with(w, instance, case_id, opened, true)
 }
 
+pub fn case_now(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<CaseView, Why> {
+    case_with(w, instance, case_id, 0, false)
+}
+
 fn case_with(w: &Wire<'_>, instance: &str, case_id: &str, opened: u64, with_events: bool) -> Result<CaseView, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     let g = a1::chain::code_generation(w.t, w.table, instance, w.logic).map_err(a1w)?.value;

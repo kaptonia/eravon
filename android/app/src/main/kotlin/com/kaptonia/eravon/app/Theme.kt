@@ -1,16 +1,24 @@
 package com.kaptonia.eravon.app
 
 import android.app.Activity
+import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowCompat
 
 private val light = lightColorScheme(
@@ -72,10 +80,21 @@ class Tones(val ok: Color, val okC: Color, val onOkC: Color, val warn: Color, va
 private val lightTones = Tones(Color(0xFF1D7A3A), Color(0xFFD4F1DA), Color(0xFF06290F), Color(0xFF7C5800), Color(0xFFFFDF9F), Color(0xFF271900))
 private val darkTones = Tones(Color(0xFF8AD8A0), Color(0xFF13512A), Color(0xFFD4F1DA), Color(0xFFF0C048), Color(0xFF5B4300), Color(0xFFFFDF9F))
 
+private val byContent = Typography().run {
+    fun TextStyle.own() = copy(textDirection = TextDirection.ContentOrLtr)
+    copy(
+        displayLarge = displayLarge.own(), displayMedium = displayMedium.own(), displaySmall = displaySmall.own(),
+        headlineLarge = headlineLarge.own(), headlineMedium = headlineMedium.own(), headlineSmall = headlineSmall.own(),
+        titleLarge = titleLarge.own(), titleMedium = titleMedium.own(), titleSmall = titleSmall.own(),
+        bodyLarge = bodyLarge.own(), bodyMedium = bodyMedium.own(), bodySmall = bodySmall.own(),
+        labelLarge = labelLarge.own(), labelMedium = labelMedium.own(), labelSmall = labelSmall.own(),
+    )
+}
+
 val LocalTones = staticCompositionLocalOf { lightTones }
 
 @Composable
-fun EravonTheme(look: String, content: @Composable () -> Unit) {
+fun EravonTheme(look: String, lang: String, content: @Composable () -> Unit) {
     val darkNow = when (look) {
         "dark" -> true
         "light" -> false
@@ -89,7 +108,13 @@ fun EravonTheme(look: String, content: @Composable () -> Unit) {
             isAppearanceLightNavigationBars = !darkNow
         }
     }
-    CompositionLocalProvider(LocalTones provides if (darkNow) darkTones else lightTones) {
-        MaterialTheme(colorScheme = if (darkNow) dark else light, content = content)
+    val config = LocalConfiguration.current
+    val spoken = remember(config, lang) { Configuration(config).apply { setLocale(Words.locale(lang)) } }
+    CompositionLocalProvider(
+        LocalTones provides if (darkNow) darkTones else lightTones,
+        LocalConfiguration provides spoken,
+        LocalLayoutDirection provides if (Words.rightToLeft(lang)) LayoutDirection.Rtl else LayoutDirection.Ltr,
+    ) {
+        MaterialTheme(colorScheme = if (darkNow) dark else light, typography = byContent, content = content)
     }
 }

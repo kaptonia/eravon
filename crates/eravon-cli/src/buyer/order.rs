@@ -465,6 +465,9 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
         (false, Some((token, why, _))) => return Err(unread_first(&l, Fault::Down { layer: "V2", token, why })),
         (false, None) => None,
     };
+    if let Some(id) = f.opt("--id") {
+        id_free(c, f, &who, &id, &o.derive(w.chain_id, &p.logic)?.instance)?;
+    }
     let mut key = signing_key(&s, &who, &pick)?;
     let segs = segments(c, &who, p);
     let attachments: Vec<String> = segs.iter().filter_map(|(_, _, held)| held.clone()).collect();
@@ -657,11 +660,61 @@ pub(super) fn pay(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(rows))
 }
 
+pub const E_ORDER_LATE: &str = "E_ORDER_LATE";
+pub const E_ORDER_ID_HELD: &str = "E_ORDER_ID_HELD";
+
+pub(super) fn id_taken(held: Option<&str>, new: &str, stands: impl FnOnce() -> Option<String>) -> Option<String> {
+    held.filter(|old| !old.eq_ignore_ascii_case(new)).and_then(|_| stands())
+}
+
+fn id_free(c: &Ctx, f: &Flags, who: &str, id: &str, new: &str) -> R<()> {
+    let s = c.read()?;
+    let Ok(rec) = s.get(who, Box_::Packs, id) else { return Ok(()) };
+    let old = rec.field("instance").unwrap_or_default().to_string();
+    let why = id_taken(Some(&old).filter(|x| !x.is_empty()).map(String::as_str), new, || {
+        let Some(pk) = s.part(who, Box_::Packs, id, "pack.json").ok().and_then(|b| k3::pack::pack(&b).ok()) else { return Some("读不成".into()) };
+        let w = match shared::wire_on(f, c, Some(who), pk.chain_id) {
+            Ok(w) => w,
+            Err(e) => return Some(format!("读不到付没付款({})", e.name())),
+        };
+        let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+        match super::case_at(&sw, &old) {
+            Ok(super::Case::Unopened) => {}
+            Ok(_) => return Some("已开案".into()),
+            Err(e) => return Some(format!("读不到付没付款({})", e.name())),
+        }
+        match a1::chain::erc20_balance(&w.t, &w.table, &pk.listing.token, &old) {
+            Ok(b) if b.value.iter().any(|x| *x != 0) => return Some("已收到付款".into()),
+            Ok(_) => {}
+            Err(e) => return Some(format!("读不到付没付款({})", e.name())),
+        }
+        let count = |tag: &str| eravon_chain::sending::nonce_on(&w.t, &w.table, who, tag);
+        match count("pending").and_then(|p| count(eravon_chain::seam::TAG_LATEST).map(|n| p > n)) {
+            Ok(false) => None,
+            Ok(true) => Some("本席有交易在途,可能是它的付款".into()),
+            Err(e) => Some(format!("读不到付没付款({})", e.name())),
+        }
+    });
+    why.map_or(Ok(()), |w| Err(Fault::Down { layer: "desk", token: E_ORDER_ID_HELD.into(), why: format!("--id {id} 已是另一张单 {old} 的号,那张单{w};换一个 --id,什么都没有签") }))
+}
+
+fn order_at(c: &Ctx, who: &str, instance: &str) -> R<Option<String>> {
+    let s = c.read()?;
+    let owners = eravon_vault::store::archive_of(&c.data, who).unwrap_or_else(|_| vec![who.to_string()]);
+    Ok(owners.iter().find_map(|me| s.list(me, Box_::Packs).ok()?.into_iter().find(|r| r.kind == Kind::OrderFile && r.field("instance").is_some_and(|i| i.eq_ignore_ascii_case(instance))).map(|r| r.id)))
+}
+
 fn order_check(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str, to: &str) -> R<()> {
-    if f.opt("--id").is_none() {
-        return Ok(());
+    let Some(id) = f.opt("--id").or(order_at(c, who, to)?) else { return Ok(()) };
+    let h = seller::held_of(c, w, who, &id)?;
+    if h.chain != w.chain_id {
+        return Err(Fault::Down { layer: "desk", token: shared::E_CHAIN_PICK.into(), why: format!("这一单在链 {},这一趟站在链 {};用 --chain 指那一条", h.chain, w.chain_id) });
     }
-    let h = new_order_held(c, f, w, who)?;
+    new_order_under(h.chain, &h.logic)?;
+    let until = eravon_watch::poll::open_until(&h.o);
+    if c.now >= until {
+        return Err(Fault::Down { layer: "P3", token: E_ORDER_LATE.into(), why: format!("这张单的开案期限 {until} 已过,付了也开不了案;没有付款") });
+    }
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let (listing, p, n) = super::standing::listing_of_pack(&h.pack)?;
     super::stands(&sw, &listing, &p, &h.o.buyer_key, n, &super::Money::Held)?;
@@ -735,6 +788,7 @@ pub(super) fn import(c: &Ctx, f: &Flags) -> R<Out> {
         };
     }
     let id = f.opt("--id").unwrap_or_else(|| super::case::pack_record_id(c, &who, &pk.case_id, pk.chain_id));
+    id_free(c, f, &who, &id, &pk.instance)?;
     c.write()?
         .put(
             &who,

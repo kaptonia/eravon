@@ -112,8 +112,8 @@ fn echo(method: &str) -> (u16, String) {
 }
 
 fn dead() -> String {
-    let port = TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
-    format!("http://127.0.0.1:{port}")
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    format!("http://127.0.0.1:{}", 1 + NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 6)
 }
 
 fn hangs_up() -> String {

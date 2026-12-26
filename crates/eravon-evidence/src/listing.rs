@@ -12,6 +12,7 @@ pub enum ListError {
     NameNotUtf8,
     TooBig,
     NameNotPortable(String),
+    Link(String),
     Unlisted(&'static str),
 }
 
@@ -34,6 +35,23 @@ pub fn name_packable(name: &str) -> Result<(), String> {
 pub fn charset_refused(said: &str) -> Option<&str> {
     let rest = &said[said.find(CHARSET_HEAD)? + CHARSET_HEAD.len()..];
     rest.find(CHARSET_TAIL).map(|j| &rest[..j])
+}
+
+const LINK_HEAD: &str = "文件夹里的「";
+const LINK_TAIL: &str = "」是符号链接,清单不收:换成文件本身或移走后再交";
+
+pub fn link_refused(said: &str) -> Option<&str> {
+    let rest = &said[said.find(LINK_HEAD)? + LINK_HEAD.len()..];
+    rest.find(LINK_TAIL).map(|j| &rest[..j])
+}
+
+fn entry_at(p: &Path, rel: &str) -> Result<Option<std::fs::Metadata>, ListError> {
+    match std::fs::symlink_metadata(p) {
+        Ok(m) if m.file_type().is_symlink() => Err(ListError::Link(format!("{LINK_HEAD}{rel}{LINK_TAIL}"))),
+        Ok(m) => Ok(Some(m)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(ListError::Unreadable),
+    }
 }
 
 pub const FILE_BOUND: u64 = 16 * 1024 * 1024;
@@ -60,11 +78,11 @@ fn collect(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, ListError> {
     for e in entries {
         let e = e.map_err(|_| ListError::NotDirectory)?;
         let p = e.path();
-        let m = match std::fs::metadata(&p) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Err(ListError::Unreadable),
-        };
+        let shown = e.file_name().to_string_lossy().into_owned();
+        if junk(&shown) {
+            continue;
+        }
+        let Some(m) = entry_at(&p, &shown)? else { continue };
         if !m.is_file() {
             continue;
         }
@@ -72,9 +90,6 @@ fn collect(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, ListError> {
             return Err(ListError::TooBig);
         }
         let name = e.file_name().into_string().map_err(|_| ListError::NameNotUtf8)?;
-        if junk(&name) {
-            continue;
-        }
         name_packable(&name).map_err(ListError::NameNotPortable)?;
         let bytes = std::fs::read(&p).map_err(|_| ListError::Unreadable)?;
         out.push((name, bytes));
@@ -118,16 +133,12 @@ fn walk(dir: &Path, at: &str, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), Li
     for e in entries {
         let e = e.map_err(|_| ListError::NotDirectory)?;
         let p = e.path();
-        let m = match std::fs::metadata(&p) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Err(ListError::Unreadable),
-        };
         let name = e.file_name().into_string().map_err(|_| ListError::NameNotUtf8)?;
         let rel = if at.is_empty() { name } else { format!("{at}/{name}") };
         if junk(&rel) {
             continue;
         }
+        let Some(m) = entry_at(&p, &rel)? else { continue };
         name_packable(&rel).map_err(ListError::NameNotPortable)?;
         if m.is_dir() {
             walk(&p, &rel, out)?;
@@ -174,6 +185,35 @@ mod tests {
         std::fs::write(d.join("report 10:04.pdf"), b"x").unwrap();
         assert!(matches!(from_directory(&d, k1::Value::Null, "", "x", None), Err(ListError::NameNotPortable(_))));
         assert!(matches!(items_from_tree(&d, "", "x"), Err(ListError::NameNotPortable(_))));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_folder_refuses_the_whole_of_it_and_is_named() {
+        let d = std::env::temp_dir().join(format!("eravon-listing-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (folder, outside) = (d.join("evidence"), d.join("private"));
+        std::fs::create_dir_all(folder.join("chat")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("diary.txt"), b"secret").unwrap();
+        std::fs::write(folder.join("chat/day1.txt"), b"x").unwrap();
+        let both = || (items_from_tree(&folder, "", "x").map(|v| v.len()), from_directory(&folder, k1::Value::Null, "", "x", None).map(|m| m.files.len()));
+        assert_eq!(both(), (Ok(1), Ok(0)));
+        let named = |r: Result<usize, ListError>| match r {
+            Err(ListError::Link(w)) => link_refused(&format!("无法读取文件:{w}")).map(str::to_string),
+            r => panic!("victim: a party whose files outside the folder go to the other side and the judge for good: {r:?}"),
+        };
+        for (to, at) in [(outside.join("diary.txt"), "a.txt"), (outside.clone(), "more"), (folder.join("chat/day1.txt"), "same.txt"), (d.join("nowhere"), "gone.txt")] {
+            std::os::unix::fs::symlink(&to, folder.join(at)).unwrap();
+            let (tree, flat) = both();
+            assert_eq!((named(tree), named(flat)), (Some(at.to_string()), Some(at.to_string())));
+            std::fs::remove_file(folder.join(at)).unwrap();
+        }
+        std::os::unix::fs::symlink(outside.join("diary.txt"), folder.join("chat/b.txt")).unwrap();
+        assert_eq!(named(both().0).as_deref(), Some("chat/b.txt"), "a link further down is named by where it lies");
+        std::fs::remove_file(folder.join("chat/b.txt")).unwrap();
+        assert_eq!(both(), (Ok(1), Ok(0)), "with the link gone the folder is listed");
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -1,7 +1,8 @@
 use eravon_dispute::view::Ev as Log;
 use eravon_literals::json::{In, Out};
 
-use crate::house::i18n::{Key, Lang};
+use crate::house::i18n::{get_as, Key};
+use crate::lang::Tongue;
 
 pub const LOGICAL: &str = "watch.json";
 pub const NAME_UNITS: usize = 24;
@@ -120,7 +121,7 @@ pub struct Reach {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct List {
     pub me: String,
-    pub lang: Lang,
+    pub lang: Tongue,
     pub all: bool,
     pub reach: Vec<Reach>,
     pub orders: Vec<Entry>,
@@ -278,10 +279,10 @@ pub fn step(e: &Entry, now: &Now, sent: &[String], at: u64) -> (Vec<(Ev, String)
     (out, n)
 }
 
-pub fn told(e: &Entry, evs: &[(Ev, String)], lang: Lang, all: bool) -> Vec<Notice> {
+pub fn told(e: &Entry, evs: &[(Ev, String)], lang: Tongue, all: bool) -> Vec<Notice> {
     evs.iter()
         .filter(|(ev, _)| all || e.acts.contains(ev))
-        .map(|(ev, id)| Notice { id: notice_id(&e.instance, *ev, id), ev: Some(*ev), title: e.name.clone(), body: crate::house::i18n::get(lang, ev.key()).0 })
+        .map(|(ev, id)| Notice { id: notice_id(&e.instance, *ev, id), ev: Some(*ev), title: e.name.clone(), body: get_as(lang, ev.key()) })
         .collect()
 }
 
@@ -303,7 +304,7 @@ pub fn set(sh: &mut crate::shell::Shell, path: &str, key: Option<&[u8]>) -> Resu
     sh.watch_set(std::path::Path::new(path), key)
 }
 
-pub fn advance(base: Option<&[Entry]>, seen: &[Seen], sent: &[String], at: u64, lang: Lang, all: bool) -> (Vec<Entry>, Vec<Notice>) {
+pub fn advance(base: Option<&[Entry]>, seen: &[Seen], sent: &[String], at: u64, lang: Tongue, all: bool) -> (Vec<Entry>, Vec<Notice>) {
     let mut entries = Vec::new();
     let mut notices = Vec::new();
     for s in seen {
@@ -324,13 +325,6 @@ pub fn advance(base: Option<&[Entry]>, seen: &[Seen], sent: &[String], at: u64, 
     (entries, notices)
 }
 
-fn lang_word(l: Lang) -> &'static str {
-    match l {
-        Lang::Zh => "zh",
-        Lang::En => "en",
-    }
-}
-
 fn s(v: &str) -> Out {
     Out::S(v.to_string())
 }
@@ -339,7 +333,7 @@ impl List {
     pub fn out(&self) -> Out {
         let mut m = vec![
             ("all", Out::B(self.all)),
-            ("lang", s(lang_word(self.lang))),
+            ("lang", s(self.lang.as_str())),
             ("me", s(&self.me)),
             (
                 "orders",
@@ -419,7 +413,7 @@ impl List {
         if num(&v, "v")? != V {
             return Err("v".to_string());
         }
-        let lang = crate::house::i18n::lang_of(&text(&v, "lang")?).ok_or_else(|| "lang".to_string())?;
+        let lang = Tongue::of(&text(&v, "lang")?).ok_or_else(|| "lang".to_string())?;
         let mut orders = Vec::new();
         for e in v.get("orders").and_then(In::as_arr).unwrap_or_default() {
             orders.push(Entry {
@@ -557,7 +551,7 @@ pub fn round(list: &List, at: u64) -> (Vec<Notice>, List, Vec<String>) {
     next.orders.retain(|e| !e.ended);
     for f in next.flows.iter_mut().filter(|f| !f.rung && f.at <= at && judges()) {
         f.rung = true;
-        notices.push(Notice { id: f.id.clone(), ev: None, title: f.title.clone(), body: f.say.clone().unwrap_or_else(|| crate::house::i18n::get(list.lang, Key::NoteClaimSoon).0) });
+        notices.push(Notice { id: f.id.clone(), ev: None, title: f.title.clone(), body: f.say.clone().unwrap_or_else(|| get_as(list.lang, Key::NoteClaimSoon)) });
     }
     let mut owed = list.owed.clone();
     for n in notices {
@@ -579,7 +573,7 @@ pub fn posted(list: &List, ids: &[String]) -> List {
 pub fn left_behind(list: &List) -> Vec<Notice> {
     let mut out = list.owed.clone();
     if !list.unread.is_empty() {
-        out.push(Notice { id: UNREAD_ID.to_string(), ev: None, title: crate::house::i18n::get(list.lang, Key::PhoneWatchUnread).0, body: crate::house::i18n::get(list.lang, Key::PhoneWatchUnreadNext).0 });
+        out.push(Notice { id: UNREAD_ID.to_string(), ev: None, title: get_as(list.lang, Key::PhoneWatchUnread), body: get_as(list.lang, Key::PhoneWatchUnreadNext) });
     }
     out
 }
@@ -592,7 +586,7 @@ impl crate::shell::Shell {
         if h.reach.is_empty() {
             return;
         }
-        let (me, all, at, lang) = (h.me.to_ascii_lowercase(), h.notify_all, crate::house::desk::wall_now(), crate::lang::lang());
+        let (me, all, at, lang) = (h.me.to_ascii_lowercase(), h.notify_all, crate::house::desk::wall_now(), crate::lang::tongue());
         let (watched, reach, sent) = (h.watched.clone(), h.reach.clone(), h.sent.clone());
         let rung: Vec<String> = h.marks.iter().filter(|(_, _, sent)| *sent).map(|(k, _, _)| k.clone()).collect();
         let flows_now = h.flows_watch.clone();
@@ -638,7 +632,7 @@ impl crate::shell::Shell {
                         let all = eravon_vault::store::read_global(&self.desk.data).is_ok_and(|g| g.notify_all);
                         let orders = self.desk.lookout.as_ref().filter(|(m, _)| *m == me).map(|(_, v)| v.clone()).unwrap_or_default();
                         let reach = self.desk.sh.buyer_home.as_ref().filter(|h| h.me.eq_ignore_ascii_case(&me)).map(|h| h.reach.clone()).unwrap_or_default();
-                        let list = List { me, lang: crate::lang::lang(), all, reach, orders, sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
+                        let list = List { me, lang: crate::lang::tongue(), all, reach, orders, sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
                         write(path, &k, &list)?;
                     }
                 }
@@ -662,7 +656,7 @@ mod tests {
     #[test]
     fn a_notice_id_reads_back_as_its_happening_and_order() {
         let e = entry();
-        let n = told(&e, &[(Ev::Delivered, "0xd:0".to_string())], Lang::Zh, true);
+        let n = told(&e, &[(Ev::Delivered, "0xd:0".to_string())], Tongue::Zh, true);
         assert_eq!(about(&n[0].id), Some((Ev::Delivered, e.instance.to_ascii_lowercase())), "victim: a journey that reads which order a phone round told of and reads another");
         assert_eq!(about("flow-7"), None, "a flow's notice names no order");
     }
@@ -750,14 +744,14 @@ mod tests {
     fn only_what_needs_the_buyer_is_told_unless_all_is_asked() {
         let e = entry();
         let all: Vec<(Ev, String)> = Ev::ALL.iter().map(|ev| (*ev, "x".to_string())).collect();
-        let act: Vec<Ev> = told(&e, &all, Lang::Zh, false).into_iter().filter_map(|n| n.ev).collect();
+        let act: Vec<Ev> = told(&e, &all, Tongue::Zh, false).into_iter().filter_map(|n| n.ev).collect();
         assert_eq!(act, vec![Ev::Delivered, Ev::Offer], "victim: a buyer who asked only for what needs them");
-        assert_eq!(told(&e, &all, Lang::Zh, true).len(), 14);
-        let n = &told(&e, &[(Ev::Delivered, "0xd:0".to_string())], Lang::Zh, false)[0];
+        assert_eq!(told(&e, &all, Tongue::Zh, true).len(), 14);
+        let n = &told(&e, &[(Ev::Delivered, "0xd:0".to_string())], Tongue::Zh, false)[0];
         assert_eq!((n.title.as_str(), n.body.as_str()), ("精品文具钢笔", "卖家已交付,请确认收货"));
         assert!(!n.body.contains(&e.instance) && !n.title.contains("0x"), "no order number on the notice");
-        assert_eq!(told(&e, &[(Ev::Delivered, "0xd:0".to_string())], Lang::En, false)[0].body, "The seller delivered; please confirm receipt", "the language written into the list");
-        let other = told(&Entry { instance: "0x00000000000000000000000000000000000000a8".into(), ..entry() }, &[(Ev::Delivered, "0xd:0".to_string())], Lang::Zh, false);
+        assert_eq!(told(&e, &[(Ev::Delivered, "0xd:0".to_string())], Tongue::En, false)[0].body, "The seller delivered; please confirm receipt", "the language written into the list");
+        let other = told(&Entry { instance: "0x00000000000000000000000000000000000000a8".into(), ..entry() }, &[(Ev::Delivered, "0xd:0".to_string())], Tongue::Zh, false);
         assert_ne!(other[0].id, n.id, "two orders' same happening are two notices, not one overwritten");
     }
 
@@ -765,12 +759,12 @@ mod tests {
     fn an_order_ending_is_told_once_and_leaves_the_list_and_one_new_to_the_list_is_told_nothing_old() {
         let base = vec![Entry { phase: 3, ..entry() }];
         let ended = Seen { entry: entry(), now: Now { logs: vec![log("Ruled", 12, "0xr", &[]), log("Closed", 12, "0xr", &[])], ..Now::default() }, live: false };
-        let (kept, told) = advance(Some(&base), &[ended], &[], 100, Lang::Zh, true);
+        let (kept, told) = advance(Some(&base), &[ended], &[], 100, Tongue::Zh, true);
         assert_eq!(told.iter().filter_map(|n| n.ev).collect::<Vec<_>>(), [Ev::Ruled], "victim: a buyer told nothing of the ruling because the order ended while the app was open");
         assert!(kept.is_empty(), "an ended order is read no more");
         let old = Entry { instance: "0x00000000000000000000000000000000000000a9".into(), ..entry() };
         let fresh = Seen { entry: old, now: Now { logs: vec![log("DeliveryClaimed", 12, "0xd", &[])], ..Now::default() }, live: true };
-        let (kept, told) = advance(Some(&[]), &[fresh], &[], 100, Lang::Zh, true);
+        let (kept, told) = advance(Some(&[]), &[fresh], &[], 100, Tongue::Zh, true);
         assert!(told.is_empty() && kept.len() == 1 && kept[0].from > 12, "victim: a buyer switching the watch on and flooded with every order's past");
     }
 
@@ -781,13 +775,25 @@ mod tests {
         assert_eq!(tail_cut("一二三四五六七八九十十一十二"), "一二三四五六七八九十十一…");
         assert_eq!(tail_cut("abcdefghijklmnopqrstuvwx"), "abcdefghijklmnopqrstuvwx");
         assert_eq!(tail_cut("abcdefghijklmnopqrstuvwxyz"), "abcdefghijklmnopqrstuvwx…");
-        let private = crate::house::i18n::get(Lang::Zh, Key::PlGoodsPrivate).0;
+        let private = get_as(Tongue::Zh, Key::PlGoodsPrivate);
         assert_eq!(tail_cut(&private), private);
     }
 
     #[test]
+    fn a_background_notice_speaks_the_language_the_phone_was_set_to() {
+        let mut said: Vec<String> = Vec::new();
+        for lang in Tongue::ALL {
+            let base = List { me: "0x00000000000000000000000000000000000000c1".into(), lang, all: false, reach: Vec::new(), orders: Vec::new(), sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
+            let kept = open(&[7u8; 32], &seal(&[7u8; 32], &base).expect("seals")).expect("opens");
+            let body = told(&entry(), &[(Ev::Delivered, "0xd:0".to_string())], kept.lang, false)[0].body.clone();
+            assert!(!said.contains(&body), "victim: a buyer told in {lang:?} what another language says: {body}");
+            said.push(body);
+        }
+    }
+
+    #[test]
     fn the_list_is_sealed_reads_back_and_opens_under_no_other_key() {
-        let list = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Lang::En, all: true, reach: vec![Reach { chain: 11155111, nodes: vec!["https://a.example".into()], floor: 7, pace_ms: Some(12_000), logic: "0x00000000000000000000000000000000000000d1".into(), log_indexes: vec!["https://logs.example/sepolia".into()], seeded: Vec::new() }], orders: vec![entry()], sent: vec!["0xmine".into()], flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
+        let list = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Tongue::En, all: true, reach: vec![Reach { chain: 11155111, nodes: vec!["https://a.example".into()], floor: 7, pace_ms: Some(12_000), logic: "0x00000000000000000000000000000000000000d1".into(), log_indexes: vec!["https://logs.example/sepolia".into()], seeded: Vec::new() }], orders: vec![entry()], sent: vec!["0xmine".into()], flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
         let key = [7u8; 32];
         let sealed = seal(&key, &list).expect("seals");
         assert!(!sealed.windows(6).any(|w| w == "钢笔".as_bytes()) && !String::from_utf8_lossy(&sealed).contains("0x000000000000000000000000000000000000a7"), "victim: anyone copying the phone's files reads which orders and goods are the buyer's");
@@ -804,7 +810,7 @@ mod tests {
 
     #[test]
     fn the_in_flight_array_is_read_wide_and_old_lists_read_as_empty() {
-        let base = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Lang::Zh, all: false, reach: Vec::new(), orders: Vec::new(), sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
+        let base = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Tongue::Zh, all: false, reach: Vec::new(), orders: Vec::new(), sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
         let old = base.bytes();
         assert!(!String::from_utf8_lossy(&old).contains("flows"), "a list with nothing in flight keeps the old form");
         assert_eq!(List::read(&old).expect("an old list reads").flows, Vec::new(), "victim: a phone updated over an old list that refuses it");
@@ -830,7 +836,7 @@ mod tests {
 
     #[test]
     fn an_old_list_that_already_rang_a_crossing_rings_it_no_more_and_each_step_of_one_flow_rings_once() {
-        let base = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Lang::Zh, all: false, reach: Vec::new(), orders: Vec::new(), sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
+        let base = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Tongue::Zh, all: false, reach: Vec::new(), orders: Vec::new(), sent: Vec::new(), flows: Vec::new(), owed: Vec::new(), unread: Vec::new() };
         let old = r#"{"all":false,"flows":[{"at":100,"id":"claim-f1-0","rung":true,"title":"USDC"}],"lang":"zh","me":"0x00000000000000000000000000000000000000c1","orders":[],"reach":[],"sent":[],"v":V}"#.replace("\"v\":V", &format!("\"v\":{V}"));
         let read = List::read(old.as_bytes()).expect("a list written before steps had their own ids reads");
         let kept = flows_merged(vec![FlowWatch { id: eravon_home::notes::claim_key("f1", eravon_literals::constants::FLOW_STEP_CLAIM), at: 100, title: "USDC".into(), rung: false, say: None }], &read.flows, &[]);
@@ -856,7 +862,7 @@ mod tests {
 
     #[test]
     fn a_notice_the_system_did_not_show_is_owed_until_it_is_shown_and_an_unread_chain_is_kept_for_the_app() {
-        let base = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Lang::Zh, all: false, reach: vec![Reach { chain: 31337, nodes: vec!["http://127.0.0.1:9".into()], floor: 0, pace_ms: None, logic: "0x00000000000000000000000000000000000000d1".into(), log_indexes: Vec::new(), seeded: Vec::new() }], orders: vec![Entry { chain: 31337, ..entry() }], sent: Vec::new(), flows: vec![FlowWatch { id: "claim-f1-0".into(), at: 100, title: "USDC".into(), rung: false, say: None }], owed: Vec::new(), unread: Vec::new() };
+        let base = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Tongue::Zh, all: false, reach: vec![Reach { chain: 31337, nodes: vec!["http://127.0.0.1:9".into()], floor: 0, pace_ms: None, logic: "0x00000000000000000000000000000000000000d1".into(), log_indexes: Vec::new(), seeded: Vec::new() }], orders: vec![Entry { chain: 31337, ..entry() }], sent: Vec::new(), flows: vec![FlowWatch { id: "claim-f1-0".into(), at: 100, title: "USDC".into(), rung: false, say: None }], owed: Vec::new(), unread: Vec::new() };
         let (told, next, said) = round(&base, 100);
         assert_eq!(told.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["claim-f1-0"]);
         assert!(!said.is_empty() && next.unread == said, "a chain that does not answer is kept in the list for the app to say");

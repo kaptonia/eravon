@@ -24,7 +24,7 @@ pub(super) fn payways_set(c: &Ctx, f: &Flags) -> R<Out> {
     let mut rows = vec![("address", Out::S(who.clone())), ("saved", Out::O(eravon_payways::ways::rows(&saved.ways)))];
     if let Some(n) = saved.pending {
         rows.push(("relist", crate::deskops::relist::moved_by(&c.data, &who, eravon_goods::resign::Reason::Fund, c.now).out()));
-        rows.push(("resignsPending", Out::B(n > 0)));
+        rows.push(("resignsPending", Out::B(crate::deskops::payways::resigns(n))));
     }
     Ok(ok(rows))
 }
@@ -135,6 +135,6 @@ pub(super) fn deliver_save(c: &Ctx, f: &Flags) -> R<Out> {
     let o = order_at(c, &who, &f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?)?;
     let dir = f.opt("--out").ok_or_else(|| Fault::Arg("要 --out".into()))?;
     let d = eravon_deliver::deliver::delivery(&c.data, &who, &o).ok_or_else(|| Fault::Down { layer: "S5", token: "E_DELIVER_ORIGINAL".into(), why: o.instance.clone() })?;
-    let paths = eravon_deliver::deliver::save_originals(&d, &dir).map_err(|(token, why)| Fault::Down { layer: "S5", token, why })?;
+    let paths = crate::deskops::autodeliver::save_originals(&c.data, &who, &o.id, &d, &dir).map_err(|(token, why)| Fault::Down { layer: "S5", token, why })?;
     Ok(ok(vec![("files", Out::A(paths.into_iter().map(Out::S).collect())), ("instance", Out::S(o.instance))]))
 }

@@ -83,7 +83,7 @@ pub struct Sheet {
 
 fn list_why(e: k6::listing::ListError) -> Why {
     match e {
-        k6::listing::ListError::NameNotPortable(w) => why("E_DELIVER_LIST", w),
+        k6::listing::ListError::NameNotPortable(w) | k6::listing::ListError::Link(w) => why("E_DELIVER_LIST", w),
         e => why("E_DELIVER_LIST", format!("无法读取文件:{e:?}")),
     }
 }
@@ -102,6 +102,12 @@ pub fn sheet(
     note: Option<String>,
 ) -> Result<Sheet, Why> {
     sheet_of(items(path, None)?, me, o, chain_id, logic, note)
+}
+
+pub fn sheet_of_bytes(files: &[a4::origins::File], me: &str, o: &Order, chain_id: u64, logic: &str, note: Option<String>) -> Result<Sheet, Why> {
+    let mut items = files.iter().map(|(n, m, b)| k6::sheet::listed(n, b, m).map_err(|u| why("E_DELIVER_LIST", format!("{n}:{}", u.name())))).collect::<Result<Vec<_>, Why>>()?;
+    items.sort_by(|a, b| a.name().as_bytes().cmp(b.name().as_bytes()));
+    sheet_of((items, Origins::default()), me, o, chain_id, logic, note)
 }
 
 pub type Items = (Vec<k6::sheet::FileItem>, Origins);
@@ -243,16 +249,32 @@ pub fn claim(
     method: &str,
     note: &str,
     post: &mut dyn Post,
+    keep: &mut dyn FnMut(&Held) -> Result<(), Why>,
+) -> Result<Claimed, Why> {
+    let held = a4::origins::held(&s.origins, &s.bytes)?;
+    claim_held(data, writer, now, me, w, o, s, held, method, note, post, &mut |_, held| keep(held))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn claim_held(
+    data: &str,
+    writer: &str,
+    now: u64,
+    me: &str,
+    w: &Wire<'_>,
+    o: &Order,
+    s: &Sheet,
+    held: Held,
+    method: &str,
+    note: &str,
+    post: &mut dyn Post,
+    keep: &mut dyn FnMut(&str, &Held) -> Result<(), Why>,
 ) -> Result<Claimed, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    let held = a4::origins::held(&s.origins, &s.bytes)?;
     gate(&stand(w, &o.instance, &o.case_id)?)?;
     a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
-    let tx = post.post(
-        &a1::call::Action::ClaimDelivery(s.manifest)
-            .call(&o.instance)
-            .map_err(a1w)?,
-    )?;
+    let call = a1::call::Action::ClaimDelivery(s.manifest).call(&o.instance).map_err(a1w)?;
+    let tx = post.post_landed(&call, &mut |tx, _| keep(tx, &held))?;
     let local = record(data, writer, now, me, o, s, method, note, &tx);
     Ok(Claimed { tx: eravon_watch::send::after_send(tx, local)?, held })
 }
@@ -531,7 +553,7 @@ mod tests {
             let (w, s, o) = two_places(tag);
             spoil(&w);
             let mut post = Counted(0);
-            let got = claim("", "t", 1, "0x0000000000000000000000000000000000000055", &wire, &o, &s, "", "", &mut post);
+            let got = claim("", "t", 1, "0x0000000000000000000000000000000000000055", &wire, &o, &s, "", "", &mut post, &mut |_| Ok(()));
             assert_eq!((got.map(|_| ()).map_err(|e| e.0), post.0), (Err(a4::origins::CHANGED.to_string()), 0), "{tag}: victim: a seller whose delivery is on chain while the judge can never be given its originals");
             let _ = std::fs::remove_dir_all(&w);
         }

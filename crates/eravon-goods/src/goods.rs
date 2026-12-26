@@ -8,16 +8,18 @@ use crate::verdict::{self, Verdict};
 
 
 mod group;
-pub use group::{coin, fold, group_of, signed_already, Coin, groups, lead_of, own_cands, piece_token, pieces_of, piece_state, pick_token, plan, save_group, save_group_marked, token_set, Act, Done, Group, Piece, PieceState, Plan, E_GOODS_TOKEN_FOLLOWS, E_GOODS_TOKEN_NOT_ON_CHAIN};
+pub use group::{coin, fold, group_of, signed_already, Coin, groups, lead_of, own_cands, piece_token, pieces_in, pieces_of, piece_state, pick_token, plan, save_group, save_group_marked, token_set, Act, Done, Group, Piece, PieceState, Plan, E_GOODS_TOKEN_FOLLOWS, E_GOODS_TOKEN_NOT_ON_CHAIN};
 mod judge;
 pub use judge::{judge, judge_with, local, secs_of, span, terms_fees, DAYS_MAX, E_GOODS_QUOTE_MOVED, E_GOODS_FUND, E_GOODS_FUND_UNSET, HOURS_MAX, MINUTES_MAX};
 mod save;
 pub use relist::payable;
 pub use turn::busy;
-pub use save::{version_taken_down, E_SENT_UNREAD, confirm_fees, delete, note_fund, note_payout, post, publish, publish_recorded, publish_seen, revoke, revoke_calls, revoke_proposal, revoke_version, revoked_recorded, save, set_listed, sweep, sweep_read, sweep_with, Posted, Sender, HELD, POST, PRESIGN, E_GOODS_COMPANY_PROPOSES, E_GOODS_KEY_HANDED_ON, E_GOODS_POST_UNSEEN, E_GOODS_REVOKE_UNSEEN};
+pub use save::{version_taken_down, sweep_told, E_SENT_UNREAD, confirm_fees, delete, note_fund, note_payout, post, publish, publish_recorded, publish_seen, revoke, revoke_calls, revoke_proposal, revoke_version, revoked_recorded, save, set_listed, sweep, sweep_read, sweep_with, Posted, Sender, HELD, POST, PRESIGN, E_GOODS_COMPANY_PROPOSES, E_GOODS_KEY_HANDED_ON, E_GOODS_POST_UNSEEN, E_GOODS_REVOKE_UNSEEN};
 mod turn;
 mod view;
+pub mod auto;
 pub mod limit;
+pub mod origin;
 pub mod relist;
 pub use view::{sent_tx, Kept, LinkRow, Row, View, by_terms, row_on_sale, chain_here, chain_of, item_chain, piece_chain, company_check, company_version, kept, dirty, export_proposal, list, listed_order, live_bytes, of_company, load, load_edit, name_of, names, on_disk, proposal_dir, proposal_time, record, records, revoke_dir, selling_on, signed_words, stored, stamp_chain, terms_hashes, terms_of, using, view, SendFault, Sent, REVOKED_BY_COMPANY};
 use view::*;
@@ -57,6 +59,16 @@ mod field {
     pub const EVERY: &str = "everyChain";
     pub const TOKEN_SET: &str = "tokenSet";
     pub const BUNDLE: &str = "bundle";
+    pub const SITE: &str = "site";
+    pub const SITE_KEY: &str = "siteKey";
+    pub const SITE_GROUP: &str = "siteGroup";
+    pub const SITE_CANDS: &str = "siteCands";
+    pub const SITE_DRAFT: &str = "siteDraft";
+    pub const DIGITAL: &str = "digital";
+    pub const SWAP: &str = "swap";
+    pub const REOPEN: &str = "reopen";
+    pub const DROP: &str = "drop";
+    pub const DROPPED: &str = "dropped";
     pub const FAULT: &str = "sendFault";
     pub const SENT: &str = "sentTx";
 }
@@ -178,7 +190,7 @@ pub struct Mark {
     pub group: String,
     pub every: bool,
     pub token: Option<String>,
-    pub bundle: Option<String>,
+    pub from: Option<origin::Source>,
 }
 
 #[cfg(test)]

@@ -315,7 +315,7 @@ private fun SendSheet(host: Host, act: MainActivity, sh: JSONObject) {
         Text(sh.optString("sub"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 16.dp))
         OutlinedTextField(
             value = f.amount,
-            onValueChange = { Touch.hit(); f.amount = it.trim(); if (field == "amount") cleared = "amount" },
+            onValueChange = { Touch.hit(); f.amount = asDigits(it.trim()); if (field == "amount") cleared = "amount" },
             label = { Text(w("OrdersAmount")) },
             singleLine = true,
             isError = field == "amount",
@@ -522,7 +522,7 @@ private fun CrossPage(host: Host, v: JSONObject) {
             Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 OutlinedTextField(
                     value = amount,
-                    onValueChange = { t -> amount = t.trim(); edit(arrayOf("amount" to amount)) },
+                    onValueChange = { t -> amount = asDigits(t.trim()); edit(arrayOf("amount" to amount)) },
                     label = { Text(w("OrdersAmount")) },
                     singleLine = true,
                     enabled = live,
@@ -675,7 +675,7 @@ private fun SwapPage(host: Host, v: JSONObject) {
                     Leg(w("WlKindPay"), pay.text("said") ?: "", {
                         androidx.compose.foundation.text.BasicTextField(
                             value = ui.swapAmount,
-                            onValueChange = { Touch.hit(); ui.swapAmount = it.trim(); form(arrayOf("amount" to it.trim())) },
+                            onValueChange = { Touch.hit(); ui.swapAmount = asDigits(it.trim()); form(arrayOf("amount" to ui.swapAmount)) },
                             singleLine = true,
                             enabled = !busy,
                             textStyle = amountStyle.copy(color = MaterialTheme.colorScheme.onSurface),
