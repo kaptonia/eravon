@@ -277,7 +277,7 @@ fn a_door_that_cannot_open_is_kept_by_name() {
         shell.drain();
     }
     let kept = shell.door_shut.as_ref().map(|(h, f)| (std::fs::canonicalize(h).unwrap_or_else(|_| h.clone()), f.which()));
-    assert_eq!(kept, Some((b.machine.clone(), Some(app::fault::Known::DoorShut))), "kept by name as the shell's reading");
+    assert_eq!(kept, Some((std::fs::canonicalize(&b.machine).expect("machine"), Some(app::fault::Known::DoorShut))), "kept by name as the shell's reading");
     assert!(shell.faults.iter().all(|f| f.which() != Some(app::fault::Known::DoorShut)), "never among the troubles: nobody pressed anything");
     assert!(shell.door.is_none());
     assert!(matches!(shell.door_why(), Some(app::door::DoorWhy::Refused(_))), "{:?}", shell.door_why());

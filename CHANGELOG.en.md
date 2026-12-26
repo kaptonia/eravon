@@ -158,7 +158,7 @@ This version has every change up to preview 0.1.5.2 and the fixes made after it.
 
 - **Less power**: an idle window with nothing new reads no order again and writes nothing to the disk, and asks the nodes far less.
 - **Opening a link no longer freezes the window**: on macOS and Linux, opening a link or showing a file in its folder no longer waits once it is handed over. From an outside pull request to this repository (<https://github.com/kaptonia/eravon/pull/7>, by [@SakuraRainn](https://github.com/SakuraRainn)); thank you.
-- **Build and install with Nix** (Linux on x86_64 and aarch64): `nix run github:kaptonia/eravon`. From an outside pull request to this repository (<https://github.com/kaptonia/eravon/pull/9>, by [@SakuraRainn](https://github.com/SakuraRainn)); thank you.
+- **Build and install with Nix** (Linux on x86_64 and aarch64): `nix run github:kaptonia/eravon/stable`. From an outside pull request to this repository (<https://github.com/kaptonia/eravon/pull/9>, by [@SakuraRainn](https://github.com/SakuraRainn)); thank you.
 - **Dialog keys**: cancel, close, back, previous and exit always sit at the lower left of a dialog and confirm at the right; Android too. Work in progress is shown by a small moving track, no longer by a turning arc.
 - **Numbers as written**: numbered lines such as "1." and "2." in terms and descriptions keep their numbers instead of showing as dots. On the order records page in English, the names of events are no longer in Chinese.
 - **Errors say what happened first**: the first line of an error no longer repeats what to do about it, and a missing file or missing permission names the file.

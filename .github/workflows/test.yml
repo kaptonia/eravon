@@ -54,7 +54,10 @@ jobs:
         run: cargo build --workspace --locked --release
       - name: fetch every target's dependencies
         run: cargo fetch --locked
+      # The tests' own programs are linked without link-time optimization; the packages are built with it elsewhere.
       - name: test
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
         run: cargo test --workspace --locked --no-fail-fast --release
       # A release build, with the mapping the packaging scripts give, carries no path of this runner (its home,
       # its workspace, Cargo's and rustup's homes, its temporary directory and tool cache).
@@ -83,6 +86,7 @@ jobs:
         shell: bash
         env:
           ONLY: ${{ inputs.only }}
+          CARGO_PROFILE_RELEASE_LTO: "off"
         run: |
           read -ra only <<< "$ONLY"
           cargo test --locked --release "${only[@]}"

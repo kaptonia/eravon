@@ -484,3 +484,7 @@ pub fn copy_tree(from: &Path, to: &Path) {
         }
     }
 }
+
+pub fn quoted(s: &str) -> String {
+    String::from_utf8(eravon_literals::json::write(&eravon_literals::json::Out::S(s.to_string()))).expect("text")
+}

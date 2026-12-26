@@ -158,7 +158,7 @@
 
 - **更省电**:窗口开着不动时,没有新事就不重读订单、不写盘,向节点的请求也少得多。
 - **打开链接不再卡住窗口**:苹果电脑与 Linux 上打开链接、在文件夹中显示,发出去就不再等。来自本家公开仓的一个外来 PR(<https://github.com/kaptonia/eravon/pull/7>,作者 [@SakuraRainn](https://github.com/SakuraRainn)),在此致谢。
-- **用 Nix 构建和安装**(x86_64 与 aarch64 的 Linux):`nix run github:kaptonia/eravon`。来自本家公开仓的一个外来 PR(<https://github.com/kaptonia/eravon/pull/9>,作者 [@SakuraRainn](https://github.com/SakuraRainn)),在此致谢。
+- **用 Nix 构建和安装**(x86_64 与 aarch64 的 Linux):`nix run github:kaptonia/eravon/stable`。来自本家公开仓的一个外来 PR(<https://github.com/kaptonia/eravon/pull/9>,作者 [@SakuraRainn](https://github.com/SakuraRainn)),在此致谢。
 - **弹窗按键**:弹窗里的取消、关闭、返回、上一步与退出一律在左下,确认在右边;安卓同。进行中改用一条细轨表示,不再转圈。
 - **编号照原文显示**:条款与说明里「1.」「2.」这样的编号照原文写出来,不再画成圆点。订单记录页用 English 时,事件名不再是中文。
 - **报错先说出了什么事**:报错的第一句不再与该怎么做重复;文件找不到、没有权限时写出是哪个文件。

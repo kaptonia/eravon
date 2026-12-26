@@ -1,6 +1,6 @@
 mod common;
 
-use common::PIN;
+use common::{PIN, quoted};
 use common::board::{Signed, shop};
 use common::bundle::{acts, cup, ids, import, pack, publish, rows, said, sign_by_hand};
 
@@ -70,7 +70,7 @@ fn a_changed_bundle_updates_what_it_changed_and_goes_on_from_where_it_stopped() 
 
     let set = s.run("seller-settings-endpoints", &["--chain", "1", "--nodes", &s.url]);
     assert_eq!(set.code, 0, "{} {}", set.text, set.err);
-    let four = pack(&s, "four", "shop.example", true, &[cup("red", "14")]);
+    let four = quoted(&pack(&s, "four", "shop.example", true, &[cup("red", "14")]));
     let window = |steps: &str| {
         let script = s.h.root.join("steps.json");
         std::fs::write(&script, format!(r#"{{"steps":[{{"do":"pin","d":"{PIN}"}},{{"do":"unlock"}},{{"do":"page","to":"goods"}},{steps}]}}"#)).expect("a script");
@@ -81,10 +81,10 @@ fn a_changed_bundle_updates_what_it_changed_and_goes_on_from_where_it_stopped() 
             .expect("the window's door runs");
         String::from_utf8_lossy(&o.stdout).into_owned()
     };
-    let seen = window(&format!(r#"{{"do":"pe-bundle-import","file":"{four}"}},{{"do":"pe-bundle-keep","id":"{black}","keep":"true"}},{{"do":"pe-bundle-publish"}}"#));
+    let seen = window(&format!(r#"{{"do":"pe-bundle-import","file":{four}}},{{"do":"pe-bundle-keep","id":"{black}","keep":"true"}},{{"do":"pe-bundle-publish"}}"#));
     let page = seen.split("\"bundle\":{").nth(1).unwrap_or_default().split("\"ready\"").next().unwrap_or_default().to_string();
     assert!(page.contains(r#""act":"same""#) && page.matches(r#""act":"remove""#).count() == 2 && page.contains(r#""keep":true"#), "victim: a seller who unticked a product and saw it go down all the same: {page} {seen}");
     assert!(posts() == 5 && !revoked(&old[1]), "asking what it costs sends nothing: {seen}");
-    let gone = window(&format!(r#"{{"do":"pe-bundle-import","file":"{four}"}},{{"do":"pe-bundle-keep","id":"{black}","keep":"true"}},{{"do":"pe-bundle-publish"}},{{"do":"pe-publish-send"}}"#));
+    let gone = window(&format!(r#"{{"do":"pe-bundle-import","file":{four}}},{{"do":"pe-bundle-keep","id":"{black}","keep":"true"}},{{"do":"pe-bundle-publish"}},{{"do":"pe-publish-send"}}"#));
     assert!(revoked(&old[1]) && posts() == 5 && s.board.lock().unwrap().revoked.len() == 3, "the one left ticked goes down and nothing else moves: {gone}");
 }

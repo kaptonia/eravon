@@ -1,6 +1,6 @@
 mod common;
 
-use common::PIN;
+use common::{PIN, quoted};
 use common::board::shop;
 use common::bundle::{acts, asks_to_be_signed, changed, cup, import, pack, posts, publish, up};
 
@@ -23,10 +23,10 @@ fn a_product_taken_down_by_hand_comes_back_when_its_content_changed_or_the_selle
 
     let set = s.run("seller-settings-endpoints", &["--chain", "1", "--nodes", &s.url]);
     assert_eq!(set.code, 0, "{} {}", set.text, set.err);
-    let file = pack(&s, "w", "shop.example", true, &[cup("red", "12")]);
+    let file = quoted(&pack(&s, "w", "shop.example", true, &[cup("red", "12")]));
     let window = |more: &str| {
         let script = s.h.root.join("steps.json");
-        std::fs::write(&script, format!(r#"{{"steps":[{{"do":"pin","d":"{PIN}"}},{{"do":"unlock"}},{{"do":"page","to":"goods"}},{{"do":"pe-bundle-import","file":"{file}","again":"true"}}{more}]}}"#)).expect("a script");
+        std::fs::write(&script, format!(r#"{{"steps":[{{"do":"pin","d":"{PIN}"}},{{"do":"unlock"}},{{"do":"page","to":"goods"}},{{"do":"pe-bundle-import","file":{file},"again":"true"}}{more}]}}"#)).expect("a script");
         let o = std::process::Command::new(env!("CARGO_BIN_EXE_eravon-app"))
             .args(["drive", "--data", s.h.data_s(), "--now", "1758413000", "--script", script.to_str().expect("utf-8"), "--budget-ms", "20000"])
             .env(eravon_os::HOME_VAR, &s.h.home)
