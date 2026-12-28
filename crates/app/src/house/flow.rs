@@ -86,10 +86,12 @@ impl Shell {
         let stop = std::sync::Arc::new(eravon_cli::stop::Stop::default());
         let held = stop.clone();
         let asker = slip.as_ref().map(crate::house::slip::Slip::asker);
+        let topped = crate::house::topup::run(self, kind, ask == Ask::Act);
+        let halted = stop.clone();
         let work = move || {
             #[cfg(test)]
             crate::house::slip::crash_if(kind);
-            let own = eravon_cli::stop::under(held, || eravon_cli::deskops::underway::under(asker, || if ask == Ask::Read { eravon_vault::round::within(&eravon_vault::round::Round::begin(), || f(&crate::house::Ticket)) } else { f(&crate::house::Ticket) }));
+            let own = eravon_cli::stop::under(held, || eravon_cli::deskops::underway::under(asker, || if ask == Ask::Read { eravon_vault::round::within(&eravon_vault::round::Round::begin(), || f(&crate::house::Ticket)) } else { topped.under(ask == Ask::Act, halted, || f(&crate::house::Ticket)) }));
             Ok(Done::House(Box::new(match slip {
                 Some(s) => Landed::For(s, Box::new(own)),
                 None => own,
@@ -161,6 +163,16 @@ impl Shell {
 
     pub(crate) fn bo_waiting(&self) -> bool {
         self.desk.bo_opening.is_some() && (self.page_in_flight(Kind::Bo) || self.desk.bo_open_owed)
+    }
+
+    pub(crate) fn bo_let_go(&mut self) {
+        if self.bo_waiting() {
+            self.desk.bo_let_go = self.desk.bo_opening.take();
+            self.desk.bo_open_owed = false;
+            self.desk.bo_open_kind = None;
+            let let_go = self.desk.bo_let_go.clone().unwrap_or_default();
+            self.desk.order_wish.take_if(|(seat, instance, _)| *seat == Seat::Buyer && instance.eq_ignore_ascii_case(&let_go));
+        }
     }
 
 
@@ -1049,6 +1061,7 @@ impl Shell {
         self.desk.confirm_remove = false;
         self.desk.book_form = None;
         self.desk.book_bad = None;
+        self.desk.ship = crate::house::shipto::Ui { tab: self.desk.ship.want && p == Some(Page::Addrbook), ..Default::default() };
         self.desk.goto = Some(p);
         if matches!(p, None | Some(Page::Alerts | Page::Orders | Page::Wallet | Page::Export)) {
             self.entered();
@@ -1174,7 +1187,7 @@ impl Shell {
             return;
         }
         let here = eravon_vault::vault::role_of(self.desk.seat().store());
-        let Some(me) = row.address(here).or_else(|| row.seats().into_iter().find_map(|r| row.address(r))).map(|a| a.hex()) else { return };
+        let Some(me) = crate::house::notice::applied::address_now(row, here).map(|a| a.hex()) else { return };
         if self.born_unplaced() {
             self.desk.new_landing = None;
             match crate::house::first::land_unplaced(&data, &me, self.desk.now()) {
@@ -1336,8 +1349,11 @@ impl Shell {
         crate::cli_port::locking(self);
         crate::house::post::page::locked(crate::house::post::clock(self.desk.clock));
         self.desk.post = crate::house::post::page::Page::default();
+        crate::house::post::autoship::forget();
+        crate::house::post::ship::forget();
         self.desk.web = None;
         self.desk.web_consent = None;
+        self.desk.topup = None;
         self.desk.receipt = None;
         self.desk.session.lock();
         self.moved();
@@ -1608,6 +1624,7 @@ impl Shell {
             self.relist_turn();
             self.loading_turn();
             crate::house::consent::turn(self);
+            crate::house::topup::turn(self);
             crate::house::receipt_link::turn(self);
         }
         self.rotate_list_due();
@@ -1626,12 +1643,17 @@ impl Shell {
         if self.desk.sync_said_at.is_some_and(|at| wall >= at.saturating_add(crate::house::refresh::SYNC_SAID_SECS)) {
             self.desk.sync_said_at = None;
         }
-        if !self.desk.pending_url.is_empty() && !self.tasks.in_flight(Kind::Seat) && !self.house_in_flight(Kind::PayLink) && !self.page_in_flight(Kind::Bo) && !self.covered() && !crate::house::web::waits_for_a_person(self) {
+        if !self.desk.pending_url.is_empty() && !self.draft_holds_url() && !self.tasks.in_flight(Kind::Seat) && !self.house_in_flight(Kind::PayLink) && !self.page_in_flight(Kind::Bo) && !self.covered() && !crate::house::web::waits_for_a_person(self) {
             if let Some(u) = self.desk.pending_url.pop_front() {
                 self.take_url(&u);
             }
         }
         self.remind();
+    }
+
+    fn draft_holds_url(&mut self) -> bool {
+        self.desk.url_after_draft = self.desk.url_after_draft && (self.desk.goods_after_leave.is_some() || self.desk.sh.seller.goods.as_ref().and_then(|g| g.edit.as_ref()).is_some_and(|e| e.dirty || e.saving || e.ask.is_some()));
+        self.desk.url_after_draft
     }
 
     pub(crate) fn rotate_list_due(&mut self) {
@@ -1694,7 +1716,11 @@ impl Shell {
             self.desk.flying.retain(|(k, _)| *k != kind);
         }
         let failed = failed.map(|f| eravon_chain::fault::Fault::Execution(format!("{} · {}", f.said(), f.tail())));
-        let Landed::For(slip, own) = got else { return crate::house::landed::land(self, kind, got, stale, fl, failed) };
+        let act = fl.act;
+        let Landed::For(slip, own) = got else {
+            crate::house::landed::land(self, kind, got, stale, fl, failed);
+            return crate::house::topup::landed(self, kind, act, stale);
+        };
         crate::house::landed::land(self, kind, (*own).clone(), stale, fl, failed);
         if !(stale && crate::cli_local::page_read(slip.asked())) {
             let r = crate::cli_local::brought(self, slip.asked(), &own);

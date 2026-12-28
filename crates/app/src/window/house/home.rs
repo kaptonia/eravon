@@ -109,6 +109,9 @@ impl Win {
         let mut go: Option<Option<Page>> = None;
         let (mut row, mut cand): (Option<String>, Option<String>) = (None, None);
         let since = self.hx.page_at.1;
+        if let Some(line) = crate::house::shown::home::former_line(h.cards.former, lang) {
+            eravon_ui::states::banner(ui, eravon_ui::states::Banner::Note, &line, |_| {});
+        }
         eravon_ui::motion::stagger(ui, egui::Id::new(("eravon-stagger", 0)), since.to_bits(), 0, |ui| {
             eravon_ui::grid::tiles(ui, "tiles-1", 4, |ui, i| {
                 let hit = match i {
@@ -138,7 +141,7 @@ impl Win {
                             let cells = vec![
                                 table::Cell::Mono(no_shown(lean, &r.number)),
                                 party_cell(&r.label, &r.party),
-                                table::Cell::Text(crate::house::shown::order::product_name(r, lang)),
+                                table::Cell::Text(crate::house::shown::order::past_name(r, crate::house::shown::order::product_name(r, lang), lang)),
                                 table::Cell::Mono(day_or(r.deadline)),
                                 if crate::house::shown::order::state_busy(r) { table::Cell::PillLive(state_say(r, lang), state_tone(r)) } else { table::Cell::Pill(state_say(r, lang), state_tone(r)) },
                             ];
@@ -334,6 +337,11 @@ impl Win {
                 }
             }
             NoteGo::Flow(id) => self.step(Step::Page, &[("to", crate::house::seam::PAGE_WALLET), ("flow", &id)]),
+            NoteGo::Gas(chain) => {
+                if let Some(v) = crate::house::flows::eth_way_view(&self.shell, crate::lang::lang(), chain) {
+                    self.fuel_ask(Step::WlSwapForm, chain, super::ahead::Ask::Way(v.key));
+                }
+            }
             NoteGo::Order(..) => {}
         }
     }

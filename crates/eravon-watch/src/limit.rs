@@ -54,25 +54,86 @@ pub fn tally(data: &str, me: &str, l: &Limit) -> Tally {
     tally_of(&rows, &l.ever)
 }
 
-pub fn holds(o: &Order) -> bool {
+pub fn paid(o: &Order) -> bool {
     flying(o) || matches!(o.state, State::Ready | State::PendingConsent | State::PriceStale | State::DepositShort | State::Blocked | State::AwaitPrev)
+}
+
+fn closed(o: &Order) -> bool {
+    matches!(o.state, State::Cancelled | State::Expired | State::Revoked)
+}
+
+fn terms_doc(data: &str, me: &str, o: &Order) -> Option<eravon_terms::doc::Terms> {
+    order::part(data, me, &o.id, &order::part_terms()).ok().and_then(|b| eravon_terms::doc::terms(&b).ok())
+}
+
+fn paid_now(w: &crate::Wire<'_>, logic: &str, o: &Order) -> bool {
+    use crate::poll::{self, Budget};
+    use eravon_standard::chain::CaseOf;
+    use eravon_terms::u256::U256;
+    if paid(o) {
+        return true;
+    }
+    let (at, need) = (w.under(logic), U256::from_dec(&o.need).filter(|n| !n.is_zero()).unwrap_or(U256::MAX));
+    match poll::budget_at(&at, &o.instance, &o.token, CaseOf::Itself, &need) {
+        Ok(Budget::Lacks { .. }) => false,
+        Ok(Budget::Opened(eravon_standard::precheck::PHASE_FIRST_TERMINAL)) => poll::phase(&at, &o.instance, CaseOf::Itself).map_or(true, |(_, seats)| seats != 0),
+        Ok(Budget::Opened(_) | Budget::Holds(_)) | Err(_) => true,
+    }
 }
 
 pub fn held_on(data: &str, me: &str, terms_hash: &str) -> bool {
     let want = limit::bare(terms_hash);
-    order::all(data, me).map_or(true, |all| all.iter().filter(|o| holds(o)).any(|o| terms_of(data, me, o).is_some_and(|h| h == want)))
+    order::all(data, me).map_or(true, |all| all.iter().filter(|o| paid(o)).any(|o| terms_of(data, me, o).is_some_and(|h| h == want)))
 }
 
 pub fn paid_on(w: &crate::Wire<'_>, data: &str, me: &str, terms_hash: &str) -> bool {
     let want = limit::bare(terms_hash);
     let Ok(all) = order::all(data, me) else { return true };
-    all.iter().filter(|o| matches!(o.state, State::Awaiting | State::Short)).filter(|o| terms_of(data, me, o).is_some_and(|h| h == want)).any(|o| {
-        let need = eravon_terms::u256::U256::from_dec(&o.need).unwrap_or(eravon_terms::u256::U256::ZERO);
-        eravon_standard::chain::erc20_balance(w.t, w.table, &o.token, &o.instance).map_or(true, |b| {
-            let there = eravon_terms::u256::U256::from_be(&b.value);
-            !there.is_zero() && there.cmp_u(&need) != std::cmp::Ordering::Less
-        })
-    })
+    let unopened = |o: &&Order| !closed(o) && o.state != State::Deployed && terms_of(data, me, o).is_some_and(|h| h == want);
+    all.iter().filter(unopened).any(|o| paid_now(w, &terms_doc(data, me, o).map_or_else(|| w.logic.to_string(), |t| t.logic), o)) || series_runs(w, data, me, &all, &want)
+}
+
+fn series_runs(w: &crate::Wire<'_>, data: &str, me: &str, all: &[Order], want: &str) -> bool {
+    let Some(t) = eravon_goods::goods::relist::terms_doc(data, me, want).and_then(|b| eravon_terms::doc::terms(&b).ok()) else { return false };
+    let Some(sr) = t.series.as_ref().filter(|s| !s.first() && eravon_standard::chain::runs_out(t.chain_id, &t.logic)) else { return false };
+    if eravon_standard::precheck::chain_now(w.t, w.table).is_ok_and(|now| now > t.expiry) {
+        return false;
+    }
+    let mut furthest: std::collections::BTreeMap<String, (u64, &Order)> = std::collections::BTreeMap::new();
+    for o in all.iter().filter(|o| !closed(o)) {
+        let Some(stage) = terms_doc(data, me, o)
+            .filter(|b| b.chain_id == t.chain_id && b.logic.eq_ignore_ascii_case(&t.logic) && b.seller_key.eq_ignore_ascii_case(&t.seller_key))
+            .and_then(|b| b.series)
+            .filter(|x| x.id.eq_ignore_ascii_case(&sr.id))
+            .map(|x| x.stage)
+        else {
+            continue;
+        };
+        if o.state != State::Deployed && !paid_now(w, &t.logic, o) {
+            continue;
+        }
+        let at = furthest.entry(o.buyer_key.to_ascii_lowercase()).or_insert((stage, o));
+        if stage > at.0 {
+            *at = (stage, o);
+        }
+    }
+    furthest.values().any(|(stage, o)| *stage < sr.stage && (o.state != State::Deployed || eravon_standard::chain::stage(w.t, w.table, &o.instance).map_or(true, |s| !(s.value.ended && s.value.buyer_bps > 0))))
+}
+
+pub fn former_owed(w: &crate::Wire<'_>, data: &str, me: &str) -> Result<u64, Why> {
+    let all = order::all(data, me)?;
+    let mut n = 0;
+    for o in all.iter().filter(|o| !closed(o) && o.state != State::Deployed) {
+        let Some(t) = terms_doc(data, me, o).filter(|t| t.chain_id == w.chain_id && eravon_standard::chain::runs_out(t.chain_id, &t.logic)) else { continue };
+        n += u64::from(paid_now(w, &t.logic, o));
+    }
+    let said = |e: eravon_goods::goods::Fault| e.said();
+    for r in eravon_goods::goods::list(data, me, "").map_err(said)?.iter().filter(|r| !r.draft && r.chain == w.chain_id) {
+        for v in eravon_goods::goods::relist::versions(data, me, &r.id).map_err(said)?.iter().filter(|v| v.posted.is_some() && !v.revoked) {
+            n += u64::from(series_runs(w, data, me, &all, &limit::bare(&v.terms_hash)));
+        }
+    }
+    Ok(n)
 }
 
 pub fn in_turn(all: &mut [Order]) {
@@ -342,13 +403,13 @@ mod tests {
 
     #[test]
     fn only_an_order_paid_and_not_yet_opened_holds_an_old_version_up() {
-        assert!(!holds(&order("a", State::Awaiting, 9)), "victim: a seller whose old payout address keeps taking money while an unpaid order sits on the old version");
-        assert!(!holds(&order("b", State::Short, 9)), "an order short of the amount cannot open and holds nothing");
+        assert!(!paid(&order("a", State::Awaiting, 9)), "victim: a seller whose old payout address keeps taking money while an unpaid order sits on the old version");
+        assert!(!paid(&order("b", State::Short, 9)), "an order short of the amount cannot open and holds nothing");
         for s in [State::Ready, State::PendingConsent, State::PriceStale, State::DepositShort, State::Blocked, State::AwaitPrev] {
-            assert!(holds(&order("c", s, 9)), "{s:?}: paid and waiting to open: the old version stays until it opens");
+            assert!(paid(&order("c", s, 9)), "{s:?}: paid and waiting to open: the old version stays until it opens");
         }
-        assert!(holds(&sent(order("d", State::Ready, 9), PENDING_DEPLOY)), "an open in flight holds");
-        assert!(!holds(&order("e", State::Deployed, 9)) && !holds(&order("f", State::Expired, 9)));
+        assert!(paid(&sent(order("d", State::Ready, 9), PENDING_DEPLOY)), "an open in flight holds");
+        assert!(!paid(&order("e", State::Deployed, 9)) && !paid(&order("f", State::Expired, 9)));
     }
 
     fn on(o: Order, doc: &str) -> (Order, Option<String>) {

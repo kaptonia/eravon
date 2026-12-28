@@ -154,6 +154,7 @@ fn back(name: &str, detail: String) -> a2::fault::Fault {
         Some(F::Echo(_)) => F::Echo(detail),
         Some(F::OverAsks(_)) => F::OverAsks(detail),
         Some(F::LogIndex(_)) => F::LogIndex(detail),
+        Some(F::Unconfirmed(_)) => F::Unconfirmed(detail),
         None => F::Endpoint(format!("{name}:{detail}")),
     }
 }

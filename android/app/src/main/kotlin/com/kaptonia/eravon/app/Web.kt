@@ -84,3 +84,18 @@ private fun Identities(host: Host, who: List<JSONObject>, at: Int) {
         }
     }
 }
+
+@Composable
+fun StepGas(host: Host) {
+    val x = host.ui.shell?.obj("shown")?.obj("stepGas") ?: return
+    val going = x.optBoolean("going")
+    val close = { host.step("tg-close") }
+    BottomSheet({ close() }, w("AheadStepTitle"), x.optString("say")) {
+        if (going) PaySteps(listOf(x.optString("word")), 0)
+        else {
+            x.obj("ahead")?.let { Ahead(host, it, x.optBoolean("reading"), step = "tg-gas", face = "shell", optional = false) }
+            if (x.obj("ahead") == null) Text(w("MsgEvFeeReading"), fontSize = 14.sp)
+        }
+        SheetKeys(w("AheadStepGo"), { host.step("tg-go", face = "shell") }, enabled = x.optBoolean("ready"), busy = going, back = w("CfBack"), onBack = { close() })
+    }
+}

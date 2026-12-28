@@ -45,22 +45,25 @@ pub fn read<T: Transport>(t: &T, table: &Table, asks: &[Ask], at: &str) -> R<Opt
     crate::mark::mark(crate::mark::FEATURE);
     let Some(to) = k7::MULTICALL3.get() else { return Ok(None) };
     if asks.is_empty() {
-        return Ok(Some(Read { value: Vec::new(), agreement: "agreed", endpoints: table.len() }));
+        return Ok(Some(Read { value: Vec::new(), agreement: "agreed", endpoints: table.len(), left: Vec::new() }));
     }
     if a2::recall::current().is_some() {
         return kept(t, table, asks).map(Some);
     }
     let mut value = Vec::with_capacity(asks.len());
-    let (mut agreement, mut endpoints) = ("agreed", table.len());
+    let (mut agreement, mut endpoints, mut left) = ("agreed", table.len(), Vec::new());
     for part in asks.chunks(CHUNK) {
         let Some(r) = one(t, table, to, part, at)? else { return Ok(None) };
         if r.agreement == "single" {
             agreement = "single";
         }
+        if r.endpoints < endpoints || left.is_empty() {
+            left = r.left;
+        }
         endpoints = endpoints.min(r.endpoints);
         value.extend(r.value);
     }
-    Ok(Some(Read { value, agreement, endpoints }))
+    Ok(Some(Read { value, agreement, endpoints, left }))
 }
 
 pub const CHUNK: usize = 100;
@@ -69,12 +72,16 @@ fn kept<T: Transport>(t: &T, table: &Table, asks: &[Ask]) -> R<Read<Vec<Option<V
     let mut value = Vec::with_capacity(asks.len());
     let mut agreement = "agreed";
     let mut endpoints = table.len();
+    let mut left = Vec::new();
     let mut refused: Option<a2::fault::Fault> = None;
     for a in asks {
         match a2::read::call(t, table, &a.to, &order::hex_of(&a.data), a2::seam::TAG_LATEST) {
             Ok((hex, r)) => {
                 if r.agreement.word() == "single" {
                     agreement = "single";
+                }
+                if r.endpoints < endpoints || left.is_empty() {
+                    left = r.left;
                 }
                 endpoints = endpoints.min(r.endpoints);
                 value.push(Some(order::bytes_of("答", &hex)?));
@@ -88,7 +95,7 @@ fn kept<T: Transport>(t: &T, table: &Table, asks: &[Ask]) -> R<Read<Vec<Option<V
     }
     match refused {
         Some(e) => Err(e.into()),
-        None => Ok(Read { value, agreement, endpoints }),
+        None => Ok(Read { value, agreement, endpoints, left }),
     }
 }
 
@@ -113,7 +120,7 @@ fn one<T: Transport>(t: &T, table: &Table, to: &str, asks: &[Ask], at: &str) -> 
         let bytes = cols.get(1).ok_or_else(|| Fault::Abi("aggregate3 的一行缺答栏".into()))?.bytes()?.to_vec();
         got.push(ok.then_some(bytes));
     }
-    Ok(Some(Read { value: got, agreement: r.agreement.word(), endpoints: r.endpoints }))
+    Ok(Some(crate::chain::wrap(got, &r)))
 }
 
 fn aggregate(asks: &[Ask]) -> R<Vec<u8>> {

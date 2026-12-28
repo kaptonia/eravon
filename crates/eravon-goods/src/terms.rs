@@ -147,6 +147,10 @@ fn block(p: &Parts<'_>) -> (Value, Option<String>, Option<String>) {
     (obj(m), goods_kept, delivery_kept)
 }
 
+pub fn rung_notes(block: &Value) -> Vec<String> {
+    block.get("ladder").and_then(Value::as_arr).map(|a| a.iter().map(|r| r.get("note_md").and_then(Value::as_str).unwrap_or_default().trim().to_string()).collect()).unwrap_or_default()
+}
+
 pub fn generate(p: &Parts<'_>) -> Generated {
     let (v, goods_text, delivery_text) = block(p);
     let mut out = String::new();

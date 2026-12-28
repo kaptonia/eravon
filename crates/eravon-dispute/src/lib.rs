@@ -6,6 +6,7 @@ pub mod entries;
 pub mod evidence;
 pub mod host;
 pub mod outbox;
+pub mod papers;
 pub mod refund;
 pub mod seal;
 pub mod seat;

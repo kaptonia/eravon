@@ -154,6 +154,12 @@ fn pay(sh: &mut Shell, a: &Act) -> Said {
         sh.pl_said(site, e);
         return Err(line);
     }
+    if a.opt("resumed") != Some("true") {
+        let (data, me) = (sh.desk.data.clone(), crate::house::shell::current_key(&sh.desk.data, Seat::Buyer).unwrap_or_default());
+        if let Some(pl) = sh.desk.sh.paylink.as_mut() {
+            pl.ship_at(&data, &me);
+        }
+    }
     let (registries, now) = (sh.desk.sh.seller.field.registries.clone(), sh.desk.now());
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     sh.desk.pay_cancel = Some(cancel.clone());
@@ -238,7 +244,7 @@ pub(crate) fn resumed(sh: &mut Shell) {
     let body = eravon_wallet::ahead::errand_of(&f).map(|e| e.body).unwrap_or_default();
     let on = !eravon_wallet::ahead::handed(&f) && eravon_wallet::ahead::fresh(&f, crate::house::desk::wall_now()) && pl.again().is_none() && pl.takes_errand(&body, now);
     if on {
-        if let Err(e) = pay(sh, &Act::with(Step::PlPay, &[])) {
+        if let Err(e) = pay(sh, &Act::with(Step::PlPay, &[("resumed", "true")])) {
             sh.desk.tr.push(Step::PlPay, eravon_pay::mark::FEATURE, e);
         }
     } else {
@@ -269,6 +275,9 @@ fn by_link(sh: &mut Shell, a: &Act) -> Said {
     let fork = sh.desk.session.fork().map_err(|e| format!("{}: {}", e.name(), e.detail()))?;
     let from = Some(pl.clone());
     sh.desk.link_paid = None;
+    if send && a.opt("gasless") == Some("true") {
+        sh.desk.topup_go = Some(crate::house::topup::Go::Auto);
+    }
     let went = sh.house_spawn(crate::task::Kind::PayLink, Site::Page, if send { Ask::Act } else { Ask::Asked }, move |t| {
         let mut s = fork;
         pl.ticket = *t;

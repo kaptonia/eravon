@@ -14,7 +14,7 @@ fn refund_to<'a>(o: &'a Order, _logic: &'a str) -> &'a str {
 
 pub fn refund(w: &Wire<'_>, o: &Order) -> Result<Plan, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
+    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic, a1::chain::CaseOf::Text(&o.case_id)).map_err(a1w)?;
     let call = a1::call::Action::Refund.call(refund_to(o, w.logic)).map_err(a1w)?;
     Ok(Plan {
         verb: "refund",
@@ -62,7 +62,7 @@ pub fn commit(w: &Wire<'_>, o: &Order, ev: &Evidence) -> Result<Plan, Why> {
 
 pub fn commit_of(w: &Wire<'_>, o: &Order, manifest: [u8; 32], bytes: Option<&[u8]>) -> Result<Plan, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
+    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic, a1::chain::CaseOf::Text(&o.case_id)).map_err(a1w)?;
     let case = case_of(o)?;
     let call = a1::call::Action::Commit { case_id: case, manifest }.call(&o.instance).map_err(a1w)?;
     let mut originals = vec![a1::proposal::abi_doc(&[a1::sol::COMMIT], a1::proposal::INSTANCE_ABI_NAME).map_err(a1w)?];

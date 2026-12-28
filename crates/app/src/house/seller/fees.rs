@@ -256,7 +256,7 @@ mod tests {
     }
 
     fn summary() -> eravon_cands::view::Summary {
-        eravon_cands::view::Summary { version: Some(1), unread: None, accepting: true, selectable: true, unpaced: false, unlaned: false, needs_resign: false, resign_items: Vec::new(), members: 0, pool: false, lapses: Vec::new(), current: String::new() }
+        eravon_cands::view::Summary { version: Some(1), unread: None, accepting: true, selectable: true, unpaced: false, unlaned: false, needs_resign: false, resign_items: Vec::new(), members: 0, pool: false, lapses: Vec::new(), current: String::new(), unmoved: false }
     }
 
     fn brief(on: &[u64]) -> eravon_cands::view::Brief {

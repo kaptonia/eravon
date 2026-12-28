@@ -21,7 +21,7 @@ use crate::write;
 mod vault;
 use vault::*;
 mod order;
-pub use order::{Live, Pick, SignIn, Signed, deposit_short_gate, deposit_short_of, keep_order, key_pick, live_on, new_order_held, new_order_under, occupied, pool_seq_on, posted, posted_at, series_held, series_held_order, series_prev, sign_order, signing_key, stage_gate, E_SERIES_PREV, E_SERIES_SAME};
+pub use order::{Live, Pick, SignIn, Signed, deposit_short_gate, deposit_short_of, keep_order, key_pick, live_on, new_order_held, new_order_under, occupied, order_payable, signing, pool_seq_on, posted, posted_at, series_held, series_held_order, series_prev, sign_order, signing_key, stage_gate, PAY_KIND, E_SERIES_PREV, E_SERIES_SAME};
 use order::*;
 mod orders;
 pub use orders::{status_row};
@@ -35,12 +35,12 @@ mod company;
 pub use company::{CoDraft, CoOrder, co_draft, co_keep, co_registered, expire_export, expire_plan, open_plan, seat_party, E_COMPANY_GUILD, E_COMPANY_PROPOSES};
 use company::*;
 mod case;
-pub use case::{cancel_afford, cancel_calls, cancel_legs, cancel_lost, cancel_plan, keep_part_in, kept_confirm, record_confirm_in, Cancel};
+pub use case::{cancel_afford, cancel_calls, cancel_funded, cancel_legs, cancel_lost, cancel_plan, keep_part_in, kept_confirm, record_confirm_in, Cancel};
 pub(crate) use case::keep_evidence;
 pub(crate) use case::{pack_chain_of_id, pack_chains};
 use case::*;
 mod standing;
-pub use standing::{act_gate, case_at, case_of, named, paid_already, pay_gate, pay_gate_seat, place, sign_gate, standing, stands, Case, Gate, Money, Standing, E_OFFER_RETIRED, E_REVOKED};
+pub use standing::{act_gate, budget_at, case_at, case_of, may_have_paid, named, paid_already, pay_gate, pay_gate_seat, place, sign_gate, signed_here, standing, stands, Case, Gate, Money, Standing, E_OFFER_RETIRED, E_REVOKED};
 const SEAT: Seat = Seat::Buyer;
 
 pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
@@ -89,6 +89,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "sweep" => Ok(one(f, sweep)?),
         "withdraw-to" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "link-pay" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
+        "shipto-list" | "shipto-show" | "shipto-add" | "shipto-edit" | "shipto-remove" | "shipto-auto" | "shipto-send" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "wallet-balance" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "wallet-send" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "wallet-former-move" => Ok(one(f, wallet_former_move)?),

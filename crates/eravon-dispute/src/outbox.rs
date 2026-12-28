@@ -1,5 +1,5 @@
 use eravon_casepost::host::Said;
-use eravon_casepost::member::{Members, Reading, SeatRead};
+use eravon_casepost::member::{Members, Reading};
 
 pub use eravon_casepost::outbox::{
     received as received_in, record_id, File, Sealed, Staged, Stations, DELIVERED, ENDED, FROM_DELIVERY, FROM_EVIDENCE, HELD, JUDGE_WHYS, ON, RECEIVED, STAGED, WAITING, WHY_CASE_ENDED, WHY_CONFLICT, WHY_FILES_DOWN, WHY_FILES_MEDIA, WHY_JUDGE_CLOSED, WHY_JUDGE_KEY_UNUSABLE,
@@ -115,7 +115,7 @@ pub fn stations(inbox: Vec<String>, files: Vec<String>) -> Stations {
 }
 
 pub fn reading_of(r: crate::view::PostRead, case: eravon_casepost::letter::Case) -> Reading {
-    Reading { case, roles: r.roles, parties: r.parties, seats: r.seats.into_iter().map(|(judge, state)| SeatRead { judge, state }).collect(), current: r.current }
+    Reading { case, roles: r.roles, parties: r.parties, seats: r.seats, current: r.current }
 }
 
 pub fn awaits_claim(s: &Staged) -> bool {
@@ -154,6 +154,7 @@ impl Reads for Wire<'_> {
 }
 
 pub struct Chain<'a> {
+    pub data: &'a str,
     pub w: &'a dyn Reads,
     pub mine: &'a [String],
     pub pick: &'a dyn Fn(&str) -> Result<Pick, Why>,
@@ -189,12 +190,12 @@ impl eravon_casepost::outbox::Outbox for Chain<'_> {
             Err(e) => return Known::No(e),
         };
         let Some(case) = eravon_casepost::letter::Case::new(s.chain, &s.instance, &s.case_id) else { return Known::No(why("E_MSG_NO_CASE", s.instance.clone())) };
-        let judge = r.seats.last().map(|(j, _)| j.to_ascii_lowercase()).unwrap_or_default();
+        let judge = r.seats.last().map(|s| s.judge.to_ascii_lowercase()).unwrap_or_default();
         known(reading_of(r, case).members().map(|m| (m, judge)).map_err(|r| why(r.name, r.detail)))
     }
 
     fn originals(&self, s: &Staged) -> Option<Vec<File>> {
-        crate::seal::originals(&origins_of(&s.origins), &s.manifest_bytes).ok()
+        originals(self.data, s)
     }
 
     fn seal(&self, _owner: &str, s: &Staged, files: &[File], judge: &str) -> Sealed {
@@ -206,6 +207,11 @@ impl eravon_casepost::outbox::Outbox for Chain<'_> {
     }
 }
 
+pub fn originals(data: &str, s: &Staged) -> Option<Vec<File>> {
+    let o = origins_of(&s.origins);
+    if o.is_empty() { crate::papers::originals(data, s.chain, &s.instance, &s.manifest_bytes) } else { crate::seal::originals(&o, &s.manifest_bytes).ok() }
+}
+
 pub fn sealed_for_judge(s: &mut Staged, judge: &str, pick: &dyn Fn(&str) -> Result<Pick, Why>) -> Result<bool, (&'static str, String)> {
     let manifest = s.manifest_bytes.clone();
     eravon_casepost::outbox::sealed_for_judge(s, judge, &|x| crate::seal::originals(&origins_of(&x.origins), &x.manifest_bytes).ok(), &|files, j| crate::seal::seal_for(&manifest, files, pick(j)))
@@ -213,7 +219,7 @@ pub fn sealed_for_judge(s: &mut Staged, judge: &str, pick: &dyn Fn(&str) -> Resu
 
 #[allow(clippy::too_many_arguments)]
 pub fn tick_one(data: &str, writer: &str, now: u64, me: &str, keys: &dyn eravon_casepost::host::Keys, w: &dyn Reads, at: &Stations, s: &mut Staged, mine: &[String], pick: &dyn Fn(&str) -> Result<Pick, Why>) -> Result<(), Why> {
-    let ob = Chain { w, mine, pick };
+    let ob = Chain { data, w, mine, pick };
     eravon_casepost::outbox::tick(&Kept { data, writer, now }, keys, &ob, at, me, s, now).map_err(kept_why)
 }
 

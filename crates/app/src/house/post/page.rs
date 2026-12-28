@@ -23,9 +23,10 @@ pub struct Page {
     pub tab_before: Option<String>,
     pub queued: std::collections::VecDeque<Waiting>,
     pub sends: std::collections::VecDeque<Waiting>,
+    pub ships: std::collections::VecDeque<Waiting>,
     pub quote: Option<Result<Out, String>>,
     pub evidence_sent: Option<String>,
-    pub unsent: Option<Outgoing>,
+    pub unsent: Vec<Outgoing>,
     pub unsent_said: String,
     pub pressed: Vec<Pressed>,
     pub looked: Vec<String>,
@@ -44,6 +45,7 @@ pub struct Pressed {
     pub at: u64,
     pub key: String,
     pub id: Option<String>,
+    pub marked: bool,
 }
 
 pub struct Waiting {
@@ -64,11 +66,41 @@ pub struct Outgoing {
     pub instance: String,
     pub line: String,
     pub text: String,
+    pub hidden: Option<bool>,
+}
+
+impl Outgoing {
+    pub fn covered(&self) -> bool {
+        self.hidden.unwrap_or(true)
+    }
+
+    pub fn on(&self, instance: &str, line: &str) -> bool {
+        self.instance.eq_ignore_ascii_case(instance) && self.line == line
+    }
+
+    pub fn beside(&self, o: &Outgoing) -> bool {
+        self.on(&o.instance, &o.line) && self.covered() == o.covered()
+    }
+}
+
+pub fn back_on<'a>(p: &'a Page, instance: &str, line: &str) -> Option<(usize, &'a Outgoing)> {
+    let line = if line.is_empty() { super::hidden::ALL } else { line };
+    p.unsent.iter().enumerate().find(|(_, u)| u.on(instance, line))
+}
+
+fn put_back(all: &mut Vec<Outgoing>, o: Outgoing) {
+    if o.text.trim().is_empty() {
+        return;
+    }
+    match all.iter_mut().find(|x| x.beside(&o)) {
+        Some(was) => was.text = format!("{}\n{}", was.text, o.text),
+        None => all.push(Outgoing { hidden: Some(o.covered()), ..o }),
+    }
 }
 
 pub const QUIET: &str = "quiet";
 
-const READS: [Step; 7] = [Step::MsgLines, Step::MsgList, Step::MsgInbox, Step::MsgStatus, Step::MsgLine, Step::MsgPick, Step::HomeInbox];
+const READS: [Step; 8] = [Step::ShipAuto, Step::MsgLines, Step::MsgList, Step::MsgInbox, Step::MsgStatus, Step::MsgLine, Step::MsgPick, Step::HomeInbox];
 
 pub fn rereads(step: Step) -> bool {
     step.posts() && !READS.contains(&step)
@@ -77,16 +109,10 @@ pub fn rereads(step: Step) -> bool {
 pub fn kept_words(sh: &mut crate::shell::Shell, o: Outgoing, refused: Option<&str>) {
     let p = &mut sh.desk.post;
     match refused {
-        None => {
-            p.unsent = None;
-            p.unsent_said.clear();
-        }
+        None => p.unsent_said.clear(),
         Some(e) => {
             let (name, detail) = e.split_once(": ").unwrap_or((e, ""));
-            p.unsent = Some(match p.unsent.take() {
-                Some(was) if was.instance == o.instance && was.line == o.line => Outgoing { text: format!("{}\n{}", was.text, o.text), ..o },
-                _ => o,
-            });
+            put_back(&mut p.unsent, o);
             p.unsent_said = crate::house::refusal::line(crate::lang::lang(), name, detail);
         }
     }
@@ -100,7 +126,8 @@ pub fn press(sh: &mut crate::shell::Shell, out: &Outgoing, file: Option<&str>) -
     let file = file.map(|p| (std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), std::fs::metadata(p).map_or(0, |m| m.len())));
     let from = (sh.desk.addr.clone(), super::ops::seat_word(sh.desk.seat().store()).to_string());
     sh.desk.post.motion.enters(&key);
-    sh.desk.post.pressed.push(Pressed { out: out.clone(), file, from, at, key, id: None });
+    let marked = out.hidden.unwrap_or_else(|| super::facts::load_case(&sh.desk.data, &sh.desk.addr, None, &out.instance).is_some_and(|f| f.awaits_delivery()));
+    sh.desk.post.pressed.push(Pressed { out: out.clone(), file, from, at, key, id: None, marked });
     Ok(())
 }
 
@@ -129,16 +156,15 @@ pub fn back(sh: &mut crate::shell::Shell, instance: &str) {
     let left = super::held::left(&sh.desk.data, &sh.desk.addr, instance);
     let p = &mut sh.desk.post;
     let mine: Vec<Outgoing> = left.into_iter().filter(|o| !p.pressed.iter().any(|x| x.out == *o)).collect();
-    if let (None, Some(first)) = (&p.unsent, mine.first()) {
-        let text = mine.iter().map(|o| o.text.clone()).collect::<Vec<_>>().join("\n");
-        p.unsent = Some(Outgoing { text, ..first.clone() });
+    if !mine.is_empty() && !p.unsent.iter().any(|x| x.instance.eq_ignore_ascii_case(instance)) {
+        mine.into_iter().for_each(|o| put_back(&mut p.unsent, o));
         p.unsent_said.clear();
     }
 }
 
 pub fn took(sh: &mut crate::shell::Shell, u: &Outgoing) {
     let still: Vec<Outgoing> = sh.desk.post.pressed.iter().filter(|x| x.id.is_none()).map(|x| x.out.clone()).collect();
-    if let Err(e) = super::held::taken(&sh.desk.data, &sh.desk.addr, super::clock(sh.desk.clock), &u.instance, &still) {
+    if let Err(e) = super::held::taken(&sh.desk.data, &sh.desk.addr, super::clock(sh.desk.clock), u, &still) {
         refused(sh, &e);
     }
 }
@@ -162,6 +188,10 @@ fn pressed_row(x: &Pressed) -> Out {
     let s = |v: &str| Out::S(v.to_string());
     let to = Out::A(vec![Out::O(vec![("state", s("sending"))])]);
     let mut m = vec![("seq", Out::N(0)), ("id", s(&x.key)), ("at", Out::N(x.at)), ("gotAt", Out::N(x.at)), ("from", Out::O(vec![("address", s(&x.from.0)), ("label", s("")), ("me", Out::B(true)), ("seat", s(&x.from.1))])), ("unread", Out::B(false)), ("line", s(&x.out.line)), ("kind", s(if x.file.is_some() { "file" } else { "text" })), ("text", s(&x.out.text)), ("delivery", Out::O(vec![("sending", Out::B(true)), ("to", to)]))];
+    if x.marked {
+        let of = super::hidden::of_kind(x.file.is_some());
+        m.push(("hidden", Out::O(vec![("content", Out::B(true)), ("fingerprint", s("")), ("of", s(of.word()))])));
+    }
     if let Some((name, bytes)) = &x.file {
         m.push(("file", Out::O(vec![("bytes", Out::N(*bytes)), ("name", s(name))])));
     }
@@ -188,12 +218,13 @@ pub struct Done {
     pub inbox: Option<Result<(u64, Out), String>>,
     pub status: Option<Result<Out, String>>,
     pub outgoing: Option<Outgoing>,
+    pub settled: Option<bool>,
     pub seq: u64,
 }
 
 impl Done {
     pub fn of(step: Step, answer: Result<Out, String>) -> Done {
-        Done { quiet: false, step, instance: None, line: None, answer, undone: None, lines: None, list: None, inbox: None, status: None, outgoing: None, seq: 0 }
+        Done { quiet: false, step, instance: None, line: None, answer, undone: None, lines: None, list: None, inbox: None, status: None, outgoing: None, settled: None, seq: 0 }
     }
 }
 
@@ -329,8 +360,9 @@ pub fn lines(a: &Ask, c: &CaseRef, states: bool) -> Result<Out, String> {
     };
     let states = m.as_ref().filter(|_| states).map(|m| member_states(a, m)).unwrap_or_default();
     let labels = a.labels();
-    let sh = Shown { me: &a.me, book: &book, members: m.as_ref(), labels: &labels, live: !a.one_act && a.live, pulled_at: pulled, outbox: &[], judges: &[] };
-    Ok(sh.lines(&mine, &states, set.is_some(), set.as_ref().is_some_and(|x| x.on), ops::company(&a.data, &a.me)))
+    let pairs = super::hidden::pairs(&a.data, &a.me, &book);
+    let sh = Shown { me: &a.me, book: &book, members: m.as_ref(), labels: &labels, live: !a.one_act && a.live, pulled_at: pulled, outbox: &[], judges: &[], pairs: &pairs };
+    Ok(sh.lines(&mine, &states, set.is_some(), set.as_ref().is_some_and(|x| x.on), ops::company(&a.data, &a.me), rows::Stage::of(a.facts(c).as_ref())))
 }
 
 pub fn order_row(sh: &crate::shell::Shell, instance: &str) -> Option<eravon_orders::table::Row> {
@@ -416,7 +448,8 @@ pub fn list(a: &Ask, c: &CaseRef, line_word: &str, after: u64, count: usize, unr
     let labels = a.labels();
     let outbox = eravon_dispute::outbox::list(&a.data, &a.me).unwrap_or_default();
     let judges: Vec<String> = f.as_ref().map(|f| f.judges_ever()).unwrap_or_default();
-    let sh = Shown { me: &a.me, book: &book, members: m.as_ref(), labels: &labels, live: !a.one_act && a.live, pulled_at: pulled, outbox: &outbox, judges: &judges };
+    let pairs = super::hidden::pairs(&a.data, &a.me, &book);
+    let sh = Shown { me: &a.me, book: &book, members: m.as_ref(), labels: &labels, live: !a.one_act && a.live, pulled_at: pulled, outbox: &outbox, judges: &judges, pairs: &pairs };
     let extra = match &f {
         Some(f) if line == Line::Group && one.is_none() && !unread && after == 0 => chain_rows(a, m.as_ref(), f),
         _ => Vec::new(),
@@ -435,8 +468,10 @@ pub fn kept(data: &str, me: &str, c: &CaseRef, line_word: &str, labels: &rows::N
         "all" | "group" => Line::Group,
         w => Line::of(w).unwrap_or(Line::Group),
     };
-    let sh = Shown { me, book: &book, members: None, labels, live: false, pulled_at: super::listen::pulled_at(), outbox: &[], judges: &[] };
-    let lines = sh.lines(&[Line::Group], &[], set.is_some(), set.as_ref().is_some_and(|x| x.on), ops::company(data, me));
+    let pairs = super::hidden::pairs(data, me, &book);
+    let sh = Shown { me, book: &book, members: None, labels, live: false, pulled_at: super::listen::pulled_at(), outbox: &[], judges: &[], pairs: &pairs };
+    let stage = rows::Stage::of(super::facts::load_case(data, me, Some(c.case.chain), &c.case.venue).as_ref());
+    let lines = sh.lines(&[Line::Group], &[], set.is_some(), set.as_ref().is_some_and(|x| x.on), ops::company(data, me), stage);
     Ok((lines, sh.list(&line, 0, 200, false, None)))
 }
 
@@ -446,7 +481,7 @@ pub fn inbox(a: &Ask) -> Result<(u64, Out), String> {
     let labels = a.labels();
     let active: Vec<(super::keep::Book, bool)> = books.into_iter().map(|b| (b, true)).collect();
     let seat_of = |b: &super::keep::Book, addr: &str| sender_seat(&a.data, &a.me, a.seat, b, addr);
-    Ok(rows::inbox(&a.me, &active, &labels, ops::set_of(&a.data).is_some(), !a.one_act && a.live, pulled, &seat_of))
+    Ok(rows::inbox(&a.me, &active, &labels, ops::set_of(&a.data).is_some(), !a.one_act && a.live, pulled, &seat_of, &|b| super::hidden::pairs(&a.data, &a.me, b)))
 }
 
 pub fn sender_seat(data: &str, me: &str, _seat: Seat, b: &super::keep::Book, addr: &str) -> String {
@@ -506,11 +541,26 @@ pub fn resent_said(o: &Out, only: Option<&str>) -> Option<String> {
         return None;
     }
     let r = picked.first()?;
+    if rows::text(r, "state") == eravon_casepost::post::WAITING {
+        let mine = if rows.iter().any(|r| rows::text(r, "seat") == "buyer") { "seller" } else { "buyer" };
+        return Some(super::hidden::waits(mine));
+    }
     super::words::delivery(&rows::text(r, "state"), &rows::text(r, "why"), &rows::text(r, "seat")).map(|s| s.words).or_else(|| Some(crate::house::i18n::t(crate::house::i18n::Key::MsgSending)))
 }
 
 fn to_of(o: &ops::Out) -> Out {
     Out::A(o.to.iter().map(|d| Out::O(vec![("address", Out::S(d.address.clone())), ("resend", Out::B(super::words::delivery(&d.state, d.why.as_deref().unwrap_or_default(), &d.seat).is_some_and(|x| x.resend))), ("seat", Out::S(d.seat.clone())), ("state", Out::S(d.state.clone())), ("why", d.why.clone().map_or(Out::Null, Out::S))])).collect())
+}
+
+pub fn sent_out(data: &str, me: &str, c: &CaseRef, o: &ops::Out) -> Out {
+    let Out::O(mut m) = out_of(o) else { return Out::Null };
+    let book = ops::book_of(data, me, c).ok();
+    let pairs = book.as_ref().map(|b| super::hidden::pairs(data, me, b)).unwrap_or_default();
+    let hidden = pairs.over(&o.id);
+    m.push(("judgeReads", Out::B(hidden.is_none())));
+    m.extend(hidden.map(|x| ("hidden", super::hidden::out(x))));
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    Out::O(m)
 }
 
 pub fn rows_of(o: &ops::Out) -> Out {
@@ -554,7 +604,7 @@ pub fn land(sh: &mut crate::shell::Shell, d: Done) {
             }
             let last = rows::get(c, "last").cloned().unwrap_or(Out::Null);
             let key = format!("msg:{}:{}:{}", rows::text(c, "instance"), rows::text(c, "line"), rows::num(&last, "seq"));
-            let words = if rows::text(&last, "kind") == "file" { rows::text(&last, "name") } else { rows::text(&last, "text") };
+            let words = rows::text(&last, "say");
             let from = rows::get(&last, "from").cloned().unwrap_or(Out::Null);
             let who = { let l = rows::text(&from, "label"); if l.is_empty() { eravon_orders::table::short(&rows::text(&from, "address")) } else { l } };
             let seat = super::words::seat_word(&rows::text(&from, "seat"));
@@ -573,6 +623,11 @@ pub fn land(sh: &mut crate::shell::Shell, d: Done) {
     }
     if d.status.is_some() {
         p.status = d.status;
+    }
+    if d.step == Step::ShipAuto {
+        if let Ok(o) = &d.answer {
+            ship_said(sh, &o.clone());
+        }
     }
     if d.quiet {
         if rereads(d.step) && !sh.desk.one_act {
@@ -620,7 +675,11 @@ pub fn land(sh: &mut crate::shell::Shell, d: Done) {
     }
     if let Some(o) = d.outgoing {
         answered(sh, &o, d.answer.as_ref().ok().map(|a| rows::text(a, "id")));
-        kept_words(sh, o, d.answer.as_ref().err().or(d.undone.as_ref()).map(String::as_str));
+        let refused = d.answer.is_err() || d.undone.is_some();
+        if let Some(hidden) = d.settled.filter(|_| refused && o.hidden.is_none()) {
+            let _ = super::held::settle(&sh.desk.data, &sh.desk.addr, super::clock(sh.desk.clock), &o, hidden);
+        }
+        kept_words(sh, Outgoing { hidden: o.hidden.or(d.settled), ..o }, d.answer.as_ref().err().or(d.undone.as_ref()).map(String::as_str));
     }
     match d.answer {
         Err(e) => {
@@ -642,6 +701,28 @@ pub fn land(sh: &mut crate::shell::Shell, d: Done) {
         }
     }
     sh.desk.flush();
+}
+
+fn ship_said(sh: &mut crate::shell::Shell, o: &Out) {
+    let gone: Vec<String> = rows::list(o, "due").iter().filter(|r| matches!(rows::text(r, "state").as_str(), super::autoship::SENT | super::autoship::SENDING)).map(|r| rows::text(r, "instance")).collect();
+    let me = sh.desk.addr.clone();
+    let mut told = false;
+    for i in gone {
+        let key = format!("ship:{i}");
+        if sh.desk.one_act || sh.desk.reminded.iter().any(|(w, k)| *w == me && *k == key) || sh.desk.remind.iter().chain(&sh.desk.reminding).any(|r| r.owner == me && r.key == key) {
+            continue;
+        }
+        let head = crate::house::i18n::t(crate::house::i18n::Key::ShipAutoSent);
+        let title = goods_of(sh, &i).unwrap_or_else(|| crate::house::i18n::t(crate::house::i18n::Key::ShipOne));
+        sh.desk.remind.push(crate::house::desk::Remind { owner: me.clone(), key, say: head.clone(), title: Some(title) });
+        if !told {
+            sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Ok, head, next: String::new(), detail: None });
+        }
+        told = true;
+    }
+    if told && !sh.desk.one_act {
+        reread(sh);
+    }
 }
 
 fn states_after(sh: &mut crate::shell::Shell) {
@@ -696,7 +777,7 @@ pub fn rail_more(p: &Page) -> usize {
 pub fn count_here(data: &str, me: &str) -> u64 {
     let Ok(books) = super::keep::books(data, me) else { return 0 };
     let active: Vec<(super::keep::Book, bool)> = books.into_iter().map(|b| (b, true)).collect();
-    rows::inbox(me, &active, &Default::default(), true, false, None, &|_, _| String::new()).0
+    rows::inbox(me, &active, &Default::default(), true, false, None, &|_, _| String::new(), &|b| super::hidden::pairs(data, me, b)).0
 }
 
 pub fn muted_here(p: &Page, instance: &str) -> bool {

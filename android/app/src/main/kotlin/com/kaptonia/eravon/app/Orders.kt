@@ -154,6 +154,7 @@ fun OrderPage(host: Host, act: MainActivity) {
                                     Head(w("BoTabDelivery"))
                                     Kv(w("SetZkState"), d.optString("state"))
                                     KvList(d.arr("rows"))
+                                    d.text("inMessages")?.let { Item(it, onClick = { ui.chatFrom = "delivery"; host.step("bo-tab", "v" to "messages", face = "chat") }, trailing = { Chev() }) }
                                 }
                                 "dispute" -> DisputeTab(host, act, o)
                                 "record" -> {
@@ -192,6 +193,7 @@ fun OrderPage(host: Host, act: MainActivity) {
         }
     }
     OrderSheets(host, act, o)
+    ShipSheet(host, ui.orders?.obj("shown"))
 }
 
 @Composable
@@ -232,7 +234,7 @@ private fun OrderHead(ui: Ui, o: JSONObject, card: JSONObject?, budget: JSONObje
     val warn = budget?.optString("form") in setOf("lapsed", "short", "stageOff")
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp)) {
         Text(h.optString("title"), fontSize = 22.sp, lineHeight = 28.sp)
-        TagLine(listOf(h.optString("say") to h.optString("shade"), (card?.text("past") ?: "") to "grey"), Modifier.padding(top = 4.dp))
+        TagLine(listOf(h.optString("say") to h.optString("shade"), (h.text("past") ?: "") to "grey"), Modifier.padding(top = 4.dp))
         h.text("number")?.let { Text(it, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (amount.isNotEmpty()) Box(Modifier.padding(top = 4.dp)) { BigAmount(amount) }
         if (meta.isNotEmpty()) Text(meta, fontSize = 14.sp, lineHeight = 20.sp, color = if (warn) LocalTones.current.warn else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
@@ -272,6 +274,7 @@ private fun Overview(host: Host, act: MainActivity, o: JSONObject) {
     if (numberOpen) NumberSheet(host, act, b) { numberOpen = false }
     PartyRow(host, act, w("IdSeatAuthor"), b.optString("seller"), b.optString("sellerLabel"), b.optString("instance"))
     Kv(w("PlHistory"), "", chevron = true, onClick = if (b.optString("seller").isNotEmpty()) ({ host.step("bo-history") }) else null)
+    ShipRow(host, o)
     b.obj("lfGap")?.let { Kv(w("BoColLfGap"), it.optString("text"), quiet = it.optBoolean("bad")) }
     Kv(w("OrdersColDeadline"), b.optString("deadline"))
     if (b.optBoolean("judgeGo")) Kv(w("PlCands"), b.optString("judge"), chevron = true, onClick = { host.step("case-judge", "tab" to "0") }) else Kv(w("PlCands"), b.optString("judge"))

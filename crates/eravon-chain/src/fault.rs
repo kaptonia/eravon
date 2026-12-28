@@ -14,6 +14,7 @@ pub enum Fault {
     Echo(String),
     OverAsks(String),
     LogIndex(String),
+    Unconfirmed(String),
 }
 
 impl Fault {
@@ -29,6 +30,7 @@ impl Fault {
             Fault::Echo(_) => "E_CHAIN_ECHO",
             Fault::OverAsks(_) => "E_CHAIN_OVER_ASKS",
             Fault::LogIndex(_) => "E_CHAIN_LOG_INDEX",
+            Fault::Unconfirmed(_) => "E_V_UNCONFIRMED",
         }
     }
 
@@ -52,7 +54,8 @@ impl Fault {
             | Fault::Unread(s)
             | Fault::Echo(s)
             | Fault::OverAsks(s)
-            | Fault::LogIndex(s) => s.clone(),
+            | Fault::LogIndex(s)
+            | Fault::Unconfirmed(s) => s.clone(),
         }
     }
 }
@@ -234,6 +237,31 @@ pub fn of_trouble(node: &NodeAt, t: Trouble, kept: Option<Fault>) -> Fault {
         Trouble::NotServed(k) => Fault::Unread(k),
         Trouble::Contradiction(k) => Fault::Endpoint(format!("malformed {k}")),
     }
+}
+
+pub fn of_reading(table: &crate::endpoints::Table, t: crate::trouble::Trouble) -> Fault {
+    use crate::trouble::{said, Code, Why};
+    let words = said(&t.why);
+    match t.code {
+        Code::NoEndpoint => return Fault::Usage("端点表是空的".into()),
+        Code::Disagree => return Fault::Disagree(words),
+        Code::WrongChain => return Fault::WrongChain(words),
+        _ => {}
+    }
+    let node_of = |said: &str| table.nodes().into_iter().find(|n| eravon_net::sayable(n.written()) == said).unwrap_or_else(|| NodeAt::new(said));
+    let one = |w: &Why| match w {
+        Why::Node { node, trouble } => {
+            let n = node_of(node);
+            Some((n.clone(), of_trouble(&n, trouble.clone(), None)))
+        }
+        Why::Unreadable { node } => Some((node_of(node), Fault::Endpoint(format!("malformed {node} 的答这一问读不出")))),
+        _ => None,
+    };
+    let each: Vec<(NodeAt, Fault)> = match &t.why {
+        Why::Each(all) => all.iter().filter_map(one).collect(),
+        w => one(w).into_iter().collect(),
+    };
+    if each.is_empty() { Fault::Endpoint(format!("malformed {words}")) } else { crate::ask::none_answered(each, crate::read::places_here(table)) }
 }
 
 pub fn refusal(f: &Fault) -> Option<Refusal> {

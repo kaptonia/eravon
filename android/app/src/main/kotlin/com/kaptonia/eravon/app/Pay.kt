@@ -182,7 +182,7 @@ private fun PayOpen(host: Host, act: MainActivity, o: JSONObject) {
                 for (i in 0 until rungs.length()) {
                     val p = rungs.optJSONArray(i) ?: continue
                     val v = p.optString(1)
-                    Kv(p.optString(0), if (v.contains(" · ")) v.substringBeforeLast(" · ") + "\n" + v.substringAfterLast(" · ") else v)
+                    Kv(p.optString(0), if (v.contains(" · ")) v.substringBeforeLast(" · ") + "\n" + v.substringAfterLast(" · ") else v, sub = p.optString(2))
                 }
                 o.obj("terms")?.let { t ->
                     Head(w("PlStepTerms"))
@@ -427,7 +427,7 @@ private fun ConfirmSheet(host: Host, o: JSONObject) {
 }
 
 @Composable
-private fun Ahead(host: Host, a: JSONObject, reading: Boolean) {
+internal fun Ahead(host: Host, a: JSONObject, reading: Boolean, step: String = "pl-gas", face: String = "paylink", optional: Boolean = true) {
     if (!a.optBoolean("supported")) {
         a.text("why")?.let { Banner(it, Sym.info, "note", modifier = Modifier.padding(top = 12.dp)) }
         EthWayKey(host, a.obj("ethWay"), enabled = !reading)
@@ -435,13 +435,13 @@ private fun Ahead(host: Host, a: JSONObject, reading: Boolean) {
     }
     val cell = a.optString("cell")
     var typed by remember(cell) { mutableStateOf(cell) }
-    val send = { if (typed.trim() != cell) host.step("pl-gas", "eth" to typed.trim(), face = "paylink") }
-    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    val send = { if (typed.trim() != cell) host.step(step, "eth" to typed.trim(), face = face) }
+    if (optional) Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(w("AheadSwitch"), fontSize = 16.sp)
             Text(w("GlVia"), fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        androidx.compose.material3.Switch(checked = a.optBoolean("on"), onCheckedChange = { on -> host.step("pl-gas", "on" to "$on", face = "paylink") }, enabled = !reading)
+        androidx.compose.material3.Switch(checked = a.optBoolean("on"), onCheckedChange = { on -> host.step(step, "on" to "$on", face = face) }, enabled = !reading)
     }
     if (!a.optBoolean("on")) return
     OutlinedTextField(

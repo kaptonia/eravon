@@ -283,6 +283,7 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::BACK_SEAT, "eravon_literals::literals::BACK_SEAT", Role::PlatformIdentifier, S_WEB),
     e(lit::BACK_PROOF, "eravon_literals::literals::BACK_PROOF", Role::PlatformIdentifier, S_WEB),
     e(lit::LAUNCH_BACK, "eravon_literals::literals::LAUNCH_BACK", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::LAUNCH_SHIP, "eravon_literals::literals::LAUNCH_SHIP", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_STATUS, "eravon_literals::literals::BACK_STATUS", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_RECEIPT, "eravon_literals::literals::BACK_RECEIPT", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_CHAIN, "eravon_literals::literals::BACK_CHAIN", Role::PlatformIdentifier, S_LAUNCH),
@@ -313,6 +314,7 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::LOCAL_DATA_KINDS[14], "eravon_literals::literals::LOCAL_DATA_KINDS[14]", Role::LocalDataKind, S_LOCAL),
     e(lit::LOCAL_DATA_KINDS[15], "eravon_literals::literals::LOCAL_DATA_KINDS[15]", Role::LocalDataKind, S_LOCAL),
     e(lit::LOCAL_DATA_KINDS[16], "eravon_literals::literals::LOCAL_DATA_KINDS[16]", Role::LocalDataKind, S_LOCAL),
+    e(lit::LOCAL_DATA_KINDS[17], "eravon_literals::literals::LOCAL_DATA_KINDS[17]", Role::LocalDataKind, S_LOCAL),
     e("eravon-local/1\n", "eravon_glue::sealed::MAGIC", Role::LocalData, S_LOCAL),
     e("eravon-local/2\n", "eravon_glue::sealed::MAGIC_V2", Role::LocalData, S_LOCAL),
     e("eravon-local/gone", "eravon_vault::local::GONE", Role::LocalData, S_LOCAL),
@@ -444,8 +446,7 @@ const FULL_ENTRIES: &[Entry] = &[
     e("ERAVON_MAX_ANSWER_BYTES", "eravon_net::env::MAX_ANSWER_BYTES", Role::Environment, S_ENV),
     e("ERAVON_PATIENCE_MS", "eravon_chain::ask::ENV_PAUSE_MS", Role::Environment, S_ENV),
     e("ERAVON_ASKS_OUT", "eravon::asks::VAR", Role::Environment, S_ENV),
-    e("ERAVON_LOOPBACK_ONLY", "eravon_net::dial::LOOPBACK_ONLY_VAR", Role::Environment, S_ENV),
-    e("ERAVON_NET_ALONE", "eravon_net::keep::CHILD", Role::Environment, S_ENV),
+    e("ERAVON_LOOPBACK_ONLY", "eravon_net::LOOPBACK_ONLY_VAR", Role::Environment, S_ENV),
     e("ERAVON_LAUNCH", "app::house::seam::ENV_LAUNCH", Role::Environment, S_ENV),
     e("ERAVON_DESK_HOME", "eravon_vault::home::HOME_ENV", Role::Environment, S_ENV),
     e("ERAVON_NOTIFY_FILE", "app::notifier::NOTIFY_FILE_ENV", Role::Environment, S_ENV),
@@ -583,7 +584,7 @@ mod tests {
         assert_eq!(n(Role::TerminalName), 6, "六终端名");
         assert_eq!(n(Role::ZikaronSeam), 11, "ZIKARON 接点十一条字面(借读,进 foreign 节):七条发现与索引,单档记录包的首行,更新读的发布页、发布者根与标准登记处");
         assert_eq!(n(Role::DeploySalt), 4, "四段部署盐原像(逻辑、名单簿、验证器、公告板)");
-        assert_eq!(n(Role::PlatformIdentifier), 25, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径与回跳参数十一条,订单链接的前缀一条,地址证明与登录链接的前缀两条与回跳参数五条,同意链接的前缀一条与回跳参数三条,开案链接的前缀一条");
+        assert_eq!(n(Role::PlatformIdentifier), 26, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径、回跳参数与寄送一格十二条,订单链接的前缀一条,地址证明与登录链接的前缀两条与回跳参数五条,同意链接的前缀一条与回跳参数三条,开案链接的前缀一条");
         assert_eq!(n(Role::LocalData), 20, "本机数据钥 info、备份魔数与后缀、封存魔数(两版)、封存层的删除标与主人域、位置域与位置摘要钥 info、密钥库格式字面第 2 版、绑定钥 info、金库的绑定域与成员和名两枚 info、命令行凭据域、直发记录封钥 info、已结单记录的形、块时刻记录与标准发射者记录的形,家设置里本家链附属格的成员名");
         assert_eq!(n(Role::LocalDataKind), lit::LOCAL_DATA_KINDS.len(), "档种类名表逐条登记");
         assert_eq!(n(Role::NameKind), lit::NAME_KINDS.len(), "出名函数的种类标签表逐条登记");

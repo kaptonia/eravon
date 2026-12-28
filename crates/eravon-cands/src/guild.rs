@@ -44,6 +44,7 @@ pub struct GuildView {
     pub decimals: Vec<(String, Option<u64>)>,
     pub needs_resign: bool,
     pub resign_items: Vec<String>,
+    pub unengaged: bool,
 }
 
 impl GuildView {
@@ -52,7 +53,7 @@ impl GuildView {
     }
 
     pub fn selectable(&self) -> bool {
-        if self.pool { self.quotes.iter().any(|q| q.usable && q.paced()) } else { !self.members.is_empty() }
+        if self.pool { !self.unengaged && self.quotes.iter().any(|q| q.usable && q.paced()) } else { !self.members.is_empty() }
     }
 
     pub fn quote_hashes(&self) -> Vec<(String, String)> {
@@ -60,7 +61,7 @@ impl GuildView {
     }
 
     pub fn unpaced(&self) -> bool {
-        self.pool && self.quotes.iter().any(|q| q.usable) && !self.selectable()
+        self.pool && !self.unengaged && self.quotes.iter().any(|q| q.usable) && !self.selectable()
     }
 
     pub fn unlaned(&self) -> bool {
@@ -131,6 +132,8 @@ pub fn open(w: &Wire, logs: &Logs, addr: &str) -> Result<GuildView, Absent> {
     let (card, card_word) = card_word(&g.card);
     let quotes = quote::rows(covenant.and_then(|c| c.quotes.as_ref()), chain, w.table.facts.pace_ms);
     let decimals = judge::decimals_list(w, &quotes);
+    let former = quotes.is_empty() && quote::former(covenant.and_then(|c| c.quotes.as_ref()), chain);
+    let unengaged = former || quotes.iter().any(|q| q.usable) && !engaged(w, &g.guild).unwrap_or(true);
     Ok(GuildView {
         pointer: crate::table::pointer_of(chain, &g.guild),
         address: g.guild.clone(),
@@ -150,7 +153,15 @@ pub fn open(w: &Wire, logs: &Logs, addr: &str) -> Result<GuildView, Absent> {
         needs_resign: false,
         resign_items: Vec::new(),
         bound,
+        unengaged,
     })
+}
+
+fn engaged(w: &Wire, guild: &str) -> Option<bool> {
+    use eravon_roster::book::PanelBook;
+    let book = crate::book::ChainBook { t: &w.t, table: &w.table, logic: eravon_literals::constants::STANDARD_TABLE.logic };
+    let root = book.root_of(guild).ok()?;
+    book.count(&root, eravon_roster::pool::standard_code_hash()).ok().map(|n| n > 0)
 }
 
 pub fn law_block(g: &adapter::Guild) -> Option<u64> {

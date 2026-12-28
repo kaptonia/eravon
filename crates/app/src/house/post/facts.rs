@@ -25,8 +25,7 @@ pub struct CaseFacts {
     pub case_id: String,
     pub roles: String,
     pub parties: Vec<String>,
-    pub seats: Vec<(String, u8)>,
-    pub accepted: u64,
+    pub seats: Vec<SeatRead>,
     pub current: Vec<(String, String)>,
     pub phase: u64,
     pub events: Vec<Ev>,
@@ -41,7 +40,19 @@ impl CaseFacts {
     }
 
     pub fn reading(&self) -> Option<Reading> {
-        Some(Reading { case: self.case()?, roles: self.roles.clone(), parties: self.parties.clone(), seats: self.seats.iter().map(|(j, s)| SeatRead { judge: j.clone(), state: *s }).collect(), current: self.current.clone() })
+        Some(Reading { case: self.case()?, roles: self.roles.clone(), parties: self.parties.clone(), seats: self.seats.clone(), current: self.current.clone() })
+    }
+
+    pub fn accepted(&self) -> u64 {
+        self.seats.last().map_or(0, |s| s.accepted)
+    }
+
+    pub fn judge_accepted(&self) -> bool {
+        self.members().is_ok_and(|m| m.judge_accepted())
+    }
+
+    pub fn awaits_delivery(&self) -> bool {
+        self.phase == eravon_deliver::deliver::FUNDED && self.judge_accepted()
     }
 
     pub fn members(&self) -> Result<Members, Said> {
@@ -61,7 +72,7 @@ impl CaseFacts {
 
     pub fn judges_ever(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for j in self.events.iter().filter(|e| e.name == "Seated").filter_map(|e| e.args.first()).chain(self.seats.iter().map(|(j, _)| j)) {
+        for j in self.events.iter().filter(|e| e.name == "Seated").filter_map(|e| e.args.first()).chain(self.seats.iter().map(|s| &s.judge)) {
             let j = j.to_ascii_lowercase();
             if !j.is_empty() && !out.contains(&j) {
                 out.push(j);
@@ -85,9 +96,9 @@ impl CaseFacts {
         let last = self.seats.last();
         self.phase == v.phase
             && self.seats.len() as u64 == v.seats
-            && last.map_or("", |(j, _)| j.as_str()).eq_ignore_ascii_case(&v.judge)
-            && last.map(|(_, s)| u64::from(*s)) == v.seat_state
-            && self.accepted == v.accepted
+            && last.map_or("", |s| s.judge.as_str()).eq_ignore_ascii_case(&v.judge)
+            && last.map(|s| u64::from(s.state)) == v.seat_state
+            && self.accepted() == v.accepted
     }
 
     pub fn dispute_events(&self) -> Vec<eravon_dispute::view::Ev> {
@@ -157,8 +168,7 @@ fn ev_of(v: &Value) -> Option<Ev> {
 }
 
 fn seats_value(f: &CaseFacts) -> Value {
-    let last = f.seats.len().saturating_sub(1);
-    Value::Arr(f.seats.iter().enumerate().map(|(i, (j, s))| Value::Arr(vec![Value::s(j), Value::n(u64::from(*s)), Value::n(if i == last { f.accepted } else { 0 })])).collect())
+    Value::Arr(f.seats.iter().map(|s| Value::Arr(vec![Value::s(&s.judge), Value::n(u64::from(s.state)), Value::n(s.accepted)])).collect())
 }
 
 pub fn keep_case(data: &str, owner: &str, f: &CaseFacts) -> Result<(), Said> {
@@ -193,11 +203,13 @@ fn load_case_of(data: &str, owner: &str, chain: Option<u64>, venue: &str) -> Opt
         if !f("venue").eq_ignore_ascii_case(venue) {
             continue;
         }
+        if eravon_standard::chain::misplaced(f("chain").parse().unwrap_or(0), eravon_literals::constants::STANDARD_TABLE.logic, venue, &f("case")) {
+            continue;
+        }
         let part = |n: &str| st.part(owner, Shelf::Post, &name, n).ok().flatten().and_then(|b| cj::parse(&b));
         let num = |k: &str| f(k).parse::<u64>().unwrap_or(0);
-        let seated = part("seats");
-        let accepted = seated.as_ref().and_then(|v| v.arr()?.last()?.arr()?.get(2)?.u64()).unwrap_or(0);
-        let seats = seated.and_then(|v| v.arr().map(|a| a.iter().filter_map(|x| x.arr().and_then(|p| Some((p.first()?.str()?.to_string(), u8::try_from(p.get(1)?.u64()?).ok()?)))).collect())).unwrap_or_default();
+        let seat = |x: &Value| x.arr().and_then(|p| Some(SeatRead { judge: p.first()?.str()?.to_string(), state: u8::try_from(p.get(1)?.u64()?).ok()?, accepted: p.get(2).and_then(Value::u64).unwrap_or(0) }));
+        let seats = part("seats").and_then(|v| v.arr().map(|a| a.iter().filter_map(seat).collect())).unwrap_or_default();
         let current = part("current").and_then(|v| v.arr().map(|a| a.iter().filter_map(|x| x.arr().and_then(|p| Some((p.first()?.str()?.to_string(), p.get(1)?.str()?.to_string())))).collect())).unwrap_or_default();
         return Some(CaseFacts {
             chain: num("chain"),
@@ -206,7 +218,6 @@ fn load_case_of(data: &str, owner: &str, chain: Option<u64>, venue: &str) -> Opt
             roles: f("roles"),
             parties: part("parties").and_then(|v| v.str_list()).unwrap_or_default(),
             seats,
-            accepted,
             current,
             phase: num("phase"),
             events: part("events").and_then(|v| v.arr().map(|a| a.iter().filter_map(ev_of).collect())).unwrap_or_default(),
@@ -269,10 +280,10 @@ pub fn read_case(data: &str, owner: &str, chain: u64, venue: &str, case_id: Opti
     let norm = |x: &str| x.to_ascii_lowercase();
     let mut current = r.current;
     let ours = keys(data, owner);
-    for by in ours.iter().chain(events.iter().filter(|e| e.name == "Committed").filter_map(|e| e.args.get(1))).filter(|by| !r.seats.iter().any(|(j, _)| j.eq_ignore_ascii_case(by))) {
+    for by in ours.iter().chain(events.iter().filter(|e| e.name == "Committed").filter_map(|e| e.args.get(1))).filter(|by| !r.seats.iter().any(|s| s.judge.eq_ignore_ascii_case(by))) {
         current.extend(eravon_orders::detail::between_keys(&sw, &r.parties, &current, by));
     }
-    let f = CaseFacts { chain, venue: norm(venue), case_id, roles: r.roles, parties: r.parties, seats: r.seats, accepted: r.accepted, current, phase: r.phase, events, block, read: started, ev_read };
+    let f = CaseFacts { chain, venue: norm(venue), case_id, roles: r.roles, parties: r.parties, seats: r.seats, current, phase: r.phase, events, block, read: started, ev_read };
     keep_case(data, owner, &f)?;
     Ok(f)
 }
@@ -550,7 +561,7 @@ impl Drop for Reader {
     }
 }
 
-pub fn fact_of(data: &str, owner: &str, case: &Case, since: u64, inline: bool) -> Known<Fact<Members>> {
+pub fn case_since(data: &str, owner: &str, case: &Case, since: u64, inline: bool) -> Known<CaseFacts> {
     let have = load_case(data, owner, Some(case.chain), &case.venue).filter(|f| f.read >= since);
     let have = match (have, inline) {
         (Some(f), _) => Some(f),
@@ -566,11 +577,23 @@ pub fn fact_of(data: &str, owner: &str, case: &Case, since: u64, inline: bool) -
         }
     };
     match have {
-        Some(f) => match f.members() {
-            Ok(m) => Known::Is(Fact { value: m, block: f.block, read: f.read }),
-            Err(s) => Known::No(s),
-        },
+        Some(f) => Known::Is(f),
         None => Known::NotYet,
+    }
+}
+
+pub fn fact(f: &CaseFacts) -> Known<Fact<Members>> {
+    match f.members() {
+        Ok(m) => Known::Is(Fact { value: m, block: f.block, read: f.read }),
+        Err(s) => Known::No(s),
+    }
+}
+
+pub fn fact_of(data: &str, owner: &str, case: &Case, since: u64, inline: bool) -> Known<Fact<Members>> {
+    match case_since(data, owner, case, since, inline) {
+        Known::Is(f) => fact(&f),
+        Known::No(s) => Known::No(s),
+        Known::NotYet => Known::NotYet,
     }
 }
 

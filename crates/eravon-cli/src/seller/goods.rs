@@ -449,8 +449,8 @@ fn unsent(sv: &eravon_goods::goods::Saved, post_rows: &[(&'static str, Out)], as
 fn cover_rows(got: Option<eravon_goods::fund::Cover>) -> Vec<(&'static str, Out)> {
     match got {
         None => Vec::new(),
-        Some(eravon_goods::fund::Cover::Short { deposit, token, decimals, fund, allowance, balance }) => {
-            let mut m = vec![("allowance", Out::S(allowance.to_dec())), ("balance", Out::S(balance.to_dec())), ("deposit", Out::S(deposit.to_dec())), ("fund", Out::S(fund)), ("token", Out::S(token))];
+        Some(eravon_goods::fund::Cover::Short { deposit, token, decimals, fund, allowance, balance, lacks }) => {
+            let mut m = vec![("allowance", Out::S(allowance.to_dec())), ("balance", Out::S(balance.to_dec())), ("deposit", Out::S(deposit.to_dec())), ("fund", Out::S(fund)), ("lacks", Out::A(lacks.words().into_iter().map(|x| Out::S(x.to_string())).collect())), ("token", Out::S(token))];
             if let Some(n) = decimals {
                 m.push(("decimals", Out::N(n)));
             }
@@ -797,8 +797,8 @@ mod tests {
         use eravon_goods::fund::Cover;
         use eravon_terms::u256::U256;
         assert!(super::cover_rows(None).is_empty(), "enough: nothing");
-        let short = Cover::Short { deposit: U256::from_u64(300), token: "0xc2".into(), decimals: Some(6), fund: "0xc4".into(), allowance: U256::from_u64(100), balance: U256::from_u64(500) };
-        assert_eq!(member(&super::cover_rows(Some(short))), r#"{"depositShort":{"allowance":"100","balance":"500","decimals":6,"deposit":"300","fund":"0xc4","token":"0xc2"}}"#, "victim: a seller saving from the command line, told only at a buyer's precheck that the vault cannot cover the deposit");
+        let short = Cover::Short { deposit: U256::from_u64(300), token: "0xc2".into(), decimals: Some(6), fund: "0xc4".into(), allowance: U256::from_u64(100), balance: U256::from_u64(500), lacks: eravon_goods::fund::Lacks { allowance: Some(U256::from_u64(200)), ..Default::default() } };
+        assert_eq!(member(&super::cover_rows(Some(short))), r#"{"depositShort":{"allowance":"100","balance":"500","decimals":6,"deposit":"300","fund":"0xc4","lacks":["allowance"],"token":"0xc2"}}"#, "victim: a seller saving from the command line, told only at a buyer's precheck that the vault cannot cover the deposit");
         assert_eq!(member(&super::cover_rows(Some(Cover::Unread(("E_CHAIN_TRANSPORT".into(), "节点不答".into()))))), r#"{"depositUnread":{"detail":"节点不答","name":"E_CHAIN_TRANSPORT"}}"#, "not read: said so, not left out as if enough");
     }
 

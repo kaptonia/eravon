@@ -9,6 +9,8 @@ pub fn door_look(verb: &str) -> &'static str {
     match verb {
         "link-pay" => "buyer-list",
         "message-evidence" => "the order's evidence",
+        "shipto-send" => "buyer-message-list",
+        "shipto-auto" => "buyer-shipto-auto",
         _ => "wallet-tx",
     }
 }

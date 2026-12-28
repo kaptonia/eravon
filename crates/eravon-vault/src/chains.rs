@@ -313,6 +313,7 @@ pub fn lay_factory(s: &mut Settings, testing: bool) {
 pub fn fill_log_indexes(s: &mut Settings) -> bool {
     let mut changed = false;
     for c in s.chains.iter_mut() {
+        changed |= crate::own::move_registry(c);
         changed |= crate::own::seed_log_indexes(c);
         changed |= crate::own::seed_nodes(c);
         let floor = k7::network_of(c.chain_id).filter(|_| eravon_chain::deploy::preset_registry(c.chain_id, &c.registry)).map_or(0, |n| n.lowest_block());
@@ -1279,6 +1280,25 @@ mod tests {
                 assert_eq!(nodes(&elsewhere), *shipped, "a chain on a registry of the owner's own is let be");
             }
         }
+    }
+
+    #[test]
+    fn a_home_written_before_the_standard_moved_takes_the_new_contract_address_once_and_keeps_its_log_index() {
+        use eravon_literals::constants as k7;
+        let of = |a: &str| <[u8; 20]>::try_from(eravon::hexfmt::decode(a).expect("hex")).expect("an address");
+        let d = crate::deploy::named("sepolia").expect("a row");
+        for old in [k7::FIRST_SEPOLIA.logic, k7::TRIAL_SEPOLIA.logic] {
+            let c = eravon_seal::ground::Chain { nodes: vec!["https://own.example".into()], log_indexes: d.log_indexes.iter().map(|u| u.to_string()).collect(), log_indexes_seeded: d.log_indexes.iter().map(|u| u.to_string()).collect(), ..eravon_seal::ground::Chain::new(d.chain_id, eravon_seal::ground::Standing::Earlier, of(old), d.from_block) };
+            let mut s = crate::settings::Settings { chains: vec![c], ..crate::settings::Settings::default() };
+            let indexed = |s: &crate::settings::Settings| crate::chainx::index_table(s).nodes.len();
+            assert_eq!(indexed(&s), 1, "victim: one who updated and whose log index is set aside until the home is written again");
+            assert!(fill_log_indexes(&mut s));
+            assert_eq!((s.chains[0].registry, indexed(&s)), (of(k7::STANDARD_TABLE.logic), 1), "from {old}");
+            let after = s.chains[0].clone();
+            assert!(!fill_log_indexes(&mut s) && s.chains[0] == after, "opened again, nothing changes");
+        }
+        let mut own = eravon_seal::ground::Chain::new(d.chain_id, eravon_seal::ground::Standing::Earlier, [0x77; 20], 0);
+        assert!(!crate::own::move_registry(&mut own) && own.registry == [0x77; 20], "a contract of the owner's own is left as it is");
     }
 
     #[test]

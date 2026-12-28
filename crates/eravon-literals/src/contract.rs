@@ -62,7 +62,7 @@ mod tests {
     #[test]
     fn the_table_reads_every_error_the_sources_declare_and_each_selector_names_one_error() {
         let groups: Vec<&str> = DECLARED.iter().map(|(g, _)| *g).collect();
-        for want in ["eravon:Eravon", "eravon:EravonPanelBook", "galeed:GaleedRouter", "chelek:Chelek", "chelek:ChelekLedger", "chelek:ChelekWallet", "past:Eravon"] {
+        for want in ["eravon:Eravon", "eravon:EravonPanelBook", "galeed:GaleedRouter", "chelek:Chelek", "chelek:ChelekLedger", "chelek:ChelekWallet", "past.first:Eravon", "past.trial:Eravon"] {
             assert!(groups.contains(&want), "victim: a user whose refusal from {want} goes unnamed: {groups:?}");
         }
         for (group, n) in DECLARED {

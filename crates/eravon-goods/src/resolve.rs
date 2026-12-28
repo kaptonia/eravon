@@ -129,7 +129,7 @@ pub fn fees_of(w: &Wire, bytes: &[u8], r: &Resolved, decimals: Option<u64>) -> V
     eravon_chain::read::side_by_side(rows, move |(i, (candidate, quote))| {
         let offer = eravon_terms::derive::offer(&held.2, i as u64).ok()?;
         let priced = eravon_standard::order::bytes_of("报价", &quote)
-            .and_then(|b| eravon_standard::precheck::quoted(&held.0, &held.1, &offer, &b))
+            .and_then(|b| eravon_standard::precheck::quoted(&held.0, &held.1, eravon_literals::constants::STANDARD_TABLE.logic, &offer, &b))
             .map_err(|f| (f.name(), f.detail()));
         Some(Fee { candidate, quote, token: offer.token.clone(), decimals, amount: offer.amount, priced })
     })
@@ -330,6 +330,7 @@ mod tests {
             decimals: Vec::new(),
             needs_resign: false,
             resign_items: Vec::new(),
+            unengaged: false,
         }
     }
 

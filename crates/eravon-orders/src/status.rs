@@ -417,6 +417,17 @@ pub struct Seen {
 
 pub const OPEN_OFF_SAYS: &str = "「见款自动开案」已关闭,需手动开案";
 pub const DEPOSIT_SHORT_SAYS: &str = "卖家押金不足,补足后再开案";
+pub const ALLOWANCE_SHORT_SAYS: &str = "押金授权额度不足,调高后再开案";
+pub const UNBOUND_SAYS: &str = "押金地址未登记,登记后再开案";
+
+pub fn deposit_says(note: &str) -> (&'static str, eravon_vault::lang::Key) {
+    use eravon_vault::lang::Key;
+    match eravon_watch::poll::deposit_gate(note) {
+        Some(eravon_standard::precheck::GATE_ALLOWANCE) => (ALLOWANCE_SHORT_SAYS, Key::OrdersWhyAllowance),
+        Some(eravon_standard::precheck::GATE_BOND) => (UNBOUND_SAYS, Key::OrdersWhyUnbound),
+        _ => (DEPOSIT_SHORT_SAYS, Key::OrdersWhyDeposit),
+    }
+}
 pub const SENT_SAYS: &str = "已发送 · 等待上链";
 
 pub fn seen_of(o: &eravon_watch::order::Order) -> Seen {
@@ -470,7 +481,7 @@ pub fn judge_seen(local: Option<State>, chain: Option<&CaseView>, handed: bool, 
         Some(State::Ready) if note == eravon_watch::limit::LIMIT_FULL_SAYS => Ok(Status::said(Word::PaidAwaitOpen, note)),
         Some(State::Ready) => Ok(plain(Word::PaidAwaitOpen)),
         Some(State::PendingConsent) | Some(State::PriceStale) | Some(State::Blocked) | Some(State::AwaitPrev) => Ok(Status::said(Word::AwaitDeploy, note)),
-        Some(State::DepositShort) => Ok(Status::said(Word::PaidAwaitOpen, DEPOSIT_SHORT_SAYS)),
+        Some(State::DepositShort) => Ok(Status::said(Word::PaidAwaitOpen, deposit_says(note).0)),
         Some(State::Expired) => Ok(plain(Word::Expired)),
         Some(State::Revoked) => Ok(Status { cleared: seen.cleared, ..plain(Word::Revoked) }),
         Some(State::Cancelled) => Ok(plain(Word::Cancelled)),
@@ -494,6 +505,8 @@ mod open_off_tests {
         assert_eq!((full.word, full.reason.as_str()), (Word::PaidAwaitOpen, eravon_watch::limit::LIMIT_FULL_SAYS));
         let short = judge_noted(Some(State::DepositShort), false, "").expect("读得出");
         assert_eq!((short.word, short.reason.as_str()), (Word::PaidAwaitOpen, DEPOSIT_SHORT_SAYS));
+        let says = |gate: &str| judge_noted(Some(State::DepositShort), false, &format!("卖家押金不足,开不了案:E_A1_PRECHECK:{gate}:x")).expect("reads").reason;
+        assert_eq!([says("funds"), says("allowance"), says("bond")], [DEPOSIT_SHORT_SAYS, ALLOWANCE_SHORT_SAYS, UNBOUND_SAYS], "victim: a seller out of allowance told to top up, who tops up and still cannot open the case");
         let plain = judge_noted(Some(State::Ready), false, eravon_watch::send::NO_KEY_NOTE).expect("读得出");
         assert_eq!((plain.word, plain.reason.as_str()), (Word::PaidAwaitOpen, ""));
     }

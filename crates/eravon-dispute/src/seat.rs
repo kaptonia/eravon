@@ -107,7 +107,7 @@ pub fn draw_ready(w: &Wire<'_>, instance: &str) -> Result<(bool, u64, u64), Why>
 
 pub fn redraw(w: &Wire<'_>, o: &Order, post: &mut dyn Post) -> Result<String, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    let call = eravon_watch::pool::draw_due(w, &o.instance)?.ok_or_else(|| why("E_DISPUTE_DRAW_NOT_DUE", "没有待抽的签,或抽签那一块还没过"))?;
+    let call = eravon_watch::pool::draw_due(w, &o.instance, eravon_standard::chain::CaseOf::Text(&o.case_id))?.ok_or_else(|| why("E_DISPUTE_DRAW_NOT_DUE", "没有待抽的签,或抽签那一块还没过"))?;
     post.post(&call)
 }
 

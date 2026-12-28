@@ -51,7 +51,7 @@ pub fn serves(kept: &Record, chain_id: u64, instance: &str, events: Option<&[Ev]
 pub fn case_of(w: &crate::Wire<'_>, kept: &Record, new: &mut Record, instance: &str, case_id: &str, opened: u64, events: Option<Vec<Ev>>) -> Result<Option<CaseView>, crate::Why> {
     let key = (w.chain_id, instance.to_ascii_lowercase());
     if let (Some(k), Some(evs)) = (kept.get(&key), events.as_deref()) {
-        if let Some(v) = still(k, evs) {
+        if let Some(v) = still(k, evs).and_then(|v| in_its_generation(w, instance, case_id, v)) {
             return Ok(Some(v));
         }
     }
@@ -64,6 +64,15 @@ pub fn case_of(w: &crate::Wire<'_>, kept: &Record, new: &mut Record, instance: &
         }
     }
     Ok(read)
+}
+
+fn in_its_generation(w: &crate::Wire<'_>, instance: &str, case_id: &str, v: CaseView) -> Option<CaseView> {
+    if case_id.trim().is_empty() {
+        return Some(v);
+    }
+    let id = eravon_standard::order::b32_of("案号", case_id).ok()?;
+    let (g, logic) = eravon_standard::chain::made_at(w.table.on, w.logic, instance, &id)?;
+    Some(CaseView { past: g.is_past(), logic, ..v })
 }
 
 pub fn known() -> Record {
@@ -252,20 +261,30 @@ mod tests {
 
     #[test]
     fn a_row_kept_as_ended_asks_the_chain_nothing() {
+        use eravon_literals::constants as k7;
         eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
         let t = eravon_chain::transport::Auto::web_roots().expect("roots");
         let table = eravon_chain::endpoints::Table::new(1, vec!["http://127.0.0.1:1".to_string()]).expect("table");
         let _ = table.chain.set(1);
-        let w = crate::Wire { t: &t, table: &table, chain_id: 1, logic: "0x66", registries: &[] };
+        let w = crate::Wire { t: &t, table: &table, chain_id: 1, logic: k7::STANDARD_TABLE.logic, registries: &[] };
+        let id = format!("0x{:064x}", 1);
+        let word = eravon_standard::order::b32_of("case", &id).expect("an id");
+        let at = eravon_standard::chain::instance_at(k7::STANDARD_TABLE.logic, &word).to_ascii_lowercase();
+        let (stray, first) = (format!("0x{}", "ab".repeat(20)), eravon_standard::chain::instance_at(k7::FIRST_MAINNET.logic, &word).to_ascii_lowercase());
         let mut kept = Record::new();
-        kept.insert((1, "0xab".into()), Kept { end: End { tx: "0xb".into(), block: 20, log_index: 2 }, view: view(5, Vec::new()) });
+        for x in [&at, &stray, &first] {
+            kept.insert((1, x.clone()), Kept { end: End { tx: "0xb".into(), block: 20, log_index: 2 }, view: view(5, Vec::new()) });
+        }
         let now = vec![ev(CLOSED, 20, "0xb")];
         let mut new = Record::new();
-        let got = case_of(&w, &kept, &mut new, "0xAB", "0x01", 10, Some(now.clone())).expect("asks nothing");
-        assert_eq!(got.map(|v| v.phase), Some(5));
+        let got = case_of(&w, &kept, &mut new, &at.to_ascii_uppercase().replacen("0X", "0x", 1), &id, 10, Some(now.clone())).expect("asks nothing");
+        assert_eq!(got.map(|v| (v.phase, v.past)), Some((5, false)));
+        let got = case_of(&w, &kept, &mut new, &first, &id, 10, Some(now.clone())).expect("asks nothing").expect("kept");
+        assert_eq!((got.phase, got.past, got.logic.as_str()), (5, true, k7::FIRST_MAINNET.logic), "one kept before the standard's contract moved is told by the generation its address belongs to");
+        assert!(case_of(&w, &kept, &mut new, &stray, &id, 10, Some(now.clone())).is_err(), "victim: a seller with a forged account kept as an ended case before upgrading: it is read anew, not answered from what was kept");
         assert!(new.is_empty());
-        assert!(case_of(&w, &Record::new(), &mut new, "0xab", "0x01", 10, Some(now)).is_err(), "not kept: asked");
-        assert!(case_of(&w, &kept, &mut new, "0xab", "0x01", 10, Some(vec![ev("Opened", 10, "0xa")])).is_err(), "Closed gone: asked");
-        assert!(case_of(&w, &kept, &mut new, "0xab", "0x01", 10, None).is_err(), "events not read: asked");
+        assert!(case_of(&w, &Record::new(), &mut new, &at, &id, 10, Some(now)).is_err(), "not kept: asked");
+        assert!(case_of(&w, &kept, &mut new, &at, &id, 10, Some(vec![ev("Opened", 10, "0xa")])).is_err(), "Closed gone: asked");
+        assert!(case_of(&w, &kept, &mut new, &at, &id, 10, None).is_err(), "events not read: asked");
     }
 }

@@ -52,40 +52,57 @@ pub fn send_raw<T: Transport>(t: &T, table: &Table, raw: &[u8]) -> R<Sent> {
 }
 
 
-pub fn pending_nonce<T: Transport>(t: &T, table: &Table, who: &str) -> R<(u64, Reading)> {
-    next_nonce(t, table, who, &[])
-}
-
-pub fn nonce_on<T: Transport>(t: &T, table: &Table, who: &str, tag: &str) -> R<u64> {
-    if tag == seam::TAG_LATEST {
-        return settled_nonce(t, table, who, tag).map(|(n, _)| n);
-    }
-    pending_nonce(t, table, who).map(|(n, _)| n)
-}
-
-pub fn next_nonce<T: Transport>(t: &T, table: &Table, who: &str, ours: &[(u64, String)]) -> R<(u64, Reading)> {
-    seam::need_address(who)?;
-    let r = read::read_agreed(t, table, seam::M_GET_TX_COUNT, vec![Out::S(who.to_string()), Out::S("pending".to_string())])?;
-    let most = seam::read_quantity(&read::as_str(&r)?)?;
-    let nodes = table.nodes();
-    if read::places(nodes.iter()) < 2 {
-        return Ok((most, r));
-    }
+pub fn in_flight<T: Transport>(t: &T, table: &Table, who: &str) -> R<bool> {
+    let next = next_nonce(t, table, who, &[])?;
     let (done, _) = settled_nonce(t, table, who, seam::TAG_LATEST)?;
-    if most <= done {
-        return Ok((most, r));
+    Ok(next > done)
+}
+
+fn counted_on<T: Transport>(t: &T, table: &Table) -> R<Vec<crate::node::Endpoint>> {
+    mark::mark(mark::FEATURE);
+    if let Some(f) = crate::recall::refuse(seam::M_GET_TX_COUNT) {
+        return Err(f);
     }
-    let counts: Vec<(NodeAt, u64)> = nodes.iter().filter_map(|n| next_nonce_at(t, n, who, "pending").ok().map(|p| (n.clone(), p))).collect();
-    let mut next = done;
-    while next < most {
-        let vouched = read::places(counts.iter().filter(|(_, p)| *p > next).map(|(n, _)| n)) >= 2;
-        let held = ours.iter().any(|(at, tx)| *at == next && nodes.iter().any(|n| holds(t, n, tx)));
-        if !(vouched || held) {
-            break;
+    if table.is_empty() {
+        return Err(Fault::Usage("端点表是空的".into()));
+    }
+    let rows = read::rows_on_chain(t, table, seam::M_GET_TX_COUNT)?;
+    let behind = |row: &String| read::passed_over(row).map(|tr| (NodeAt::new(row.clone()), crate::fault::of_trouble(&NodeAt::new(row.clone()), tr, None)));
+    let here: Vec<crate::node::Endpoint> = rows.iter().filter(|r| behind(r).is_none()).map(|r| crate::node::Endpoint::at(table.on, r.clone())).collect();
+    if here.is_empty() {
+        return Err(ask::none_answered(rows.iter().filter_map(behind).collect(), read::places_here(table)));
+    }
+    Ok(here)
+}
+
+fn own_of(chain: u64, who: &[u8; 20], ours: &[(u64, String)]) -> Vec<crate::nonce::Own> {
+    let one = |(nonce, tx): &(u64, String)| Some(crate::nonce::Own { chain: Some(chain), from: Some(*who), nonce: *nonce, tx: eravon::hexfmt::decode(tx)?.try_into().ok()? });
+    let mut own: Vec<crate::nonce::Own> = Vec::new();
+    for o in ours.iter().filter_map(one) {
+        if !own.contains(&o) {
+            own.push(o);
         }
-        next += 1;
     }
-    Ok((next, r))
+    own
+}
+
+fn account(who: &str) -> R<[u8; 20]> {
+    seam::need_address(who)?;
+    eravon::hexfmt::decode(who).and_then(|b| b.try_into().ok()).ok_or_else(|| Fault::Usage(format!("账户要是 0x 加四十位十六进制:{who}")))
+}
+
+pub fn next_nonce<T: Transport>(t: &T, table: &Table, who: &str, ours: &[(u64, String)]) -> R<u64> {
+    let from = account(who)?;
+    let rows = counted_on(t, table)?;
+    let own = own_of(table.on, &from, ours);
+    crate::node::through(t, || crate::nonce::next(&rows, table.on, &from, &own)).map_err(|tr| crate::fault::of_reading(table, tr))
+}
+
+pub fn nonce_gap<T: Transport>(t: &T, table: &Table, who: &str, ours: &[(u64, String)], nonce: u64) -> R<Option<crate::nonce::Gap>> {
+    let from = account(who)?;
+    let rows = counted_on(t, table)?;
+    let own = own_of(table.on, &from, ours);
+    Ok(crate::node::through(t, || crate::nonce::gap(&rows, table.on, &from, &own, nonce)))
 }
 
 fn holds<T: Transport>(t: &T, endpoint: &NodeAt, tx_hash: &str) -> bool {
@@ -223,7 +240,7 @@ pub fn send_everywhere_said<T: Transport>(t: &T, table: &Table, raw: &[u8], tx_h
         None => match refused.iter().find(|(_, f)| matches!(f, Fault::Echo(_))) {
             Some((_, f)) => Err(Unsent::Failed(f.clone())),
             None if outright => Err(Unsent::Refused(refused)),
-            None => Err(Unsent::Failed(crate::ask::none_answered(refused))),
+            None => Err(Unsent::Failed(crate::ask::none_answered(refused, read::places_here(table)))),
         },
     }
 }
@@ -248,6 +265,35 @@ pub fn send_to_one_said<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_h
 
 pub fn held_at<T: Transport>(t: &T, endpoint: &NodeAt, tx_hash: &str) -> bool {
     holds(t, endpoint, tx_hash)
+}
+
+pub fn held_by_any<T: Transport>(t: &T, table: &Table, tx_hash: &str) -> bool {
+    table.nodes().iter().any(|n| held_at(t, n, tx_hash))
+}
+
+pub fn unheld<T: Transport>(t: &T, table: &Table, txs: &[String]) -> R<bool> {
+    let cut = read::pinned(t, table, seam::M_GET_TX)?;
+    let here = cut.as_ref().unwrap_or(table);
+    for tx in txs {
+        let (tt, asked) = (t.clone(), tx.clone());
+        let said = read::side_by_side(here.nodes(), move |n| {
+            let got = ask::call_one(&tt, &n, seam::M_GET_TX, vec![Out::S(asked.clone())]);
+            (n, got)
+        });
+        if said.iter().any(|(_, got)| got.as_ref().is_ok_and(|v| !matches!(v, In::Null))) {
+            return Ok(false);
+        }
+        let without = read::places(said.iter().filter(|(_, got)| got.is_ok()).map(|(n, _)| n));
+        let silent: Vec<(NodeAt, Fault)> = said.into_iter().filter_map(|(n, got)| Some((n, got.err()?))).collect();
+        if without == 0 {
+            return Err(ask::none_answered(silent, read::places_here(table)));
+        }
+        if !read::enough_to_act(table, without) {
+            let left: Vec<String> = silent.iter().map(|(n, f)| format!("{} {}:{}", n.said(), f.name(), f.detail())).collect();
+            return Err(Fault::Unread(format!("交易 {tx} 查不到:只有一处这样答,没有两处同答;{}", left.join(";"))));
+        }
+    }
+    Ok(true)
 }
 
 pub fn row_on_host(table: &Table, host: &str) -> Option<String> {
@@ -285,6 +331,12 @@ pub fn settled_nonce<T: Transport>(
     Ok((n, r))
 }
 
+pub fn used_nonce<T: Transport>(t: &T, table: &Table, who: &str) -> R<(u64, Reading)> {
+    settled_nonce(t, table, who, TAG_PENDING)
+}
+
+const TAG_PENDING: &str = "pending";
+
 pub fn receipt_once<T: Transport>(t: &T, endpoint: &NodeAt, tx_hash: &str) -> R<Option<Receipt>> {
     let v = ask::call_one(t, endpoint, seam::M_GET_RECEIPT, vec![Out::S(tx_hash.to_string())])?;
     read_receipt(&v, tx_hash)
@@ -295,8 +347,32 @@ pub fn receipt<T: Transport>(t: &T, table: &Table, tx_hash: &str) -> R<Option<Re
 }
 
 pub fn receipt_kept<T: Transport>(t: &T, table: &Table, tx_hash: &str) -> R<Option<Receipt>> {
+    receipt_whole(t, table, tx_hash)?.map_or(Ok(None), |v| read_receipt(&v, tx_hash))
+}
+
+pub fn receipt_whole<T: Transport>(t: &T, table: &Table, tx_hash: &str) -> R<Option<In>> {
     let r = crate::read::read_agreed(t, table, seam::M_GET_RECEIPT, vec![Out::S(tx_hash.to_string())])?;
-    read_receipt(&r.value, tx_hash)
+    if matches!(r.value, In::Null) {
+        return Ok(None);
+    }
+    settled_by(table, status_of(&r.value), tx_hash, r.endpoints, || {
+        let here = read::narrowed(table);
+        let gave = here.as_ref().unwrap_or(table).nodes().into_iter().filter(|n| !r.left.iter().any(|(x, _)| x == n)).map(|n| n.said()).collect();
+        (gave, r.left.iter().map(|(n, why)| format!("{} {why}", n.said())).collect())
+    })?;
+    Ok(Some(r.value))
+}
+
+fn status_of(v: &In) -> Option<u64> {
+    v.get("status").and_then(|x| x.as_str()).and_then(|x| seam::read_quantity(x).ok())
+}
+
+fn settled_by(table: &Table, status: Option<u64>, tx_hash: &str, places: usize, named: impl FnOnce() -> (Vec<String>, Vec<String>)) -> R<()> {
+    if status != Some(0) || read::enough_to_act(table, places) {
+        return Ok(());
+    }
+    let (gave, silent) = named();
+    Err(Fault::Unconfirmed(format!("只有 {} 说 {} 回滚了,没有两处同答;{}", gave.join("、"), tx_hash, silent.join("、"))))
 }
 
 fn read_receipt(v: &In, tx_hash: &str) -> R<Option<Receipt>> {
@@ -332,7 +408,7 @@ pub fn await_receipt<T: Transport>(
     budget: Duration,
     tick: Duration,
 ) -> R<Receipt> {
-    await_receipt_within(t, table, first, tx_hash, budget, tick)?.ok_or_else(|| Fault::Endpoint(format!("等了 {} 秒还没有 {tx_hash} 的收据", budget.as_secs())))
+    awaited(t, table, first, tx_hash, budget, tick)?.map(|(r, _)| r).ok_or_else(|| Fault::Endpoint(format!("等了 {} 秒还没有 {tx_hash} 的收据", budget.as_secs())))
 }
 
 pub fn await_receipt_within<T: Transport>(
@@ -343,6 +419,13 @@ pub fn await_receipt_within<T: Transport>(
     budget: Duration,
     tick: Duration,
 ) -> R<Option<Receipt>> {
+    match awaited(t, table, first, tx_hash, budget, tick)? {
+        Some((r, known)) => known.map(|()| Some(r)),
+        None => Ok(None),
+    }
+}
+
+fn awaited<T: Transport>(t: &T, table: &Table, first: &NodeAt, tx_hash: &str, budget: Duration, tick: Duration) -> R<Option<(Receipt, R<()>)>> {
     let hash: [u8; 32] = eravon::hexfmt::decode(tx_hash)
         .and_then(|b| b.try_into().ok())
         .ok_or_else(|| Fault::Usage(format!("交易哈希要是 32 字节的十六进制:{tx_hash}")))?;
@@ -351,9 +434,15 @@ pub fn await_receipt_within<T: Transport>(
     match confirmed(&mut eps, &hash, budget, tick) {
         crate::send::Confirm::Included { status, block_number } => {
             let q = crate::ask::params_of(&[Out::S(tx_hash.to_string())]);
-            let said = nodes.iter().find_map(|n| n.gave.as_ref().filter(|w| crate::tx::qty_u64(w, "status") == Some(status) && crate::tx::qty_u64(w, "blockNumber") == Some(block_number)).map(|w| (n.node.node().clone(), w.clone())));
+            let alike = |n: &&Heard<T>| n.gave.as_ref().is_some_and(|w| crate::tx::qty_u64(w, "status") == Some(status) && crate::tx::qty_u64(w, "blockNumber") == Some(block_number));
+            let said = nodes.iter().find(alike).and_then(|n| Some((n.node.node().clone(), n.gave.clone()?)));
             let (at, w) = said.ok_or_else(|| Fault::Endpoint(format!("说上了块的 {tx_hash} 没有一家给过整张收据")))?;
-            read_receipt(&ask::decided(&at, seam::M_GET_RECEIPT, &q, &w)?, tx_hash)
+            let places = read::places(nodes.iter().filter(alike).map(|n| n.node.node()));
+            let named = |gave: bool, tail: &str| nodes.iter().filter(|n| n.gave.is_some() == gave).map(|n| format!("{}{tail}", n.node.node().said())).collect::<Vec<_>>();
+            Ok(read_receipt(&ask::decided(&at, seam::M_GET_RECEIPT, &q, &w)?, tx_hash)?.map(|r| {
+                let known = settled_by(table, Some(r.status), tx_hash, places, || (named(true, ""), named(false, " 没答")));
+                (r, known)
+            }))
         }
         crate::send::Confirm::NotYet => Ok(None),
         crate::send::Confirm::Unreachable(why) => Err(Fault::Transport(format!("等 {tx_hash} 的收据时没有一处回答:{why}"))),
@@ -667,7 +756,7 @@ mod tests {
         fn answer_one(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
             let b = String::from_utf8_lossy(body);
             let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
-            let at = usize::from(url.port).saturating_sub(1).min(2);
+            let at = usize::from(url.port).saturating_sub(41).min(2);
             let result = if b.contains(seam::M_GET_TX_COUNT) {
                 format!("\"0x{:x}\"", if b.contains("\"pending\"") { self.pending[at] } else { self.latest[at] })
             } else if b.contains(seam::M_GET_TX) {
@@ -690,10 +779,13 @@ mod tests {
     #[test]
     fn the_nonce_is_the_largest_when_every_place_counts_up_to_it() {
         let who = "0x0000000000000000000000000000000000000001";
-        let three = Table::new(1, vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into(), "http://127.0.0.1:3".into()]).unwrap();
-        let got = |c: Counts, table: &Table, ours: &[(u64, String)]| next_nonce(&c, table, who, ours).expect("读得到").0;
+        let three = Table::new(1, vec!["http://127.0.0.1:41".into(), "http://127.0.0.1:42".into(), "http://127.0.0.1:43".into()]).unwrap();
+        let got = |c: Counts, table: &Table, ours: &[(u64, String)]| next_nonce(&c, table, who, ours).expect("读得到");
         let even = Counts { latest: [5, 5, 5], pending: [7, 7, 7], holds: [false; 3] };
-        assert_eq!(got(even, &three, &[]), 7, "every place counts the sends up to 7: the largest");
+        for row in &three.list {
+            read::pinned_chain(&even, &Table::new(1, vec![row.clone()]).unwrap()).expect("each place says its chain before it is counted on");
+        }
+        assert_eq!(got(even.clone(), &three, &[]), 7, "every place counts the sends up to 7: the largest");
         let one_counts = Counts { latest: [5, 5, 5], pending: [7, 5, 5], holds: [false; 3] };
         assert_eq!(got(one_counts.clone(), &three, &[]), 5, "victim: an account whose empty nonce 5 is stepped over because one place counts sends behind it");
         let two_count = Counts { latest: [5, 5, 5], pending: [7, 6, 5], holds: [false; 3] };
@@ -701,7 +793,7 @@ mod tests {
         let ours_held = Counts { latest: [5, 5, 5], pending: [6, 5, 5], holds: [true, false, false] };
         assert_eq!(got(ours_held.clone(), &three, &[(5, HASH.to_string())]), 6, "a send of ours at 5 that a node holds keeps 5");
         assert_eq!(got(ours_held, &three, &[]), 5, "a send at 5 not ours and held by one place alone does not");
-        let one = Table::new(1, vec!["http://127.0.0.1:1".into()]).unwrap();
+        let one = Table::new(1, vec!["http://127.0.0.1:41".into()]).unwrap();
         assert_eq!(got(one_counts, &one, &[]), 7, "one place has no second to check it by: its count stands");
     }
 

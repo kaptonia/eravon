@@ -286,7 +286,7 @@ mod tests {
             members: 0,
             pool: false,
             lapses: Vec::new(),
-            current: String::new(),
+            current: String::new(), unmoved: false
         }
     }
 

@@ -277,14 +277,15 @@ mod tests {
 
     #[test]
     fn a_sheet_drawing_its_own_keys_has_cancel_at_the_lower_left_too() {
-        let lang = crate::lang::lang();
         let l = laid("foot-own", |ctx| {
             let _ = sheet::show(ctx, sheet::Spec::new("foot-own", eravon_ui::metrics::MODAL_W), &mut (), |ui, _| sheet::title(ui, "a sheet", ""), |ui, _| {
-                let _ = key::key(ui, &w(lang, K::IdExportGroup), Role::Primary, true);
+                let _ = key::key(ui, "export", Role::Primary, true);
                 let _ = foot_cancel(ui, true);
                 let _ = foot_pick(ui, "t", crate::platform::Pick::Folder);
             });
         });
+        let drawn = |x: &Lang| l.keys.first().is_some_and(|(t, _)| *t == w(*x, K::CfBack));
+        let lang = [Lang::Zh, Lang::En].into_iter().find(drawn).unwrap_or_else(crate::lang::lang);
         stands_alone(lang, "own keys", &l, 3);
     }
 
@@ -322,7 +323,7 @@ mod tests {
 
     const LEAVES: [&str; 10] = ["Key::CfBack", "K::CfBack", "::ToastClose", "::WizPrev", "::OldDataBack", "::IdDoClose", "::RelistLater", "::GoodsStay", "::WizLater", "::WizExitGo"];
 
-    const NOT_A_SHEET: [(&str, &str); 5] = [("about.rs", "Act::Close =>"), ("house/addrbook.rs", "let cancel = "), ("house/addrbook.rs", "let (cancel, save) = "), ("house/chat.rs", "chatcard::Foot::Bar"), ("house/pages.rs", "!leaving).clicked()")];
+    const NOT_A_SHEET: [(&str, &str); 6] = [("about.rs", "Act::Close =>"), ("house/addrbook.rs", "let cancel = "), ("house/addrbook.rs", "let (cancel, save) = "), ("house/chat.rs", "chatcard::Foot::Bar"), ("house/pages.rs", "!leaving).clicked()"), ("house/shipto.rs", "let leave = Self::page_foot(ui, ")];
 
     fn cancel_slot(line: &str) -> bool {
         let named: Vec<usize> = LEAVES.iter().chain(&["::DoorAskDecline"]).flat_map(|w| line.match_indices(w).map(|(i, _)| i)).collect();
@@ -342,7 +343,7 @@ mod tests {
         let listed = listed.member("components").and_then(|c| c.as_arr()).cloned().expect("components");
         let theirs: Vec<String> = listed
             .iter()
-            .filter(|c| c.member("origin").and_then(|o| o.member("by")).and_then(|b| b.as_str()) != Some("ERAVON"))
+            .filter(|c| c.member("origin").and_then(|o| o.member("by")).and_then(|b| b.as_str()) != Some("ERAVON") && !["chain-pages", "identity-page"].iter().any(|id| c.member("id").and_then(|x| x.as_str()) == Some(id)))
             .flat_map(|c| c.member("home").and_then(|h| h.as_arr()).cloned().unwrap_or_default())
             .filter_map(|h| h.as_str().map(str::to_string))
             .collect();

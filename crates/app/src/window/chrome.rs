@@ -228,7 +228,7 @@ impl Win {
         let seat = self.shell.settings.role;
         let kinds: Vec<String> = rows
             .iter()
-            .map(|r| match r.address(seat).or_else(|| r.address(seat.other())) {
+            .map(|r| match crate::house::notice::applied::address_now(r, seat) {
                 Some(a) => format!("{} \u{b7} {}", t(id_kind_key(r.kind())), eravon_orders::table::short(&a.hex())),
                 None => t(id_kind_key(r.kind())).to_string(),
             })

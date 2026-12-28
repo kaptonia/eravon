@@ -123,7 +123,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 a2::read::chain_guard(&w, &t, chain)?;
                 let o = read_order(&flag(f, "--order")?)?;
                 let quote = order::bytes_of("报价", &flag(f, "--quote")?)?;
-                let p = a1::precheck::priced(&w, &t, &o, &quote)?;
+                let p = a1::precheck::priced(&w, &t, &logic, &o, &quote)?;
                 a1::precheck::deposit(&w, &t, &o, &logic, &p)?;
                 a1::precheck::not_revoked(&w, &t, &o, &logic)?;
                 Ok(ok(vec![

@@ -122,10 +122,6 @@ impl Orders {
         crate::house::shell::Write::Chain(self.chain())
     }
 
-    pub fn open_past(&self) -> bool {
-        self.row().is_some_and(|r| r.past)
-    }
-
     pub(super) fn read_detail(&mut self, data: &str, addr: &str) {
         let Some(r) = self.row().cloned() else {
             self.open.detail = None;
@@ -146,6 +142,7 @@ impl Orders {
         }
         d.chosen = chosen_of(data, addr, &r, o.as_ref());
         d.advance = advance_of(&s, &r);
+        d.party_now = super::moved_to(&w, &r.buyer);
         self.open.detail = Some(d);
     }
 
@@ -208,9 +205,9 @@ impl Orders {
             if !eravon_watch::pool::advance_due(&sw(&w), &r.instance, &case_id, seat).map_err(said)?.moves() {
                 return Err(not_due());
             }
-            eravon_standard::chain::code_matches(&w.t, &w.table, &r.instance, &w.logic).map_err(|f| Said::bad(&f.name(), f.detail()))?;
+            eravon_standard::chain::code_matches(&w.t, &w.table, &r.instance, &w.logic, eravon_standard::chain::CaseOf::Id(&case_id)).map_err(|f| Said::bad(&f.name(), f.detail()))?;
             let call = eravon_standard::call::Action::Advance { case_id, seat }.call(&r.instance).map_err(|f| Said::bad(&f.name(), f.detail()))?;
-            let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
+            let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), moved: None };
             p.post(&call).map_err(said)
         })();
         self.said = Some(match sent {
@@ -354,7 +351,7 @@ impl Orders {
             let got = match key.get() {
                 Some(k) => {
                     let moved = || self.landed_now(data, addr);
-                    let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: Some(&moved) };
+                    let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), moved: Some(&moved) };
                     eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, Some(&mut p))
                 }
                 None => eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, None),
@@ -470,7 +467,7 @@ impl Orders {
             State::Ready if fresh.note == eravon_watch::send::OPEN_OFF_NOTE => Some(crate::house::i18n::Key::OrdersWhyOpenOff),
             State::Ready if fresh.note == eravon_watch::limit::LIMIT_FULL_SAYS => Some(crate::house::i18n::Key::OrdersLimitFull),
             State::Ready if fresh.note == eravon_watch::limit::AUTO_OUT_SAYS => Some(crate::house::i18n::Key::AutoOut),
-            State::DepositShort => Some(crate::house::i18n::Key::OrdersWhyDeposit),
+            State::DepositShort => Some(eravon_orders::status::deposit_says(&fresh.note).1),
             _ => None,
         };
         if self.said.is_none() {
@@ -541,7 +538,7 @@ impl Orders {
             self.said = Some(Said::bad("E_VAULT_LOCKED", crate::house::i18n::t(crate::house::i18n::Key::OrdersBumpLocked)));
             return;
         };
-        let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
+        let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), moved: None };
         match eravon_watch::send::bump(data, seam::WRITER, now, addr, &sw(&w), &id, &mut p) {
             Ok(t) => {
                 self.said = Some(match (&t.sent, &t.refused) {
@@ -613,7 +610,7 @@ impl Orders {
         let got = match key.get() {
             Some(k) => {
                 let moved = || self.landed_now(data, addr);
-                let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: opts.clone(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: Some(&moved) };
+                let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: opts.clone(), moved: Some(&moved) };
                 eravon_watch::send::tick(data, seam::WRITER, now, addr, &sw(&w), &id, opens, Some(&mut p))
             }
             None => eravon_watch::send::tick(data, seam::WRITER, now, addr, &sw(&w), &id, opens, None),
@@ -777,6 +774,7 @@ mod reread_tests {
             chosen: None,
             advance: None,
             auto: None,
+            party_now: None,
         };
         let on = |row: &super::Row, dispute: Option<d::Dispute>| super::Orders { sel: Some(row.instance.clone()), table: Some(Ok(vec![row.clone()])), open: super::Open { detail: Some(detail(dispute)), ..Default::default() }, ..Default::default() };
         let read = d::Dispute { at: 1, deadline: 2, lf: "3".into(), evidence: Vec::new() };

@@ -42,7 +42,7 @@ pub fn commit(w: &Wire, c: &Case, ev: &eravon_dispute::evidence::Evidence) -> R<
 pub fn settle(w: &Wire, c: &Case, o: &Offer) -> R<Plan> {
     crate::mark::mark(crate::mark::FEATURE);
     company(c)?;
-    Ok(co::settle_plan(w, &c.buyer_key, &c.instance, &o.st, &o.digest)?)
+    Ok(co::settle_plan(w, &c.buyer_key, &c.instance, &c.case_id, &o.st, &o.digest)?)
 }
 
 fn plan(verb: &'static str, calls: &[a1::call::Call], funs: &[a1::sol::Fun], instance: &str) -> R<Plan> {
@@ -66,7 +66,7 @@ pub fn sweep(w: &Wire, c: &Case, token: Option<&str>) -> R<Plan> {
         return Err(Fault::new("E_P6_NOT_COMPANY", "该订单不属于本公司"));
     }
     let o = eravon_cli::after_company::sweep_due(w, &c.instance, &c.token, c.chain.as_ref(), c.pack.as_deref(), token).map_err(|(n, d)| Fault::new(n, d))?;
-    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic, a1::chain::CaseOf::Text(&c.case_id))?;
     let call = a1::call::Action::Sweep { who: o.payout, token: o.token }.call(&c.instance)?;
     plan("sweep", &[call], &[a1::sol::SWEEP], &c.instance)
 }
@@ -80,12 +80,12 @@ pub fn open(w: &Wire, c: &Case, data: &str, me: &str) -> R<(Plan, String)> {
         return Err(Fault::new("E_P6_OPENED", "订单已开启"));
     }
     let pk = eravon_link::pack::pack(c.pack.as_ref().ok_or_else(|| Fault::new("E_P6_NO_PACK", "请先导入订单文件"))?)?;
-    a1::chain::listing_payable(pk.listing.chain_id, &pk.listing.logic)?;
+    eravon_cli::buyer::order_payable(w, data, me, &pk.listing, &c.instance, &pk.receipt.prev)?;
     let o = crate::act::unopened(c).ok_or_else(|| Fault::new("E_P6_NO_PACK", "请先导入订单文件"))?;
     let n = pk.receipt.candidate as usize;
     let sig_seller = a1::order::bytes_of("要约签名", pk.listing.candidate_sig(n)).unwrap_or_default();
     let now = a1::precheck::chain_now(&w.t, &w.table)?;
-    Ok(eravon_cli::buyer::open_plan(w, &o, &sig_seller, n >= pk.listing.judges.len(), now, &eravon_cli::buyer::seat_party(data, me)?)?)
+    Ok(eravon_cli::buyer::open_plan(w, &pk.listing.logic, &o, &sig_seller, n >= pk.listing.judges.len(), now, &eravon_cli::buyer::seat_party(data, me)?)?)
 }
 
 pub fn expire(w: &Wire, c: &Case) -> R<(Plan, String)> {

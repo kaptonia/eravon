@@ -14,6 +14,7 @@ impl Win {
         let (vault_busy, send_busy, former_busy) = (on_wallet(Step::WlVaultSetup), on_wallet(Step::WlSend), on_wallet(Step::WlFormerMove));
         let syncing = self.shell.house_in_flight(crate::task::Kind::Sync);
         let (mut set_vault, mut adjust): (bool, Option<(u64, String)>) = (false, None);
+        let mut withdraw: Option<(u64, String, String)> = None;
         let mut flip: Option<bool> = None;
         let (mut own_in, mut own_out): (bool, Option<(u64, Option<String>)>) = (false, None);
         let open: Vec<u64> = self.shell.chains_open(&w.chains());
@@ -111,11 +112,10 @@ impl Win {
                             }
                         }
                         waiting_card(ui, chain, v);
-                        for h in &v.hints {
-                            if let eravon_goods::fund::Hint::LargeDeposit { deposit, amount } = h {
-                                states::banner(ui, states::Banner::Warn, &crate::house::i18n::filln(Key::WlHintLargeDeposit, &[&deposit.to_dec(), &amount.to_dec()]), |_| {});
-                            }
+                        if let Some((token, logic)) = former_card(ui, chain, v, pressable && !vault_busy) {
+                            withdraw = Some((chain, token, logic));
                         }
+                        vault_hints(ui, v);
                     }
                 }
                 if let Some(p) = w.purse(chain) {
@@ -134,6 +134,10 @@ impl Win {
         }
         if set_vault {
             self.shell.desk.vault_fund = Some(String::new());
+        }
+        if let Some((chain, token, logic)) = withdraw {
+            self.step(Step::WlVaultClose, &[]);
+            self.step(Step::WlVaultSetup, &[("token", &token), ("amount", "0"), ("former", &logic), ("chain", &chain.to_string())]);
         }
         if let Some((chain, token)) = adjust {
             let bind = token.is_empty();
@@ -301,11 +305,7 @@ impl Win {
                             }
                         }
                     }
-                    for h in &v.hints {
-                        if let eravon_goods::fund::Hint::LargeDeposit { deposit, amount } = h {
-                            states::banner(ui, states::Banner::Warn, &crate::house::i18n::filln(Key::WlHintLargeDeposit, &[&deposit.to_dec(), &amount.to_dec()]), |_| {});
-                        }
-                    }
+                    vault_hints(ui, v);
                 }
             }
         }
@@ -703,6 +703,45 @@ fn vault_table(ui: &mut egui::Ui, id: &str, generation: u64, chain: u64, v: &cra
         Some((i, ci)) if ci == send_at && own => Some(VaultHit::Send(v.rows[i].0.clone())),
         _ => None,
     }
+}
+
+fn vault_hints(ui: &mut egui::Ui, v: &crate::house::wallet::Vault) {
+    for h in &v.hints {
+        let say = match h {
+            eravon_goods::fund::Hint::LargeDeposit { deposit, amount } => crate::house::i18n::filln(Key::WlHintLargeDeposit, &[&deposit.to_dec(), &amount.to_dec()]),
+            eravon_goods::fund::Hint::NewStandard { .. } => crate::house::i18n::t(Key::WlHintNewStandard),
+        };
+        states::banner(ui, states::Banner::Warn, &say, |_| {});
+    }
+}
+
+fn former_card(ui: &mut egui::Ui, chain: u64, v: &crate::house::wallet::Vault, pressable: bool) -> Option<(String, String)> {
+    let lang = crate::lang::lang();
+    let t = |k: Key| crate::house::i18n::get(lang, k).0;
+    let left: Vec<&(String, eravon_goods::fund::Former)> = v.former.iter().filter(|(_, f)| !f.allowance.is_zero()).collect();
+    if left.is_empty() {
+        return None;
+    }
+    let held = v.former_busy.then(|| {
+        format!("{} \u{b7} {}", t(Key::ErrEP7FORMEROWED), t(Key::ErrEP7FORMEROWEDNext))
+    });
+    let mut hit = None;
+    card::form(ui, |ui, f| {
+        for (token, x) in left {
+            let title = format!("{} \u{b7} {} \u{b7} {}", t(Key::OrdersPastPill), t(Key::WlAllowance), crate::house::coin::name(chain, lang, token));
+            let a = crate::house::coin::figure_tip(lang, &x.allowance.to_dec(), v.decimals.get(token).copied().flatten());
+            let (_, off) = f.line(ui, None, &title, held.as_deref().unwrap_or_default(), false, false, c(C::Ink), |ui| {
+                let off = key::key(ui, &t(Key::WlRevoke), Role::Secondary, pressable && held.is_none()).clicked();
+                let r = ui.label(egui::RichText::new(&a.shown).font(Type::Mono.font()).color(c(C::Ink)));
+                let _ = eravon_ui::layer::amount_tip(r, &a);
+                off
+            });
+            if off {
+                hit = Some((token.clone(), x.logic.clone()));
+            }
+        }
+    });
+    hit
 }
 
 fn seller_key_card(ui: &mut egui::Ui, chain: u64, native: &Result<String, eravon_wallet::fault::Fault>, held: &[&eravon_wallet::balance::Coin], stale: Option<(String, String)>, pressable: bool) -> Option<Option<String>> {

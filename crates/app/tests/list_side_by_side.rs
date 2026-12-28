@@ -25,7 +25,7 @@ fn an_order_list_reads_its_chains_side_by_side_and_asks_the_log_index_which_chai
     .expect("two chains");
     let st = eravon_vault::store::open_write(h.data_s(), "t", 1_758_412_850).expect("writable");
     for (i, chain) in [1u64, 1, 1, 11_155_111].into_iter().enumerate() {
-        let a = format!("0x{}", format!("{:02x}", 0xe1 + i).repeat(20));
+        let a = common::case_at(0x11 + i as u8);
         let fields = [("instance".to_string(), a), ("caseId".to_string(), format!("0x{}", format!("{:02x}", 0x11 + i).repeat(32))), (eravon_watch::order::CHAIN.to_string(), chain.to_string())];
         st.put(&h.address, eravon_store::record::Kind::OrderFile, &format!("o-{i}"), &fields, &[], 1_758_412_850).expect("an order");
     }

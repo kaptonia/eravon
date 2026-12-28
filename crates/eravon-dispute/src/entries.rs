@@ -68,9 +68,9 @@ fn judge_basis(w: &Wire<'_>, seated: &str, head: u64) -> Option<(Seated, a3::fas
     Some((Seated { judge: seated.to_ascii_lowercase(), root, basis }, f))
 }
 
-fn ledger_of(w: &Wire<'_>, seated: &str, instance: &str, head: u64) -> Result<Read, Why> {
+fn ledger_of(w: &Wire<'_>, seated: &str, instance: &str, logic: &str, head: u64) -> Result<Read, Why> {
     let ev = a3::evidence::OnChain { t: w.t, table: w.table };
-    let class = eravon_literals::constants::STANDARD_TABLE.proxy_code_hash.to_ascii_lowercase();
+    let class = a1::order::hex_of(&eravon_terms::derive::proxy_code_hash(logic));
     let book = a3::succession::lines(w.t, w.table, &[seated.to_string()]).map_err(|e| why(&e.name(), e.detail()))?;
     let keys = eravon_galeed::book::record_keys(&book, seated);
     let judged = judge_basis(w, seated, head);
@@ -160,7 +160,8 @@ pub fn read(
     let mut reads: Vec<(String, Read)> = Vec::new();
     let held = std::sync::Arc::new(w.held());
     let instance = o.instance.clone();
-    for (j, l) in js.iter().zip(eravon_chain::read::side_by_side(js.clone(), move |j| ledger_of(&held.wire(), &j, &instance, head))) {
+    let logic = a1::chain::made_at(w.table.on, w.logic, &instance, &case_of(o)?).map_or_else(|| w.logic.to_string(), |(_, l)| l);
+    for (j, l) in js.iter().zip(eravon_chain::read::side_by_side(js.clone(), move |j| ledger_of(&held.wire(), &j, &instance, &logic, head))) {
         reads.push((j.clone(), l?));
     }
     let ledgers: Vec<(String, a3::ledger::Ledger)> = reads.iter().map(|(j, r)| (j.clone(), r.ledger.clone())).collect();

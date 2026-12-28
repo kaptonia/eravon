@@ -11,11 +11,11 @@ pub const DATA: &str = "data";
 
 pub const KEYED_TOO: [&str; 0] = [];
 
-pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 304] = [
+pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 311] = [
     ("contract", &[], &[], &[]),
     ("order-link-read", &[], &["link"], &[Need::Flag("link")]),
     ("mcp", &[], &["passcode-file", "rest-keys"], &[]),
-    ("terms-export", &[], &["address", "chain", "data", "endpoint", "instance", "log-index", "out", "passcode", "proxy", "roots", "seller", "table", "terms-hash"], &[]),
+    ("terms-export", &[], &["address", "chain", "data", "endpoint", "instance", "log-index", "logic", "out", "passcode", "proxy", "roots", "seller", "table", "terms-hash"], &[]),
     ("seller-vault-init", crate::verbwire::SHARED, &["address", "label", "mnemonic-out", "phrase", "test-mode", "desktop"], &[]),
     ("seller-vault-import", crate::verbwire::SHARED, &["key", "label", "test-mode", "desktop"], &[]),
     ("seller-vault-derive", crate::verbwire::SHARED, &["address", "role", "desktop"], &[]),
@@ -47,7 +47,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 304] = [
     ("seller-link-encode", crate::verbwire::SHARED, &["file"], &[]),
     ("seller-link-decode", crate::verbwire::SHARED, &["link"], &[]),
     ("seller-receipt-paste", crate::verbwire::DESK, &["address", "gas-limit", "id", "listing", "max-fee", "priority-fee", "receipt", "registry", "terms", "wait", "desktop"], &[]),
-    ("seller-watch", crate::verbwire::SENDING, &["address", "buyer-key", "buyer-payout", "candidate", "from-block", "id", "open-by", "price-feed", "registry", "scan", "terms", "desktop"], &[]),
+    ("seller-watch", crate::verbwire::WATCHING, &["address", "buyer-key", "buyer-payout", "candidate", "from-block", "id", "open-by", "price-feed", "registry", "scan", "terms", "desktop"], &[]),
     ("seller-deploy", crate::verbwire::SENDING, &["address", "company", "export-proposal", "id", "registry", "time-check", "desktop"], &[]),
     ("seller-expire", crate::verbwire::SENDING, &["address", "id", "desktop"], &[]),
     ("seller-claim", crate::verbwire::SENDING, &["address", "case", "company", "export-proposal", "home", "id", "instance", "kit", "machine", "manifest-dir", "media-type", "note", "time-check", "desktop"], &[]),
@@ -130,8 +130,8 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 304] = [
     ("seller-message-inbox", crate::verbwire::DESK, &["address", "desktop"], &[]),
     ("seller-message-status", crate::verbwire::DESK, &["address", "check", "desktop"], &[]),
     ("seller-message-read", crate::verbwire::DESK, &["address", "instance", "line", "through", "desktop"], &[Need::Flag("instance")]),
-    ("seller-message-send", crate::verbwire::DESK, &["address", "instance", "line", "text", "queue", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("text")]),
-    ("seller-message-send-file", crate::verbwire::DESK, &["address", "instance", "line", "file", "text", "queue", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("file")]),
+    ("seller-message-send", crate::verbwire::DESK, &["address", "instance", "line", "text", "hidden", "queue", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("text")]),
+    ("seller-message-send-file", crate::verbwire::DESK, &["address", "instance", "line", "file", "text", "hidden", "queue", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("file")]),
     ("seller-message-resend", crate::verbwire::DESK, &["address", "instance", "message", "to", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("message")]),
     ("seller-message-fetch", crate::verbwire::DESK, &["address", "instance", "message", "out", "desktop"], &[Need::Flag("instance"), Need::Flag("message")]),
     ("seller-message-mute", crate::verbwire::DESK, &["address", "instance", "on", "desktop"], &[Need::Flag("instance"), Need::Flag("on")]),
@@ -229,7 +229,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 304] = [
     ("buyer-advance", crate::verbwire::SENDING, &["address", "case", "instance", "seat", "desktop"], &[]),
     ("buyer-redraw", crate::verbwire::SENDING, &["address", "amanah", "instance", "member", "desktop"], &[]),
     ("buyer-sweep", crate::verbwire::SENDING, &["address", "instance", "token", "who", "desktop"], &[]),
-    ("buyer-link-pay", crate::verbwire::DESK_SENDING, &["address", "candidate", "count", "link", "payout", "registry", "desktop"], &[]),
+    ("buyer-link-pay", crate::verbwire::DESK_SENDING, &["address", "candidate", "count", "gasless", "link", "payout", "registry", "desktop"], &[]),
     ("buyer-withdraw-to", crate::verbwire::DESK_SENDING, &["address", "amount", "amount-text", "to", "token", "units-text", "desktop"], &[]),
     ("buyer-wallet-balance", crate::verbwire::HOME_NODES, &["address", "token", "desktop"], &[]),
     ("buyer-wallet-send", crate::verbwire::DESK_SENDING, &["address", "amount", "amount-text", "to", "token", "units-text", "desktop"], &[]),
@@ -274,14 +274,21 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 304] = [
     ("buyer-book-rename", crate::verbwire::DESK, &["address", "to", "label", "desktop"], &[]),
     ("buyer-book-readdress", crate::verbwire::DESK, &["address", "was", "to", "desktop"], &[]),
     ("buyer-book-remove", crate::verbwire::DESK, &["address", "to", "desktop"], &[]),
+    ("buyer-shipto-list", crate::verbwire::DESK, &["address", "q", "desktop"], &[]),
+    ("buyer-shipto-show", crate::verbwire::DESK, &["address", "label", "desktop"], &[Need::Flag("label")]),
+    ("buyer-shipto-add", crate::verbwire::DESK, &["address", "label", "name", "country", "phone", "region", "city", "district", "line1", "line2", "postcode", "customs-id", "note", "default", "desktop"], &[]),
+    ("buyer-shipto-edit", crate::verbwire::DESK, &["address", "label", "new-label", "name", "country", "phone", "region", "city", "district", "line1", "line2", "postcode", "customs-id", "note", "default", "desktop"], &[Need::Flag("label")]),
+    ("buyer-shipto-remove", crate::verbwire::DESK, &["address", "label", "desktop"], &[Need::Flag("label")]),
+    ("buyer-shipto-auto", crate::verbwire::DESK, &["address", "on", "send", "wait", "desktop"], &[]),
+    ("buyer-shipto-send", crate::verbwire::DESK, &["address", "instance", "label", "send", "queue", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("label")]),
     ("buyer-order-label", crate::verbwire::DESK, &["address", "instance", "label", "role", "to", "desktop"], &[]),
     ("buyer-message-lines", crate::verbwire::DESK, &["address", "instance", "desktop"], &[Need::Flag("instance")]),
     ("buyer-message-list", crate::verbwire::DESK, &["address", "instance", "line", "after", "count", "unread", "message", "desktop"], &[Need::Flag("instance")]),
     ("buyer-message-inbox", crate::verbwire::DESK, &["address", "desktop"], &[]),
     ("buyer-message-status", crate::verbwire::DESK, &["address", "check", "desktop"], &[]),
     ("buyer-message-read", crate::verbwire::DESK, &["address", "instance", "line", "through", "desktop"], &[Need::Flag("instance")]),
-    ("buyer-message-send", crate::verbwire::DESK, &["address", "instance", "line", "text", "queue", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("text")]),
-    ("buyer-message-send-file", crate::verbwire::DESK, &["address", "instance", "line", "file", "text", "queue", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("file")]),
+    ("buyer-message-send", crate::verbwire::DESK, &["address", "instance", "line", "text", "hidden", "queue", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("text")]),
+    ("buyer-message-send-file", crate::verbwire::DESK, &["address", "instance", "line", "file", "text", "hidden", "queue", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("file")]),
     ("buyer-message-resend", crate::verbwire::DESK, &["address", "instance", "message", "to", "wait", "desktop"], &[Need::Flag("instance"), Need::Flag("message")]),
     ("buyer-message-fetch", crate::verbwire::DESK, &["address", "instance", "message", "out", "desktop"], &[Need::Flag("instance"), Need::Flag("message")]),
     ("buyer-message-mute", crate::verbwire::DESK, &["address", "instance", "on", "desktop"], &[Need::Flag("instance"), Need::Flag("on")]),
@@ -364,7 +371,7 @@ pub fn at_desk(verb: &str) -> bool {
 
 pub const RETIRED: [(&str, &str); 2] = [("seller-settings-network", "seller-chain-add"), ("buyer-settings-network", "buyer-chain-add")];
 
-pub(crate) const ALL_FLAGS: [&str; 178] = [
+pub(crate) const ALL_FLAGS: [&str; 191] = [
     "address", "advance", "again", "amanah", "amount", "amount-text", "asks", "attach", "auto-open", "base", "block", "buyer", "buyer-bps",
     "buyer-key", "buyer-may-open", "buyer-payout", "bundle", "by-call", "candidate", "case", "chain", "chain-kind", "chain-token", "coins", "company", "continue", "data",
     "decimals", "draft", "draft-file", "dry-run", "endpoint", "every-chain", "expiry", "expiry-word", "export-proposal", "file", "file-passcode",
@@ -378,6 +385,7 @@ pub(crate) const ALL_FLAGS: [&str; 178] = [
     "was", "way", "who", "writer", "zikaron-dir", "zone",
     "after", "check", "line", "message", "messages", "through", "unread", "url", "count", "reimport", "relist", "fees-seen", "reason", "auto-relist",
     "add", "each-dir", "each-file", "mode", "text-file",
+    "hidden", "name", "new-label", "country", "phone", "region", "city", "district", "line1", "line2", "postcode", "customs-id", "default",
 ];
 
 pub(crate) const MORE_FLAGS: [&str; 7] = ["passcode-file", "new-passcode-file", "file-passcode-file", "again-file", "phrase-file", "key-file", "desktop"];
@@ -646,6 +654,13 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
         "buyer-book-rename" => crate::verbwire::run(a),
         "buyer-book-readdress" => crate::verbwire::run(a),
         "buyer-book-remove" => crate::verbwire::run(a),
+        "buyer-shipto-list" => crate::verbwire::run(a),
+        "buyer-shipto-show" => crate::verbwire::run(a),
+        "buyer-shipto-add" => crate::verbwire::run(a),
+        "buyer-shipto-edit" => crate::verbwire::run(a),
+        "buyer-shipto-remove" => crate::verbwire::run(a),
+        "buyer-shipto-auto" => crate::verbwire::run(a),
+        "buyer-shipto-send" => crate::verbwire::run(a),
         "buyer-order-label" => crate::verbwire::run(a),
         "buyer-message-lines" => crate::verbwire::run(a),
         "buyer-message-list" => crate::verbwire::run(a),

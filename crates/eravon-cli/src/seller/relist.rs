@@ -42,6 +42,7 @@ fn item_out(i: &rl::Item) -> Out {
         ("name", Out::S(i.name.clone())),
         ("reasons", Out::A(i.reasons.iter().map(|r| Out::S(r.clone())).collect())),
         ("state", Out::S(i.state.word().into())),
+        ("takeDownFailed", Out::B(i.take_down_failed)),
         ("version", Out::N(i.version)),
     ])
 }
@@ -106,9 +107,9 @@ fn read(c: &Ctx, f: &Flags, who: &str) -> R<(Vec<rl::Item>, Vec<(&'static str, O
     let swept = eravon_payways::ways::read(&c.data, who).ok().and_then(|w| w.swept_at);
     let all = rl::items(&c.data, who)?;
     let picked: Vec<rl::Item> = all.iter().filter(|i| filter.takes(i)).cloned().collect();
-    let refs: Vec<&rl::Item> = picked.iter().collect();
+    let refs: Vec<&rl::Item> = picked.iter().filter(|i| i.goes(&filter.ids)).collect();
     let chains = CliChains { c, f, who };
-    let mut on: Vec<u64> = refs.iter().filter(|i| i.owes()).map(|i| i.chain).collect();
+    let mut on: Vec<u64> = refs.iter().map(|i| i.chain).collect();
     on.sort_unstable();
     on.dedup();
     let gas: Vec<Out> = on.iter().map(|ch| gas_out(&rl::gas(&c.data, who, *ch, &refs, &chains))).collect();
@@ -145,12 +146,15 @@ pub(super) fn product_refresh(c: &Ctx, f: &Flags) -> R<Out> {
         rows.sort_by(|a, b| a.0.cmp(b.0));
         return Ok(ok(rows));
     }
-    let refs: Vec<&rl::Item> = picked.iter().filter(|i| i.owes()).collect();
+    let named = f.many("--id");
+    let refs: Vec<&rl::Item> = picked.iter().filter(|i| i.goes(&named)).collect();
     if refs.is_empty() {
         if let Some((chain, token, why)) = unswept.into_iter().next() {
             return Err(Fault::Down { layer: "S1", token, why: format!("chain {chain} was not read, so nobody knows whether a judge or guild there changed its terms: {why}") });
         }
-        return Err(Fault::Down { layer: "S1", token: rl::E_RELIST_NONE.into(), why: "no product is waiting for an update".into() });
+        let left: Vec<&str> = picked.iter().filter(|i| i.owes()).map(|i| i.id.as_str()).collect();
+        let why = if left.is_empty() { "no product is waiting for an update".to_string() } else { format!("taking these down failed, so they are updated only when named with --id: {}", left.join(", ")) };
+        return Err(Fault::Down { layer: "S1", token: rl::E_RELIST_NONE.into(), why });
     }
     let digest = rl::fees_digest(&refs);
     let seen = f.opt("--fees-seen").is_some_and(|d| d.eq_ignore_ascii_case(&digest));
@@ -160,7 +164,7 @@ pub(super) fn product_refresh(c: &Ctx, f: &Flags) -> R<Out> {
     let chains = CliChains { c, f, who: &who };
     let held = rl::held_by_orders(&c.data, &who);
     let shown = if seen { rl::fees_shown(&refs) } else { Vec::new() };
-    let rep = rl::run(&rl::Run { data: &c.data, me: &who, make: &make, chains: &chains, fees_seen: &shown, held: &held }, &refs);
+    let rep = rl::run(&rl::Run { data: &c.data, me: &who, make: &make, chains: &chains, fees_seen: &shown, held: &held, named: &named }, &refs);
     rows.retain(|(k, _)| *k != "gas");
     rows.push(("gas", Out::A(rep.gas.iter().map(gas_out).collect())));
     rows.push(("done", Out::A(rep.done.iter().map(done_out).collect())));
@@ -206,7 +210,7 @@ pub(super) fn watch_round(c: &Ctx, f: &Flags, who: &str) -> Option<Out> {
     }
     let chains = CliChains { c, f, who };
     let held = rl::held_by_orders(&c.data, who);
-    let rep = rl::run(&rl::Run { data: &c.data, me: who, make: &make, chains: &chains, fees_seen: &[], held: &held }, &picked);
+    let rep = rl::run(&rl::Run { data: &c.data, me: who, make: &make, chains: &chains, fees_seen: &[], held: &held, named: &[] }, &picked);
     Some(Out::A(rep.done.iter().map(done_out).collect()))
 }
 

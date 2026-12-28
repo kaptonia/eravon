@@ -23,6 +23,7 @@ pub struct BHome {
     pub now: u64,
     pub active: Option<Result<u64, Said>>,
     pub done: Option<Result<u64, Said>>,
+    pub former: u64,
     pub balance: Option<Result<eravon_wallet::balance::Balances, Said>>,
     pub balances: Vec<(u64, Option<Result<eravon_wallet::balance::Balances, Said>>)>,
     pub orders: Vec<BRow>,
@@ -142,6 +143,7 @@ impl BHome {
             (a, b) => a.or(b),
         };
         for h in parts {
+            base.former += h.former;
             base.active = sum(base.active.take(), h.active);
             base.done = sum(base.done.take(), h.done);
             base.balances.push((h.chain, h.balance));
@@ -234,6 +236,7 @@ impl BHome {
         match &rows {
             Ok(v) => {
                 h.active = Some(Ok(active_of(v)));
+                h.former = v.iter().filter(|r| r.row.on_former() && !table::done(&r.row)).count() as u64;
                 h.done = Some(Ok(crate::house::shown::order::counts(v).1 as u64));
                 let all: Vec<table::Row> = v.iter().map(|r| r.row.clone()).collect();
                 h.orders = v.iter().filter(|r| !table::done_in(&all, &r.row)).take(ORDER_ROWS).cloned().collect();
@@ -246,7 +249,7 @@ impl BHome {
         }
         h.activity = Some(activity(&sw, data, &bo.owners, &rows));
         let offered: Vec<(String, Result<Vec<(String, u64)>, Said>)> = rows.as_ref().map(|v| v.iter().filter(|r| r.row.status.as_ref().is_ok_and(|s| s.word == Word::Disputed)).map(|r| (r.row.instance.to_ascii_lowercase(), posted(&wire, r))).collect()).unwrap_or_default();
-        let ns = rows.as_ref().map_err(Clone::clone).and_then(|v| now.clone().and_then(|t| gather(&wire, v, t, &offered)));
+        let ns = rows.as_ref().map_err(Clone::clone).and_then(|v| now.clone().and_then(|t| gather(&wire, (data, me), v, t, &offered)));
         let others = if eravon_vault::store::others_on(data) { others_pending(s, data, me, chain, &wire, now.as_ref().ok().copied()) } else { Others::default() };
         h.others = others.pending;
         let ns = ns.map(|v| crate::house::refresh::with_unread(v, chain));
@@ -501,7 +504,7 @@ fn others_pending(s: &eravon_vault::session::Session, data: &str, me: &str, chai
         let name = identity_name(i);
         let all: Vec<table::Row> = rows.iter().map(|r| r.row.clone()).collect();
         out.watched.extend(rows.iter().map(|r| named_watch(watched_of(r, None, !table::done_in(&all, &r.row)), &name)));
-        let Some(Ok(ns)) = now.map(|t| gather(w, &rows, t, &[])) else { continue };
+        let Some(Ok(ns)) = now.map(|t| gather(w, (data, &i.address), &rows, t, &[])) else { continue };
         let marks = notes::marks(data, &eravon_vault::keyset::root_of(s, &i.address)).unwrap_or_default();
         let n = notes::badge(&ns, &marks);
         if n > 0 {
@@ -534,12 +537,13 @@ fn overdue_note(w: Word, name: &str, r: &BRow) -> Note {
     Note { ring_at: None, ..notes::note_on(r.row.chain_id, Kind::Overdue, name, &r.row.instance, crate::fill!(key; name.to_string()), r.row.deadline) }
 }
 
-fn gather(w: &eravon_cli::shared::Wire, rows: &[BRow], now: u64, offered: &[(String, Result<Vec<(String, u64)>, Said>)]) -> Result<Vec<Note>, Said> {
+fn gather(w: &eravon_cli::shared::Wire, (data, me): (&str, &str), rows: &[BRow], now: u64, offered: &[(String, Result<Vec<(String, u64)>, Said>)]) -> Result<Vec<Note>, Said> {
     let mut out = Vec::new();
     let a1s = |e: eravon_standard::fault::Fault| Said::bad(&e.name(), e.detail());
     for r in rows {
         let name = name_of(r);
         let day = eravon_orders::when::day;
+        out.extend(ship_note(&name, r, crate::house::post::ship::stand(data, me, r)));
         match r.row.status.as_ref().ok().map(|s| s.word) {
             Some(Word::AwaitConfirm) => confirm(&mut out, &name, r),
             Some(Word::Disputed) => {
@@ -581,6 +585,18 @@ fn gather(w: &eravon_cli::shared::Wire, rows: &[BRow], now: u64, offered: &[(Str
         }
     }
     Ok(crate::house::home::listed(notes::dedupe(out)))
+}
+
+fn ship_note(name: &str, r: &BRow, s: Option<crate::house::post::ship::Stand>) -> Option<Note> {
+    use crate::house::post::ship::State;
+    let s = s.filter(|s| s.asked && !s.will)?;
+    let word = match s.state {
+        State::Hold => crate::house::i18n::Key::ShipAutoHold,
+        State::NotSent => crate::house::i18n::Key::ShipNote,
+        _ => return None,
+    };
+    let say = format!("{name} · {}", crate::house::i18n::t(word));
+    Some(notes::note_on(r.row.chain_id, Kind::Ship, name, &r.row.instance, say, 0))
 }
 
 fn paid_note(name: &str, instance: &str, buyer_opens: bool) -> Note {
@@ -666,7 +682,7 @@ mod tests {
 
 crate::house::merge::lands!(BHome {
     whole: [me, chain],
-    data: [anchor, others, stopped, now, active, done, balance, balances, orders, activity, notes, marks, badge, system, toast, copied, notify_failed, short, watched, reach, sent, notify_all, flows_watch],
+    data: [anchor, others, stopped, now, active, done, former, balance, balances, orders, activity, notes, marks, badge, system, toast, copied, notify_failed, short, watched, reach, sent, notify_all, flows_watch],
     page: [],
     keyed(|_: &BHome| ()): [],
     nested: [],

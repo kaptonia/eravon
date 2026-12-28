@@ -82,7 +82,7 @@ impl eravon_goods::goods::Sender for GoodsSend<'_> {
         let Some(k) = self.key.get() else {
             return Err(("E_VAULT_LOCKED".into(), crate::house::i18n::t(crate::house::i18n::Key::OrdersLockedFirst)));
         };
-        let d = eravon_cli::send::deliver_key(&|| Ok(k), &named_tx(self.data, self.addr, &eravon_cli::send::Opts::default(), call, None), self.w, self.addr, call, "0").map_err(|e| (e.name().to_string(), e.detail()))?;
+        let d = eravon_cli::send::deliver_key(&|| Ok(k), &named_tx(self.data, self.addr, &eravon_cli::send::Opts::default(), call, None), self.w, eravon_cli::send::Sender { data: self.data, who: self.addr }, call, "0").map_err(|e| (e.name().to_string(), e.detail()))?;
         self.last = Some(d.tx_hash.clone());
         kept_tx(self.data, self.addr, self.w, call, &d.tx_hash, None);
         d.outcome()
@@ -111,7 +111,6 @@ struct ShellPost<'a> {
     sent: Option<(String, eravon_watch::order::Broadcast)>,
     opts: eravon_cli::send::Opts,
     moved: Option<&'a dyn Fn()>,
-    ours: Vec<(u64, String)>,
 }
 
 impl Post for ShellPost<'_> {
@@ -141,10 +140,6 @@ impl Post for ShellPost<'_> {
     }
 }
 
-pub(crate) fn ours_of(data: &str, addr: &str, chain: u64) -> Vec<(u64, String)> {
-    eravon_cli::send::ours_in_flight(data, addr, chain)
-}
-
 pub(crate) fn shown_now(o: &Orders) {
     crate::task::land_part(crate::task::Done::House(Box::new(crate::house::landed::Landed::Orders(Box::new(crate::house::merge::Pass::new(None, o.clone(), false))))));
 }
@@ -155,7 +150,7 @@ pub(crate) fn draw_round(data: &str, addr: &str, now: u64, key: &Key, cur: &Orde
     let moved = || cur.landed_now(data, addr);
     for chain in crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE) {
         let Ok(w) = wire_on(data, addr, chain) else { continue };
-        let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: Some(&moved) };
+        let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), moved: Some(&moved) };
         let got = eravon_watch::send::draw_round(data, crate::house::seam::WRITER, now, addr, &sw(&w), &mut p);
         let told = match got {
             Err(e) => Some(said(e)),
@@ -206,9 +201,9 @@ impl eravon_cli::deskops::autodeliver::Ways for AutoWays<'_> {
         wire_on(self.data, self.addr, chain).map_err(|s| (s.name, s.detail))
     }
 
-    fn post(&self, chain: u64, w: &eravon_cli::shared::Wire, go: &mut dyn FnMut(&mut dyn Post)) {
+    fn post(&self, _: u64, w: &eravon_cli::shared::Wire, go: &mut dyn FnMut(&mut dyn Post)) {
         if let Some(key) = self.key.get() {
-            go(&mut ShellPost { data: self.data, key, addr: self.addr, w, sent: None, opts: Default::default(), ours: ours_of(self.data, self.addr, chain), moved: None });
+            go(&mut ShellPost { data: self.data, key, addr: self.addr, w, sent: None, opts: Default::default(), moved: None });
         }
     }
 }
@@ -220,7 +215,7 @@ pub(crate) fn locked_said() -> Said {
 pub(crate) fn open_kept(data: &str, addr: &str, now: u64, key: &Key, chain: u64, id: &str) -> Result<eravon_watch::send::Ticked, Said> {
     let w = wire_on(data, addr, chain)?;
     let key = key.get().ok_or_else(locked_said)?;
-    let mut p = ShellPost { data, key, addr, w: &w, sent: None, opts: Default::default(), ours: ours_of(data, addr, chain), moved: None };
+    let mut p = ShellPost { data, key, addr, w: &w, sent: None, opts: Default::default(), moved: None };
     eravon_watch::send::tick(data, crate::house::seam::WRITER, now, addr, &sw(&w), id, eravon_watch::send::Opens::Yes, Some(&mut p)).map_err(said)
 }
 
@@ -250,7 +245,7 @@ pub(crate) fn period_round(data: &str, addr: &str, now: u64, key: &Key, cur: &Or
     let moved = || cur.landed_now(data, addr);
     for chain in crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE) {
         let Ok(w) = wire_on(data, addr, chain) else { continue };
-        let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: Some(&moved) };
+        let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: Default::default(), moved: Some(&moved) };
         if let Ok(swept) = eravon_watch::scan::period(data, crate::house::seam::WRITER, now, addr, &sw(&w), &mut p) {
             last = swept.sent.last().map(|(_, what, tx)| Said::ok(format!("{} · {tx}", bond_deliver::sent_say(what)))).or(last);
         }
@@ -266,17 +261,16 @@ impl ShellPost<'_> {
         if let Some(m) = moved {
             m();
         }
-        let ours = self.ours.clone();
-        let got = eravon_cli::send::deliver_key_ours(&|| Ok(k), &named_tx(self.data, self.addr, o, call, None), self.w, self.addr, call, "0", &mut |_, tx, b| {
+        let got = eravon_cli::send::deliver_key_landed(&|| Ok(k), &named_tx(self.data, self.addr, o, call, None), self.w, eravon_cli::send::Sender { data: self.data, who: self.addr }, call, "0", &mut |_, tx, b| {
             land(tx, b).map_err(|(token, why)| eravon_cli::fault::Fault::Down { layer: "S4", token, why })?;
             landed = Some((tx.to_string(), b.clone()));
             if let Some(m) = moved {
                 m();
             }
             Ok(())
-        }, &ours);
+        });
         self.sent = landed;
-        let d = got.map_err(|e| (e.name().to_string(), e.detail()))?;
+        let d = got.map_err(eravon_cli::send::posted)?;
         kept_tx(self.data, self.addr, self.w, call, &d.tx_hash, None);
         d.outcome()
     }
@@ -312,6 +306,11 @@ pub(crate) fn wire_on(data: &str, addr: &str, chain_id: u64) -> Result<eravon_cl
     let (t, table) = eravon_watch::wire_parts(data, addr, chain_id).map_err(said)?;
     let logic = eravon_literals::constants::STANDARD_TABLE.logic;
     Ok(eravon_cli::shared::Wire { t, table, source: eravon_cli::home::Source::Identity, chain_id, logic: logic.to_string(), registries: injected() })
+}
+
+pub(crate) fn moved_to(w: &eravon_cli::shared::Wire, signed: &str) -> Option<String> {
+    let now = eravon_standard::chain::current(&w.t, &w.table, signed).ok()?.value.to_ascii_lowercase();
+    (!signed.is_empty() && !now.eq_ignore_ascii_case(signed)).then_some(now)
 }
 
 pub(crate) fn sw(w: &eravon_cli::shared::Wire) -> eravon_watch::Wire<'_> {
@@ -360,7 +359,7 @@ impl Orders {
     pub fn plan(&self, data: &str, addr: &str, key: &Key, what: &Plan) -> Result<(), Said> {
         let o = self.order.as_ref().ok_or_else(|| self.no_order())?;
         if let Some(r) = self.row() {
-            eravon_standard::chain::past_gate(r.past).map_err(|f| Said::bad(&f.name(), f.detail()))?;
+            eravon_standard::chain::past_gate(&r.logic).map_err(|f| Said::bad(&f.name(), f.detail()))?;
         }
         match what {
             Plan::Refund if self.open.card.is_none() => return Err(Said::bad("E_ORDERS_CARD", crate::house::i18n::t(crate::house::i18n::Key::OrdersCardFirst))),

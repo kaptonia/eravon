@@ -313,24 +313,36 @@ pub fn record(id: &str, chain: u64, me: &str, usdc: &str, amount: &U256, o: &Off
     }
 }
 
-fn traded(w: &Wire, f: &Flow, uid: &[u8]) -> Result<Option<(String, U256, String)>, (String, String)> {
-    let Some(settlement) = k7::protocol(f.from, k7::Protocol::CowSettlement) else { return Ok(None) };
+enum Traded {
+    Filled((String, U256, String)),
+    No,
+    OneSaysNo((String, String)),
+}
+
+fn traded(w: &Wire, f: &Flow, uid: &[u8]) -> Result<Traded, (String, String)> {
+    let Some(settlement) = k7::protocol(f.from, k7::Protocol::CowSettlement) else { return Ok(Traded::No) };
     let start: u64 = f.kept(KEEP_BLOCK).and_then(|x| x.parse().ok()).unwrap_or(0);
     let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(|e| (e.name().to_string(), e.detail()))?;
     let end = head.min(start.saturating_add(k7::COW_TRADE_SPAN));
     let owner = format!("0x{:0>64}", f.key.trim_start_matches("0x").to_ascii_lowercase());
     let ask = eravon_chain::read::LogAsk::named(Some(settlement), vec![vec![a1::order::hex_of(&a1::cow::trade_topic())], vec![owner]], 1, start, eravon_chain::seam::Upto::Block(end));
-    let (logs, _) = eravon_chain::read::logs_asked_whole(&w.t, &w.table, &ask).map_err(|e| (e.name().to_string(), e.detail()))?;
+    let (logs, r) = eravon_chain::read::logs_asked_whole(&w.t, &w.table, &ask).map_err(|e| (e.name().to_string(), e.detail()))?;
     for l in logs {
         let data = l.get("data").and_then(|x| x.as_str()).and_then(|x| a1::order::bytes_of("data", x).ok()).unwrap_or_default();
         let Ok(t) = a1::cow::trade_of(&data) else { continue };
         if t.uid == uid {
+            if let Some(block) = l.get("blockNumber").and_then(|x| x.as_str()).and_then(|x| eravon_chain::seam::read_quantity(x).ok()) {
+                eravon_cli::send::landed(w, block);
+            }
             let tx = l.get("transactionHash").and_then(|x| x.as_str()).unwrap_or_default().to_ascii_lowercase();
             let solver = eravon_chain::read::transaction(&w.t, &w.table, &tx).ok().and_then(|(t, _)| t.get("from").and_then(|x| x.as_str()).map(str::to_ascii_lowercase)).unwrap_or_default();
-            return Ok(Some((tx, U256::from_be(&t.buy_amount), solver)));
+            return Ok(Traded::Filled((tx, U256::from_be(&t.buy_amount), solver)));
         }
     }
-    Ok(None)
+    Ok(match r.to_act_on(&w.table, "没有这张单的成交记录") {
+        Ok(()) => Traded::No,
+        Err(e) => Traded::OneSaysNo((e.name().to_string(), e.detail())),
+    })
 }
 
 fn ended(data: &str, me: &str, f: &mut Flow, how: &str) {
@@ -366,8 +378,10 @@ pub fn judge(data: &str, me: &str, wires: Wires<'_>, now: u64, mut f: Flow) -> O
         Ok(t) => t,
         Err(e) => return row(f, waiting, Some((e.name(), e.detail()))),
     };
-    let found = match traded(&w, &f, &uid) {
-        Ok(x) => x,
+    let (found, one_says_no) = match traded(&w, &f, &uid) {
+        Ok(Traded::Filled(x)) => (Some(x), None),
+        Ok(Traded::No) => (None, None),
+        Ok(Traded::OneSaysNo(why)) => (None, Some(why)),
         Err(e) => return row(f, waiting, Some(e)),
     };
     let host = k7::cow_at(f.from).map(|at| (k7::cow_host(&at), at.net));
@@ -397,6 +411,7 @@ pub fn judge(data: &str, me: &str, wires: Wires<'_>, now: u64, mut f: Flow) -> O
     }
     let _ = now;
     match v {
+        Verdict::Expired if one_says_no.is_some() => row(f, waiting, one_says_no),
         Verdict::Expired => {
             ended(data, me, &mut f, ENDED_EXPIRED);
             row(f, State::Expired, None)

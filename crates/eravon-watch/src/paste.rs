@@ -44,10 +44,16 @@ fn terms_ok(p: &k3::listing::Listing, terms: &[u8], derived: &str, bound: &str) 
 
 pub const E_SERIES: &str = "E_WATCH_SERIES";
 
-fn series_ok(data: &str, me: &str, p: &k3::listing::Listing, r: &k3::receipt::Receipt, w: Option<&crate::Wire<'_>>) -> Result<(), Why> {
+pub(crate) enum Joined {
+    Alone,
+    After(Box<(Order, k3::listing::Listing)>),
+    Unread(String),
+}
+
+fn joined(data: &str, me: &str, p: &k3::listing::Listing, r: &k3::receipt::Receipt) -> Result<Joined, Why> {
     let zero = r.prev.eq_ignore_ascii_case(a1::order::NO_PREV);
     let Some(sr) = p.terms.series.as_ref().filter(|s| !s.first()) else {
-        return if zero { Ok(()) } else { Err(why(E_SERIES, "prev 非零的回执只收作系列的后段:这份清单不是系列后段")) };
+        return if zero { Ok(Joined::Alone) } else { Err(why(E_SERIES, "prev 非零的回执只收作系列的后段:这份清单不是系列后段")) };
     };
     if zero {
         return Err(why(E_SERIES, format!("系列第 {} 段的回执要以 prev 指向第 {} 段的实例", sr.stage, sr.stage - 1)));
@@ -57,7 +63,7 @@ fn series_ok(data: &str, me: &str, p: &k3::listing::Listing, r: &k3::receipt::Re
         return Err(why(E_SERIES, format!("prev {} 不是本机所持的前段订单:先收第 {} 段的回执", r.prev, sr.stage - 1)));
     };
     let bl = order::part(data, me, &before.id, &order::part_listing()).ok().and_then(|b| k3::listing::listing(&b).ok());
-    let Some(bl) = bl else { return Err(why(E_SERIES, format!("前段订单 {} 的清单读不成", before.id))) };
+    let Some(bl) = bl else { return Ok(Joined::Unread(before.id)) };
     let agrees = bl.terms.series.as_ref().is_some_and(|b| b.id.eq_ignore_ascii_case(&sr.id) && b.leads_into(sr) && b.stages == sr.stages)
         && bl.chain_id == p.chain_id
         && bl.logic.eq_ignore_ascii_case(&p.logic)
@@ -68,9 +74,25 @@ fn series_ok(data: &str, me: &str, p: &k3::listing::Listing, r: &k3::receipt::Re
     if !before.buyer_key.eq_ignore_ascii_case(&r.buyer_key) {
         return Err(why(E_SERIES, format!("系列各段要同一把买家钥:前段是 {},这一段是 {}", before.buyer_key, r.buyer_key)));
     }
+    Ok(Joined::After(Box::new((before, bl))))
+}
+
+pub const UNJOINED_NOTE: &str = "这一期没有接上同一系列的前一期";
+
+pub(crate) fn unjoined(data: &str, me: &str, p: &k3::listing::Listing, r: &k3::receipt::Receipt) -> bool {
+    matches!(joined(data, me, p, r), Err((name, _)) if name == E_SERIES)
+}
+
+
+fn series_ok(data: &str, me: &str, p: &k3::listing::Listing, r: &k3::receipt::Receipt, w: Option<&crate::Wire<'_>>) -> Result<(), Why> {
+    let (before, bl) = match joined(data, me, p, r)? {
+        Joined::Alone => return Ok(()),
+        Joined::Unread(id) => return Err(why(E_SERIES, format!("前段订单 {id} 的清单读不成"))),
+        Joined::After(x) => *x,
+    };
     let w = w.ok_or_else(|| why(E_SERIES, "核后段的 openBy 要读链取前段候选的报价"))?;
     let d = crate::poll::deal(data, me, &before, w)?;
-    let q = crate::act::quote(w, &eravon_cands::act::Candidate::of(&d.o), &a1::order::hex_of(&d.o.offer.quote_hash))?;
+    let q = crate::act::quote(&w.under(&d.logic), &eravon_cands::act::Candidate::of(&d.o), &a1::order::hex_of(&d.o.offer.quote_hash))?;
     let span = eravon_goods::series::span(bl.terms.delivery_window, bl.terms.confirm_window, q.offer_window, q.ruling_window, d.guild);
     let latest = before.open_by.saturating_add(span);
     if r.open_by <= latest {
@@ -285,4 +307,29 @@ pub fn paste_receipt(
 ) -> Result<Order, Why> {
     let (payload, terms) = from_archive(data, me, receipt)?;
     paste(data, writer, now, me, &payload, receipt, &terms, id, wire_on)
+}
+
+#[cfg(test)]
+mod joined_tests {
+    use super::*;
+
+    #[test]
+    fn an_opened_installment_that_follows_no_stage_kept_here_is_marked() {
+        let data = eravon_vault::testing::fresh();
+        let me = eravon_vault::onboard::land(&data, eravon_vault::onboard::Mode::First, eravon_store::vault::Seat::Seller, "主钥", false, eravon_vault::onboard::Source::Words("test test test test test test test test test test test junk"), "48261537", None, None, 1_790_000_000).expect("a first run").address.to_ascii_lowercase();
+        let mut session = eravon_vault::session::Session::locked(&data);
+        session.unlock("48261537").expect("unlocks");
+        let b = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../base/eravon-conformance/link-corpus/listings/l001_ok_full.json")).expect("a listing");
+        let p = |stage: Option<u64>| {
+            let mut p = k3::listing::listing(&b).expect("reads");
+            p.terms.series = stage.map(|stage| eravon_terms::doc::Series { id: format!("0x{}", "88".repeat(32)), stage, stages: 2 });
+            p
+        };
+        let r = |prev: &str| k3::receipt::Receipt { terms_hash: String::new(), candidate: 0, buyer_key: String::new(), buyer_payout: String::new(), open_by: 0, prev: prev.into(), sig: eravon_galeed::Value::Null, seq: None, bytes: Vec::new() };
+        let none = a1::order::NO_PREV;
+        let other = format!("0x{}", "ab".repeat(20));
+        assert!(!unjoined(&data, &me, &p(None), &r(none)) && !unjoined(&data, &me, &p(Some(1)), &r(none)));
+        assert!(unjoined(&data, &me, &p(Some(2)), &r(none)) && unjoined(&data, &me, &p(Some(2)), &r(&other)), "victim: a seller whose buyer opened the second installment on its own and who is told nothing");
+        assert!(unjoined(&data, &me, &p(None), &r(&other)));
+    }
 }

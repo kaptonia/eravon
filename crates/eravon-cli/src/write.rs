@@ -20,6 +20,18 @@ pub fn land(path: &str, bytes: &[u8]) -> R<()> {
     })
 }
 
+pub fn land_received(path: &str, bytes: &[u8]) -> R<()> {
+    let at = std::path::Path::new(path);
+    let had = std::fs::symlink_metadata(at).is_ok();
+    land(path, bytes)?;
+    eravon_os::received(at).map_err(|e| {
+        if !had {
+            let _ = std::fs::remove_file(at);
+        }
+        Fault::Io(e.to_string())
+    })
+}
+
 pub fn free(items: &[(&str, &[u8])]) -> R<()> {
     for (i, (p, bytes)) in items.iter().enumerate() {
         if std::fs::symlink_metadata(p).is_ok() && !holds(p, bytes) {

@@ -175,7 +175,7 @@ fn a_node_address_is_said_without_its_key() {
 #[test]
 fn a_node_address_gives_its_written_form_to_nobody_outside() {
     let read = |f: &str| super::code_only(&std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../eravon-send/src").join(f)).expect("sender source"));
-    let node = read("node.rs");
+    let node = read("../../../vendor/zikaron-crates/crates/zikaron-anchor/src/node.rs");
     assert!(node.contains("pub struct NodeAddr(String);"), "the written form is a private field");
     let at = node.find("impl NodeAddr {").expect("impl");
     let body = &node[at..at + node[at..].find("\n}\n").expect("end")];

@@ -113,7 +113,7 @@ object ChatLayout {
         else -> Ticks.NONE
     }
 
-    fun failed(states: List<String>): Boolean = states.any { it !in listOf("delivered", "received", "sending") }
+    fun failed(states: List<String>): Boolean = states.any { it !in listOf("delivered", "received", "sending", "waiting") }
 
     fun order(seats: List<Pair<String, Boolean>>): List<Int> {
         val rank = mapOf("buyer" to 1, "seller" to 2, "judge" to 3)
@@ -182,7 +182,7 @@ private fun stateWord(d: JSONObject, evidence: Boolean): String {
     return when (d.optString("state")) {
         "delivered" -> w("MsgDelivered")
         "received" -> w("MsgEvReceived")
-        "sending" -> w("MsgSending")
+        "sending", "waiting" -> w("MsgSending")
         "none" -> if (evidence) Words.fill("MsgDNone", role) else role + w("MsgDNoneResend")
         "off", "closed" -> role + w("MsgStateClosed")
         "stopped" -> w("MsgJudgeSwap")
@@ -335,10 +335,21 @@ private fun NewSep(motion: JSONObject?, key: String) {
 }
 
 @Composable
-private fun SysRow(text: String, warn: Boolean) {
+private fun SysRow(text: String, warn: Boolean, to: List<JSONObject>, onDelivery: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(text, fontSize = 12.sp, lineHeight = 16.sp, color = if (warn) c.onErrorContainer else c.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.background(if (warn) c.errorContainer else c.surfaceContainerHigh, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 4.dp))
+        NotDelivered(to, onDelivery)
+    }
+}
+
+@Composable
+private fun NotDelivered(to: List<JSONObject>, onDelivery: () -> Unit) {
+    val said = to.firstOrNull { it.optString("said").isNotEmpty() }?.optString("said") ?: return
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.clickable(onClick = onDelivery).padding(top = 2.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Sym.error, contentDescription = w("MsgNotDelivered"), tint = c.error, modifier = Modifier.size(14.dp))
+        Text(said, fontSize = 12.sp, lineHeight = 16.sp, color = c.error, modifier = Modifier.padding(start = 4.dp))
     }
 }
 
@@ -451,6 +462,18 @@ private fun EvidenceCard(m: JSONObject, mine: Boolean, step: Modifier = Modifier
     }
 }
 
+@Composable
+private fun HiddenRow(of: String) {
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.widthIn(max = 280.dp).padding(start = 14.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Sym.visibilityOff, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Column(Modifier.padding(start = 10.dp)) {
+            Text(w(when (of) { "address" -> "HideSentAddress"; "file" -> "HideSentFile"; else -> "HideSentText" }), fontSize = 15.sp, lineHeight = 20.sp)
+            Text(w("HideNotCome"), fontSize = 13.sp, lineHeight = 18.sp, color = c.onSurfaceVariant)
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Bubble(host: Host, act: MainActivity, m: JSONObject, group: Boolean, pickingNow: Boolean, chosen: Boolean, onDelivery: () -> Unit) {
@@ -463,7 +486,10 @@ private fun Bubble(host: Host, act: MainActivity, m: JSONObject, group: Boolean,
     val instance = chatInstance(ui)
     val to = m.obj("delivery")?.arr("to")?.objects() ?: emptyList()
     val states = to.map { it.optString("state") }
-    val pickable = kind == "text" || kind == "file"
+    val hidden = m.obj("hidden")
+    val alone = hidden != null && !hidden.optBoolean("content")
+    val ship = m.obj("shipTo")
+    val pickable = (kind == "text" || kind == "file") && !alone
     var copyMenu by remember { mutableStateOf(false) }
     val toggle = { host.step("msg-pick", "instance" to instance, "line" to chatLine(ui), "message" to id, face = "chat") }
     val motion = motionOf(ui)
@@ -484,10 +510,12 @@ private fun Bubble(host: Host, act: MainActivity, m: JSONObject, group: Boolean,
                     color = if (mine) c.primaryContainer else c.surfaceContainerHigh,
                     contentColor = if (mine) c.onPrimaryContainer else c.onSurface,
                     shape = shape,
-                    modifier = Modifier.widthIn(max = 300.dp).combinedClickable(enabled = !pickingNow, onClick = {}, onLongClick = { if (kind == "text") copyMenu = true }),
+                    modifier = Modifier.widthIn(max = 300.dp).combinedClickable(enabled = !pickingNow, onClick = {}, onLongClick = { if (kind == "text" && !alone) copyMenu = true }),
                 ) {
                     Column {
-                        when (kind) {
+                        if (alone) HiddenRow(hidden?.optString("of").orEmpty())
+                        else if (ship != null) ShipCard(act, ship, mine)
+                        else when (kind) {
                             "file" -> FileCard(m, mine, when {
                                 mine && m.obj("delivery")?.optBoolean("sending") == true -> w("MsgUploading")
                                 ui.post?.obj("shown")?.optString("fetching") == id -> w("MsgDownloading")
@@ -498,6 +526,11 @@ private fun Bubble(host: Host, act: MainActivity, m: JSONObject, group: Boolean,
                         }
                         if (kind == "file" && m.optString("text").isNotEmpty()) Text(m.optString("text"), fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.widthIn(max = 280.dp).padding(start = 14.dp, end = 14.dp))
                         Row(Modifier.align(Alignment.End).let { if (mine && !pickingNow && to.isNotEmpty()) it.clickable(onClick = onDelivery) else it }.padding(start = 14.dp, end = 12.dp, bottom = 6.dp, top = if (kind == "text") 2.dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (hidden != null && !alone) Row(verticalAlignment = Alignment.CenterVertically) {
+                                val tone = (if (mine) c.onPrimaryContainer else c.onSurfaceVariant).copy(alpha = 0.72f)
+                                Icon(Sym.visibilityOff, contentDescription = null, tint = tone, modifier = Modifier.size(12.dp))
+                                Text(w("HideMark"), fontSize = 11.sp, lineHeight = 14.sp, color = tone, modifier = Modifier.padding(start = 3.dp))
+                            }
                             if (m.optLong("at") > 0) Text(chatClock(m.optLong("at")), fontSize = 11.sp, lineHeight = 14.sp, color = (if (mine) c.onPrimaryContainer else c.onSurfaceVariant).copy(alpha = 0.72f))
                             if (mine) TickMark(ChatLayout.ticks(states), c.onPrimaryContainer.copy(alpha = 0.72f), Modifier.popping(motion, "ticked", instance, id))
                         }
@@ -507,12 +540,7 @@ private fun Bubble(host: Host, act: MainActivity, m: JSONObject, group: Boolean,
                     DropdownMenuItem(text = { Text(w("OrdersCopy")) }, leadingIcon = { Icon(Sym.contentCopy, contentDescription = null) }, onClick = { copyMenu = false; act.copy(m.optString("text")) })
                 }
             }
-            if (mine && to.any { it.optString("said").isNotEmpty() }) {
-                Row(Modifier.clickable(onClick = onDelivery).padding(top = 2.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Sym.error, contentDescription = null, tint = c.error, modifier = Modifier.size(14.dp))
-                    Text(to.firstOrNull { it.optString("said").isNotEmpty() }?.optString("said") ?: w("MsgNotDelivered"), fontSize = 12.sp, lineHeight = 16.sp, color = c.error, modifier = Modifier.padding(start = 4.dp))
-                }
-            }
+            if (mine) NotDelivered(to, onDelivery)
         }
     }
 }
@@ -535,7 +563,7 @@ private fun DeliverySheet(host: Host, m: JSONObject, onClose: () -> Unit) {
             Item(
                 named(d) + " · " + seatWord(d.optString("seat")),
                 sub = if (busy) w("MsgResending") else (if (mark.isEmpty()) "" else "$mark ") + stateWord(d, fresh.optString("kind") == "evidence"),
-                subTint = if (busy || st in listOf("delivered", "received", "sending")) null else MaterialTheme.colorScheme.error,
+                subTint = if (busy || st in listOf("delivered", "received", "sending", "waiting")) null else MaterialTheme.colorScheme.error,
                 trailing = when {
                     busy -> ({ Spin(16, 2) })
                     d.optBoolean("resend") -> ({ TextButton(onClick = { host.step("msg-resend", "instance" to chatInstance(ui), "message" to fresh.optString("id"), "to" to d.optString("address"), face = "chat") }) { Text(w("MsgResend")) } })
@@ -702,7 +730,8 @@ fun ChatPage(host: Host, act: MainActivity) {
                                     val m = list[r.index]
                                     if (m.optString("kind") == "system") {
                                         val (t, warn) = systemWord(m)
-                                        SysRow(t, warn)
+                                        val to = m.obj("delivery")?.arr("to")?.objects() ?: emptyList()
+                                        SysRow(t, warn, if (m.obj("from")?.optBoolean("me") == true) to else emptyList()) { delivery = m }
                                     } else {
                                         Bubble(host, act, m, line == "all", pickingNow, chosen.contains(m.optString("id"))) { delivery = m }
                                     }
@@ -738,13 +767,18 @@ fun ChatPage(host: Host, act: MainActivity) {
                 }
                 if (!pickingNow) {
                     if (!receiving) ClosedBar { host.step("msg-receiving", "instance" to instance, "on" to "true", face = "chat") }
-                    else Compose(host, act, instance, line, shown.optString("unsent"), shown.optString("unsentSaid"))
+                    else {
+                        val accepted = lines.optBoolean("judgeAccepted")
+                        val tools = line == "all" && (accepted || !shown.optBoolean("ended"))
+                        Compose(host, act, instance, line, shown.optString("unsent"), shown.optString("unsentSaid"), shown.optBoolean("unsentHidden"), if (tools) accepted else null, tools && !shown.optBoolean("noShip"))
+                    }
                 }
             }
         }
     }
     member?.let { m -> MemberSheet(host, act, m) { member = null } }
     delivery?.let { m -> DeliverySheet(host, m) { delivery = null } }
+    ShipSheet(host, shown)
     when (ui.dialog) {
         "msg-close" -> Ask(
             onDismissRequest = { ui.dialog = "" },
@@ -775,6 +809,7 @@ private fun EvidenceSheet(host: Host, shown: JSONObject, instance: String, chose
     val files = ((quote?.optJSONArray("files")?.length() ?: 1) - 1).coerceAtLeast(0)
     BottomSheet({ if (!sending) ui.dialog = "" }, title = Words.fill("MsgEvT", chosen.size.toString()), lock = sending && busy) {
         SheetKv(w("DataContent"), if (quote == null || refused != null) w("MsgEvTaking") else w("MsgEvPaper") + if (files > 0) ";" + Words.fill("MsgEvFiles", files.toString()) else "")
+        if (shown.obj("list")?.arr("messages")?.objects()?.any { it.optString("id") in chosen && it.obj("hidden") != null } == true) Note(w("HideWillShow"))
         SheetKv(w("MsgEvTo"), w("MsgEvToJudge"))
         SheetKv(w("SetTokensFromChain"), w("MsgEvChainOne"))
         SheetKv(w("WlFee"), feeSay)
@@ -814,15 +849,18 @@ private fun ClosedBar(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun Compose(host: Host, act: MainActivity, instance: String, line: String, unsent: String, unsentSaid: String) {
+private fun Compose(host: Host, act: MainActivity, instance: String, line: String, unsent: String, unsentSaid: String, unsentHidden: Boolean, hide: Boolean?, locate: Boolean) {
     val c = MaterialTheme.colorScheme
+    val ui = host.ui
+    val draft = ui.draft(instance, line)
+    val hiding = draft.hiding(line)
+    val can = hiding || hide == true
     val fileMax = host.ui.post?.obj("shown")?.optLong("fileMax") ?: 0L
-    var draft by remember(instance) { mutableStateOf("") }
-    LaunchedEffect(unsent) { if (unsent.isNotEmpty() && draft.isEmpty()) draft = unsent }
-    var file by remember(instance) { mutableStateOf<Picked?>(null) }
-    var said by remember(unsentSaid) { mutableStateOf(unsentSaid) }
+    LaunchedEffect(ui.post, draft) { draft.take(unsent, unsentHidden) }
+    val file = draft.file
+    var said by remember(instance, line, unsentSaid) { mutableStateOf(unsentSaid) }
     Column(Modifier.fillMaxWidth().background(c.surfaceContainerLow).padding(horizontal = 8.dp, vertical = 8.dp)) {
-        if (said.isNotEmpty() && draft.isNotEmpty()) Row(Modifier.padding(start = 48.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (said.isNotEmpty() && draft.text.isNotEmpty()) Row(Modifier.padding(start = 48.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Sym.error, contentDescription = null, tint = c.error, modifier = Modifier.size(14.dp))
             Text(said, fontSize = 12.sp, lineHeight = 16.sp, color = c.error, modifier = Modifier.padding(start = 4.dp))
         }
@@ -836,28 +874,30 @@ private fun Compose(host: Host, act: MainActivity, instance: String, line: Strin
                 onClick = {},
                 label = { Text(p.name + " · " + uniffi.eravon_mobile.sizeSaid(Words.lang, p.bytes.coerceAtLeast(0L).toULong()), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (p.over) c.error else Color.Unspecified) },
                 leadingIcon = { Icon(Sym.description, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                trailingIcon = { Icon(Sym.close, contentDescription = w("KitRemove"), modifier = Modifier.size(18.dp).clickable { file = null }) },
+                trailingIcon = { Icon(Sym.close, contentDescription = w("KitRemove"), modifier = Modifier.size(18.dp).clickable { draft.file = null }) },
                 modifier = Modifier.padding(start = 48.dp, bottom = 4.dp),
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { val take = { p: Picked? -> if (p != null) file = p }; if (fileMax > 0) act.pickUpTo(fileMax, take) else act.pick(take) }) { Icon(Sym.attachFile, contentDescription = w("MsgAttach")) }
+            IconButton(onClick = { val take = { p: Picked? -> if (p != null) draft.file = p }; if (fileMax > 0) act.pickUpTo(fileMax, take) else act.pick(take) }) { Icon(Sym.attachFile, contentDescription = w("MsgAttach")) }
+            if (locate) IconButton(onClick = { if (hide == true) host.step("shipto-open", "instance" to instance) else ui.say(w("HideAfterAccept")) }, modifier = Modifier.size(40.dp)) { Icon(Sym.locationOn, contentDescription = w("ShipSend"), tint = c.onSurfaceVariant.copy(alpha = if (hide == true) 1f else 0.38f)) }
+            if (hide != null || hiding) IconButton(onClick = { if (can) draft.hide = !hiding else ui.say(w("HideAfterAccept")) }, modifier = Modifier.size(40.dp)) { Icon(Sym.visibilityOff, contentDescription = w("HideOn"), tint = if (hiding) c.primary else c.onSurfaceVariant.copy(alpha = if (can) 1f else 0.38f)) }
             TextField(
-                value = draft,
-                onValueChange = { draft = it; said = "" },
+                value = draft.text,
+                onValueChange = { draft.text = it; said = "" },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text(w("MsgHint")) },
+                placeholder = { Text(w(if (hiding) "HideHint" else "MsgHint")) },
                 maxLines = 4,
                 shape = RoundedCornerShape(24.dp),
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent, focusedContainerColor = c.surfaceContainerHigh, unfocusedContainerColor = c.surfaceContainerHigh),
             )
-            val ready = (draft.isNotBlank() || file != null) && file?.over != true
+            val ready = (draft.text.isNotBlank() || file != null) && file?.over != true
             FilledIconButton(enabled = ready, onClick = {
-                val p = file
-                if (p != null) host.step("msg-send-file", "instance" to instance, "line" to line, "file" to p.file.absolutePath, "text" to draft.trim(), face = "chat")
-                else host.step("msg-send", "instance" to instance, "line" to line, "text" to draft.trim(), face = "chat")
-                draft = ""
-                file = null
+                val p = draft.file
+                val g = draft.goes(line)
+                draft.gone()
+                if (p != null) host.step("msg-send-file", "instance" to instance, "line" to line, "file" to p.file.absolutePath, "text" to g.text, "hidden" to g.hidden, "back" to g.back, "back-hidden" to g.backHidden, face = "chat") { draft.answered() }
+                else host.step("msg-send", "instance" to instance, "line" to line, "text" to g.text, "hidden" to g.hidden, "back" to g.back, "back-hidden" to g.backHidden, face = "chat") { draft.answered() }
             }, modifier = Modifier.padding(start = 8.dp).size(48.dp), shape = CircleShape) { Icon(Sym.send, contentDescription = w("MsgSend")) }
         }
     }
@@ -884,11 +924,7 @@ fun MessagesPage(host: Host) {
     LazyColumn(Modifier.fillMaxSize()) {
         itemsIndexed(rows) { _, conv ->
             val last = conv.obj("last")
-            val words = when (last?.optString("kind")) {
-                "file" -> last.optString("name")
-                "evidence" -> w("OrdersEvidence")
-                else -> last?.optString("text").orEmpty()
-            }
+            val words = last?.optString("say").orEmpty()
             val from = last?.obj("from")
             val who = if (from?.optBoolean("me") == true) w("MsgMe") else seatWord(from?.optString("seat").orEmpty()).ifEmpty { named(from) }
             val line = conv.optString("line")

@@ -246,7 +246,7 @@ impl Orders {
             ctx.settle_chain(Some(chain), false, Some(addr));
             let flags = crate::house::post::evidence::flags_of(&o.instance, &o.case_id, chain, addr, false, &[]).map_err(|e| e.split_once(": ").map(|(n, d)| (n.to_string(), d.to_string())).unwrap_or((e.clone(), String::new())))?;
             let mut send = |call: &eravon_standard::call::Call| eravon_watch::send::Post::post(&mut p, call);
-            let lodge = eravon_cli::shared::Lodge { who: addr, instance: &o.instance, case_id, ev: &ev, messages };
+            let lodge = eravon_cli::shared::Lodge { who: addr, instance: &o.instance, case_id, ev: &ev, messages, held: None };
             let out = eravon_cli::shared::evidence_commit(&ctx, &flags, &w, &lodge, eravon_cli::shared::Via::Given(&mut send)).map_err(|f| crate::house::post::evidence::named(&f))?;
             Ok((crate::house::post::rows::text(&out, "txHash"), crate::house::post::rows::refused_in(&out, "outbox")))
         })();
@@ -330,7 +330,7 @@ impl Orders {
             let call = settle::post_call(&case_id, &of.bytes).map_err(said)?;
             let tag = eravon_wallet::tx::Tag::of(eravon_wallet::tx::Kind::Settle, &o.instance);
             let opts = named_tx(data, addr, &eravon_cli::send::Opts::default(), &call, Some(tag.clone()));
-            let sent = eravon_cli::send::deliver_key(&|| Ok(k), &opts, &w, addr, &call, "0").map_err(|e| Said::bad(e.name(), e.detail()))?;
+            let sent = eravon_cli::send::deliver_key(&|| Ok(k), &opts, &w, eravon_cli::send::Sender { data, who: addr }, &call, "0").map_err(|e| Said::bad(e.name(), e.detail()))?;
             kept_tx(data, addr, &w, &call, &sent.tx_hash, Some(tag));
             let tx = sent
                 .outcome()

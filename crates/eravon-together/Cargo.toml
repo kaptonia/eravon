@@ -7,3 +7,4 @@ publish.workspace = true
 description = "Several chains read at once, each on its own thread within its own limit, each landing as soon as it is read"
 
 [dependencies]
+zikaron-together = { path = "../../vendor/zikaron-crates/crates/zikaron-together" }

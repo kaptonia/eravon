@@ -165,9 +165,7 @@ pub fn sheet_of(
         ("chainId".into(), k1::Value::Int(chain_id)),
         (
             "codeHash".into(),
-            k1::Value::Str(a1::order::hex_of(&eravon_terms::derive::proxy_code_hash(
-                logic,
-            ))),
+            k1::Value::Str(a1::order::hex_of(&eravon_terms::derive::proxy_code_hash(&a1::chain::logic_of_case(chain_id, logic, &o.instance, &o.case_id)))),
         ),
         ("contract".into(), k1::Value::Str(o.instance.clone())),
         ("id".into(), k1::Value::Str(o.case_id.clone())),
@@ -272,7 +270,7 @@ pub fn claim_held(
 ) -> Result<Claimed, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     gate(&stand(w, &o.instance, &o.case_id)?)?;
-    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
+    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic, a1::chain::CaseOf::Text(&o.case_id)).map_err(a1w)?;
     let call = a1::call::Action::ClaimDelivery(s.manifest).call(&o.instance).map_err(a1w)?;
     let tx = post.post_landed(&call, &mut |tx, _| keep(tx, &held))?;
     let local = record(data, writer, now, me, o, s, method, note, &tx);

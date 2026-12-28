@@ -203,7 +203,7 @@ pub fn view(f: &Fuel, buyer: bool, lang: Lang) -> View {
         rows.push(Line { label: t(Key::AheadSell), value: usdc(lang, f.chain, &o.sell) });
         rows.push(Line { label: t(Key::GlServiceFee), value: usdc(lang, f.chain, &o.fee) });
         rows.push(Line { label: t(Key::WlMinGet), value: eth(lang, f.chain, &o.least) });
-        if buyer && !f.goods.is_zero() {
+        if !f.goods.is_zero() {
             rows.push(Line { label: t(Key::AheadTotal), value: usdc(lang, f.chain, &f.total().unwrap_or(U256::ZERO)) });
         }
     }
@@ -258,6 +258,10 @@ pub const fn stage_word(stage: u64, buyer: bool) -> Option<Key> {
     }
 }
 
+pub fn step_word(stage: u64) -> Key {
+    if stage == STAGE_SWAPPED { Key::AheadGoing } else { Key::AheadSwapping }
+}
+
 pub struct Ctx<'a> {
     pub s: &'a eravon_vault::session::Session,
     pub data: &'a str,
@@ -276,10 +280,14 @@ fn bad(e: eravon_cli::fault::Fault) -> Said {
 }
 
 pub fn begin(c: &Ctx<'_>, f: &Fuel, held: U256, kind: &str, body: Out) -> Result<String, Said> {
+    let body = String::from_utf8(eravon_literals::json::write(&body)).unwrap_or_default();
+    begin_for(c, f, held, Some(wa::Errand { kind: kind.to_string(), body }))
+}
+
+pub fn begin_for(c: &Ctx<'_>, f: &Fuel, held: U256, errand: Option<wa::Errand>) -> Result<String, Said> {
     let o = f.got.clone()?;
     let w = crate::house::orders::wire_on(c.data, c.me, f.chain)?;
-    let body = String::from_utf8(eravon_literals::json::write(&body)).unwrap_or_default();
-    let go = wa::Go { sell: o.sell, slippage: k7::SLIPPAGE_DEFAULT_BPS, held: held.overflowing_add(&f.goods).0, ahead: wa::Ahead { least: o.least, errand: wa::Errand { kind: kind.to_string(), body } } };
+    let go = wa::Go { sell: o.sell, slippage: k7::SLIPPAGE_DEFAULT_BPS, held: held.overflowing_add(&f.goods).0, ahead: wa::Ahead { least: o.least, errand } };
     wa::begin(&c.keep(), &w, c.s, c.me, &go, crate::house::desk::wall_now(), c.still).map_err(bad)
 }
 

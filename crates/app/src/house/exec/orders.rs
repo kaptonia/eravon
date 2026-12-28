@@ -15,6 +15,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             b.leave();
             b.open = None;
         }
+        sh.bo_let_go();
         sh.desk.tr.push(s, crate::house::mark::FEATURE_P5, "返回".into());
         return Some(Ok("返回".into()));
     }

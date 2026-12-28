@@ -170,7 +170,7 @@ fn every() -> Vec<Action> {
         Action::CliAloneOff,
         Action::CliPassAdd { note: "vg".into(), pin: String::new().into() },
         Action::CliPassDrop { tag: "0000000000000000".into() },
-        Action::FaceConsent { identity: format!("0x{}", "13".repeat(20)), role: "eravon-seller".into(), pin: Secret::default() },
+        Action::FaceConsent { identity: format!("0x{}", "13".repeat(20)), seat: app::roles::Role::Author, pin: Secret::default() },
         Action::SetProxy { choice: s() },
         Action::House(app::house::act::Act::of(app::house::action::Action::Skin)),
     ]

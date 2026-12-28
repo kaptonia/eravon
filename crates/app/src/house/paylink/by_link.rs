@@ -37,11 +37,14 @@ impl PayLink {
                 pl.company_on = crate::house::orders::company_mode(data, buyer).is_some();
             },
             afford: &|pl, n| pl.afford_now(s, buyer, &q.registries, q.now, n, stop, &|_| {}),
-            pay: &|pl| pl.pay_batch(s, buyer, &q.registries, q.now, stop, &|_| {}, &|_| {}, &|| false),
+            pay: &|pl| {
+                pl.ship_at(data, buyer);
+                pl.pay_batch(s, buyer, &q.registries, q.now, stop, &|_| {}, &|_| {}, &|| false)
+            },
         };
         #[cfg(test)]
         let till = tests::standing().unwrap_or(till);
-        let r = self.asked_by_link(q, &till);
+        let r = self.asked_by_link(q, &till).map(|o| with_ship(o, self.ship.map(|wanted| (data, buyer, self.ship_now.unwrap_or_else(|| eravon_cli::deskops::buyerpage::Ship::at_payment(data, buyer, wanted))))));
         self.answer = Some(r);
         self.back = None;
     }
@@ -102,6 +105,13 @@ impl PayLink {
         m.sort_by(|a, b| a.0.cmp(b.0));
         Out::O(m)
     }
+}
+
+fn with_ship(answer: Out, ship: Option<(&str, &str, eravon_cli::deskops::buyerpage::Ship)>) -> Out {
+    let (Out::O(mut m), Some((data, me, ship))) = (answer.clone(), ship) else { return answer };
+    m.push(("ship", eravon_cli::deskops::buyerpage::ship_out(data, me, ship)));
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    Out::O(m)
 }
 
 fn quoted(af: &eravon_pay::pay::Afford, token: String, n: u64, most: u64) -> Out {

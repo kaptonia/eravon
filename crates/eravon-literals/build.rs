@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 enum Group {
-    Read(&'static str, Vec<PathBuf>),
+    Read(String, Vec<PathBuf>),
     Kept(PathBuf),
 }
 
@@ -17,8 +17,8 @@ fn main() {
     let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets the manifest dir"));
     let base = here.join("../../base");
     let mut groups: Vec<Group> = vec![
-        Group::Read("eravon", solerrors::sol_files(&base.join("eravon-standard/src"))),
-        Group::Read("galeed", vec![base.join("galeed-core/contracts/src/GaleedRegistry.sol"), base.join("galeed-core/contracts/src/GaleedRouter.sol"), base.join("galeed-core/contracts/src/GaleedSuccessionBook.sol")]),
+        Group::Read("eravon".into(), solerrors::sol_files(&base.join("eravon-standard/src"))),
+        Group::Read("galeed".into(), vec![base.join("galeed-core/contracts/src/GaleedRegistry.sol"), base.join("galeed-core/contracts/src/GaleedRouter.sol"), base.join("galeed-core/contracts/src/GaleedSuccessionBook.sol")]),
         Group::Kept(here.join("chelek-errors.txt")),
     ];
     let past = here.join("../eravon-standard/past");
@@ -26,7 +26,8 @@ fn main() {
     let mut gens: Vec<PathBuf> = std::fs::read_dir(&past).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
     gens.sort();
     for g in &gens {
-        groups.push(Group::Read("past", solerrors::sol_files(&g.join("src"))));
+        let name = g.file_name().and_then(|n| n.to_str()).expect("a generation's directory is named in ASCII");
+        groups.push(Group::Read(format!("past.{name}"), solerrors::sol_files(&g.join("src"))));
     }
     println!("cargo:rerun-if-changed=../eravon-standard/solsrc.rs");
     println!("cargo:rerun-if-changed=solerrors.rs");

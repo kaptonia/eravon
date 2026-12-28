@@ -425,6 +425,20 @@ pub struct Short {
     pub deposit: String,
     pub token: String,
     pub decimals: Option<u64>,
+    pub lacks: eravon_goods::fund::Lacks,
+}
+
+pub fn lacks_said(lang: crate::lang::Lang, chain: u64, token: &str, decimals: Option<u64>, lacks: &eravon_goods::fund::Lacks) -> String {
+    use crate::house::i18n::{filln_in, get, Key as K};
+    let amount = |x: &eravon_terms::u256::U256| crate::house::coin::amount(chain, lang, &x.to_dec(), decimals, token, crate::house::coin::Form::Full);
+    let said = [
+        lacks.vault.then(|| get(lang, K::DepositLackVault).0),
+        lacks.registration.then(|| get(lang, K::DepositLackBound).0),
+        lacks.balance.as_ref().map(|x| filln_in(lang, K::DepositLackBalance, &[&amount(x)])),
+        lacks.allowance.as_ref().map(|x| filln_in(lang, K::DepositLackAllowance, &[&amount(x)])),
+        lacks.moved.then(|| get(lang, K::WlHintNewStandard).0),
+    ];
+    said.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 #[derive(Clone, Debug)]
@@ -536,8 +550,8 @@ fn deposit_short(data: &str, addr: &str, now: u64, pieces: &[(u64, Result<Saved,
     pieces
         .iter()
         .filter_map(|(chain, r)| match eravon_goods::fund::cover(&local_ctx(data, addr, now, &k, *chain), r.as_ref().ok()?)? {
-            eravon_goods::fund::Cover::Short { deposit, token, decimals, .. } => Some(Short { chain: *chain, deposit: deposit.to_dec(), token, decimals }),
-            eravon_goods::fund::Cover::Unread(_) => None,
+            eravon_goods::fund::Cover::Short { deposit, token, decimals, lacks, .. } if lacks.money() => Some(Short { chain: *chain, deposit: deposit.to_dec(), token, decimals, lacks }),
+            _ => None,
         })
         .collect()
 }

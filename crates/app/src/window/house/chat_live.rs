@@ -4,12 +4,13 @@ mod tests {
     use crate::house::action::Action;
     use crate::house::shell::Seat;
     use crate::shell::Shell;
+    use crate::window::house::chat::Draft;
     use crate::window::house::windrive::WinDrive;
-    use eravon_casepost::letter::{Case, Draft, Line, Type};
+    use eravon_casepost::letter::{Case, Line, Type};
     use eravon_literals::json::In;
     use eravon_ui::egui;
 
-    const INST: &str = "0x00000000000000000000000000000000000000aa";
+    use crate::house::post::bench::case_at;
     const NOW: u64 = 1_765_000_000;
 
     #[test]
@@ -34,7 +35,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         };
-        let _ = crate::house::exec::run(&mut sh, &crate::house::act::Act::with(Action::MsgList, &[("instance", INST), ("line", "all")]));
+        let _ = crate::house::exec::run(&mut sh, &crate::house::act::Act::with(Action::MsgList, &[("instance", case_at()), ("line", "all")]));
         settle(&mut sh);
         let count = |sh: &Shell| {
             let post = crate::house::handset::shown_out(sh, "post");
@@ -44,10 +45,10 @@ mod tests {
         assert_eq!(count(&sh), 1, "the open conversation shows its one letter");
         sh.post_listen();
         let me = sh.desk.addr.clone();
-        let c = crate::house::post::case_ref(&data, &me, eravon_store::vault::Seat::Buyer, INST).expect("the case");
+        let c = crate::house::post::case_ref(&data, &me, eravon_store::vault::Seat::Buyer, case_at()).expect("the case");
         let home = crate::house::post::ops::Home { now: NOW, ..crate::house::post::ops::Home::of(&data) };
         let mut book = crate::house::post::ops::book_of(&data, &me, &c).expect("the book");
-        let case = Case::new(1, INST, "0x7").expect("a case");
+        let case = Case::new(1, case_at(), "0x7").expect("a case");
         book.push(Line::Group, letter(&case, "监听这一轮收到的新信", 9, NOW + 600), Vec::new(), "0x00000000000000000000000000000000000000c2", false, NOW + 600, 0);
         book.save(&home).expect("the letter the listener kept");
         crate::house::post::listen::bump();
@@ -190,7 +191,7 @@ mod tests {
     }
 
     fn letter(case: &Case, text: &str, n: u8, at: u64) -> eravon_casepost::event::Event {
-        let mut d = Draft::new(case, &Line::Group, Type::Note);
+        let mut d = eravon_casepost::letter::Draft::new(case, &Line::Group, Type::Note);
         d.content = text.into();
         eravon_casepost::event::Event { id: [n; 32], pubkey: [2; 32], created_at: at, kind: eravon_casepost::KIND_LETTER, tags: d.tags(), content: d.content.clone(), sig: [0; 64] }
     }
@@ -215,13 +216,13 @@ mod tests {
         };
         let st = eravon_vault::store::open_write(&data, crate::house::seam::WRITER, NOW).expect("the store opens");
         st.init_identity(&me, NOW).expect("the buyer is in the store");
-        let fields = vec![("instance".to_string(), INST.to_string()), ("caseId".to_string(), format!("0x{:0>64}", "7")), (eravon_watch::order::CHAIN.to_string(), "1".to_string())];
+        let fields = vec![("instance".to_string(), case_at().to_string()), ("caseId".to_string(), format!("0x{:0>64}", "7")), (eravon_watch::order::CHAIN.to_string(), "1".to_string())];
         st.put(&me, eravon_store::record::Kind::OrderFile, "o1", &fields, &[], NOW).expect("the order the buyer holds");
         if set_up {
             crate::house::post::ops::write_set(&data, NOW, |_| Ok(())).expect("messages are set up");
         }
-        let case = Case::new(1, INST, "0x7").expect("a case");
-        let c = crate::house::post::case_ref(&data, &me, eravon_store::vault::Seat::Buyer, INST).expect("the order has its case on disk");
+        let case = Case::new(1, case_at(), "0x7").expect("a case");
+        let c = crate::house::post::case_ref(&data, &me, eravon_store::vault::Seat::Buyer, case_at()).expect("the order has its case on disk");
         let mut book = crate::house::post::keep::fresh(&me, &c.case, "buyer", &c.title);
         for i in 0..letters {
             book.push(Line::Group, letter(&case, &format!("第 {i} 封信:交付包里请附字体授权说明。"), i as u8 + 1, NOW + i as u64 * 60), Vec::new(), "0x00000000000000000000000000000000000000c2", false, NOW + i as u64 * 60, 0);
@@ -256,7 +257,7 @@ mod tests {
         let a = d.step(Action::WinPage, &st(&[("seat", "buyer"), ("page", "orders")])).expect("the orders page");
         d.shell_mut().load_bo();
         wait(d, |sh| sh.desk.sh.buyer_orders.as_ref().is_some_and(|b| b.rows.is_some()));
-        let b = d.step(Action::BoOpen, &st(&[("instance", INST)]));
+        let b = d.step(Action::BoOpen, &st(&[("instance", case_at())]));
         wait(d, |sh| sh.desk.sh.buyer_orders.as_ref().is_some_and(|b| b.open.is_some()));
         let c = d.step(Action::WinSettle, &st(&[]));
         let e = d.step(Action::BoTab, &st(&[("v", "messages")]));
@@ -266,7 +267,7 @@ mod tests {
     }
 
     fn card_rect(d: &WinDrive) -> Option<egui::Rect> {
-        d.ctx().read_response(egui::Id::new(("chat", INST.to_string())).with("card")).map(|r| r.rect)
+        d.ctx().read_response(egui::Id::new(("chat", case_at().to_string())).with("card")).map(|r| r.rect)
     }
 
     fn fits(d: &mut WinDrive, size: egui::Vec2, what: &str) {
@@ -288,7 +289,7 @@ mod tests {
         to_messages(&mut d);
         for size in [egui::vec2(1180.0, 760.0), egui::vec2(980.0, 640.0)] {
             fits(&mut d, size, "thirty letters");
-            let field = d.ctx().read_response(egui::Id::new(("chat", INST.to_string())).with("draft")).map(|r| r.rect).expect("victim: one who cannot find where to type");
+            let field = d.ctx().read_response(egui::Id::new(("chat", case_at().to_string())).with("draft")).map(|r| r.rect).expect("victim: one who cannot find where to type");
             assert!(field.bottom() <= size.y + 0.5, "victim: one whose input row is below the window in a {size:?} window: {field:?}");
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -317,7 +318,78 @@ mod tests {
         assert!(!show(&mut d, "ok").contains(&said));
         let shut = show(&mut d, "closed");
         assert!(shut.contains(&said), "victim: a seller who writes where to send the goods to a buyer who no longer receives anything, with only a small mark to say so: {shut}");
-        assert!(d.ctx().read_response(egui::Id::new(("chat", INST.to_string())).with("draft")).is_some_and(|r| r.rect.bottom() <= d.size.y), "the input row stays inside the window");
+        assert!(d.ctx().read_response(egui::Id::new(("chat", case_at().to_string())).with("draft")).is_some_and(|r| r.rect.bottom() <= d.size.y), "the input row stays inside the window");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_notice_that_did_not_arrive_is_said_under_its_row_and_opens_the_list_that_sends_it_again() {
+        const NAME: &str = "window::house::chat_live::tests::a_notice_that_did_not_arrive_is_said_under_its_row_and_opens_the_list_that_sends_it_again";
+        if !alone(NAME, "ERAVON_CHAT_LIVE_NOTICE") {
+            return;
+        }
+        let (root, sh) = home("notice", true, 1);
+        let c = crate::house::post::case_ref(&sh.desk.data, &sh.desk.addr, eravon_store::vault::Seat::Buyer, case_at()).expect("the case");
+        let mut book = crate::house::post::ops::book_of(&sh.desk.data, &sh.desk.addr, &c).expect("the book");
+        let case = Case::new(1, case_at(), "0x7").expect("a case");
+        let event = eravon_casepost::event::Event { id: [0x77; 32], pubkey: [2; 32], created_at: NOW + 120, kind: eravon_casepost::KIND_LETTER, tags: eravon_casepost::letter::Draft::new(&case, &Line::Group, Type::Closed).tags(), content: String::new(), sig: [0; 64] };
+        let id = event.id_hex();
+        book.push(Line::Group, event, Vec::new(), &sh.desk.addr, true, NOW + 120, 0);
+        book.set_deliveries(&id, vec![eravon_casepost::post::Delivery { address: "0x00000000000000000000000000000000000000c2".into(), seat: "seller".into(), state: eravon_casepost::post::FAILED.into(), why: Some("relayDown".into()), stands_for: String::new() }]);
+        book.save(&crate::house::post::ops::Home { now: NOW, ..crate::house::post::ops::Home::of(&sh.desk.data) }).expect("kept");
+        let mut d = WinDrive::start(sh, None).expect("the window starts");
+        to_messages(&mut d);
+        let said = crate::house::post::words::delivery("failed", "relayDown", "seller").expect("said").words;
+        let page = d.texts();
+        assert!(page.contains(&crate::house::i18n::t(crate::house::i18n::Key::MsgSelfClosed)) && page.contains(&said), "victim: one who closed receiving, whose notice reached nobody, and who sees nothing of it: {page}");
+        assert!(d.press(&said), "it can be pressed");
+        d.frames(4);
+        let open = d.texts();
+        let (title, again) = (crate::house::i18n::t(crate::house::i18n::Key::MsgDeliveryTitle), crate::house::i18n::t(crate::house::i18n::Key::MsgResend));
+        assert!(open.contains(&title) && open.contains(&again), "victim: one who can only switch receiving off and on again to be heard: {open}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_order_on_an_older_contract_says_so_in_its_title_and_the_pay_page_says_when_each_rung_holds() {
+        const NAME: &str = "window::house::chat_live::tests::an_order_on_an_older_contract_says_so_in_its_title_and_the_pay_page_says_when_each_rung_holds";
+        if !alone(NAME, "ERAVON_CHAT_LIVE_PAST") {
+            return;
+        }
+        let (root, sh) = home("past", true, 0);
+        let mut d = WinDrive::start(sh, None).expect("the window starts");
+        to_messages(&mut d);
+        let pill = crate::house::i18n::t(crate::house::i18n::Key::OrdersPastPill);
+        let title = {
+            let b = d.shell_mut().desk.sh.buyer_orders.as_mut().expect("the orders");
+            let r = b.rows.as_mut().and_then(|r| r.as_mut().ok()).and_then(|r| r.first_mut()).expect("the order");
+            r.row.past = true;
+            r.row.logic = eravon_literals::constants::FIRST_MAINNET.logic.to_string();
+            let said = crate::house::shown::order::pre_state(r, crate::lang::lang()).map_or_else(|| crate::house::shown::order::state_say(&r.row, crate::lang::lang()), |(s, _)| s);
+            format!("{said} \u{b7} {pill}")
+        };
+        let _ = d.step(Action::BoTab, &st(&[("v", "overview")]));
+        d.frames(4);
+        let page = d.texts();
+        assert!(page.lines().any(|l| l == title), "victim: a party who reads a hollow mark before the words as something to tick: {title} | {page}");
+
+        use crate::house::paylink::{reread_tests::opened, PayLink};
+        let rung = |buyer_bps: u64, note: &str| eravon_cli::deskops::paypage::Rung { buyer_bps, seller_bps: 10_000 - buyer_bps, fee_bearer: 0, note: note.into() };
+        let o = crate::house::paylink::Opened { rungs: vec![rung(0, "货与描述相符"), rung(10_000, "")], ..opened() };
+        let me = d.shell_mut().desk.addr.clone();
+        d.size = egui::vec2(1100.0, 1900.0);
+        let put = |sh: &mut Shell| {
+            sh.desk.sh.paylink = Some(PayLink { owner: me.clone(), link: "eravon://a".into(), opened_for: "eravon://a".into(), opened: Some(Ok(o.clone())), chain: Some(1), ..PayLink::default() });
+            sh.go_page_now(Some(crate::house::seller::Page::PayLink))
+        };
+        assert!(put(d.shell_mut()));
+        d.frames(40);
+        put(d.shell_mut());
+        d.frames(6);
+        let page = d.texts();
+        assert!(page.contains("货与描述相符"), "victim: a buyer who decides whether to pay by a page of percentages and never sees when each one holds: {page}");
+        let rows = crate::house::shown::pay::rung_rows(d.shell_mut().desk.sh.paylink.as_ref().and_then(|p| p.opened.as_ref()).and_then(|o| o.as_ref().ok()).expect("the page"), crate::lang::lang());
+        assert_eq!(rows.iter().map(|(_, _, n)| n.as_str()).collect::<Vec<_>>(), ["货与描述相符", ""], "a rung with no condition leaves no line");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -337,7 +409,7 @@ mod tests {
     }
 
     fn read_through(sh: &Shell) -> u64 {
-        let c = crate::house::post::case_ref(&sh.desk.data, &sh.desk.addr, eravon_store::vault::Seat::Buyer, INST).expect("the case");
+        let c = crate::house::post::case_ref(&sh.desk.data, &sh.desk.addr, eravon_store::vault::Seat::Buyer, case_at()).expect("the case");
         crate::house::post::ops::book_of(&sh.desk.data, &sh.desk.addr, &c).map(|b| b.read_of(&Line::Group)).unwrap_or(0)
     }
 
@@ -361,8 +433,62 @@ mod tests {
         wait(&mut d, |sh| read_through(sh) > before);
         let after = read_through(d.shell_mut());
         assert!(after > before, "the letters seen for 1.4 seconds are read: {before} -> {after}");
-        let id = egui::Id::new(("chat-new-from", INST.to_string()));
+        let id = egui::Id::new(("chat-new-from", case_at().to_string()));
         assert!(d.ctx().data(|m| m.get_temp::<String>(id)).is_some(), "victim: one who loses the new-message line the moment the letters count as read");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn draft_on(d: &WinDrive, line: &str) -> Draft {
+        d.ctx().data(|m| m.get_temp::<Draft>(Draft::id(case_at(), line))).unwrap_or_default()
+    }
+
+    fn settle(d: &mut WinDrive) {
+        let _ = d.step(Action::WinSettle, &st(&[]));
+        d.frames(4);
+    }
+
+    #[test]
+    fn hidden_words_refused_come_back_to_the_line_they_left_and_are_pressed_hidden_again() {
+        const NAME: &str = "window::house::chat_live::tests::hidden_words_refused_come_back_to_the_line_they_left_and_are_pressed_hidden_again";
+        if !alone(NAME, "ERAVON_CHAT_LIVE_HIDDEN") {
+            return;
+        }
+        let (root, sh) = home("hidden", true, 1);
+        let (data, me) = (sh.desk.data.clone(), sh.desk.addr.clone());
+        let mut d = WinDrive::start(sh, None).expect("the window starts");
+        to_messages(&mut d);
+        let card = egui::Id::new(("chat", case_at().to_string()));
+        let onto = |d: &mut WinDrive, line: &str| {
+            d.shell_mut().desk.post.line = line.to_string();
+            d.frames(3);
+        };
+        let kept = || crate::house::post::held::on_disk(&data, &me).into_iter().map(|o| (o.line, o.text, o.hidden)).collect::<Vec<_>>();
+        d.ctx().data_mut(|m| m.insert_temp(Draft::id(case_at(), "all"), Draft { text: "门禁码 4471".into(), hide: Some(true), ..Draft::default() }));
+        d.frames(3);
+        assert!(d.press_on(card.with("send")), "the send key is there");
+        let gone = vec![("all".to_string(), "门禁码 4471".to_string(), Some(true))];
+        assert_eq!(kept(), gone, "pressed with the judge kept out");
+        d.shell_mut().desk.post.line = "judge".into();
+        settle(&mut d);
+        onto(&mut d, "judge");
+        assert_eq!(draft_on(&d, "judge"), Draft::default(), "victim: a buyer whose hidden words stand in the judge's own box, one press from the judge");
+        d.press_on(card.with("send"));
+        assert_eq!(kept(), gone, "nothing went to the judge's line");
+        onto(&mut d, "all");
+        assert_eq!(draft_on(&d, "all"), Draft { text: "门禁码 4471".into(), hide: Some(true), ..Draft::default() }, "victim: a buyer whose words come back with the judge reading");
+        assert_eq!(kept(), Vec::new(), "in the box, they are the writer's again");
+        assert!(d.press_on(card.with("send")));
+        assert_eq!(kept(), gone, "victim: a buyer who presses send again and whose door code the judge reads");
+        settle(&mut d);
+        assert_eq!(draft_on(&d, "all").hide, Some(true));
+        assert!(d.press_on(card.with("hide")), "no judge has accepted, and the key still turns it off");
+        d.frames(2);
+        assert_eq!(draft_on(&d, "all").hide, Some(false), "victim: a buyer told to turn it off, on a key that does nothing");
+        assert!(d.press_on(card.with("send")));
+        assert_eq!(kept(), vec![("all".to_string(), "门禁码 4471".to_string(), Some(false))], "turned off, it goes as any message");
+        settle(&mut d);
+        d.press_on(card.with("hide"));
+        assert_eq!(draft_on(&d, "all").hide, Some(false), "off, and with no judge, it does not turn on");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -375,10 +501,10 @@ mod tests {
         let (root, sh) = home("unsent", true, 1);
         let mut d = WinDrive::start(sh, None).expect("the window starts");
         to_messages(&mut d);
-        let _ = d.step(Action::MsgSend, &st(&[("instance", INST), ("line", "all"), ("text", "这句话发不出去")]));
+        let _ = d.step(Action::MsgSend, &st(&[("instance", case_at()), ("line", "all"), ("text", "这句话发不出去")]));
         let _ = d.step(Action::WinSettle, &st(&[]));
         d.frames(4);
-        let draft = d.ctx().data(|m| m.get_temp::<String>(egui::Id::new(("chat-draft", INST.to_string())))).unwrap_or_default();
+        let draft = draft_on(&d, "all").text;
         assert_eq!(draft, "这句话发不出去", "victim: one whose words vanish when the send is refused (no case on chain here)");
         let _ = std::fs::remove_dir_all(&root);
     }

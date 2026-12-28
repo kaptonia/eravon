@@ -76,7 +76,7 @@ pub(super) fn offer_export(co: &crate::company::Company, t: &k2::doc::Terms, byt
     let mut cands = Vec::with_capacity(quoted.len());
     for (judge, guild, amanah, qh) in quoted {
         let addr = if judge == zero { guild.clone() } else { judge.clone() };
-        let cand = a1::order::b32_of("amanahHash", &amanah).map(|h| eravon_cands::act::Candidate { judge, guild, amanah_hash: h, token: t.token.to_ascii_lowercase(), parties: vec![co.address.clone()] });
+        let cand = a1::order::b32_of("amanahHash", &amanah).and_then(|h| Ok((h, a1::order::b32_of("quoteHash", &qh)?))).map(|(h, q)| eravon_cands::act::Candidate { judge, guild, amanah_hash: h, quote_hash: q, token: t.token.to_ascii_lowercase(), parties: vec![co.address.clone()] });
         cands.push((addr, cand, qh));
     }
     let held = std::sync::Arc::new(sw.held());

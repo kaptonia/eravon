@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod board;
+pub mod book;
 pub mod bundle;
 
 use std::io::{Read, Write};
@@ -18,6 +19,10 @@ pub const CHAIN: u64 = 31337;
 pub const TO: &str = "0x00000000000000000000000000000000000000b0";
 pub const TOKEN: &str = "0x00000000000000000000000000000000000000c0";
 pub const AMOUNT: &str = "1000";
+
+pub fn case_at(case: u8) -> String {
+    eravon_standard::chain::instance_at(eravon_literals::constants::STANDARD_TABLE.logic, &[case; 32]).to_ascii_lowercase()
+}
 
 #[derive(Clone)]
 pub enum Reply {
@@ -62,11 +67,12 @@ pub struct Scene {
     pub code: Option<String>,
     pub refuse_first: usize,
     pub tx: Option<String>,
+    pub said: Vec<(String, Reply)>,
 }
 
 impl Default for Scene {
     fn default() -> Scene {
-        Scene { estimate: ok("\"0x5208\""), head: ok("\"0x40\""), pending: Some(0), latest: 0, refuse: false, receipt: None, block: None, holds: false, only: None, logs: None, hang_receipt: false, hang: Vec::new(), fail: Vec::new(), log_cap: None, natives: Vec::new(), chain: None, call: None, slow: Vec::new(), heads: Vec::new(), refused_with: None, codes: Vec::new(), unlisted: Vec::new(), base: None, time: None, code: None, refuse_first: 0, tx: None }
+        Scene { estimate: ok("\"0x5208\""), head: ok("\"0x40\""), pending: Some(0), latest: 0, refuse: false, receipt: None, block: None, holds: false, only: None, logs: None, hang_receipt: false, hang: Vec::new(), fail: Vec::new(), log_cap: None, natives: Vec::new(), chain: None, call: None, slow: Vec::new(), heads: Vec::new(), refused_with: None, codes: Vec::new(), unlisted: Vec::new(), base: None, time: None, code: None, refuse_first: 0, tx: None, said: Vec::new() }
     }
 }
 
@@ -216,7 +222,9 @@ pub fn node() -> Node {
                     hd.lock().unwrap_or_else(|e| e.into_inner()).push(start.elapsed());
                     return;
                 }
+                let told = scene.said.iter().find(|(part, _)| body.to_ascii_lowercase().contains(&part.to_ascii_lowercase())).map(|(_, r)| r.clone());
                 let reply = match method.as_str() {
+                    _ if told.is_some() => told.unwrap_or(Reply::Close),
                     "eth_chainId" => ok(&format!("\"0x{:x}\"", scene.chain.unwrap_or(31_337))),
                     "eth_blockNumber" => {
                         let mut g = sc.lock().unwrap_or_else(|e| e.into_inner());

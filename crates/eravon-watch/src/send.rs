@@ -83,7 +83,7 @@ pub(crate) fn seen(w: &Wire<'_>, from: &str, tx: &str, at: Option<&Broadcast>) -
         eravon_scan::floor::landed_here(w.chain_id, r.block, w.table);
         return Ok(if r.status == 1 { Seen::Mined } else { Seen::Reverted });
     }
-    if w.table.list.iter().any(|row| eravon_chain::sending::held_at(w.t, &eravon_chain::seam::NodeAt::new(row.clone()), tx)) {
+    if eravon_chain::sending::held_by_any(w.t, w.table, tx) {
         return Ok(Seen::Held);
     }
     let Some(at) = at else { return Ok(Seen::Void) };
@@ -96,24 +96,8 @@ pub(crate) fn seen(w: &Wire<'_>, from: &str, tx: &str, at: Option<&Broadcast>) -
 
 pub const NONCE_GAP: &str = "E_NONCE_GAP";
 
-pub fn nonce_gap(w: &Wire<'_>, from: &str, mine: u64) -> Result<(), Why> {
-    let mut done: Option<u64> = None;
-    let mut held: Option<u64> = None;
-    for row in &w.table.list {
-        let node = eravon_chain::seam::NodeAt::new(row.clone());
-        if let Ok(n) = eravon_chain::sending::next_nonce_at(w.t, &node, from, eravon_chain::seam::TAG_LATEST) {
-            done = Some(done.map_or(n, |d| d.max(n)));
-        }
-        if let Ok(n) = eravon_chain::sending::next_nonce_at(w.t, &node, from, "pending") {
-            held = Some(held.map_or(n, |h| h.max(n)));
-        }
-    }
-    let Some(done) = done else { return Ok(()) };
-    let next = done.max(held.unwrap_or(0));
-    if next >= mine {
-        return Ok(());
-    }
-    Err(why(NONCE_GAP, &format!("这个账户在这条链上下一个序号是 {next},这一笔的序号是 {mine};中间的序号空着,这一笔上不了块。这个账户在这条链上再发任何一笔即补上")))
+pub fn gap_says(g: &eravon_chain::nonce::Gap) -> String {
+    format!("这个账户在这条链上下一个序号是 {},这一笔的序号是 {};中间的序号空着,这一笔上不了块。这个账户在这条链上再发任何一笔即补上", g.next, g.nonce)
 }
 
 pub fn after_send(tx: String, local: Result<(), Why>) -> Result<String, Why> {
@@ -183,7 +167,7 @@ pub(crate) fn ready_panel(w: &Wire<'_>, d: &Deal) -> Result<Option<crate::pool::
     if !d.guild {
         return Ok(None);
     }
-    crate::pool::panel(w, &d.guild_addr, &d.o).map(Some)
+    crate::pool::panel(&w.under(&d.logic), &d.guild_addr, &d.o).map(Some)
 }
 
 pub const NO_KEY_NOTE: &str = "未发送:请先解锁";
@@ -225,11 +209,11 @@ pub fn draw(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &mut 
     let mut drew = Drew::default();
     if let Ok(d) = poll::deal(data, me, o, w)
         && d.guild
-        && let Some(call) = crate::pool::draw_due(w, &o.instance)?
+        && let Some(call) = crate::pool::draw_due(w, &o.instance, a1::chain::CaseOf::Id(&d.derived.salt))?
     {
         match post {
             None => o.note = NO_KEY_NOTE.to_string(),
-            Some(p) => match crate::pool::drawn_elsewhere(p.post(&call), || crate::pool::still_due(w, &o.instance)) {
+            Some(p) => match crate::pool::drawn_elsewhere(p.post(&call), || crate::pool::still_due(w, &o.instance, a1::chain::CaseOf::Id(&d.derived.salt))) {
                 Ok(Some(tx)) => {
                     o.note = format!("已抽签:{tx}");
                     drew.sent = Some(("redraw", tx));
@@ -312,6 +296,7 @@ pub(crate) fn deployed_code(w: &Wire<'_>, instance: &str) -> Result<bool, Why> {
 
 #[allow(clippy::too_many_arguments)]
 fn deploy(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, d: &Deal, o: &mut Order, panel: Option<&crate::pool::Panel>, p: &mut dyn Post) -> Result<String, Why> {
+    let w = &w.under(&d.logic);
     a1::precheck::verifier_there(w.t, w.table).map_err(a1w)?;
     let from = p.from();
     let (sig_seller, sig_buyer) = a1::precheck::slots(&d.o, w.chain_id, w.logic, &d.sig_seller, &d.sig_buyer, &mut |k: &str| a1::chain::current(w.t, w.table, k).map(|r| r.value)).map_err(a1w)?;
@@ -388,7 +373,7 @@ fn pending_of(o: &Order) -> Result<(String, String, Broadcast), Why> {
 #[allow(clippy::too_many_arguments)]
 pub fn bump(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, id: &str, p: &mut dyn Post) -> Result<Ticked, Why> {
     let mut o = order::load(data, me, id)?;
-    not_past(data, me, &o)?;
+    not_trial(w, data, me, &o)?;
     let (what, tx, at) = pending_of(&o)?;
     let from = p.from().unwrap_or_else(|| me.to_string());
     let refused = match seen(w, &from, &tx, Some(&at))? {
@@ -435,17 +420,11 @@ enum Again {
 #[allow(clippy::too_many_arguments)]
 fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Order, p: &mut dyn Post, how: Again) -> Result<Ticked, Why> {
     let (what, _, at) = pending_of(&o)?;
-    let from = p.from().unwrap_or_else(|| me.to_string());
-    if let Err(gap) = nonce_gap(w, &from, at.nonce) {
-        o.note = format!("未发送:{}:{}", gap.0, gap.1);
-        order::save(data, writer, now, me, &o, &[])?;
-        return Ok(Ticked { refused: Some(gap), ..Ticked::still(o) });
-    }
     let d = poll::deal(data, me, &o, w)?;
     let (call, what) = match what.as_str() {
         PENDING_EXPIRE => (expire_call(&d, &o)?, PENDING_EXPIRE),
         PENDING_INIT => {
-            let passed = crate::act::check(w, &d.o).map_err(|r| crate::act::why_of(&r))?;
+            let passed = crate::act::check(&w.under(&d.logic), &d.o).map_err(|r| crate::act::why_of(&r))?;
             let panel = ready_panel(w, &d)?;
             (init_call(w, &d, &passed.quote, &o.instance, panel.as_ref())?, PENDING_INIT)
         }
@@ -479,7 +458,7 @@ fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Orde
         Err((n, detail)) => {
             let landed = l.keep_unless_refused(&mut o, &(n.clone(), detail.clone()));
             held(&mut o, &n, what, p);
-            o.note = missed(if how == Again::Bump { "加价重发未成" } else { "未发送" }, &n, &detail, landed);
+            o.note = missed(if how == Again::Bump && n != NONCE_GAP { "加价重发未成" } else { "未发送" }, &n, &detail, landed);
             (refused, unsure) = told(n, detail);
         }
     }
@@ -500,7 +479,7 @@ fn replace(p: &mut dyn Post, call: &a1::call::Call, at: &Broadcast, land: Land<'
 
 pub fn void(data: &str, writer: &str, now: u64, me: &str, from: &str, w: &Wire<'_>, id: &str) -> Result<Order, Why> {
     let mut o = order::load(data, me, id)?;
-    not_past(data, me, &o)?;
+    not_trial(w, data, me, &o)?;
     let (_, tx, at) = pending_of(&o)?;
     match void_ok(from, w, &tx, &at)? {
         Voided::Void => {}
@@ -731,11 +710,12 @@ pub fn tick(
     o.note = note;
     let mut sent = None;
     let (mut refused, mut unsure): (Told, Told) = (None, None);
-    let full = Some(()).filter(|()| state == State::Ready && !d.past && opens != Opens::Read).and_then(|()| crate::limit::full(data, me, &a1::order::hex_of(&d.o.offer.terms_hash)));
+    let held_back = a1::chain::listing_payable(w.chain_id, &d.logic, a1::chain::Trade::Begun).err().map(a1w);
+    let full = Some(()).filter(|()| state == State::Ready && opens != Opens::Read).and_then(|()| crate::limit::full(data, me, &a1::order::hex_of(&d.o.offer.terms_hash)));
     match state {
-        State::Ready if d.past => {
+        State::Ready if held_back.is_some() => {
             o.note = format!("未发送:{}", a1::fault::PAST_LISTING_SAYS);
-            refused = Some((a1::fault::PAST_LISTING.to_string(), a1::fault::PAST_LISTING_SAYS.to_string()));
+            refused = held_back;
         }
         State::Ready if full.is_some() => {
             let (name, says) = full.unwrap_or((crate::limit::LIMIT_FULL, crate::limit::LIMIT_FULL_SAYS));
@@ -810,11 +790,11 @@ pub fn tick(
     Ok(Ticked { order: o, sent, refused, unsure, landed })
 }
 
-fn not_past(data: &str, me: &str, o: &Order) -> Result<(), Why> {
-    if poll::made_past(data, me, o) {
-        return Err(why(a1::fault::PAST_LISTING, a1::fault::PAST_LISTING_SAYS));
+fn not_trial(w: &Wire<'_>, data: &str, me: &str, o: &Order) -> Result<(), Why> {
+    match poll::made_logic(data, me, o) {
+        Some(l) => a1::chain::listing_payable(w.chain_id, &l, a1::chain::Trade::Begun).map_err(a1w),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 #[cfg(test)]

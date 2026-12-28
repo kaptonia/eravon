@@ -36,6 +36,14 @@ const fn of_preset(n: eravon_literals::constants::Network, kind: crate::deploy::
     Deployment { name: n.name, label, kind, chain_id: n.chain_id, registry, from_block, nodes: n.factory, log_indexes: n.log_indexes, own: () }
 }
 
+pub fn move_registry(c: &mut eravon_seal::ground::Chain) -> bool {
+    let past = eravon_chain::deploy::past_registry(c.chain_id, &c.registry);
+    if past {
+        c.registry = eravon_chain::deploy::registry();
+    }
+    past
+}
+
 pub fn seed_log_indexes(c: &mut eravon_seal::ground::Chain) -> bool {
     if !eravon_chain::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes) {
         return false;

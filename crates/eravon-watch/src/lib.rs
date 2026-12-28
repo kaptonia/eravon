@@ -36,7 +36,22 @@ pub struct Wire<'a> {
     pub registries: &'a [String],
 }
 
-impl Wire<'_> {
+impl<'a> Wire<'a> {
+    pub fn under<'b>(&self, logic: &'b str) -> Wire<'b>
+    where
+        'a: 'b,
+    {
+        Wire { t: self.t, table: self.table, chain_id: self.chain_id, logic, registries: self.registries }
+    }
+
+    pub fn listed<'b>(&self, listing_logic: &'b str) -> Wire<'b>
+    where
+        'a: 'b,
+    {
+        let past = eravon_literals::constants::generation_of_logic(self.chain_id, listing_logic).is_some_and(|g| g.is_past());
+        self.under(if past { listing_logic } else { self.logic })
+    }
+
     pub fn held(&self) -> Held {
         Held { t: self.t.clone(), table: self.table.clone(), chain_id: self.chain_id, logic: self.logic.to_string(), registries: self.registries.to_vec() }
     }

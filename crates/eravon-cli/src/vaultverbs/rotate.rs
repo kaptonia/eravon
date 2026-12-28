@@ -353,15 +353,81 @@ impl Trace {
     }
 }
 
+#[derive(Default)]
+struct Feet {
+    unread: Option<String>,
+}
+
+impl Feet {
+    fn miss(&mut self, what: &str, why: String) {
+        self.unread.get_or_insert_with(|| format!("{what}:{why}"));
+    }
+
+    fn none(&mut self, used: &str, what: &str, asked: Result<bool, String>) -> Option<Trace> {
+        match asked {
+            Ok(true) => return Some(Trace::Used(used.to_string())),
+            Ok(false) => {}
+            Err(why) => self.miss(what, why),
+        }
+        None
+    }
+
+    fn end(self) -> Trace {
+        self.unread.map_or(Trace::Unused, Trace::Unread)
+    }
+}
+
+fn said_by(f: impl Into<Fault>) -> String {
+    let f = f.into();
+    format!("{}:{}", f.name(), f.detail())
+}
+
+fn read_none<T>(w: &Wire, r: &a1::chain::Read<T>, there: bool, what: &str) -> Result<bool, String> {
+    if there {
+        return Ok(true);
+    }
+    r.to_act_on(&w.table, what).map(|()| false).map_err(said_by)
+}
+
+fn has_sent(w: &Wire, key: &str) -> Result<bool, String> {
+    let (n, r) = eravon_chain::sending::used_nonce(&w.t, &w.table, key).map_err(said_by)?;
+    read_none(w, &a1::chain::wrap((), &r), n > 0, "一笔交易也没发过")
+}
+
+fn has_entered(w: &Wire, key: &str) -> Result<bool, String> {
+    let r = a1::chain::entered(&w.t, &w.table, key).map_err(said_by)?;
+    read_none(w, &r, r.value, "换钥簿上没有它")
+}
+
+fn has_eth(w: &Wire, key: &str) -> Result<bool, String> {
+    let (wei, r) = eravon_chain::read::balance(&w.t, &w.table, key, "latest").map_err(said_by)?;
+    read_none(w, &a1::chain::wrap((), &r), !wei.trim_start_matches('0').is_empty(), "余额是 0")
+}
+
+fn has_coin(w: &Wire, token: &str, key: &str) -> Result<bool, String> {
+    let r = a1::chain::erc20_balance(&w.t, &w.table, token, key).map_err(said_by)?;
+    read_none(w, &r, r.value != [0u8; 32], "余额是 0")
+}
+
+fn has_cases(w: &Wire, key: &str, side: eravon_scan::scan::Side) -> Result<bool, String> {
+    let (got, r) = eravon_scan::scan::by_keys_said(&w.t, &w.table, &w.logic, side, &[key.to_string()], 0, eravon_chain::seam::Upto::Latest, &[]).map_err(said_by)?;
+    read_none(w, &a1::chain::wrap((), &r), !got.cases.is_empty(), "没有它的案")
+}
+
+fn has_live_cases(w: &Wire, data: &str, key: &str) -> Result<bool, String> {
+    if !in_flight(w, data, key).map_err(|f| f.detail())?.is_empty() {
+        return Ok(true);
+    }
+    let (_, r) = eravon_scan::scan::by_keys_said(&w.t, &w.table, &w.logic, eravon_scan::scan::Side::Seller, &[key.to_string()], 0, eravon_chain::seam::Upto::Latest, &[]).map_err(said_by)?;
+    read_none(w, &a1::chain::wrap((), &r), false, "没有它的案")
+}
+
 pub fn footprint(i: &In<'_>, key: &str) -> Trace {
-    let mut unread: Option<String> = None;
-    let mut miss = |what: &str, why: String| {
-        unread.get_or_insert_with(|| format!("{what}:{why}"));
-    };
+    let mut feet = Feet::default();
     match eravon_goods::goods::list(i.data, key, "") {
         Ok(rows) if rows.iter().any(|r| r.listed) => return Trace::Used("商品".into()),
         Ok(_) => {}
-        Err(e) => miss("商品", e.detail()),
+        Err(e) => feet.miss("商品", e.detail()),
     }
     let mut tokens: Vec<String> = Vec::new();
     match eravon_watch::order::all(i.data, key) {
@@ -372,39 +438,36 @@ pub fn footprint(i: &In<'_>, key: &str) -> Trace {
             }
             tokens.extend(orders.into_iter().map(|o| o.token.to_ascii_lowercase()).filter(|t| eravon_chain::seam::address_ok(t)));
         }
-        Err((n, d)) => miss("在案的单", format!("{n}:{d}")),
+        Err((n, d)) => feet.miss("在案的单", format!("{n}:{d}")),
     }
     match vault_of(i, key) {
         Trace::Unused => {}
-        Trace::Unread(why) => miss("本机", why),
+        Trace::Unread(why) => feet.miss("本机", why),
         used => return used,
     }
     let nets = nets_of(i.data, key);
     if nets.is_empty() {
-        miss("链", "没有一条链".into());
+        feet.miss("链", "没有一条链".into());
     }
     let rows = eravon_vault::tokens::current();
     for (chain, _) in nets {
         let w = match wire_on(i.reach, i.data, key, chain) {
             Ok(Some(w)) => w,
             Ok(None) => {
-                miss(&format!("链 {chain}"), "没有这条链的节点".into());
+                feet.miss(&format!("链 {chain}"), "没有这条链的节点".into());
                 continue;
             }
             Err(f) => {
-                miss(&format!("链 {chain}"), format!("{}:{}", f.name(), f.detail()));
+                feet.miss(&format!("链 {chain}"), format!("{}:{}", f.name(), f.detail()));
                 continue;
             }
         };
-        match a1::chain::entered(&w.t, &w.table, key) {
-            Ok(r) if r.value => return Trace::Used(format!("链 {chain} 换钥簿")),
-            Ok(_) => {}
-            Err(f) => miss(&format!("链 {chain} 换钥簿"), format!("{}:{}", f.name(), f.detail())),
-        }
-        match eravon_chain::read::balance(&w.t, &w.table, key, "latest") {
-            Ok(b) if !b.0.trim_start_matches('0').is_empty() => return Trace::Used(format!("链 {chain} 余额")),
-            Ok(_) => {}
-            Err(f) => miss(&format!("链 {chain} 余额"), format!("{}:{}", f.name(), f.detail())),
+        let mut none = |what: &str, asked: Result<bool, String>| {
+            let at = format!("链 {chain} {what}");
+            feet.none(&at, &at, asked)
+        };
+        if let Some(used) = none("换钥簿", has_entered(&w, key)).or_else(|| none("余额", has_eth(&w, key))) {
+            return used;
         }
         let mut coins: Vec<String> = eravon_vault::tokens::on_chain(&rows, chain).into_iter().map(|r| r.address.to_ascii_lowercase()).collect();
         for t in &tokens {
@@ -414,19 +477,15 @@ pub fn footprint(i: &In<'_>, key: &str) -> Trace {
         }
         a1::chain::ahead_erc20_balances(&w.t, &w.table, &coins.iter().map(|t| (t.clone(), key.to_string())).collect::<Vec<_>>());
         for t in &coins {
-            match a1::chain::erc20_balance(&w.t, &w.table, t, key) {
-                Ok(b) if b.value != [0u8; 32] => return Trace::Used(format!("链 {chain} 代币 {t}")),
-                Ok(_) => {}
-                Err(f) => miss(&format!("链 {chain} 代币 {t}"), format!("{}:{}", f.name(), f.detail())),
+            if let Some(used) = none(&format!("代币 {t}"), has_coin(&w, t, key)) {
+                return used;
             }
         }
-        match in_flight(&w, i.data, key) {
-            Ok(c) if !c.is_empty() => return Trace::Used(format!("链 {chain} 在途的单")),
-            Ok(_) => {}
-            Err(f) => miss(&format!("链 {chain} 在途的单"), f.detail()),
+        if let Some(used) = none("在途的单", has_live_cases(&w, i.data, key)) {
+            return used;
         }
     }
-    unread.map_or(Trace::Unused, Trace::Unread)
+    feet.end()
 }
 
 pub fn left_with_others(r: &eravon_store::record::Record) -> bool {
@@ -435,7 +494,7 @@ pub fn left_with_others(r: &eravon_store::record::Record) -> bool {
         K::Product => r.field(eravon_goods::goods::DRAFT) == Some("false"),
         K::TermsDocument | K::OfferSignature | K::Payload | K::Receipt | K::OrderFile | K::Dossier | K::DeliveryListing | K::TxReceipt | K::EvidenceOutbox => true,
         K::CasePost => !eravon_dispute::host::is_this_devices_own(&r.id),
-        K::Candidates | K::OrderLabel | K::NotificationRead => false,
+        K::Candidates | K::OrderLabel | K::NotificationRead | K::ShipTo => false,
     }
 }
 
@@ -536,23 +595,17 @@ const LIMITED: &str = "rate-limited";
 const RESTS_WAITED: u32 = 3;
 
 fn trace_on(w: &Wire, chain: u64, key: &str, side: eravon_scan::scan::Side) -> Trace {
-    let unread = |ask: &str, why: String| Trace::Unread(format!("链 {chain} {ask}:{why}"));
-    match patiently(|| eravon_chain::sending::pending_nonce(&w.t, &w.table, key).map_err(|f| format!("{}:{}", f.name(), f.detail()))) {
-        Ok((0, _)) => {}
-        Ok(_) => return Trace::Used(format!("链 {chain} 发过交易")),
-        Err(why) => return unread("发送序号", why),
+    let mut feet = Feet::default();
+    let asks: [(&str, &str, &dyn Fn() -> Result<bool, String>); 3] = [("发过交易", "发送序号", &|| has_sent(w, key)), ("换钥簿", "换钥簿", &|| has_entered(w, key)), ("有案", "订单", &|| has_cases(w, key, side))];
+    for (used, what, ask) in asks {
+        if let Some(used) = feet.none(&format!("链 {chain} {used}"), &format!("链 {chain} {what}"), patiently(ask)) {
+            return used;
+        }
+        if feet.unread.is_some() {
+            break;
+        }
     }
-    match patiently(|| a1::chain::entered(&w.t, &w.table, key).map_err(|f| format!("{}:{}", f.name(), f.detail()))) {
-        Ok(r) if r.value => return Trace::Used(format!("链 {chain} 换钥簿")),
-        Ok(_) => {}
-        Err(why) => return unread("换钥簿", why),
-    }
-    let cases = || eravon_scan::scan::by_keys(&w.t, &w.table, &w.logic, side, &[key.to_string()], 0, eravon_chain::seam::Upto::Latest, &[]).map_err(|f| format!("{}:{}", f.name(), f.detail()));
-    match patiently(cases) {
-        Ok(got) if got.cases.is_empty() => Trace::Unused,
-        Ok(_) => Trace::Used(format!("链 {chain} 有案")),
-        Err(why) => unread("订单", why),
-    }
+    feet.end()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -751,7 +804,7 @@ fn seat_list(i: &In<'_>, new: Option<&str>) -> R<Checklist> {
             }
         }
         if let Some(fund) = matches!(i.seat, Seat::Seller).then(|| vault_elsewhere(i)).flatten().filter(|_| matches!(seg, Seg::Open | Seg::Claim(_))) {
-            if a1::chain::funds(&w.t, &w.table, &w.logic, i.old, &fund).is_ok_and(|r| r.value) {
+            if vault_logics(&w, i).iter().any(|l| a1::chain::funds(&w.t, &w.table, l, i.old, &fund).is_ok_and(|r| r.value)) {
                 out.vaults.push((chain, fund));
             }
         }
@@ -835,7 +888,7 @@ fn buyer_items(i: &In<'_>, out: &mut Checklist) -> R<()> {
     for r in rows.into_iter().filter(|r| r.kind == eravon_store::record::Kind::OrderFile) {
         let Ok(b) = s.part(i.old, Box_::Packs, &r.id, "pack.json") else { continue };
         let Ok(pk) = eravon_link::pack::pack(&b) else { continue };
-        if !set.contains(&pk.listing.chain_id) || !pk.receipt.buyer_key.eq_ignore_ascii_case(i.old) || a1::chain::listing_payable(pk.listing.chain_id, &pk.listing.logic).is_err() {
+        if !set.contains(&pk.listing.chain_id) || !pk.receipt.buyer_key.eq_ignore_ascii_case(i.old) || k7::trial_logic(&pk.listing.logic) {
             continue;
         }
         let o = crate::shared::order_of(pk.listing.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev)?;
@@ -843,16 +896,22 @@ fn buyer_items(i: &In<'_>, out: &mut Checklist) -> R<()> {
         items.push((r.id.clone(), pk.listing.chain_id, d, pk.listing.token.clone()));
     }
     ahead_chains(i, &items.iter().map(|(_, c, d, tok)| (*c, d.instance.clone(), Some(tok.clone()))).collect::<Vec<_>>());
+    let mut unread: std::collections::BTreeMap<u64, (String, Vec<String>)> = std::collections::BTreeMap::new();
     for (id, chain, d, token) in items {
-        match paid_unopened(i, chain, &d.instance, &token) {
-            Some(true) => out.orders.push((id, chain, d.order_digest, i.seat)),
-            Some(false) => {
+        match budget(i, chain, &d.instance, &token) {
+            Ok(Budget::Paid) => out.orders.push((id, chain, d.order_digest, i.seat)),
+            Ok(Budget::Open) => {
                 out.case_chains.push((d.instance.clone(), chain));
                 out.cases.push(d.instance.clone());
             }
-            None => {}
+            Ok(Budget::Empty | Budget::Ended) => {}
+            Err((name, why)) => {
+                unread.entry(chain).or_insert((name, Vec::new())).1.push(format!("订单 {id} 付没付款、开没开案读不到,按可能已付列入重新登记:{why}"));
+                out.orders.push((id, chain, d.order_digest, i.seat));
+            }
         }
     }
+    out.cases_unread.extend(unread.into_iter().map(|(chain, (name, each))| (chain, name, each.join(";"), i.seat)));
     let owners = eravon_vault::keyset::buyer(i.s, i.old).map_err(|e| Fault::State(e.detail()))?.owners;
     let handed: Vec<_> = eravon_orders::table::hand_outs(i.data, &owners).map_err(|(n, d)| named(&n, d))?.into_iter().filter(|h| h.by.eq_ignore_ascii_case(i.old) && set.contains(&h.chain)).collect();
     ahead_chains(i, &handed.iter().map(|h| (h.chain, h.instance.clone(), None)).collect::<Vec<_>>());
@@ -885,14 +944,6 @@ fn case_ended(i: &In<'_>, chain: u64, instance: &str) -> bool {
     ended
 }
 
-fn paid_unopened(i: &In<'_>, chain: u64, instance: &str, token: &str) -> Option<bool> {
-    match budget(i, chain, instance, token)? {
-        Budget::Paid => Some(true),
-        Budget::Open => Some(false),
-        Budget::Empty | Budget::Ended => None,
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Budget {
     Empty,
@@ -901,16 +952,16 @@ enum Budget {
     Ended,
 }
 
-fn budget(i: &In<'_>, chain: u64, instance: &str, token: &str) -> Option<Budget> {
-    let w = wire_on(i.reach, i.data, &nodes_of(i), chain).ok()??;
-    if a1::chain::has_code(&w.t, &w.table, instance).ok()? {
-        let st = a1::chain::stage(&w.t, &w.table, instance).ok()?.value;
-        if st.case_id != [0u8; 32] {
-            return Some(if st.ended { Budget::Ended } else { Budget::Open });
-        }
-    }
-    let bal = a1::chain::erc20_balance(&w.t, &w.table, token, instance).ok()?.value;
-    Some(if bal == [0u8; 32] { Budget::Empty } else { Budget::Paid })
+fn budget(i: &In<'_>, chain: u64, instance: &str, token: &str) -> Result<Budget, eravon_watch::Why> {
+    use eravon_watch::poll::Budget as At;
+    let w = wire_on(i.reach, i.data, &nodes_of(i), chain).map_err(|f| (f.name().to_string(), f.detail()))?.ok_or_else(|| (E_ROTATE_NO_CHAIN.to_string(), "没有这条链的节点".to_string()))?;
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    Ok(match eravon_watch::poll::budget_at(&sw, instance, token, a1::chain::CaseOf::Itself, &k2::u256::U256::from_u64(1))? {
+        At::Opened(phase) if phase >= a1::precheck::PHASE_FIRST_TERMINAL => Budget::Ended,
+        At::Opened(_) => Budget::Open,
+        At::Holds(_) => Budget::Paid,
+        At::Lacks { .. } => Budget::Empty,
+    })
 }
 
 fn paid_versions(i: &In<'_>, set: &[u64]) -> R<Vec<(u64, [u8; 32])>> {
@@ -927,7 +978,7 @@ fn paid_versions(i: &In<'_>, set: &[u64]) -> R<Vec<(u64, [u8; 32])>> {
         }
     }
     ahead_chains(i, &items.iter().map(|(c, _, at, tok)| (*c, at.clone(), Some(tok.clone()))).collect::<Vec<_>>());
-    Ok(items.into_iter().filter(|(c, _, at, tok)| matches!(budget(i, *c, at, tok), None | Some(Budget::Paid))).map(|(c, h, ..)| (c, h)).collect())
+    Ok(items.into_iter().filter(|(c, _, at, tok)| matches!(budget(i, *c, at, tok), Err(_) | Ok(Budget::Paid))).map(|(c, h, ..)| (c, h)).collect())
 }
 
 fn seller_items(i: &In<'_>, out: &mut Checklist) -> R<()> {
@@ -1069,7 +1120,7 @@ fn sweep(w: &Wire, i: &In<'_>, (old, old_key): (&str, &[u8; 32]), new: &str, don
                 return Ok(Sweep::Short { balance: balance.to_dec(), fee });
             }
             let amount = balance.overflowing_sub(&kept).0.to_dec();
-            match send(w, &terms, old, old_key, &to, &amount) {
+            match send(w, &terms, i.data, old, old_key, &to, &amount) {
                 Ok(tx) => return Ok(Sweep::Moved { tx, amount }),
                 Err(e) if attempt + 1 < crate::former::TRIES && crate::former::short_of_fee(&e) => attempt += 1,
                 Err(e) => return Err(e),
@@ -1762,10 +1813,10 @@ mod tests {
     }
 }
 
-fn send(w: &Wire, o: &crate::send::Opts, from: &str, key: &[u8; 32], call: &a1::call::Call, value: &str) -> R<String> {
+fn send(w: &Wire, o: &crate::send::Opts, data: &str, from: &str, key: &[u8; 32], call: &a1::call::Call, value: &str) -> R<String> {
     let k = *key;
     let key_of = move || -> R<[u8; 32]> { Ok(k) };
-    let d = crate::send::deliver_key(&key_of, o, w, from, call, value).map_err(|f| fee_named(w, from, f))?;
+    let d = crate::send::deliver_key(&key_of, o, w, crate::send::Sender { data, who: from }, call, value).map_err(|f| fee_named(w, from, f))?;
     match d.receipt {
         Ok(Some(r)) if r.status == 1 => Ok(d.tx_hash),
         Ok(Some(_)) => Err(Fault::Reverted { tx_hash: d.tx_hash }),
@@ -1794,7 +1845,7 @@ pub fn fee_whose(detail: &str) -> Option<(Option<Seat>, String, String)> {
     Some((BOTH_SEATS.into_iter().find(|s| s.word() == seat), key.to_string(), rest.to_string()))
 }
 
-fn paid_by_old(w: &Wire, o: &crate::send::Opts, (old, old_key): (&str, &[u8; 32]), (new, new_key): (&str, &[u8; 32]), call: &a1::call::Call, sent: &mut Vec<(&'static str, u64, String)>) -> R<String> {
+fn paid_by_old(w: &Wire, o: &crate::send::Opts, data: &str, (old, old_key): (&str, &[u8; 32]), (new, new_key): (&str, &[u8; 32]), call: &a1::call::Call, sent: &mut Vec<(&'static str, u64, String)>) -> R<String> {
     let mut last = None;
     for _ in 0..FEE_TOPS {
         let (terms, most) = crate::send::pinned(o, w, new, call)?;
@@ -1804,9 +1855,9 @@ fn paid_by_old(w: &Wire, o: &crate::send::Opts, (old, old_key): (&str, &[u8; 32]
             let room = terms.l1_fee.as_deref().and_then(k2::u256::U256::from_dec).unwrap_or(k2::u256::U256::ZERO);
             let lack = need.overflowing_sub(&have).0.overflowing_add(&room).0;
             let to = a1::call::Call { to: new.to_string(), data: Vec::new() };
-            sent.push(("fee", w.chain_id, send(w, o, old, old_key, &to, &lack.to_dec())?));
+            sent.push(("fee", w.chain_id, send(w, o, data, old, old_key, &to, &lack.to_dec())?));
         }
-        match send(w, &terms, new, new_key, call, "0") {
+        match send(w, &terms, data, new, new_key, call, "0") {
             Err(Fault::Down { token, why, .. }) if token == E_ROTATE_FEE => last = Some(named(E_ROTATE_FEE, why)),
             got => return got,
         }
@@ -2161,13 +2212,13 @@ fn continue_chains(i: &In<'_>, new: &str, writer: &str, done: &mut Done) -> Vec<
                     if a1::chain::entered(&w.t, &w.table, new)?.value {
                         return Err(named(E_ROTATE_ENTERED, format!("新钥 {new} 在链 {} 的换钥簿上已经有记录,不能被声明", c.chain)));
                     }
-                    done.sent.push(("declare", c.chain, send(&w, &i.reach.opts, i.old, &old_key, &a1::call::declare(&to)?, "0")?));
+                    done.sent.push(("declare", c.chain, send(&w, &i.reach.opts, i.data, i.old, &old_key, &a1::call::declare(&to)?, "0")?));
                 }
                 at.seg = seg_of(&w, i.old, Some(new));
                 if matches!(at.seg, Seg::Claim(_)) {
                     stage = STEP_ACCEDE;
                     let accede = a1::call::accede(i.old)?;
-                    let tx = paid_by_old(&w, &i.reach.opts, (i.old, &old_key), (new, &new_key), &accede, &mut done.sent)?;
+                    let tx = paid_by_old(&w, &i.reach.opts, i.data, (i.old, &old_key), (new, &new_key), &accede, &mut done.sent)?;
                     done.sent.push(("accede", c.chain, tx));
                     at.seg = seg_of(&w, i.old, Some(new));
                     if at.seg != Seg::Confirmed {
@@ -2261,11 +2312,34 @@ fn vault_elsewhere(i: &In<'_>) -> Option<String> {
     eravon_goods::fund::elsewhere(i.data, i.old).filter(|fund| i.s.key_for(fund).is_err())
 }
 
+fn vault_logics(w: &Wire, i: &In<'_>) -> Vec<String> {
+    use eravon_watch::order::State as S;
+    let open: Vec<String> = eravon_watch::order::all(i.data, i.old)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|o| !matches!(o.state, S::Cancelled | S::Expired | S::Revoked | S::Deployed))
+        .filter_map(|o| k2::doc::terms(&eravon_watch::order::part(i.data, i.old, &o.id, &eravon_watch::order::part_terms()).ok()?).ok())
+        .filter(|t| t.chain_id == w.chain_id)
+        .map(|t| t.logic.to_ascii_lowercase())
+        .collect();
+    let past = k7::past_rows(w.chain_id).iter().filter(|r| r.shape.reads_as_current()).map(|r| r.logic.to_ascii_lowercase()).filter(|l| open.contains(l));
+    std::iter::once(w.logic.clone()).chain(past).collect()
+}
+
 fn allowance_again(w: &Wire, i: &In<'_>, new: &str, done: &mut Done) {
     let tokens: Vec<String> = eravon_vault::tokens::on_chain(&eravon_vault::tokens::list(i.data), w.chain_id).into_iter().map(|r| r.address.to_ascii_lowercase()).collect();
-    let given = |who: &str, token: &str| a1::chain::erc20_allowance(&w.t, &w.table, token, who, &w.logic).map(|r| r.value != [0u8; 32]);
+    let on = |who: &str, token: &str, logic: &str| a1::chain::erc20_allowance(&w.t, &w.table, token, who, logic).map(|r| r.value != [0u8; 32]);
+    let past: Vec<&str> = k7::past_rows(w.chain_id).iter().filter(|r| r.shape.reads_as_current()).map(|r| r.logic).collect();
+    let had = |token: &str| -> Result<bool, a1::fault::Fault> {
+        for logic in std::iter::once(w.logic.as_str()).chain(past.iter().copied()) {
+            if on(i.old, token, logic)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
     for token in tokens {
-        match given(i.old, &token).and_then(|had| Ok(had && !given(new, &token)?)) {
+        match had(&token).and_then(|h| Ok(h && !on(new, &token, &w.logic)?)) {
             Ok(true) => done.allowance_gone.push((w.chain_id, token)),
             Ok(false) => {}
             Err(_) => {
@@ -2288,26 +2362,32 @@ fn fund_new(w: &Wire, i: &In<'_>, new: &str, done: &mut Done) {
     if fund.is_empty() || fund.eq_ignore_ascii_case(new) {
         return;
     }
+    for logic in vault_logics(w, i) {
+        fund_on(w, i, new, &fund, &logic, done);
+    }
+}
+
+fn fund_on(w: &Wire, i: &In<'_>, new: &str, fund: &str, logic: &str, done: &mut Done) {
     let got = (|| -> R<Option<String>> {
-        let old_bound = fund.eq_ignore_ascii_case(i.old) || a1::chain::funds(&w.t, &w.table, &w.logic, i.old, &fund)?.value;
-        if !old_bound || a1::chain::funds(&w.t, &w.table, &w.logic, new, &fund)?.value {
+        let old_bound = fund.eq_ignore_ascii_case(i.old) || a1::chain::funds(&w.t, &w.table, logic, i.old, fund)?.value;
+        if !old_bound || a1::chain::funds(&w.t, &w.table, logic, new, fund)?.value {
             return Ok(None);
         }
-        let call = a1::call::accept_funding(&w.logic, new)?;
-        let Ok(fund_key) = i.s.key_for(&fund) else {
+        let call = a1::call::accept_funding(logic, new)?;
+        let Ok(fund_key) = i.s.key_for(fund) else {
             done.funds.push((w.chain_id, fund.to_ascii_lowercase(), call));
             return Ok(None);
         };
         if fund.eq_ignore_ascii_case(i.old) {
-            return Ok(Some(send(w, &i.reach.opts, &fund, &fund_key, &call, "0")?));
+            return Ok(Some(send(w, &i.reach.opts, i.data, fund, &fund_key, &call, "0")?));
         }
         let old_key = i.s.key_for(i.old).map_err(|e| Fault::State(e.detail()))?;
-        Ok(Some(paid_by_old(w, &i.reach.opts, (i.old, &old_key), (&fund, &fund_key), &call, &mut done.sent)?))
+        Ok(Some(paid_by_old(w, &i.reach.opts, i.data, (i.old, &old_key), (fund, &fund_key), &call, &mut done.sent)?))
     })();
     match got {
         Ok(Some(tx)) => done.sent.push(("acceptFunding", w.chain_id, tx)),
         Ok(None) => {}
-        Err(f) => done.left.push(Left::of(&fund, Some(w.chain_id), &f)),
+        Err(f) => done.left.push(Left::of(fund, Some(w.chain_id), &f)),
     }
 }
 
@@ -2353,6 +2433,17 @@ fn plan_kept(i: &In<'_>, new: &str, plan: &[eravon_store::settings::HandOn], voi
 
 type Rows = Vec<eravon_store::settings::HandOn>;
 
+fn made_by(i: &In<'_>, kind: &str, id: &str, digest: &[u8; 32]) -> Option<String> {
+    use eravon_store::settings::hand_on;
+    if kind == hand_on::ORDER {
+        let s = eravon_vault::store::open_read(i.data).ok()?;
+        return Some(eravon_link::pack::pack(&s.part(i.old, Box_::Packs, id, "pack.json").ok()?).ok()?.listing.logic.to_ascii_lowercase());
+    }
+    let signed = |t: &k2::doc::Terms| (0..(t.judges.len() + t.guilds.len()) as u64).any(|c| k2::derive::offer_digest_at(t, c).is_ok_and(|d| d == *digest));
+    let versions = eravon_goods::goods::relist::versions(i.data, i.old, id).ok()?;
+    versions.iter().filter_map(|v| k2::doc::terms(&v.terms).ok()).find(signed).map(|t| t.logic.to_ascii_lowercase())
+}
+
 fn plan_rows(i: &In<'_>, list: &Checklist, chain: u64, on: &[eravon_store::settings::HandOn]) -> (Rows, Rows, Vec<String>) {
     use eravon_store::settings::{hand_on, HandOn};
     let chosen = |id: &str| i.let_expire.iter().any(|x| x == id);
@@ -2363,9 +2454,9 @@ fn plan_rows(i: &In<'_>, list: &Checklist, chain: u64, on: &[eravon_store::setti
         if chosen(id) {
             used.push(id.clone());
         }
-        plan.push(item(hand_on::ORDER, id, d, "", if chosen(id) { hand_on::EXPIRE } else { hand_on::REGISTER }));
+        plan.push(item(hand_on::ORDER, id, d, &made_by(i, hand_on::ORDER, id, d).unwrap_or_default(), if chosen(id) { hand_on::EXPIRE } else { hand_on::REGISTER }));
     }
-    let goods: Rows = list.offers.iter().filter(|x| x.1 == chain).map(|(id, _, d, _)| item(hand_on::OFFER, id, d, "", hand_on::REGISTER)).chain(list.terms.iter().filter(|x| x.1 == chain).map(|(id, _, h, logic, _)| item(hand_on::TERMS, id, h, logic, hand_on::REVOKE))).collect();
+    let goods: Rows = list.offers.iter().filter(|x| x.1 == chain).map(|(id, _, d, _)| item(hand_on::OFFER, id, d, &made_by(i, hand_on::OFFER, id, d).unwrap_or_default(), hand_on::REGISTER)).chain(list.terms.iter().filter(|x| x.1 == chain).map(|(id, _, h, logic, _)| item(hand_on::TERMS, id, h, logic, hand_on::REVOKE))).collect();
     let judged = |id: &str| goods.iter().any(|g| g.id == id) || list.kept.iter().any(|x| x.1 == chain && x.0 == id);
     let void: Rows = on.iter().filter(|h| h.kind != hand_on::ORDER && !h.landed && judged(&h.id) && !goods.contains(h)).cloned().collect();
     plan.extend(goods.into_iter().filter(|g| !on.contains(g)));
@@ -2431,13 +2522,17 @@ fn register(w: &Wire, i: &In<'_>, list: &Checklist, (new, new_key): (&str, &[u8;
                     return Ok(String::new());
                 }
                 let call = a1::call::revoke(&h.logic, i.old, &digest)?;
-                return paid_by_old(w, &i.reach.opts, (i.old, old_key), (new, new_key), &call, &mut done.sent);
+                return paid_by_old(w, &i.reach.opts, i.data, (i.old, old_key), (new, new_key), &call, &mut done.sent);
             }
-            if a1::consent::registered(&w.t, &w.table, &w.logic, i.old, &digest).state == a1::consent::Registration::Held {
+            let logic = match h.logic.is_empty() {
+                true => made_by(i, &h.kind, &h.id, &digest).ok_or_else(|| named(E_ROTATE_RECORD, "本机记录里没写这一项签在哪一份合约上,按单与商品也查不到;没有登记".to_string()))?,
+                false => h.logic.clone(),
+            };
+            if a1::consent::registered(&w.t, &w.table, &logic, i.old, &digest).state == a1::consent::Registration::Held {
                 return Ok(String::new());
             }
-            let call = a1::call::consent(&w.logic, i.old, &digest)?;
-            paid_by_old(w, &i.reach.opts, (i.old, old_key), (new, new_key), &call, &mut done.sent)
+            let call = a1::call::consent(&logic, i.old, &digest)?;
+            paid_by_old(w, &i.reach.opts, i.data, (i.old, old_key), (new, new_key), &call, &mut done.sent)
         })();
         match got {
             Ok(tx) => {

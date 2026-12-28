@@ -50,14 +50,14 @@ pub(super) fn open_case(w: &eravon_cli::shared::Wire, b: &act::By<'_>, r: &BRow)
     key_party(r).map_err(|note| Fault::new(E_READONLY, note))?;
     let pk = eravon_link::pack::pack(r.pack.as_ref().ok_or_else(|| Fault::new("E_P6_NO_PACK", crate::house::i18n::t(crate::house::i18n::Key::BoTermsMissing)))?)?;
     let (p, rc) = (&pk.listing, &pk.receipt);
-    eravon_standard::chain::listing_payable(p.chain_id, &p.logic)?;
+    eravon_cli::buyer::order_payable(w, b.s.data(), b.me, p, &r.row.instance, &rc.prev)?;
     let o = eravon_cli::shared::order_of(p.terms_text.as_bytes(), rc.candidate, &rc.buyer_key, &rc.buyer_payout, rc.open_by, &rc.prev)?;
     let n = rc.candidate as usize;
     let sig_seller = eravon_standard::order::bytes_of("sigSeller", p.candidate_sig(n)).unwrap_or_default();
     let sig_buyer = eravon_watch::poll::sig_bytes(&rc.sig).map_err(|(n, d)| Fault::new(n, d))?;
     let guild = n.checked_sub(p.judges.len()).and_then(|g| p.guilds.get(g)).map(|g| (g.address.to_ascii_lowercase(), rc.seq.unwrap_or(0)));
     let now = eravon_standard::precheck::chain_now(&w.t, &w.table)?;
-    let opened = match eravon_cli::seller::open_calls(&eravon_cli::seller::OpenIn { w, o: &o, sig_seller: &sig_seller, sig_buyer: &sig_buyer, from: b.me, guild: guild.as_ref().map(|(g, s)| (g.as_str(), *s)), now }) {
+    let opened = match eravon_cli::seller::open_calls(&eravon_cli::seller::OpenIn { w, logic: &p.logic, o: &o, sig_seller: &sig_seller, sig_buyer: &sig_buyer, from: b.me, guild: guild.as_ref().map(|(g, s)| (g.as_str(), *s)), now }) {
         Ok(x) => x,
         Err(eravon_cli::fault::Fault::Down { token, .. }) if token == eravon_cli::seller::E_OPEN_OPENED => return Ok(String::new()),
         Err(e) => return Err(match eravon_cli::buyer::deposit_short_of(&e) {
@@ -195,8 +195,8 @@ impl BOrders {
     pub fn plan(&self, data: &str, a: &str, text: &str) -> Result<(), Said> {
         let o = self.open.as_ref().ok_or_else(|| Said::bad("E_P5_NONE", crate::house::i18n::t(crate::house::i18n::Key::BoOpenFirst)))?;
         if let Some(r) = self.find(&o.instance) {
-            eravon_standard::chain::past_gate(r.row.past).map_err(|f| Said::bad(&f.name(), f.detail()))?;
-            if r.row.past && eravon_after::act::PAST_LACKS_ACTS.contains(&act_of(a)) {
+            eravon_standard::chain::past_gate(&r.row.logic).map_err(|f| Said::bad(&f.name(), f.detail()))?;
+            if r.row.trial() && eravon_after::act::PAST_LACKS_ACTS.contains(&act_of(a)) {
                 return Err(Said::bad(eravon_after::act::PAST_LACKS, crate::house::i18n::t(crate::house::i18n::Key::ErrEP6PASTLACKS)));
             }
         }
@@ -243,7 +243,7 @@ impl BOrders {
                 && eravon_orders::table::reread(data, &owner, eravon_scan::scan::Side::Buyer, &crate::house::orders::sw(&w), &mut r.row).is_ok()
             {
                 let at = eravon_standard::precheck::chain_now(&w.t, &w.table).ok();
-                r.budget = budget_of(&w, r, at);
+                r.budget = budget_of(&w, data, r, at);
             }
         }
         self.reopen(data, me);
@@ -311,7 +311,7 @@ impl BOrders {
             let (p, n) = (&pk.listing, taken.candidate);
             let c = eravon_pay::check::Chain::of(data, me, p.chain_id, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
             let mut took = Some(taken.clone());
-            let paid = eravon_pay::pay::pay(&eravon_pay::pay::PayIn { c: &c, s, link: &[], listing: &[], p, candidate: n, payout: &taken.payout, writer: crate::house::seam::WRITER, attachments: &[], stop: &stop, at: &|_| {}, taken: Some(&taken), back: None }, &mut took).map_err(|f| Said::bad(&f.token, f.detail))?;
+            let paid = eravon_pay::pay::pay(&eravon_pay::pay::PayIn { c: &c, s, link: &[], listing: &[], p, candidate: n, payout: &taken.payout, writer: crate::house::seam::WRITER, attachments: &[], stop: &stop, at: &|_| {}, taken: Some(&taken), back: None, ship: None }, &mut took).map_err(|f| Said::bad(&f.token, f.detail))?;
             let mut v = crate::house::paylink::paid_view(paid);
             v.receipt = r.receipt.clone().unwrap_or_default();
             Ok((paid_said(&v, &r), crate::house::paylink::receipt_pops(&v, false)))
@@ -486,7 +486,7 @@ impl BOrders {
             let opts = eravon_cli::send::Opts::default();
             let still = || t.live();
             let mut send = crate::house::post::evidence::buyer_sender(&k, w, me, &key, &opts, &tag, &still);
-            let lodge = eravon_cli::shared::Lodge { who: me, instance: &c.instance, case_id, ev: &ev, messages };
+            let lodge = eravon_cli::shared::Lodge { who: me, instance: &c.instance, case_id, ev: &ev, messages, held: None };
             let out = eravon_cli::shared::evidence_commit(&ctx, &flags, w, &lodge, eravon_cli::shared::Via::Given(&mut send)).map_err(|f| {
                 let (n, d) = crate::house::post::evidence::named(&f);
                 if n == eravon_cli::shared::E_LOCAL_AFTER_SEND {

@@ -26,6 +26,9 @@ mod bundle;
 mod autodeliver;
 mod relist;
 pub(super) mod addrbook;
+mod shipto;
+#[cfg(test)]
+mod shipto_live;
 mod cands;
 mod payways;
 mod seller_wallet;
@@ -580,6 +583,7 @@ impl Win {
         self.time_ask_modal(ctx);
         self.web_modal(ctx);
         self.receipt_modal(ctx);
+        self.step_gas_modal(ctx);
     }
 
     fn door_ask_modal(&mut self, ctx: &egui::Context) {
@@ -596,7 +600,13 @@ impl Win {
             return self.consent_approve(ctx, &l, &h);
         }
         let flags = q.args.iter().map(|(k, v)| format!("--{k} {v}")).collect::<Vec<_>>().join("\n");
-        let message = q.verb.ends_with("-message-send") || q.verb.ends_with("-message-send-file");
+        let mut args = q.args.clone();
+        let ship = q.verb.ends_with("-shipto-send");
+        if ship {
+            args.extend(crate::house::post::ship::preview(&self.shell.desk.data, &self.shell.desk.addr, &q.args).map(|text| ("text".to_string(), text)));
+            args.push(("hidden".to_string(), "true".to_string()));
+        }
+        let message = ship || q.verb.ends_with("-message-send") || q.verb.ends_with("-message-send-file");
         let about = crate::house::approve::awaiting_about(&self.shell).to_vec();
         let judge_named = {
             let arg = |k: &str| q.args.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
@@ -611,7 +621,7 @@ impl Win {
             Self::sheet_head(ui, &t(crate::house::i18n::Key::DoorAskTitle), &if message { t(crate::house::i18n::Key::MsgAgentSub) } else { String::new() });
             let mut rows: Vec<(String, Val)> = vec![(t(crate::house::i18n::Key::DoorAskVerb), if message { Val::text(t(crate::house::i18n::Key::MsgAgentVerb)) } else { whole_val(ui, &q.verb) })];
             if message {
-                rows = crate::house::post::words::agent_rows(&q.args, &about, judge_named.as_deref()).into_iter().map(|(k, v, mono)| (k, if mono { Val::mono(v) } else { Val::text(v) })).collect();
+                rows = crate::house::post::words::agent_rows(&args, &about, judge_named.as_deref()).into_iter().map(|(k, v, mono)| (k, if mono { Val::mono(v) } else { Val::text(v) })).collect();
             } else {
                 let card = crate::house::shown::swap::card_rows(&self.shell, crate::lang::lang(), &q.verb, &q.args);
                 let none = card.is_empty();

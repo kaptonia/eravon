@@ -8,7 +8,10 @@ pub(super) fn action_with(c: &Ctx, f: &Flags, a: a1::call::Action, evidence: Opt
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
-    a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic, match &a {
+        a1::call::Action::Commit { case_id, .. } | a1::call::Action::Advance { case_id, .. } => a1::chain::CaseOf::Id(case_id),
+        _ => a1::chain::CaseOf::Itself,
+    })?;
     let call = a.call(&instance)?;
     if let Some(path) = exporting(f) {
         let case = match &a {
@@ -249,8 +252,8 @@ pub(super) fn settle_offer(c: &Ctx, f: &Flags) -> R<Out> {
         };
         let answer = company_export(c, f, &who, &path, |w, co| {
             let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-            let g = eravon_watch::poll::generation_at(&sw, &c.data, &who, &instance, found.as_ref()).map_err(s4)?;
-            a1::chain::past_gate(g.is_past())?;
+            let g = eravon_watch::poll::generation_at(&sw, &c.data, &who, &instance, &case, found.as_ref()).map_err(s4)?;
+            a1::chain::past_gate(g.row().logic)?;
             let logic = g.row().logic.to_string();
             let (p, _) = eravon_dispute::company::settle(chain_id, &logic, &co.address, &instance, &case, buyer_bps, expiry).map_err(s6)?;
             Ok(crate::company::Export::of(p))
@@ -272,7 +275,7 @@ pub(super) fn settle_offer(c: &Ctx, f: &Flags) -> R<Out> {
         let w = shared::wire(f, c, Some(&who))?;
         let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
         let o = order_at(c, &who, &instance, None, &f.opt("--case").unwrap_or_default())?;
-        a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic)?;
+        a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic, a1::chain::CaseOf::Text(&o.case_id))?;
         eravon_dispute::settle::full_is_refund(&sw, &o, buyer_bps).map_err(s6)?;
     }
     let of = eravon_dispute::settle::offer(&sign, chain_id, &instance, buyer_bps, expiry).map_err(s6)?;
@@ -319,7 +322,7 @@ pub(super) fn confirm_bysig(c: &Ctx, f: &Flags) -> R<Out> {
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let others = eravon_dispute::settle::others(&c.data, &who).map_err(s6)?;
     eravon_dispute::settle::check_pasted(&sw, &instance, eravon_dispute::settle::Paste::Confirm, &sig, &others).map_err(s6)?;
-    a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic, a1::chain::CaseOf::Itself)?;
     let call = a1::call::BySig::Confirm { sig: a1::order::bytes_of("--sig", &sig)? }.call(&instance)?;
     let mut rows = vec![("action", Out::S("confirmBySig".into())), ("instance", Out::S(instance))];
     rows.extend(shared::deliver_rows(c, f, &w, &who, &call, "0")?);
@@ -351,7 +354,7 @@ fn commit_built(c: &Ctx, f: &Flags, case_id: [u8; 32]) -> R<Out> {
         m.extend(shared::evidence_rows(&ev));
         return Ok(Out::O(m));
     }
-    shared::evidence_commit(c, f, &w, &shared::Lodge { who: &who, instance: &instance, case_id, ev: &ev, messages: 0 }, shared::Via::Cli)
+    shared::evidence_commit(c, f, &w, &shared::Lodge { who: &who, instance: &instance, case_id, ev: &ev, messages: 0, held: None }, shared::Via::Cli)
 }
 
 pub(crate) fn commit_lodged(c: &Ctx, f: &Flags, w: &shared::Wire, l: &shared::Lodge<'_>, held: eravon_dispute::seal::Held) -> R<Out> {
@@ -363,7 +366,9 @@ pub(crate) fn commit_lodged(c: &Ctx, f: &Flags, w: &shared::Wire, l: &shared::Lo
     let mut rows = vec![("action", Out::S("commit".into())), ("instance", Out::S(l.instance.to_string()))];
     let tx = r.as_ref().ok().cloned();
     rows.extend(post.finish("S6", r)?);
-    rows.push(shared::evidence_staged(c, f, w, l, tx.as_deref(), &Ok(held)));
+    if let Some(tx) = &tx {
+        rows.push(shared::evidence_staged(c, f, w, l, tx, &Ok(held)));
+    }
     rows.extend(shared::evidence_rows(l.ev));
     rows.extend(w.rows());
     Ok(shared::staged_answer("S6", rows))

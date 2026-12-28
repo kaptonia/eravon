@@ -1,4 +1,4 @@
-use super::bench::{address, alone, Bench, CASE_ID, INSTANCE, NOW, SELLER};
+use super::bench::{address, alone, Bench, CASE_ID, case_at, NOW, SELLER};
 use super::bench_chain::stub::{Parties, Stub};
 use super::bench_live::FLAG;
 use super::evidence::{asked, run};
@@ -26,7 +26,7 @@ impl Desk {
         let other = address(&SELLER);
         let case_id = eravon_standard::order::b32_of("case", &format!("0x{:0>64}", CASE_ID.trim_start_matches("0x"))).expect("a case id");
         let (seller, buyer) = if seat == Seat::Buyer { (other, b.me.clone()) } else { (b.me.clone(), other) };
-        let chain = Stub::start(Parties { seller: seller.clone(), buyer: buyer.clone(), sender: b.me.clone(), instance: INSTANCE.into(), case_id });
+        let chain = Stub::start(Parties { seller: seller.clone(), buyer: buyer.clone(), sender: b.me.clone(), instance: case_at().into(), case_id });
         eravon_vault::store::found_home(&b.data, &b.me, 1, false).expect("the home stands on chain 1");
         eravon_vault::store::write_endpoints(&b.data, &b.me, std::slice::from_ref(&chain.url)).expect("the stub is the node");
         eravon_vault::store::change_home(&b.data, &b.me, |s| {
@@ -38,12 +38,11 @@ impl Desk {
         .expect("no log index here");
         let facts = super::facts::CaseFacts {
             chain: 1,
-            venue: INSTANCE.into(),
+            venue: case_at().into(),
             case_id: format!("0x{:0>64}", CASE_ID.trim_start_matches("0x")),
             roles: "buyer,seller".into(),
             parties: vec![buyer.clone(), seller.clone()],
-            seats: vec![(b.chain.judge.clone(), eravon_casepost::member::SEATED)],
-            accepted: 0,
+            seats: vec![eravon_casepost::member::SeatRead { judge: b.chain.judge.clone(), state: eravon_casepost::member::SEATED, accepted: 0 }],
             current: vec![(buyer.clone(), buyer), (seller.clone(), seller)],
             phase: 3,
             events: Vec::new(),
@@ -62,7 +61,7 @@ impl Desk {
 
     fn give(&self, now: u64, ids: &[&str], more: &[(&str, &str)]) -> Result<Out, String> {
         let joined = ids.join(",");
-        let mut args = vec![("instance", INSTANCE), ("messages", joined.as_str()), ("wait", "1")];
+        let mut args = vec![("instance", case_at()), ("messages", joined.as_str()), ("wait", "1")];
         args.extend_from_slice(more);
         let q = asked(&Act::with(Action::MsgEvidence, &args)).expect("asked");
         let x = super::page::Ask { s: self.b.session.fork().expect("open"), data: self.b.data.clone(), me: self.b.me.clone(), seat: self.seat, now, one_act: true, live: false, pulled_once: std::sync::OnceLock::new() };
@@ -77,6 +76,21 @@ impl Desk {
         let sent = self.chain.sent();
         let one = self.lodge(now, ids);
         assert_eq!((super::rows::flag(&one, "ok"), super::rows::flag(&one, "already"), self.chain.sent()), (true, false, sent + 1), "{}", said(&one));
+        one
+    }
+
+    fn first_as_before(&self, now: u64, ids: &[&str]) -> Out {
+        use eravon_casepost::host::{Shelf, Store};
+        let out = self.b.root.join(format!("as-before-{now}"));
+        std::fs::create_dir_all(&out).expect("a folder");
+        let one = self.give(now, ids, &[("send", "true"), ("out", &out.display().to_string())]).expect("submitted");
+        let folder = crate::house::seam::evidence_dir(&self.b.data, 1, case_at(), &text(&one, "manifest"));
+        std::fs::create_dir_all(std::path::Path::new(&folder).parent().expect("a place")).expect("the folder of folders");
+        std::fs::rename(text(&one, "out"), &folder).expect("laid out as an earlier version kept it");
+        let st = eravon_dispute::host::Kept { data: &self.b.data, writer: "t", now };
+        for n in st.names(&self.b.me, Shelf::Post).expect("named").into_iter().filter(|n| n.starts_with("facts-paper-")) {
+            st.delete(&self.b.me, Shelf::Post, &n).expect("no sealed copy, as before");
+        }
         one
     }
 
@@ -261,7 +275,7 @@ fn four_copies_of_one_group_left_by_an_earlier_version_are_answered_with_the_fir
     }
     let d = Desk::new("four", Seat::Buyer);
     let id = d.say("交付包缺授权书");
-    let one = d.first(NOW + 10, &[&id]);
+    let one = d.first_as_before(NOW + 10, &[&id]);
     let root = std::path::Path::new(&d.b.data).join("evidence");
     let aside = d.b.root.join("aside");
     for (i, at) in [NOW + 40, NOW + 70, NOW + 90].into_iter().enumerate() {
@@ -270,7 +284,7 @@ fn four_copies_of_one_group_left_by_an_earlier_version_are_answered_with_the_fir
             std::fs::rename(e.path(), aside.join(e.file_name())).expect("set aside");
         }
         d.resign(at);
-        let other = d.first(at + 1, &[&id]);
+        let other = d.first_as_before(at + 1, &[&id]);
         assert_ne!(text(&other, "manifest"), text(&one, "manifest"), "copy {i} is another package");
     }
     for e in std::fs::read_dir(&aside).expect("aside").flatten() {
@@ -287,10 +301,19 @@ fn a_kept_copy_changed_after_it_went_on_chain_is_refused_by_name_and_nothing_is_
     }
     let d = Desk::new("changed", Seat::Buyer);
     let id = d.say("交付包缺授权书");
-    let one = d.first(NOW + 10, &[&id]);
-    std::fs::write(std::path::Path::new(&text(&one, "folder")).join("extra.txt"), b"more").expect("another file in the folder");
-    let why = d.give(NOW + 20, &[&id], &[("send", "true")]).expect_err("refused");
-    assert!(why.starts_with("E_EVIDENCE_CHANGED: ") && why.contains(&text(&one, "txHash")) && d.chain.sent() == 1, "victim: a party who pays again because the copy on this machine was changed: {why}");
+    let one = d.first_as_before(NOW + 10, &[&id]);
+    let folder = crate::house::seam::evidence_dir(&d.b.data, 1, case_at(), &text(&one, "manifest"));
+    std::fs::write(std::path::Path::new(&folder).join("extra.txt"), b"more").expect("another file in the folder");
+    let refused = |now: u64| {
+        let why = d.give(now, &[&id], &[("send", "true")]).expect_err("refused");
+        assert!(why.starts_with("E_EVIDENCE_CHANGED: ") && why.contains(&text(&one, "txHash")) && d.chain.sent() == 1, "victim: a party who pays again because the copy on this machine was changed: {why}");
+    };
+    refused(NOW + 20);
+    let mut files: Vec<(String, Vec<u8>)> = vec![("transcript.html".into(), std::fs::read(std::path::Path::new(&folder).join("transcript.html")).expect("the transcript"))];
+    std::fs::remove_dir_all(&folder).expect("the folder of the earlier version gone");
+    files.push(("extra.txt".into(), b"more".to_vec()));
+    eravon_dispute::papers::keep(&d.b.data, "t", NOW + 30, &d.b.me, 1, case_at(), &text(&one, "manifest"), &files).expect("a sealed copy that is not the one sent");
+    refused(NOW + 40);
 }
 
 #[test]
@@ -333,4 +356,35 @@ fn a_seller_whose_key_was_handed_on_is_answered_with_what_the_earlier_key_submit
     eravon_vault::store::change_identity(&d.b.data, &next, |t| t.take_over(&earlier, &carried)).expect("the record taken over");
     d.b.me = next;
     d.again(NOW + 50, &[&id], &one, "after the key was handed on");
+}
+
+#[test]
+fn the_files_of_the_other_party_in_the_copy_put_out_are_marked_as_from_outside_and_the_one_kept_here_is_sealed() {
+    if !alone("house::post::evidence_live::the_files_of_the_other_party_in_the_copy_put_out_are_marked_as_from_outside_and_the_one_kept_here_is_sealed", FLAG) {
+        return;
+    }
+    let d = Desk::new("outside", Seat::Buyer);
+    let sent = post::send(&d.b.seller, &d.b.seller.me, &d.b.seller.case(), "all", "装这个", Some(("setup.command".into(), b"#!/bin/sh\n".to_vec()))).expect("the seller sends a file");
+    d.b.pull_here();
+    let out = d.b.root.join("put-out");
+    std::fs::create_dir_all(&out).expect("a folder");
+    let one = d.give(NOW, &[&sent.id], &[("send", "true"), ("out", &out.display().to_string())]).expect("submitted");
+    let folder = text(&one, "out");
+    let all: Vec<_> = std::fs::read_dir(&folder).expect("the folder reads").flatten().map(|e| e.path()).collect();
+    assert!(all.iter().any(|p| p.to_string_lossy().ends_with("setup.command")), "{all:?}");
+    assert!(all.iter().all(|p| eravon_os::mark_of(p).is_some()), "victim: a buyer who double-clicks the seller's program in {folder} and the system asks nothing");
+    assert!(super::rows::get(&one, "folder").is_none(), "there is no plain folder to name: {}", said(&one));
+    assert!(!std::path::Path::new(&d.b.data).join("evidence").exists(), "nothing is laid open in the data folder");
+    let mut dirs = vec![std::path::PathBuf::from(&d.b.data)];
+    while let Some(at) = dirs.pop() {
+        for e in std::fs::read_dir(&at).expect("a folder").flatten().map(|e| e.path()) {
+            if e.is_dir() {
+                dirs.push(e);
+            } else {
+                let bytes = String::from_utf8_lossy(&std::fs::read(&e).unwrap_or_default()).into_owned();
+                assert!(!bytes.contains("装这个") && !bytes.contains("#!/bin/sh"), "victim: a buyer whose machine is taken, with what was handed to the judge in {}", e.display());
+            }
+        }
+    }
+    d.again(NOW + 5, &[&sent.id], &one, "from the sealed copy");
 }

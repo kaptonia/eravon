@@ -7,7 +7,10 @@ use common::bundle::{acts, cup, ids, import, pack, publish, rows, said, sign_by_
 #[test]
 fn a_changed_bundle_updates_what_it_changed_and_goes_on_from_where_it_stopped() {
     let s = shop();
-    let posts = || s.board.lock().unwrap().posts.len();
+    let posts = || {
+        let next = s.next_posts().len();
+        s.board.lock().unwrap().posts.len() - next
+    };
     let revoked = |v: &Signed| s.board.lock().unwrap().revoked.contains(&v.terms_hash);
 
     let first = import(&s, &pack(&s, "one", "shop.example", true, &[cup("red", "12.5"), cup("blue", "12.5"), cup("green", "12.5")]), &[]);
@@ -58,6 +61,7 @@ fn a_changed_bundle_updates_what_it_changed_and_goes_on_from_where_it_stopped() 
     assert_eq!(posts(), 5, "victim: a seller who went on after a break and paid for the same version twice: {}", done.text);
     assert_eq!((revoked(&old[0]), revoked(&old[1]), revoked(&old[2]), revoked(&red)), (true, false, true, false), "victim: a buyer who still ordered at the old price: {}", done.text);
     assert!(done.text.contains("\"done\":true"), "{}", done.text);
+    assert_eq!(s.next_posts().len(), 1, "victim: a buyer holding the old link of a product a bundle signed again, left at a dead page: {}", done.text);
     let told = s.run("seller-product-updates", &[]);
     assert!(told.text.contains("\"oldOnSale\":[]"), "{}", told.text);
     let again = publish(&s, &fp);

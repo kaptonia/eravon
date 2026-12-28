@@ -3,7 +3,7 @@ use eravon_literals::schema::{T_ARR, T_BOOL, T_INT, T_PATH, T_STR};
 
 use crate::seam;
 
-const TYPES: [(&str, &str); 175] = [
+const TYPES: [(&str, &str); 188] = [
     ("--add", T_BOOL),
     ("--address", T_STR),
     ("--advance", T_STR),
@@ -31,19 +31,26 @@ const TYPES: [(&str, &str); 175] = [
     ("--chain-token", T_ARR),
     ("--check", T_BOOL),
     ("--check-only", T_BOOL),
+    ("--city", T_STR),
     ("--company", T_STR),
     ("--continue", T_BOOL),
     ("--bundle", T_STR),
     ("--count", T_INT),
+    ("--country", T_STR),
+    ("--customs-id", T_STR),
     ("--data", T_PATH),
     ("--deadline-mins", T_INT),
     ("--decimals", T_STR),
+    ("--default", T_BOOL),
+    ("--district", T_STR),
     ("--draft", T_BOOL),
     ("--draft-file", T_PATH),
     ("--dry-run", T_BOOL),
     ("--each-dir", T_PATH),
     ("--each-file", T_PATH),
     ("--endpoint", T_ARR),
+    ("--line1", T_STR),
+    ("--line2", T_STR),
     ("--log-index", T_ARR),
     ("--every-chain", T_BOOL),
     ("--expiry", T_INT),
@@ -65,6 +72,7 @@ const TYPES: [(&str, &str); 175] = [
     ("--guild-panel", T_ARR),
     ("--guild-seq", T_ARR),
     ("--guild-sig", T_ARR),
+    ("--hidden", T_BOOL),
     ("--home", T_PATH),
     ("--id", T_STR),
     ("--identity", T_STR),
@@ -95,7 +103,9 @@ const TYPES: [(&str, &str); 175] = [
     ("--member", T_ARR),
     ("--message", T_STR),
     ("--messages", T_STR),
+    ("--name", T_STR),
     ("--new-home", T_PATH),
+    ("--new-label", T_STR),
     ("--new-passcode", T_STR),
     ("--nodes", T_STR),
     ("--note", T_STR),
@@ -113,7 +123,9 @@ const TYPES: [(&str, &str); 175] = [
     ("--pack", T_STR),
     ("--passcode", T_STR),
     ("--payout", T_STR),
+    ("--phone", T_STR),
     ("--phrase", T_STR),
+    ("--postcode", T_STR),
     ("--preset", T_STR),
     ("--price", T_STR),
     ("--price-feed", T_STR),
@@ -125,6 +137,7 @@ const TYPES: [(&str, &str); 175] = [
     ("--queue", T_BOOL),
     ("--reason", T_STR),
     ("--receipt", T_STR),
+    ("--region", T_STR),
     ("--registry", T_ARR),
     ("--reimport", T_BOOL),
     ("--reminder", T_STR),
@@ -181,7 +194,8 @@ const TYPES: [(&str, &str); 175] = [
     ("--zone", T_STR),
 ];
 
-const WRITES: [&str; 184] = [
+const WRITES: [&str; 189] = [
+    "buyer-shipto-add", "buyer-shipto-edit", "buyer-shipto-remove", "buyer-shipto-auto", "buyer-shipto-send",
     "seller-book-add", "seller-book-rename", "seller-book-readdress", "seller-book-remove",
     "buyer-book-add", "buyer-book-rename", "buyer-book-readdress", "buyer-book-remove",
     "seller-vault-init", "seller-vault-import", "seller-vault-unlock", "seller-vault-passcode",
@@ -279,7 +293,13 @@ pub fn counts_write(seat: &str, verb: &str) -> bool {
 }
 
 pub fn door_reads(seat: &str, verb: &str) -> bool {
-    door_takes(seat, verb) && !counts_write(seat, verb)
+    door_takes(seat, verb) && !counts_write(seat, verb) && !tells_all(seat, verb)
+}
+
+const TELLS_ALL: [&str; 1] = ["shipto-show"];
+
+pub fn tells_all(seat: &str, verb: &str) -> bool {
+    seat == seam::SEAT_BUYER && TELLS_ALL.contains(&verb)
 }
 
 const SIGNING: [&str; 17] = ["address-prove", "consent-send", "direct-resend", "login-sign", "offer-sign", "order-sign", "product-publish", "product-resign", "settle-offer", "dispute", "settle-sign", "complaint-write", "message-send", "message-send-file", "message-resend", "message-receiving", "settings-messages"];

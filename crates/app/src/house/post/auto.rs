@@ -60,6 +60,9 @@ fn one(r: &Round<'_>, o: &Order, s: &Settings) -> Option<Row> {
         Ok(w) => w,
         Err(e) => return known.then(|| g.row(&ops::said(e))),
     };
+    if let Err(e) = eravon_standard::chain::code_matches(&w.t, &w.table, &o.instance, &w.logic, eravon_standard::chain::CaseOf::Text(&o.case_id)) {
+        return known.then(|| g.row(&ops::said((e.name(), e.detail()))));
+    }
     let sw = crate::house::orders::sw(&w);
     let stand = match deliver::stand(&sw, &o.instance, &o.case_id) {
         Ok(x) => x,
@@ -180,7 +183,8 @@ fn entered(g: &mut Going<'_>, x: &Sending<'_>, c: &CaseRef, i: usize) -> Result<
         g.p.messages[i].after = Some(last);
         g.keep()?;
     }
-    ops::enter(x, c, "all", &g.p.messages[i].text, file).map(|o| o.id)
+    let hiding = super::hidden::Hiding::As(super::hidden::of_kind(file.is_some()));
+    ops::enter(x, c, "all", &g.p.messages[i].text, file, hiding).map(|o| o.id)
 }
 
 fn flying(w: &eravon_cli::shared::Wire, tx: &str) -> bool {

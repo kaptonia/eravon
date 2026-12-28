@@ -129,6 +129,8 @@ pub fn ahead<T: Transport>(t: &T, table: &Table, txs: &[String]) {
     if txs.len() < 2 || crate::recall::current().is_some() {
         return;
     }
+    let Ok(cut) = crate::read::pinned(t, table, M_DEBUG_TRACE) else { return };
+    let table = cut.as_ref().unwrap_or(table);
     let nodes = table.nodes();
     let recorded = |e: &crate::seam::NodeAt| -> Option<&'static str> {
         let w = table.trace.iter().find(|(x, _)| crate::seam::NodeAt::new(x.as_str()) == *e).map(|(_, w)| w.as_str())?;
@@ -180,6 +182,9 @@ pub fn find<T: Transport>(
     if let Some(kept) = crate::recall::traced(table.on, tx, &to, &sel) {
         return kept.map(|x| (x, Vec::new()));
     }
+    let whole = table;
+    let cut = crate::read::pinned(t, table, M_DEBUG_TRACE)?;
+    let table = cut.as_ref().unwrap_or(table);
     let mut rows = Vec::new();
     let mut first: Option<(String, Option<Call>)> = None;
     let mut supporting = 0usize;
@@ -255,6 +260,8 @@ pub fn find<T: Transport>(
         return Err(Fault::Disagree(why));
     }
     let agreement = if supporting >= 2 { Agreement::Agreed } else { Agreement::Single };
+    let left = nodes.iter().filter(|n| !keys.iter().any(|(k, _)| k == *n)).map(|n| (n.clone(), String::new())).collect();
+    crate::read::said_unchecked(t, whole, cut.as_ref(), crate::read::Reading { value: In::Null, agreement, endpoints: supporting, left })?;
     let out = match first {
         None => Traced::Untraced,
         Some((_, Some(call))) => Traced::Found { call, agreement, endpoints: supporting },
@@ -438,6 +445,64 @@ mod tests {
         std::thread::sleep(crate::endpoints::REST_FIRST + std::time::Duration::from_millis(100));
         find(&t, &table, &tx2, "0xaa", "0x22222222").expect("锁后");
         assert!(t.count(31302, true) > probed, "锁后忘了,歇期过了再探一回");
+    }
+
+    #[derive(Clone)]
+    struct Elsewhere {
+        says: Option<&'static str>,
+        traced: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Transport for Elsewhere {
+        fn post(&self, url: &crate::seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+            crate::ask::each_question(body, |b| {
+                let v = eravon_literals::json::read(b).expect("a JSON question");
+                let method = v.get("method").and_then(In::as_str).unwrap_or_default();
+                let id = match v.get("id") {
+                    Some(In::Int(n)) => n.to_string(),
+                    _ => "0".into(),
+                };
+                let here = url.port % 2 == 0;
+                let result = match method {
+                    "eth_chainId" if here => r#""result":"0x1""#.to_string(),
+                    "eth_chainId" => match self.says {
+                        Some(c) => format!(r#""result":"{c}""#),
+                        None => return Err(Fault::Transport("late".into())),
+                    },
+                    M_DEBUG_TRACE if !here => {
+                        self.traced.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        r#""result":{"from":"0xe0","to":"0xc0","input":"0x","type":"CALL"}"#.to_string()
+                    }
+                    _ => r#""error":{"code":-32601,"message":"method not found"}"#.to_string(),
+                };
+                Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0",{result}}}"#).into_bytes() })
+            })
+        }
+    }
+
+    #[test]
+    fn the_only_node_that_traces_is_not_asked_when_it_is_on_another_chain_and_its_word_stands_on_this_one() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let asked = |port: u16, says: Option<&'static str>| {
+            let t = Elsewhere { says, traced: Default::default() };
+            let list = || Table::new(1, vec![format!("http://127.0.0.1:{port}"), format!("http://127.0.0.1:{}", port + 1)]).unwrap();
+            let _ = crate::read::balance(&t, &list(), "0x0000000000000000000000000000000000000001", "latest");
+            let txs: Vec<String> = ["a1", "a2"].iter().map(|x| format!("0x{}", x.repeat(32))).collect();
+            ahead(&t, &list(), &txs);
+            let got = find(&t, &list(), &txs[0], "0xaa", "0x11111111").map(|(x, _)| x);
+            (got, t.traced.load(std::sync::atomic::Ordering::SeqCst))
+        };
+        assert_eq!(asked(31411, Some("0x5")), (Ok(Traced::Untraced), 0), "victim: one who checks a case and is told it does not match, by a node on another chain that never had the transaction");
+        let known = Elsewhere { says: Some("0x5"), traced: Default::default() };
+        let list = Table::new(1, vec!["http://127.0.0.1:31441".into(), "http://127.0.0.1:31442".into()]).unwrap();
+        let _ = crate::read::balance(&known, &list, "0x0000000000000000000000000000000000000001", "latest");
+        traces_by(&list.nodes()[0], WORD_CALL_TRACER);
+        ahead(&known, &list, &["c1", "c2"].map(|x| format!("0x{}", x.repeat(32))));
+        assert_eq!(known.traced.load(std::sync::atomic::Ordering::SeqCst), 0, "one already known to trace is not asked ahead either; victim: one whose dossier is held against what a node on another chain says");
+        let (got, traced) = asked(31421, Some("0x1"));
+        assert_eq!((got, traced > 0), (Ok(Traced::NotFound { agreement: Agreement::Single, endpoints: 1 }), true), "on this chain, one node's word that it is not there stands");
+        let (got, _) = asked(31431, None);
+        assert_eq!(got.map_err(|f| f.name()), Err("E_CHAIN_UNREAD"), "a node that has not named its chain is not taken for this one's");
     }
 
     #[derive(Clone)]

@@ -176,7 +176,7 @@ fn st_said(sh: &crate::shell::Shell, lang: Lang) -> Out {
 }
 
 pub fn past_cases_shown(settings: &eravon_vault::settings::Settings) -> bool {
-    eravon_literals::constants::PRESETS.iter().any(|n| !n.past.is_empty() && settings.chain(n.chain_id).is_some())
+    eravon_literals::constants::PRESETS.iter().any(|n| n.past.iter().any(|r| !r.shape.reads_as_current()) && settings.chain(n.chain_id).is_some())
 }
 
 pub fn proxy_out(sh: &crate::shell::Shell) -> Out {
@@ -416,6 +416,22 @@ mod tests {
         assert!(one.contains(&get(Lang::Zh, Key::IdSeatRowGrantee).0), "victim: a buyer deleting an identity not told which ledger loses its writer: {one}");
         let both = super::ledger_say(Lang::En, &[Role::Author, Role::Grantee]).expect("both named");
         assert!(both.contains(&get(Lang::En, Key::IdSeatRowAuthor).0) && both.contains(&get(Lang::En, Key::IdSeatRowGrantee).0), "{both}");
+    }
+
+    #[test]
+    fn the_old_test_cases_switch_is_there_only_in_a_home_on_the_chain_that_had_them() {
+        use eravon_literals::constants as k7;
+        let on = |ids: &[u64]| {
+            let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+            sh.settings = eravon_vault::settings::Settings::default();
+            for id in ids {
+                eravon_vault::chains::put(&mut sh.settings, eravon_vault::chains::factory(&k7::network_of(*id).expect("a preset")), eravon_vault::chains::Measured::default());
+            }
+            super::shown(&sh).into_iter().any(|(k, v)| k == "pastShown" && matches!(v, super::Out::B(true)))
+        };
+        assert!(!on(&[1, 10, 8453]), "victim: a seller on the last formal contract shown a switch that does nothing to its orders");
+        assert!(on(&[1, 11_155_111]), "a home with the test contract's chain keeps the way to those cases");
+        assert!(!on(&[11_155_420, 84_532]));
     }
 
     #[test]

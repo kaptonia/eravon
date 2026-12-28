@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 const NOW: &str = "1758412800";
 const AT: u64 = 1_758_412_800;
 const SALT: [u8; 32] = [0x5a; 32];
-const CASE: [u8; 32] = [0xcc; 32];
+const CASE: [u8; 32] = SALT;
 const OTHER: &str = "0x00000000000000000000000000000000000000c1";
 const KIT: &str = "0x16135832984a8a6d2fe03c6f4634ff516df7e58156af5b93cfb6b8cc77ad1159";
 
@@ -347,7 +347,7 @@ fn a_commit_whose_original_changed_since_it_was_listed_never_reaches_the_sender(
                 posts += 1;
                 Err(("E_TEST_STOP".to_string(), String::new()))
             };
-            let got = evidence_commit(&c, &f, &w, &Lodge { who: &b.h.address, instance: &i, case_id: CASE, ev, messages: 0 }, Via::Given(&mut send));
+            let got = evidence_commit(&c, &f, &w, &Lodge { who: &b.h.address, instance: &i, case_id: CASE, ev, messages: 0, held: None }, Via::Given(&mut send));
             let e = got.err().expect("refused").detail();
             (posts, e)
         };

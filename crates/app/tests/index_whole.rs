@@ -102,8 +102,7 @@ fn an_order_list_asks_no_logs_of_an_order_whose_contract_is_not_there_yet() {
     unsafe { std::env::set_var(eravon_os::HOME_VAR, &h.home) };
     app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(h.data.clone()), user_home: None });
     app::keybox::unlock(PIN).expect("the vault opens in this process");
-    let at = |n: u8| format!("0x{}", format!("{n:02x}").repeat(20));
-    let (unopened, opened) = (at(0xd1), [at(0xe1), at(0xe2)]);
+    let (unopened, opened) = (common::case_at(0x13), [common::case_at(0x11), common::case_at(0x12)]);
     let st = eravon_vault::store::open_write(h.data_s(), "t", 1_758_412_850).expect("writable");
     for (i, a) in opened.iter().chain([&unopened]).enumerate() {
         let fields = [("instance".to_string(), a.clone()), ("caseId".to_string(), format!("0x{}", format!("{:02x}", 0x11 + i).repeat(32))), (eravon_watch::order::CHAIN.to_string(), "1".to_string())];

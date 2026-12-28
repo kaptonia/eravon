@@ -20,7 +20,17 @@ pub struct Post {
     pub document: Vec<u8>,
 }
 
-fn is_board<T: Transport>(t: &T, table: &Table, addr: &str) -> R<bool> {
+fn is_board(addr: &str) -> bool {
+    addr.eq_ignore_ascii_case(k7::BOARD)
+}
+
+
+fn asked_at() -> Option<&'static str> {
+    Some(k7::BOARD)
+}
+
+
+fn carries_board<T: Transport>(t: &T, table: &Table, addr: &str) -> R<bool> {
     let (code, _) = a2::read::code(t, table, addr, a2::seam::TAG_LATEST).map_err(Fault::from)?;
     Ok(!code.is_empty() && a1::order::hex_of(&k1::hash::keccak256(&code)).eq_ignore_ascii_case(k7::BOARD_CODE_HASH))
 }
@@ -48,6 +58,29 @@ fn post_of(l: &Log) -> Option<Post> {
 }
 
 pub fn by_tx<T: Transport>(t: &T, table: &Table, tx: &str, hash: &[u8; 32]) -> R<Vec<Post>> {
+    Ok(in_receipt(t, table, tx, hash)?.into_iter().filter(|(at, _)| is_board(at)).map(|(_, p)| p).collect())
+}
+
+pub fn carried_by_tx<T: Transport>(t: &T, table: &Table, tx: &str, hash: &[u8; 32]) -> R<Vec<Post>> {
+    let mut asked: Vec<(String, bool)> = Vec::new();
+    let mut out = Vec::new();
+    for (at, p) in in_receipt(t, table, tx, hash)? {
+        let ok = match asked.iter().find(|(a, _)| *a == at) {
+            Some((_, ok)) => *ok,
+            None => {
+                let ok = carries_board(t, table, &at)?;
+                asked.push((at, ok));
+                ok
+            }
+        };
+        if ok {
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
+
+fn in_receipt<T: Transport>(t: &T, table: &Table, tx: &str, hash: &[u8; 32]) -> R<Vec<(String, Post)>> {
     crate::mark::mark(crate::mark::FEATURE);
     let r = a2::read::read_agreed(t, table, a2::seam::M_GET_RECEIPT, vec![eravon_literals::json::Out::S(tx.to_string())])
         .map_err(Fault::from)?;
@@ -59,42 +92,24 @@ pub fn by_tx<T: Transport>(t: &T, table: &Table, tx: &str, hash: &[u8; 32]) -> R
         _ => return Err(Fault::Form(format!("交易 {tx} 的回执上没有 logs 一列"))),
     };
     let mut out = Vec::new();
-    let mut boards = Boards::default();
     for v in &logs {
         let l = Log::read(v)?;
-        let Some(p) = post_of(&l) else { continue };
-        if p.hash == *hash && boards.carries(t, table, &l.address)? {
-            out.push(p);
+        if let Some(p) = post_of(&l).filter(|p| p.hash == *hash) {
+            out.push((l.address.to_ascii_lowercase(), p));
         }
     }
     Ok(out)
 }
 
-#[derive(Default)]
-struct Boards(Vec<(String, bool)>);
-
-impl Boards {
-    fn carries<T: Transport>(&mut self, t: &T, table: &Table, addr: &str) -> R<bool> {
-        let addr = addr.to_ascii_lowercase();
-        if let Some((_, ok)) = self.0.iter().find(|(a, _)| *a == addr) {
-            return Ok(*ok);
-        }
-        let ok = is_board(t, table, &addr)?;
-        self.0.push((addr, ok));
-        Ok(ok)
-    }
-}
-
 pub fn by_key<T: Transport>(t: &T, table: &Table, key: &[u8; 32], from: u64, to: a2::seam::Upto) -> R<Vec<Post>> {
     crate::mark::mark(crate::mark::FEATURE);
     let topics = vec![vec![a1::order::hex_of(&a1::sol::POSTED.topic0())], vec![], vec![a1::order::hex_of(key)]];
-    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(None, topics, 2, from, to)).map_err(Fault::from)?;
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(asked_at(), topics, 2, from, to)).map_err(Fault::from)?;
     let mut out: Vec<Post> = Vec::new();
-    let mut boards = Boards::default();
     for v in &rows {
         let l = Log::read(v)?;
         let Some(p) = post_of(&l) else { continue };
-        if boards.carries(t, table, &l.address)? {
+        if is_board(&l.address) {
             out.push(p);
         }
     }
@@ -109,31 +124,19 @@ pub fn by_poster<T: Transport>(t: &T, table: &Table, posters: &[String], from: u
     }
     let who = posters.iter().map(|k| crate::log::address_topic(k)).collect::<R<Vec<String>>>()?;
     let mut out: Vec<Post> = Vec::new();
-    let mut boards = Boards::default();
     {
         let topics = vec![vec![a1::order::hex_of(&a1::sol::POSTED.topic0())], who.clone()];
-        let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(None, topics, 1, from, to)).map_err(Fault::from)?;
+        let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(asked_at(), topics, 1, from, to)).map_err(Fault::from)?;
         for v in &rows {
             let l = Log::read(v)?;
             let Some(p) = post_of(&l) else { continue };
-            if boards.carries(t, table, &l.address)? {
+            if is_board(&l.address) {
                 out.push(p);
             }
         }
     }
     out.sort_by_key(|p| (p.block, p.log_index));
     Ok(out)
-}
-
-pub fn listing_by_key<T: Transport>(
-    t: &T,
-    table: &Table,
-    terms_hash: &[u8; 32],
-    seller: &str,
-    from: u64,
-) -> R<Option<(Post, k3::listing::Listing)>> {
-    let posts = by_key(t, table, terms_hash, from, a2::seam::Upto::Latest)?;
-    Ok(latest_listing(&posts, terms_hash, seller))
 }
 
 pub fn latest_listing(posts: &[Post], terms_hash: &[u8; 32], seller: &str) -> Option<(Post, k3::listing::Listing)> {

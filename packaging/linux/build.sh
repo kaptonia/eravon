@@ -53,7 +53,7 @@ rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"
 # The notices for everything the packages install, with the licences of the three fonts this build embeds.
 "$PACK" notices --target "$NOTICE_TARGET" --root app --root eravon-cli \
-  --with packaging/licences/BIP39-english-wordlist.txt --with crates/eravon-ui/fonts/OFL-Inter.txt --with crates/eravon-ui/fonts/OFL-JetBrainsMono.txt \
+  --with packaging/licences/BIP39-english-wordlist.txt --with packaging/licences/Unicode-CLDR.txt --with crates/eravon-ui/fonts/OFL-Inter.txt --with crates/eravon-ui/fonts/OFL-JetBrainsMono.txt \
   --with crates/eravon-ui/fonts/OFL-NotoSansSC.txt --out "$WORK/THIRD-PARTY-LICENSES.txt"
 "$PACK" own-licences --page "$WORK/copyright"
 

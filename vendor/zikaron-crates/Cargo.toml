@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/zikaron"]
+members = ["crates/zikaron", "crates/zikaron-anchor", "crates/zikaron-net", "crates/zikaron-os", "crates/zikaron-together"]
 
 [profile.release]
 debug = false

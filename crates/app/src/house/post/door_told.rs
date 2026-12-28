@@ -25,7 +25,7 @@ impl Door {
     }
 
     fn landed(&mut self) {
-        self.until("the payment's own work ends, and the lock that waited for it is done", |sh| !sh.tasks.in_flight(Kind::WalletSend) && !sh.lock_pending);
+        self.until("the payment's own work ends, and the lock that waited for it is done", |sh| !sh.tasks.in_flight(Kind::WalletSend) && !sh.lock_waits());
     }
 
     fn cut_in_flight(&mut self, wait: &str) -> String {
@@ -131,15 +131,69 @@ fn an_order_step_cut_off_is_listed_though_it_keeps_no_wallet_record() {
     let s = Door::open("told-order", Seat::Buyer);
     let me = s.d.b.me.clone();
     let hash = format!("0x{:064x}", 7);
-    let call = eravon_standard::call::Action::Commit { case_id: [1; 32], manifest: [2; 32] }.call(super::bench::INSTANCE).expect("a call");
+    let call = eravon_standard::call::Action::Commit { case_id: [1; 32], manifest: [2; 32] }.call(super::bench::case_at()).expect("a call");
     underway::note(1, &me, &call.to, &call.data, "0", None, 0, &hash).expect("nobody asked");
     assert!(!underway::holds(&hash), "a person's own step in the window is kept as before");
     let asker = std::sync::Arc::new(underway::Asker::default());
     underway::under(Some(asker.clone()), || underway::note(1, &me, &call.to, &call.data, "0", None, 0, &hash)).expect("noted");
     assert_eq!(asker.last().as_deref(), Some(hash.as_str()));
     let kinds = || eravon_wallet::tx::list(&s.d.b.data, &me).expect("the list").into_iter().filter(|t| t.hash == hash).map(|t| (t.kind.clone(), t.order.clone(), t.lost())).collect::<Vec<_>>();
-    assert_eq!(kinds(), vec![("commit".to_string(), super::bench::INSTANCE.to_ascii_lowercase(), false)], "victim: an agent told to look at wallet-tx for an order step that wallet-tx never lists");
+    assert_eq!(kinds(), vec![("commit".to_string(), super::bench::case_at().to_ascii_lowercase(), false)], "victim: an agent told to look at wallet-tx for an order step that wallet-tx never lists");
     let again = format!("0x{:064x}", 8);
     underway::note(1, &me, &call.to, &call.data, "0", None, 0, &again).expect("sent again at a higher fee");
     assert!(underway::holds(&again) && !underway::holds(&hash), "victim: a person shown one step as two, one of them waiting for ever");
+}
+
+#[test]
+fn a_read_asked_of_the_desktop_with_nodes_or_a_proxy_of_its_own_is_refused_and_told_the_way() {
+    if !alone(&name("a_read_asked_of_the_desktop_with_nodes_or_a_proxy_of_its_own_is_refused_and_told_the_way"), FLAG) {
+        return;
+    }
+    let mut s = Door::open("told-nodes", Seat::Buyer);
+    let case = super::bench::case_at();
+    for (verb, own) in [("note-list", None), ("wallet-tx", None), ("wallet-flows", None), ("wallet-bridge", None), ("wallet-bridge-next", None), ("chain-check", None), ("chain-add", None), ("update-check", None), ("settings-inbox-add", None), ("message-list", Some(("instance", case)))] {
+        for (k, v) in [("endpoint", "http://127.0.0.1:9"), ("table", "/nowhere"), ("proxy", "http://127.0.0.1:9")] {
+            let mut a: Vec<(&str, &str)> = own.into_iter().collect();
+            a.push((k, v));
+            let got = s.ask(verb, &a);
+            assert_eq!(word(&got, "token"), "E_ARGS", "victim: an agent that names its nodes for one read and is answered by the desktop's, nothing said: {verb} {k} {got:?}");
+            assert!(word(&got, "detail").contains(&format!("leave out --{k}")) && word(&got, "detail").contains("quit the desktop"), "{verb} {k} {got:?}");
+        }
+    }
+    let quiet = s.ask("message-mute", &[("instance", case), ("on", "true"), ("endpoint", "http://127.0.0.1:9")]);
+    assert_eq!(quiet.member("ok"), Some(&Value::Bool(true)), "a verb that asks no node takes it as before: {quiet:?}");
+    let listed = s.ask("wallet-tx", &[]);
+    assert!(listed.member("txs").is_some(), "without them it is read as before: {listed:?}");
+}
+
+#[test]
+fn a_notice_no_station_took_is_listed_with_a_way_to_send_it_again_and_then_reaches_the_other_party() {
+    if !alone(&name("a_notice_no_station_took_is_listed_with_a_way_to_send_it_again_and_then_reaches_the_other_party"), FLAG) {
+        return;
+    }
+    let mut s = Door::open("told-notice", Seat::Buyer);
+    let case = super::bench::case_at();
+    let me = s.d.b.me.clone();
+    let key = s.d.b.seller_key();
+    s.d.b.refusing(&[key]);
+    let off = s.ask("message-receiving", &[("instance", case), ("on", "false")]);
+    assert_eq!((flag(&off, "receiving"), flag(&off, "told")), (Some(false), Some(false)), "{off:?}");
+    let listed = s.ask("message-list", &[("instance", case), ("line", "all")]);
+    let row = listed.member("messages").and_then(|m| m.as_arr()).into_iter().flatten().find(|m| word(m, "kind") == "system").cloned().expect("the notice is listed");
+    let to = row.member("delivery").and_then(|d| d.member("to")).and_then(|t| t.as_arr()).cloned().unwrap_or_default();
+    assert!(to.iter().any(|t| word(t, "seat") == "seller" && word(t, "state") == "failed" && flag(t, "resend") == Some(true)), "victim: one whose notice did not arrive and who cannot send it again from its row: {row:?}");
+    s.d.b.pull_seller();
+    assert!(!s.d.b.seller.book().member_closed(&me), "nothing has reached the seller");
+    s.d.b.refusing(&[]);
+    let again = s.ask("message-resend", &[("instance", case), ("message", &word(&row, "id"))]);
+    assert_eq!(flag(&again, "ok"), Some(true), "{again:?}");
+    s.d.b.pull_seller();
+    assert!(s.d.b.seller.book().member_closed(&me), "sent again, the other party has it");
+
+    let on = s.ask("message-receiving", &[("instance", case), ("on", "true")]);
+    assert_eq!(flag(&on, "told"), Some(true), "{on:?}");
+    s.d.b.pull_seller();
+    s.ask("message-resend", &[("instance", case), ("message", &word(&row, "id"))]);
+    s.d.b.pull_seller();
+    assert!(!s.d.b.seller.book().member_closed(&me), "a notice a later one replaced changes nothing when it is sent again");
 }

@@ -481,8 +481,9 @@ pub fn deploy(c: &Ctx, f: &Flags) -> R<Out> {
     if c.seat == Seat::Seller {
         let id = f.opt("--id").ok_or_else(|| Fault::Arg("要 --id(订单记录)".into()))?;
         let who = c.who(f.one("--address"))?;
-        if eravon_watch::poll::made_past(&c.data, &who, &eravon_watch::order::load(&c.data, &who, &id).map_err(s4)?) {
-            return Err(a1::fault::Fault::PastListing { logic: String::new() }.into());
+        let held = eravon_watch::order::load(&c.data, &who, &id).map_err(s4)?;
+        if let Some(logic) = eravon_watch::poll::made_logic(&c.data, &who, &held) {
+            a1::chain::listing_payable(eravon_watch::poll::order_chain(&c.data, &who, &held), &logic, a1::chain::Trade::Begun)?;
         }
         if let Some(path) = exporting(f) {
             let who = c.who(f.one("--address"))?;
@@ -500,7 +501,7 @@ pub fn deploy(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
     let h = crate::buyer::new_order_held(c, f, &w, &who)?;
-    let p = open_calls(&OpenIn { w: &w, o: &h.o, sig_seller: &h.sig_seller, sig_buyer: &h.sig_buyer, from: &who, guild: h.guild.as_ref().map(|(g, s)| (g.as_str(), *s)), now: c.now })?;
+    let p = open_calls(&OpenIn { w: &w, logic: &h.logic, o: &h.o, sig_seller: &h.sig_seller, sig_buyer: &h.sig_buyer, from: &who, guild: h.guild.as_ref().map(|(g, s)| (g.as_str(), *s)), now: c.now })?;
     let mut rows = vec![("caseId", Out::S(hex(&p.case_id))), ("instance", Out::S(p.instance.clone()))];
     rows.extend(two_calls(c, f, &w, &who, p.deploy.as_ref(), &p.init, None)?);
     rows.extend(w.rows());
@@ -566,6 +567,7 @@ pub fn kept_end(c: &Ctx, f: &Flags, h: &Held, state: eravon_watch::order::State)
 
 pub struct OpenIn<'a> {
     pub w: &'a shared::Wire,
+    pub logic: &'a str,
     pub o: &'a a1::order::Order,
     pub sig_seller: &'a [u8],
     pub sig_buyer: &'a [u8],
@@ -583,12 +585,12 @@ pub struct Opened {
 }
 
 pub fn open_calls(i: &OpenIn<'_>) -> R<Opened> {
-    let w = i.w;
+    let w = &i.w.listed(i.logic);
     let d = i.o.derive(w.chain_id, &w.logic)?;
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let (code, _) = eravon_chain::read::code(&w.t, &w.table, &d.instance, eravon_chain::seam::TAG_LATEST)?;
     if !code.is_empty() {
-        let (phase, _) = eravon_watch::poll::phase(&sw, &d.instance).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?;
+        let (phase, _) = eravon_watch::poll::phase(&sw, &d.instance, a1::chain::CaseOf::Id(&d.salt)).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?;
         if phase != 0 {
             return Err(Fault::Down { layer: "S4", token: E_OPEN_OPENED.into(), why: format!("{} 的案已开(阶段 {phase}),不必再开", d.instance) });
         }
@@ -664,7 +666,7 @@ impl CliPost<'_> {
         self.sent = None;
         let (handed, got) = one_send(self.c, self.f, self.w, self.who, call, at, land);
         self.sent = handed;
-        let d = got.map_err(|e| (e.name().to_string(), e.detail()))?;
+        let d = got.map_err(crate::send::posted)?;
         self.rows.push(Out::O(d.rows()));
         d.outcome()
     }
@@ -682,7 +684,7 @@ impl ActPost<'_> {
         if let Some((tx, b)) = handed {
             (self.tx, self.carried) = (tx, Some(b));
         }
-        let d = got.map_err(|e| (e.name().to_string(), e.detail()))?;
+        let d = got.map_err(crate::send::posted)?;
         self.rows = d.rows();
         d.outcome()
     }

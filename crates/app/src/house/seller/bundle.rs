@@ -32,7 +32,7 @@ pub struct Product {
 pub enum Gap {
     Payout,
     Fund,
-    Deposit { chain: u64, short: String },
+    Deposit { chain: u64, lacks: String },
     Node(u64),
     Token { product: String, chain: u64 },
     Fee { chain: u64, candidate: String },
@@ -243,10 +243,12 @@ fn gaps_of(data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::s
         }
         let k = ctx(data, addr, f, now, signer, *c);
         match eravon_goods::fund::cover_all(&k, &on) {
-            Some(eravon_goods::fund::Cover::Short { deposit, token, decimals, .. }) => {
+            Some(eravon_goods::fund::Cover::Short { deposit, token, decimals, lacks, .. }) => {
                 let shown = crate::house::coin::pair(*c, crate::lang::lang(), &deposit.to_dec(), decimals, &token).0;
-                v.deposits.push((*c, shown.clone(), None));
-                gaps.push(Gap::Deposit { chain: *c, short: shown });
+                v.deposits.push((*c, shown, None));
+                if !(lacks.vault && gaps.contains(&Gap::Fund)) {
+                    gaps.push(Gap::Deposit { chain: *c, lacks: super::goods::lacks_said(crate::lang::lang(), *c, &token, decimals, &lacks) });
+                }
             }
             Some(eravon_goods::fund::Cover::Unread(w)) => v.deposits.push((*c, String::new(), Some(w.0))),
             None => {

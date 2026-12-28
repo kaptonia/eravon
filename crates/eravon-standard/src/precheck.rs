@@ -28,8 +28,8 @@ pub struct Priced {
     pub fund_unbound: bool,
 }
 
-pub fn priced<T: Transport>(t: &T, table: &Table, o: &Order, quote: &[u8]) -> R<Priced> {
-    match needed(t, table, o, quote)? {
+pub fn priced<T: Transport>(t: &T, table: &Table, logic: &str, o: &Order, quote: &[u8]) -> R<Priced> {
+    match needed(t, table, logic, o, quote)? {
         (_, Some(name)) => Err(Fault::Precheck { gate: GATE_STAGE, why: format!("{name}:订单的前段 {} 不让这一段开案", o.prev) }),
         (p, None) => Ok(p),
     }
@@ -37,9 +37,9 @@ pub fn priced<T: Transport>(t: &T, table: &Table, o: &Order, quote: &[u8]) -> R<
 
 pub const STAGE_OPEN: &str = "StageOpen";
 
-pub fn needed<T: Transport>(t: &T, table: &Table, o: &Order, quote: &[u8]) -> R<(Priced, Option<&'static str>)> {
+pub fn needed<T: Transport>(t: &T, table: &Table, logic: &str, o: &Order, quote: &[u8]) -> R<(Priced, Option<&'static str>)> {
     let refuse = |gate: &'static str, why: String| Fault::Precheck { gate, why };
-    let c = chain::verifier_check(t, table, o, quote)?.value;
+    let c = chain::verifier_check(t, table, logic, o, quote)?.value;
     if c.terms_fault != 0 {
         return Err(refuse(GATE_TERMS, format!("BadTerms({}):条款守卫第 {} 条不过", c.terms_fault, c.terms_fault)));
     }
@@ -92,7 +92,7 @@ pub struct Rate {
     pub rate_at: u64,
 }
 
-pub fn quoted<T: Transport>(t: &T, table: &Table, offer: &k2::derive::Offer, quote: &[u8]) -> R<Quoted> {
+pub fn quoted<T: Transport>(t: &T, table: &Table, logic: &str, offer: &k2::derive::Offer, quote: &[u8]) -> R<Quoted> {
     let refuse = |gate: &'static str, why: String| Fault::Precheck { gate, why };
     let q = k2::quote::decode(quote).map_err(|f| refuse(GATE_TERMS, format!("BadQuote:{}", f.token.name())))?;
     let f = k2::fee::fee(&q, &offer.amount).map_err(|f| refuse(GATE_TERMS, format!("FeeOverflow:{}", f.token.name())))?;
@@ -101,7 +101,7 @@ pub fn quoted<T: Transport>(t: &T, table: &Table, offer: &k2::derive::Offer, quo
         None => {
             let zero = format!("0x{}", "0".repeat(40));
             let o = Order { offer: offer.clone(), buyer_key: zero.clone(), buyer_payout: zero, open_by: 0, prev: crate::order::NO_PREV.to_string() };
-            let c = chain::verifier_check(t, table, &o, quote)?.value;
+            let c = chain::verifier_check(t, table, logic, &o, quote)?.value;
             if c.quote_bad {
                 return Err(refuse(GATE_TERMS, "BadQuote:报价字节不过 eravon.terms/1 §3.2".into()));
             }
@@ -514,7 +514,7 @@ pub fn settle_slots<T: Transport>(
     let sender = Sender { from: Some(from), via_multicall: false };
     let mut out = Vec::with_capacity(2);
     for (party, key, sig) in [(Party::Buyer, &st.buyer_key, sig_buyer), (Party::Seller, &st.seller_key, sig_seller)] {
-        let now = chain::acting_key(t, table, key, st.past)?;
+        let now = chain::acting_key(t, table, key, st.trial())?;
         let s = fit(&now, digest, sig);
         slot(party, key, &now, digest, &s, sender, &mut reg)?;
         out.push(s);

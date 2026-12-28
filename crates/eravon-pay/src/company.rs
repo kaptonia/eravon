@@ -81,14 +81,17 @@ pub struct Exported {
 
 pub fn export(i: &CoIn<'_>, writer: &str) -> R<Exported> {
     crate::mark::mark(crate::mark::FEATURE);
-    let (c, p, n) = (i.c, i.p, i.candidate);
+    let c = &i.c.listed(i.p);
+    let i = &CoIn { c, ..*i };
+    let (p, n) = (i.p, i.candidate);
     let seq = eravon_cli::buyer::pool_seq_on(&c.w, p, n as u64)?;
     let payout = payout_of(i.co);
     let (e_at, open_by) = eravon_cli::shared::open_by_by_call(p.order.expiry, p.order.open_window, c.now, i.co.views.calendar_bound)?;
     let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
-    let prev = eravon_cli::buyer::series_prev(&c.data, &c.buyer, &i.co.address, p, &eravon_cli::buyer::live_on(&c.w, c.now))?;
+    let (trade, prev) = eravon_cli::buyer::signing(&c.w, &c.data, &c.buyer, p, eravon_cli::buyer::series_prev(&c.data, &c.buyer, &i.co.address, p, &eravon_cli::buyer::live_on(&c.w, c.now)))?;
     let d = eravon_cli::buyer::co_draft(&eravon_cli::buyer::CoOrder {
         prev: &prev,
+        trade,
         w: &sw,
         p,
         link: i.link,
@@ -174,9 +177,9 @@ pub fn open_plan(c: &Chain, s: &eravon_vault::session::Session, id: &str) -> R<(
     let store = eravon_vault::store::open_read(s.data())?;
     let pk = k3::pack::pack(&store.part(&c.buyer, Box_::Packs, id, "pack.json")?).map_err(|e| Fault::new(e.token.name(), "无法读取订单文件"))?;
     let p = &pk.listing;
-    a1::chain::listing_payable(p.chain_id, &p.logic).map_err(|f| Fault::new(f.name(), f.detail()))?;
+    eravon_cli::buyer::order_payable(&c.w, &c.data, &c.buyer, p, &pk.instance, &pk.receipt.prev)?;
     let n = pk.receipt.candidate as usize;
     let o = eravon_cli::shared::order_of(p.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev)?;
     let sig_seller = a1::order::bytes_of("要约签名", p.candidate_sig(n)).unwrap_or_default();
-    Ok(eravon_cli::buyer::open_plan(&c.w, &o, &sig_seller, n >= p.judges.len(), c.now, &eravon_cli::buyer::seat_party(s.data(), &c.buyer)?)?)
+    Ok(eravon_cli::buyer::open_plan(&c.w, &p.logic, &o, &sig_seller, n >= p.judges.len(), c.now, &eravon_cli::buyer::seat_party(s.data(), &c.buyer)?)?)
 }

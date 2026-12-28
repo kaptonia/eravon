@@ -188,7 +188,7 @@ pub fn withdraw_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::S
     let o = tx::named(k, &Opts::of(f)?, &call, &tag);
     let id = fl::id_of(me, now, &amount);
     let key = crate::cross::key_of(s, me);
-    let sender = crate::send::Direct { key: &key, o: &o, w: &l2, me };
+    let sender = crate::send::Direct { key: &key, o: &o, w: &l2, from: eravon_cli::send::Sender { data: k.data, who: me } };
     let book = fl::Kept { data: k.data, me };
     let _signing = fl::signing_until_return(&id);
     let d = match eravon_ethbridge::deposit::send_step(&book, &sender, eb::withdraw(&id, kind, from, to, me, coin.unwrap_or(k7::FLOW_COIN_NATIVE), &amount, now), eb::STEP_INITIATE, &crate::send::component_call(&call), &value) {

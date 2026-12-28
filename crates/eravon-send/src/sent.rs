@@ -284,13 +284,13 @@ impl eravon_chain::settled::Keep for Logs {
         let name = path.file_name()?.to_string_lossy().into_owned();
         let bytes = std::fs::read(&path).ok()?;
         let (nonce, body) = bytes.split_at_checked(24)?;
-        eravon_seal::crypto::xchacha_open(&self.seal.0, nonce.try_into().ok()?, name.as_bytes(), body)
+        eravon_seal::crypto::xchacha_open(&self.seal.0, nonce.try_into().ok()?, name.as_bytes(), body).map(|kept| eravon_chain::settled::from_kept(&kept))
     }
 
     fn save(&self, part: &str, plain: &[u8]) -> Result<(), eravon_chain::settled::Unkept> {
         let path = self.part_path(part).ok_or_else(|| format!("no place for {part}"))?;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| format!("no name for {part}"))?;
-        let sealed = self.seal.seal(&name, plain)?;
+        let sealed = self.seal.seal(&name, &eravon_chain::settled::to_keep(plain))?;
         let dir = path.parent().ok_or_else(|| format!("no folder for {part}"))?;
         eravon_seal::land::put_at(dir, &name, &sealed).map_err(|t| crate::checked::unkept_of(&t))?;
         let _ = std::fs::remove_file(&self.path);

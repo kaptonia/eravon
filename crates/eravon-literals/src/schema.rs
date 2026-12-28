@@ -127,13 +127,19 @@ pub fn exit_of(v: &crate::json::Out) -> u8 {
         Some(Out::S(s)) => Some(s.as_str()),
         _ => None,
     };
-    exit_by(matches!(get("ok"), Some(Out::B(false))), name("downToken").or(name("token")), matches!(get("txs"), Some(Out::A(a)) if !a.is_empty()))
+    exit_by(matches!(get("ok"), Some(Out::B(false))), decides(name("token"), name("downToken")), matches!(get("txs"), Some(Out::A(a)) if !a.is_empty()))
 }
 
 pub fn exit_of_read(v: &crate::json::In) -> u8 {
     use crate::json::In;
     let name = |k: &str| v.get(k).and_then(|x| x.as_str());
-    exit_by(matches!(v.get("ok"), Some(In::Bool(false))), name("downToken").or(name("token")), matches!(v.get("txs"), Some(In::Arr(a)) if !a.is_empty()))
+    exit_by(matches!(v.get("ok"), Some(In::Bool(false))), decides(name("token"), name("downToken")), matches!(v.get("txs"), Some(In::Arr(a)) if !a.is_empty()))
+}
+
+pub const E_UNCHECKED: &str = "E_UNCHECKED";
+
+fn decides<'a>(own: Option<&'a str>, down: Option<&'a str>) -> Option<&'a str> {
+    own.filter(|t| *t == E_UNCHECKED).or(down).or(own)
 }
 
 fn exit_by(refused: bool, name: Option<&str>, sent: bool) -> u8 {

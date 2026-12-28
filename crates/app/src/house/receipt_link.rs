@@ -106,7 +106,7 @@ fn sellers(sh: &Shell, me: &str) -> Vec<Seller> {
     let rows = sh.identities.as_ref().map(|r| r.rows.clone()).unwrap_or_default();
     rows.iter()
         .filter_map(|r| {
-            let address = r.address(crate::roles::Role::Author)?.hex().to_ascii_lowercase();
+            let address = r.current(crate::roles::Role::Author)?.hex().to_ascii_lowercase();
             (address != me).then(|| Seller { id: r.id.clone(), name: crate::house::notice::applied::id_name(r), address })
         })
         .collect()

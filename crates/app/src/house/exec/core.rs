@@ -268,6 +268,7 @@ fn buyer_order_with(sh: &mut Shell, instance: &str, tab: crate::house::buyer_ord
         return Err(crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave));
     }
     sh.desk.goto = Some(Some(Page::Orders));
+    sh.desk.bo_let_go = None;
     sh.desk.bo_opening = Some(instance.to_string());
     sh.desk.bo_opening_tab = tab;
     sh.desk.bo_opening_chain = chain;
@@ -440,6 +441,10 @@ mod idle_tests {
 
     #[test]
     fn the_drive_tick_locks_only_where_the_window_and_phone_would() {
+        let me = module_path!().split_once("::").map_or(String::new(), |(_, m)| format!("{m}::the_drive_tick_locks_only_where_the_window_and_phone_would"));
+        if !crate::house::post::bench::alone(&me, "ERAVON_IDLE_TICK_CHILD") {
+            return;
+        }
         let mut sh = open(900);
         assert_eq!(tick(&mut sh, 899), "未到时 · 899", "not due yet");
         let mut sh = open(900);
@@ -447,9 +452,10 @@ mod idle_tests {
         assert_eq!(tick(&mut sh, 900), "未到时 · 900", "a key change under way is not locked under it");
         assert!(sh.unlocked());
         let mut sh = open(900);
-        sh.lock_pending = true;
+        crate::keybox::begin_lock();
         assert_eq!(tick(&mut sh, 900), "未到时 · 900", "a lock already waiting is not asked twice");
         assert!(sh.unlocked());
+        crate::keybox::lock();
         let mut sh = open(900);
         sh.machine.auto_lock = false;
         assert_eq!(tick(&mut sh, 5_000), "未到时 · 5000", "idle locking off");

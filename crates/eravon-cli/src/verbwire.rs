@@ -18,7 +18,8 @@ pub fn split(name: &str) -> Option<(&'static str, &'static str)> {
 }
 
 pub const SHARED: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
-pub const SENDING: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode", "send", "wait", "gas-limit", "max-fee", "priority-fee"];
+pub const SENDING: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode", "send", "wait", "gas-limit", "max-fee", "priority-fee", "gasless"];
+pub const WATCHING: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode", "send", "wait", "gas-limit", "max-fee", "priority-fee"];
 pub const WEB: &[&str] = &["data", "now", "writer", "passcode"];
 pub const LOCAL: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic"];
 pub const HOME_NODES: &[&str] = &["data", "now", "writer", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
@@ -30,7 +31,7 @@ pub fn run(a: &Args) -> Answer {
     let argv: Vec<String> = std::env::args_os().skip(1).map(|x| x.to_string_lossy().into_owned()).collect();
     eravon_literals::misuse::keep_arguments(&argv);
     if crate::deskops::web::by_hand(verb) && !argv.iter().any(|x| x == "--passcode") {
-        if let Some(data) = a.one("data") {
+        if let Some(data) = a.one("data").filter(|d| !crate::deskops::web::signs_alone(verb, d)) {
             return by_a_person(crate::desk::ask(&at_the_desktop(&argv, &data)));
         }
     }

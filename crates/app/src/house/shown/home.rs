@@ -12,6 +12,7 @@ pub enum NoteGo {
     Relist(String, Option<String>),
     Identity(String),
     Flow(String),
+    Gas(u64),
 }
 
 pub fn note_go(n: &eravon_home::notes::Note) -> Option<(&'static str, NoteGo)> {
@@ -24,6 +25,7 @@ pub fn note_go(n: &eravon_home::notes::Note) -> Option<(&'static str, NoteGo)> {
         }
         Kind::Identity => n.key.strip_prefix(crate::house::buyer_home::OTHER_KEY).map(|id| ("home.goIdentity", NoteGo::Identity(id.to_string()))),
         Kind::Claim => Some(("home.goWallet", NoteGo::Flow(n.flow.clone()))),
+        Kind::Gas => Some(("home.goWallet", NoteGo::Gas(n.chain))),
         _ if !n.instance.is_empty() => Some(("home.goOrder", NoteGo::Order(n.instance.clone(), if n.kind == Kind::Todo { Tab::Delivery } else { Tab::Overview }))),
         _ => None,
     }
@@ -64,6 +66,10 @@ pub fn active_sub(h: &BHome, syncing: bool, short: Option<&String>, lang: Lang) 
     format!("{} {}", eravon_home::notes::orders_to_handle(h.notes.as_ref().and_then(|r| r.as_deref().ok()).unwrap_or_default(), &h.marks), get(lang, Key::HomeTodo).0)
 }
 
+pub fn former_line(n: u64, lang: Lang) -> Option<String> {
+    (n > 0).then(|| crate::house::i18n::filln_in(lang, Key::HomeMovedN, &[&n.to_string()]))
+}
+
 pub fn done_sub(short: Option<&String>, lang: Lang) -> String {
     short.cloned().unwrap_or_else(|| get(lang, Key::OrdersWordLapsed).0)
 }
@@ -84,14 +90,20 @@ pub fn act_item(a: &eravon_home::activity::Act) -> String {
 
 pub fn act_phone_line(lang: Lang, a: &eravon_home::activity::Act) -> String {
     let event = match &a.unread {
+        Some((n, d)) if !a.tx.is_empty() => unknown(lang, a, n, d),
         Some(_) => get(lang, Key::HomeActUnread).0,
         None => library(lang, &a.say),
     };
     format!("{} {event}", act_item(a))
 }
 
+fn unknown(lang: Lang, a: &eravon_home::activity::Act, name: &str, detail: &str) -> String {
+    format!("{} · {}", library(lang, &a.say), crate::house::refusal::line(lang, name, detail))
+}
+
 pub fn act_line(lang: Lang, a: &eravon_home::activity::Act) -> String {
     match &a.unread {
+        Some((n, d)) if !a.tx.is_empty() => format!("{} {}", a.order, unknown(lang, a, n, d)),
         Some((n, d)) => format!("{} {}{}", a.order, get(lang, Key::HomeActUnread).0, crate::house::refusal::line(lang, n, d)),
         None => format!("{} {}", a.order, library(lang, &a.say)),
     }
@@ -140,13 +152,14 @@ pub fn page_state(sh: &crate::shell::Shell) -> Option<(&'static str, String, Str
 }
 
 fn order_row(r: &BRow, lang: Lang) -> Out {
-    let (say, shade) = super::order::row_pill(r, lang, super::order::Past::Unsaid);
+    let (say, shade) = super::order::row_pill(r, lang);
     let turn = r.row.status.as_ref().ok().map(|st| super::order::turn_word(st.word, lang)).unwrap_or_default();
     obj(vec![
         ("amount", amount(&crate::house::coin::pair(r.row.chain_id, lang, &r.row.amount, r.row.decimals, &r.row.token))),
         ("deadline", s(if r.row.deadline == 0 { String::new() } else { super::figure::day_or(r.row.deadline) })),
         ("instance", s(r.row.instance.clone())),
         ("name", s(row_name(r))),
+        ("past", opt(super::order::past_pill(&r.row, lang))),
         ("readOnly", Out::B(r.access == eravon_after::act::Access::ByCall)),
         ("say", s(say)),
         ("seller", s(eravon_orders::table::short(&r.seller))),
@@ -161,7 +174,7 @@ fn note_row(lang: Lang, n: &eravon_home::notes::Note) -> Out {
         Some(NoteGo::Identity(id)) => obj(vec![("identity", s(id)), ("to", s("identity"))]),
         Some(NoteGo::Flow(id)) => obj(vec![("flow", s(id)), ("to", s("wallet"))]),
         Some(NoteGo::Relist(reason, cand)) => obj(vec![("candidate", opt(cand)), ("reason", s(reason)), ("to", s("relist"))]),
-        Some(NoteGo::Goods) | None => Out::Null,
+        Some(NoteGo::Goods | NoteGo::Gas(_)) | None => Out::Null,
     };
     obj(vec![
         ("go", go),
@@ -208,6 +221,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
             None => get(lang, Key::PlStepBalance).0,
         })),
         ("done", obj(vec![("figure", s(super::order::home_count(&h.done, lang))), ("short", Out::B(short.is_some())), ("sub", s(done_sub(short.as_ref(), lang)))])),
+        ("former", opt(former_line(h.former, lang))),
         ("name", opt(name)),
         ("notes", obj(vec![("rows", Out::A(notes)), ("section", section(lang, &h.notes, syncing))])),
         ("orders", Out::A(h.orders.iter().map(|r| order_row(r, lang)).collect())),
@@ -248,5 +262,16 @@ mod note_go_tests {
         };
         assert_eq!(tab(eravon_home::notes::Kind::Todo), Some(Tab::Delivery), "victim: a seller sent to a tab without the grantee, the work and the terms to copy");
         assert_eq!(tab(eravon_home::notes::Kind::Disputed), Some(Tab::Overview));
+    }
+}
+
+#[cfg(test)]
+mod former_line_tests {
+    #[test]
+    fn a_home_says_how_many_orders_stay_on_the_old_contract_and_nothing_where_there_are_none() {
+        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+            assert_eq!(super::former_line(0, lang), None);
+            assert!(super::former_line(3, lang).is_some_and(|l| l.contains('3') && !l.contains('{')), "victim: one who updates and thinks the orders under way must be moved");
+        }
     }
 }

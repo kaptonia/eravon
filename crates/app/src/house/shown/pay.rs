@@ -52,8 +52,8 @@ pub fn gap_line(o: &Opened, lang: Lang, gap: &str, chain: u64, source: &str) -> 
     if crate::house::i18n::is_phone() { filln_in(lang, Key::PhoneGapShort, &[&m]) } else { format!("{} {} · {} {m}", w(lang, Key::PlGapTo), source, w(lang, Key::PlGapShort)) }
 }
 
-pub fn rung_rows(o: &Opened, lang: Lang) -> Vec<(String, String)> {
-    o.rungs.iter().enumerate().map(|(i, (b, s_, fb))| (filln(Key::PlRungN, &[&crate::house::buyer_orders::rung_shown(i as u64)]), super::case::rung_say(lang, *b, *s_, *fb))).collect()
+pub fn rung_rows(o: &Opened, lang: Lang) -> Vec<(String, String, String)> {
+    o.rungs.iter().enumerate().map(|(i, r)| (filln(Key::PlRungN, &[&crate::house::buyer_orders::rung_shown(i as u64)]), super::case::rung_say(lang, r.buyer_bps, r.seller_bps, r.fee_bearer), r.note.clone())).collect()
 }
 
 pub fn cand_who(names: &[(String, String)], lang: Lang, c: &Cand) -> String {
@@ -408,6 +408,9 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ]);
         let per = w(lang, Key::PlPerOrder);
         rows.extend(fee_rows(o, c, lang).into_iter().map(|(k, (v, _))| (if n > 1 { format!("{k} · {per}") } else { k }, v)));
+        if let Some(x) = crate::house::shipto::at_pay(&sh.desk.data, &sh.desk.addr, pl) {
+            rows.push((w(lang, Key::ShipOne), x));
+        }
         if let Some(to) = &back_to {
             rows.push((w(lang, if n > 1 { Key::PlBackAll } else { Key::PlBackRow }), to.clone()));
         }
@@ -483,7 +486,7 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ("payKey", obj(vec![("enabled", Out::B(key.is_ok() && write.is_none() && pl.again().is_none())), ("why", s(pay_why(pl, lang))), ("word", s(w(lang, pay_word(pl))))])),
         ("payStep", Out::N(u64::from(sh.desk.pay_step.load(std::sync::atomic::Ordering::SeqCst)))),
         ("payout", obj(vec![("accepted", s(pl.payout.clone())), ("tried", s(pl.payout_tried.clone())), ("value", s(payout_value)), ("why", opt(payout_why(pl, lang)))])),
-        ("rungs", pairs(&rung_rows(o, lang))),
+        ("rungs", Out::A(rung_rows(o, lang).into_iter().map(|(k, v, note)| Out::A(vec![s(k), s(v), s(note)])).collect())),
         ("seller", s(o.seller_key.clone())),
         ("sellerShort", s(eravon_orders::table::short(&o.seller_key))),
         ("source", s(o.source.clone())),

@@ -31,7 +31,7 @@ fn tools() -> Vec<(&'static str, Vec<&'static str>)> {
         .collect()
 }
 
-const AT_RELEASE: [&str; 261] = [
+const AT_RELEASE: [&str; 268] = [
     "seller-vault-derive",
     "seller-vault-accounts",
     "seller-payout-show",
@@ -239,6 +239,13 @@ const AT_RELEASE: [&str; 261] = [
     "buyer-book-rename",
     "buyer-book-readdress",
     "buyer-book-remove",
+    "buyer-shipto-list",
+    "buyer-shipto-show",
+    "buyer-shipto-add",
+    "buyer-shipto-edit",
+    "buyer-shipto-remove",
+    "buyer-shipto-auto",
+    "buyer-shipto-send",
     "buyer-order-label",
     "buyer-message-lines",
     "buyer-message-list",
@@ -322,7 +329,7 @@ fn the_write_tools_are_the_rows_the_door_takes_less_the_secret_and_the_key_turni
     assert_eq!(writes, WRITE_TOOLS);
 }
 
-const WRITE_TOOLS: usize = 197;
+const WRITE_TOOLS: usize = 203;
 
 #[test]
 fn the_door_reads_are_the_rows_that_write_send_and_sign_nothing() {
@@ -338,6 +345,13 @@ fn the_door_reads_are_the_rows_that_write_send_and_sign_nothing() {
     assert_eq!(have, want, "the door's reads are the read rows of the door");
     for v in T.door_reads {
         assert!(homed(v) && !read(v), "{v}: a row of the door, not a local read");
+    }
+    let tells: Vec<&str> = tools().into_iter().map(|(v, _)| v).filter(|v| verbwire::split(v).is_some_and(|(seat, x)| schema::tells_all(seat, x))).collect();
+    assert_eq!(tells, ["buyer-shipto-show"], "the tools that answer in full what a list keeps back");
+    for v in tells {
+        let (seat, x) = verbwire::split(v).expect("a seat verb");
+        assert!(!schema::counts_write(seat, x) && !T.door_reads.contains(&v) && !read(v), "{v}: victim: a buyer whose client lets a read-only tool run unasked and hands an agent the whole address");
+        assert!(row(v, false).contains(&"passcode"), "{v} opens the vault");
     }
 }
 

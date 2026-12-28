@@ -1,4 +1,4 @@
-use super::bench::{address, INSTANCE, NOW};
+use super::bench::{address, case_at, NOW};
 use super::bench_live::FLAG;
 use super::door_live::{alone, flag, word, Door};
 use super::facts;
@@ -23,7 +23,7 @@ fn next_judge() -> String {
 }
 
 fn kept(s: &Door) -> facts::CaseFacts {
-    facts::load_case(&s.d.b.data, &s.d.b.me, Some(1), INSTANCE).expect("the case is kept")
+    facts::load_case(&s.d.b.data, &s.d.b.me, Some(1), case_at()).expect("the case is kept")
 }
 
 fn judges(s: &Door) -> Vec<String> {
@@ -47,7 +47,7 @@ fn settles(s: &mut Door, what: &str, done: impl Fn(&Door) -> bool) {
 fn opened(tag: &str, seat: Seat) -> Door {
     let mut s = Door::open(tag, seat);
     read_round(&mut s);
-    settles(&mut s, "the case is read as it stands", |s| kept(s).accepted == 1);
+    settles(&mut s, "the case is read as it stands", |s| kept(s).accepted() == 1);
     s.quiet();
     assert_eq!(judges(&s), vec![s.d.b.chain.judge.clone()], "the first judge sits");
     s
@@ -61,7 +61,7 @@ fn replaced(s: &Door, accepted: u64) {
 fn handed_to_the_first(s: &mut Door) -> eravon_dispute::outbox::Staged {
     s.sh.post_unlisten();
     let (data, me) = (&s.d.b.data, &s.d.b.me);
-    let mut x = eravon_dispute::outbox::stage(data, crate::house::seam::WRITER, NOW, me, INSTANCE, 1, &kept(s).case_id, b"{}", &Default::default(), &[], None, "").expect("a submission kept here");
+    let mut x = eravon_dispute::outbox::stage(data, crate::house::seam::WRITER, NOW, me, case_at(), 1, &kept(s).case_id, b"{}", &Default::default(), &[], None, "").expect("a submission kept here");
     (x.state, x.judge) = (eravon_casepost::outbox::DELIVERED.into(), s.d.b.chain.judge.clone());
     eravon_dispute::outbox::save(data, crate::house::seam::WRITER, NOW, me, &x).expect("kept as delivered");
     s.sh.post_listen();
@@ -74,11 +74,11 @@ fn follows_the_seat(tag: &str, seat: Seat) {
     replaced(&s, 0);
     read_round(&mut s);
     settles(&mut s, "victim: a party whose window still names the judge who resigned", |s| judges(s) == vec![next_judge()]);
-    assert_eq!(kept(&s).accepted, 0, "invited, not yet accepted");
+    assert_eq!(kept(&s).accepted(), 0, "invited, not yet accepted");
     replaced(&s, NOW);
     read_round(&mut s);
-    settles(&mut s, "the judge accepted: the same judge, the same phase, no new event", |s| kept(s).accepted == NOW);
-    let lines = s.ask("message-lines", &[("instance", INSTANCE)]);
+    settles(&mut s, "the judge accepted: the same judge, the same phase, no new event", |s| kept(s).accepted() == NOW);
+    let lines = s.ask("message-lines", &[("instance", case_at())]);
     let judge = lines.member("members").and_then(|m| m.as_arr()).and_then(|m| m.iter().find(|x| word(x, "seat") == "judge").cloned()).expect("a judge on the line");
     assert_eq!(word(&judge, "address"), next_judge(), "the command through the desktop says the same judge: {lines:?}");
     settles(&mut s, "victim: a party whose evidence stays with the judge who left while the time to give it runs", |s| {
@@ -113,7 +113,7 @@ fn names(s: &Door) -> Vec<(String, String)> {
 }
 
 fn named(s: &mut Door, to: &str, label: &str) -> Result<String, String> {
-    let r = crate::house::exec::run(&mut s.sh, &Act::with(Step::OrderLabel, &[("instance", INSTANCE), ("to", to), ("label", label)]));
+    let r = crate::house::exec::run(&mut s.sh, &Act::with(Step::OrderLabel, &[("instance", case_at()), ("to", to), ("label", label)]));
     s.quiet();
     r
 }
@@ -142,7 +142,7 @@ fn a_name_lands_on_the_address_shown(tag: &str, seat: Seat) {
     settles(&mut s, "the next judge sits", |s| judges(s) == vec![next_judge()]);
     named(&mut s, &judge, "前任判官").expect("a judge who left is still one of the order");
     assert_eq!(names(&s), sorted(vec![(other.clone(), "对方甲".into()), (judge.clone(), "前任判官".into())]));
-    crate::house::exec::run(&mut s.sh, &Act::with(Step::OrderLabel, &[("instance", INSTANCE), ("label", "老主顾")])).expect("no address given: the other party, as before");
+    crate::house::exec::run(&mut s.sh, &Act::with(Step::OrderLabel, &[("instance", case_at()), ("label", "老主顾")])).expect("no address given: the other party, as before");
     assert_eq!(names(&s), sorted(vec![(other, "老主顾".into()), (judge, "前任判官".into())]));
 }
 
@@ -194,8 +194,8 @@ fn a_seat_that_did_not_move_costs_no_question_more_than_an_order_whose_case_is_n
     };
     let with = round(&mut s);
     assert_eq!(kept(&s).read, read, "nothing moved: the case is not read again");
-    facts::forget_case(&s.d.b.data, &s.d.b.me, 1, INSTANCE);
-    assert!(facts::load_case(&s.d.b.data, &s.d.b.me, Some(1), INSTANCE).is_none());
+    facts::forget_case(&s.d.b.data, &s.d.b.me, 1, case_at());
+    assert!(facts::load_case(&s.d.b.data, &s.d.b.me, Some(1), case_at()).is_none());
     read_round(&mut s);
     assert_eq!(with, round(&mut s), "victim: a home whose every round asks its node more for each order it holds");
 }
@@ -211,14 +211,14 @@ fn the_first_letter_after_a_new_judge_is_sealed_to_that_judge_and_is_not_stopped
     }
     let mut s = opened("seat-letter", Seat::Buyer);
     replaced(&s, NOW);
-    let v = s.ask("message-send", &[("instance", INSTANCE), ("line", "judge"), ("text", "请看新的说明")]);
+    let v = s.ask("message-send", &[("instance", case_at()), ("line", "judge"), ("text", "请看新的说明")]);
     assert_eq!((flag(&v, "ok"), to(&v)), (Some(true), vec![next_judge()]), "victim: a buyer told ok for a letter addressed to the judge who left: {v:?}");
     let id = word(&v, "id");
     settles(&mut s, "the letter leaves", |s| {
-        let c = super::case_ref(&s.d.b.data, &s.d.b.me, Seat::Buyer, INSTANCE).expect("the case");
+        let c = super::case_ref(&s.d.b.data, &s.d.b.me, Seat::Buyer, case_at()).expect("the case");
         super::ops::book_of(&s.d.b.data, &s.d.b.me, &c).expect("the book").deliveries(&id).iter().all(|d| d.state != post::SENDING)
     });
-    let c = super::case_ref(&s.d.b.data, &s.d.b.me, Seat::Buyer, INSTANCE).expect("the case");
+    let c = super::case_ref(&s.d.b.data, &s.d.b.me, Seat::Buyer, case_at()).expect("the case");
     let rows = super::ops::book_of(&s.d.b.data, &s.d.b.me, &c).expect("the book").deliveries(&id);
     assert!(rows.iter().all(|d| d.why.as_deref() != Some(post::WHY_JUDGE_CHANGED)), "{rows:?}");
 }
@@ -230,10 +230,10 @@ fn letters_sent_one_after_another_from_the_window_all_leave_in_order_and_the_win
     }
     let mut s = opened("seat-quick", Seat::Buyer);
     s.quiet();
-    let c = super::case_ref(&s.d.b.data, &s.d.b.me, Seat::Buyer, INSTANCE).expect("the case");
+    let c = super::case_ref(&s.d.b.data, &s.d.b.me, Seat::Buyer, case_at()).expect("the case");
     let words = ["好", "好", "收到"];
     for w in words {
-        let said = crate::house::exec::run(&mut s.sh, &Act::with(Step::MsgSend, &[("instance", INSTANCE), ("line", "all"), ("text", w)]));
+        let said = crate::house::exec::run(&mut s.sh, &Act::with(Step::MsgSend, &[("instance", case_at()), ("line", "all"), ("text", w)]));
         assert!(said.is_ok(), "{said:?}");
     }
     assert!(s.sh.house_in_flight(Kind::Post), "the chain is read behind the window");
@@ -251,22 +251,22 @@ fn a_letter_whose_members_cannot_be_read_is_refused_and_its_words_stay_with_the_
     s.quiet();
     s.d.chain.on(|t| t.down = true);
     for w in ["第一句", "第二句"] {
-        let _ = crate::house::exec::run(&mut s.sh, &Act::with(Step::MsgSend, &[("instance", INSTANCE), ("line", "all"), ("text", w)]));
+        let _ = crate::house::exec::run(&mut s.sh, &Act::with(Step::MsgSend, &[("instance", case_at()), ("line", "all"), ("text", w)]));
     }
     settles(&mut s, "both are answered", |s| s.sh.desk.post.sends.is_empty() && !s.sh.house_in_flight(Kind::PostSend));
-    let u = s.sh.desk.post.unsent.clone().expect("the words come back");
+    let u = s.sh.desk.post.unsent.first().cloned().expect("the words come back");
     assert_eq!(u.text, "第一句\n第二句", "victim: a person whose words vanish because a node did not answer");
     assert!(!s.sh.desk.post.unsent_said.is_empty(), "and is told why");
 }
 
 fn press(s: &mut Door, text: &str) {
-    let said = crate::house::exec::run(&mut s.sh, &Act::with(Step::MsgSend, &[("instance", INSTANCE), ("line", "all"), ("text", text)]));
+    let said = crate::house::exec::run(&mut s.sh, &Act::with(Step::MsgSend, &[("instance", case_at()), ("line", "all"), ("text", text)]));
     assert!(said.is_ok(), "{said:?}");
 }
 
 fn reopened(s: &mut Door) {
     s.sh.desk.post = Default::default();
-    let _ = crate::house::exec::run(&mut s.sh, &Act::with(Step::MsgList, &[("instance", INSTANCE), ("line", "all")]));
+    let _ = crate::house::exec::run(&mut s.sh, &Act::with(Step::MsgList, &[("instance", case_at()), ("line", "all")]));
     settles(s, "the page is read again", |s| s.sh.desk.post.queued.is_empty() && !s.sh.house_in_flight(Kind::Post));
 }
 
@@ -283,7 +283,7 @@ fn words_pressed_and_not_entered_are_back_after_the_program_is_opened_again() {
     }
     settles(&mut s, "both are answered", |s| s.sh.desk.post.sends.is_empty() && !s.sh.house_in_flight(Kind::PostSend));
     reopened(&mut s);
-    assert_eq!(s.sh.desk.post.unsent.clone().map(|u| u.text), Some("举证请看第一份\n第二行\n第二句".to_string()), "victim: a person who presses send before a deadline, closes the program, and whose words were never sent and are nowhere");
+    assert_eq!(s.sh.desk.post.unsent.first().map(|u| u.text.clone()), Some("举证请看第一份\n第二行\n第二句".to_string()), "victim: a person who presses send before a deadline, closes the program, and whose words were never sent and are nowhere");
 }
 
 #[test]
@@ -308,12 +308,12 @@ fn words_on_their_way_are_on_disk_and_in_the_conversation_and_gone_from_disk_onc
     assert_eq!(shown(&s)[before..], [("在途的一句".to_string(), false)], "once, as the letter itself");
     assert_eq!(kept(), Vec::<String>::new());
     reopened(&mut s);
-    assert_eq!(s.sh.desk.post.unsent, None, "a letter entered does not come back to the field");
+    assert_eq!(s.sh.desk.post.unsent, vec![], "a letter entered does not come back to the field");
     s.d.chain.on(|t| t.down = true);
     press(&mut s, "退回的一句");
-    settles(&mut s, "it is refused", |s| s.sh.desk.post.unsent.is_some());
+    settles(&mut s, "it is refused", |s| s.sh.desk.post.unsent.first().is_some());
     assert!(shown(&s)[before..].iter().all(|(w, _)| w != "退回的一句") && kept() == ["退回的一句"]);
-    let u = s.sh.desk.post.unsent.take().expect("back");
+    let u = s.sh.desk.post.unsent.pop().expect("back");
     super::page::took(&mut s.sh, &u);
     assert_eq!(kept(), Vec::<String>::new(), "back in the field, it is the writer's again");
 }
@@ -333,9 +333,12 @@ fn a_key_handed_over_elsewhere_twice_is_told_so_on_the_judges_line_too() {
         t.party = Some(first.clone());
         t.rekeyed = vec![(first.clone(), last.clone()), (me.clone(), last)];
     });
-    facts::keep_case(&s.d.b.data, &me, &f).expect("the case read while this key was in office");
-    let v = s.ask("message-send", &[("instance", INSTANCE), ("line", "judge"), ("text", "旧钥还想发")]);
-    assert_eq!((flag(&v, "ok"), word(&v, "downToken")), (Some(false), post::E_NOT_CURRENT.into()), "victim: a person whose key was handed over on another machine and who is told the line is wrong: {v:?}");
+    for line in ["judge", "all"] {
+        facts::keep_case(&s.d.b.data, &me, &f).expect("the case read while this key was in office");
+        let v = s.ask("message-send", &[("instance", case_at()), ("line", line), ("text", "旧钥还想发")]);
+        assert_eq!((flag(&v, "ok"), word(&v, "downToken")), (Some(false), post::E_NOT_CURRENT.into()), "victim: a person whose key was handed over on another machine and who is told the line is wrong: {line} {v:?}");
+        assert!(v.member("id").is_none() && s.d.b.book_here().entries.is_empty(), "victim: one whose machine keeps a letter that never stood: {line} {v:?}");
+    }
 }
 
 fn left_by_a_move_out(s: &Door, former: &str, had: u128) -> u128 {
@@ -378,7 +381,7 @@ fn a_seat_whose_former_key_keeps_what_its_own_move_out_left_still_reads_its_orde
     let first = a_round(&s, None);
     assert!(first.failed.is_none() && first.keep, "victim: a seller who changed keys and whose every refresh fails, no order read and no way to deliver: {:?}", first.failed);
     let book = first.book.expect("a book");
-    assert!(book.states.iter().any(|x| x.instance.eq_ignore_ascii_case(INSTANCE)), "the order on its way is read: {:?}", book.states.iter().map(|x| &x.instance).collect::<Vec<_>>());
+    assert!(book.states.iter().any(|x| x.instance.eq_ignore_ascii_case(case_at())), "the order on its way is read: {:?}", book.states.iter().map(|x| &x.instance).collect::<Vec<_>>());
     let again = a_round(&s, None);
     assert!(again.failed.is_none() && again.keep, "opened again: {:?}", again.failed);
     let asked: std::collections::BTreeSet<String> = s.d.chain.on(|t| t.methods.iter().cloned().collect());
@@ -548,17 +551,111 @@ fn asking_for_a_refund_reads_the_stage_of_the_case_and_none_of_its_records() {
     let (data, me) = (&d.b.data, &d.b.me);
     let w = crate::house::orders::wire_on(data, me, 1).expect("a wire");
     let _a = eravon_chain::action::open(None);
-    let case = facts::load_case(data, me, Some(1), INSTANCE).expect("the case").case_id;
+    let case = facts::load_case(data, me, Some(1), case_at()).expect("the case").case_id;
     let asked = |f: &dyn Fn() -> Result<(), (String, String)>| {
         d.chain.on(|t| t.logs.clear());
         let got = f();
         (got, d.chain.on(|t| t.logs.len()))
     };
-    let (stage, n) = asked(&|| eravon_dispute::refund::dispute_open(&crate::house::orders::sw(&w), INSTANCE, &case));
+    let (stage, n) = asked(&|| eravon_dispute::refund::dispute_open(&crate::house::orders::sw(&w), case_at(), &case));
     assert!(stage.is_err_and(|(n, _)| n == "E_DISPUTE_WINDOW"), "this case is past asking");
     assert_eq!(n, 0, "victim: a buyer whose refund is refused because a node will not hand over the records of a case, and the window runs out");
-    let (_, n) = asked(&|| eravon_cli::after_company::refund_fee(&w, INSTANCE, &case, me).map(|_| ()));
+    let (_, n) = asked(&|| eravon_cli::after_company::refund_fee(&w, case_at(), &case, me).map(|_| ()));
     assert_eq!(n, 0, "nor does the fee need them");
+}
+
+#[test]
+fn a_refund_whose_second_transaction_would_be_refused_sends_no_fee_first() {
+    if !alone(&name("a_refund_whose_second_transaction_would_be_refused_sends_no_fee_first"), FLAG) {
+        return;
+    }
+    let d = super::evidence_live::Desk::new("refund-two", Seat::Buyer);
+    let (data, me) = (&d.b.data, &d.b.me);
+    let w = crate::house::orders::wire_on(data, me, 1).expect("a wire");
+    let case_id = facts::load_case(data, me, Some(1), case_at()).expect("the case").case_id;
+    let other = format!("0x{}", "0d".repeat(20));
+    d.chain.on(|t| (t.phase, t.fee, t.paid, t.stage_buyer) = (Some(2), 900, vec![(me.to_ascii_lowercase(), 5_000)], Some(other)));
+    let ask = || {
+        let _a = eravon_chain::action::open(None);
+        let sw = crate::house::orders::sw(&w);
+        let v = eravon_dispute::view::case_now(&sw, case_at(), &case_id).expect("the case reads");
+        let c = eravon_after::act::Case { instance: case_at().into(), case_id: case_id.clone(), buyer_key: me.clone(), token: v.token.clone(), seller: address(&super::bench::SELLER), access: eravon_after::act::Access::Key, pack: None, chain: Some(v), handed: false };
+        let by = eravon_after::act::By { s: &d.b.session, me, writer: "t", still: &|| true };
+        eravon_after::act::dispute(&w, &by, &c)
+    };
+    let refused = ask().expect_err("the refund itself is another key's to ask");
+    assert!(refused.detail.contains("NotCurrent"), "{refused:?}");
+    assert_eq!(d.chain.sent(), 0, "victim: a buyer whose court fee went to an account that then refuses the refund");
+    d.chain.on(|t| t.stage_buyer = None);
+    let went = ask();
+    assert_eq!(d.chain.sent(), 2, "both pass the gate: the fee, then the refund: {went:?}");
+}
+
+#[test]
+fn a_case_kept_at_an_address_its_id_does_not_derive_is_not_taken_from_the_shelf() {
+    if !alone(&name("a_case_kept_at_an_address_its_id_does_not_derive_is_not_taken_from_the_shelf"), FLAG) {
+        return;
+    }
+    let d = super::evidence_live::Desk::new("kept-stray", Seat::Buyer);
+    let (data, me) = (&d.b.data, &d.b.me);
+    let mut f = facts::load_case(data, me, Some(1), case_at()).expect("the case");
+    f.venue = format!("0x{}", "aa".repeat(20));
+    facts::keep_case(data, me, &f).expect("kept as an older version did");
+    assert!(facts::load_case(data, me, Some(1), &f.venue).is_none() && facts::load_case(data, me, None, &f.venue).is_none(), "victim: one upgrading with a forged case on the shelf that says who may write to them");
+    assert!(facts::load_case(data, me, Some(1), case_at()).is_some());
+    let was = format!("0x{}", "ab".repeat(20));
+    d.chain.on(|t| (t.placed, t.former) = (Some(f.venue.clone()), Some(was.clone())));
+    let w = crate::house::orders::wire_on(data, me, 1).expect("a wire");
+    let sw = crate::house::orders::sw(&w);
+    let _a = eravon_chain::action::open(None);
+    let own = format!("0x{}", "41".repeat(32));
+    for (what, at, case) in [
+        ("the standard's code under a number of its own", &f.venue, &own),
+        ("the standard's code under a real case's number", &f.venue, &f.case_id),
+        ("the former standard's code under a number of its own", &was, &own),
+        ("the former standard's code under a real case's number", &was, &f.case_id),
+    ] {
+        assert!(matches!(eravon_dispute::view::post_read(&sw, at, case), Ok(None)), "{what}; victim: one whose machine asks the node again and again about a letter from an account that is no case");
+        let row = eravon_dispute::view::case_if_deployed(&sw, at, case, 0);
+        assert_eq!(row.map(|v| v.is_some()).map_err(|(n, _)| n), Err("E_A1_CODEHASH".to_string()), "{what}; victim: one whose order list shows what a forged account says of itself");
+    }
+    assert!(matches!(eravon_dispute::view::post_read(&sw, case_at(), &f.case_id), Ok(Some(_))));
+    assert!(matches!(eravon_dispute::view::case_if_deployed(&sw, case_at(), &f.case_id, 0), Ok(Some(_))));
+}
+
+#[test]
+fn an_order_pasted_for_an_account_that_is_no_case_stands_in_the_list_with_nothing_the_account_says() {
+    use eravon_watch::order::{self, Order, State};
+    if !alone(&name("an_order_pasted_for_an_account_that_is_no_case_stands_in_the_list_with_nothing_the_account_says"), FLAG) {
+        return;
+    }
+    let d = super::evidence_live::Desk::new("list-stray", Seat::Seller);
+    let (data, me) = (&d.b.data, &d.b.me);
+    let real = facts::load_case(data, me, Some(1), case_at()).expect("the case").case_id;
+    let own = format!("0x{}", "41".repeat(32));
+    let (now, was) = (format!("0x{}", "aa".repeat(20)), format!("0x{}", "ab".repeat(20)));
+    d.chain.on(|t| (t.placed, t.former) = (Some(now.clone()), Some(was.clone())));
+    let read = |at: &str, case: &str| {
+        let none = String::new;
+        let mut o = Order { id: "kept".into(), case_id: case.into(), instance: at.into(), buyer_key: format!("0x{}", "33".repeat(20)), buyer_payout: none(), verdict: "RECEIPT_BOUND".into(), token: none(), need: "1000".into(), open_by: NOW + 60, candidate: 0, expiry: NOW + 600, state: State::Deployed, balance: none(), gap: none(), note: none(), notice: none(), notice_at: 0, deploy_tx: none(), expire_tx: none(), source: "paste".into(), opened: 0x30, extra: Vec::new() };
+        o.set_chain(1);
+        order::save(data, "t", NOW, me, &o, &[]).expect("kept");
+        let w = crate::house::orders::wire_on(data, me, 1).expect("a wire");
+        let _a = eravon_chain::action::open(None);
+        let t = eravon_orders::table::table_at(data, me, eravon_scan::scan::Side::Seller, &crate::house::orders::sw(&w), NOW).expect("the list");
+        let row = t.rows.iter().find(|r| r.instance.eq_ignore_ascii_case(at)).expect("the order is in the list");
+        (row.status.as_ref().map(|s| s.word).map_err(|(n, _)| n.clone()), row.chain.is_some())
+    };
+    for (what, at, case) in [
+        ("the standard's code under a number of its own", &now, &own),
+        ("the standard's code under a real case's number", &now, &real),
+        ("the former standard's code under a number of its own", &was, &own),
+        ("the former standard's code under a real case's number", &was, &real),
+    ] {
+        assert_eq!(read(at, case), (Err("E_A1_CODEHASH".to_string()), false), "{what}; victim: a seller whose list shows a sale as paid and open on the word of an account that is no case");
+    }
+    let (status, chain) = read(case_at(), &real);
+    assert!(status.is_ok() && chain, "the case itself is read: {status:?}");
 }
 
 #[test]
@@ -570,11 +667,11 @@ fn showing_an_order_from_the_command_line_reads_its_records_from_the_block_the_c
     let (data, block) = (d.b.data.clone(), 1_000_000);
     d.chain.on(|t| (t.opened, t.mined) = (Some(block), block + 100));
     let now = NOW.to_string();
-    let flags = eravon_cli::shared::Flags::named(&[("instance", INSTANCE), ("data", &data), ("writer", "t"), ("now", &now), ("passcode", super::bench::PIN)]);
+    let flags = eravon_cli::shared::Flags::named(&[("instance", case_at()), ("data", &data), ("writer", "t"), ("now", &now), ("passcode", super::bench::PIN)]);
     let v = eravon_cli::buyer::run("show", &flags).expect("shown");
     let said = String::from_utf8_lossy(&eravon_literals::json::write(&v)).into_owned();
     assert!(said.contains("\"history\":[{") && said.contains("Opened"), "{said}");
-    let from: Vec<u64> = d.chain.on(|t| t.logs.iter().filter(|b| b.contains(INSTANCE)).filter_map(|b| b.split("\"fromblock\":\"0x").nth(1)?.split('"').next().and_then(|x| u64::from_str_radix(x, 16).ok())).collect());
+    let from: Vec<u64> = d.chain.on(|t| t.logs.iter().filter(|b| b.contains(case_at())).filter_map(|b| b.split("\"fromblock\":\"0x").nth(1)?.split('"').next().and_then(|x| u64::from_str_radix(x, 16).ok())).collect());
     let w = crate::house::orders::wire_on(&data, &d.b.me, 1).expect("a wire");
     let first = eravon_chain::read::instance_from(&w.table, block);
     assert!(!from.is_empty() && first > 0 && from.iter().all(|b| *b >= first), "victim: a buyer with no log index whose order is refused because its records are asked for from the chain's first block: {from:?}, opened at {block}");
@@ -615,9 +712,9 @@ fn a_delivery_kept_at_signing_goes_to_the_judge_only_once_the_chain_took_the_cla
     std::fs::write(work.join("work.txt"), b"the work").expect("a file");
     let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
     let (items, origins) = eravon_dispute::evidence::items("", None, None, Some(&work.display().to_string())).expect("the files");
-    let sheet = eravon_dispute::evidence::sheet_for(items, origins, &me, INSTANCE, &kept(&s).case_id, 1, &format!("0x{}", "ee".repeat(20)), None).expect("a manifest");
+    let sheet = eravon_dispute::evidence::sheet_for(items, origins, &me, case_at(), &kept(&s).case_id, 1, &format!("0x{}", "ee".repeat(20)), None).expect("a manifest");
     let held = eravon_dispute::seal::held(&sheet.origins, &sheet.bytes).expect("the originals read");
-    let x = eravon_dispute::outbox::hold_delivery(&data, crate::house::seam::WRITER, NOW, &me, INSTANCE, 1, &kept(&s).case_id, &held).expect("held as it is signed");
+    let x = eravon_dispute::outbox::hold_delivery(&data, crate::house::seam::WRITER, NOW, &me, case_at(), 1, &kept(&s).case_id, &held).expect("held as it is signed");
     let now = |s: &Door| eravon_dispute::outbox::list(&s.d.b.data, &s.d.b.me).expect("the outbox").into_iter().find(|y| y.id == x.id).expect("the record");
     for _ in 0..2 {
         read_round(&mut s);

@@ -1,5 +1,6 @@
 mod common;
 
+use common::board;
 use common::{Home, Node, Ran, node, tree};
 use eravon_galeed as k1;
 use eravon_literals::constants as k7;
@@ -28,7 +29,7 @@ fn word(c: &str) -> Value {
     Value::Str(format!("0x{}", c.repeat(64)))
 }
 
-fn listing(logic: &str) -> Vec<u8> {
+fn listing_of(chain: u64, logic: &str, stage: Option<u64>) -> Vec<u8> {
     let logic = logic.to_ascii_lowercase();
     let rung = |buyer: u64, seller: u64| obj(&[("buyerBps", Value::Int(buyer)), ("sellerBps", Value::Int(seller)), ("feeBearer", Value::Int(0))]);
     let ladder = Value::Arr(vec![rung(0, 10000), rung(10000, 0)]);
@@ -46,7 +47,7 @@ fn listing(logic: &str) -> Vec<u8> {
         ("nonce", Value::Int(1)),
         ("expiry", Value::Int(NOW_INT + 600)),
     ];
-    let chain = Value::Int(k7::TRIAL_SEPOLIA.chain_id);
+    let chain = Value::Int(chain);
     let mut block = vec![
         ("v", text("eravon.terms/1")),
         ("chainId", chain.clone()),
@@ -58,6 +59,9 @@ fn listing(logic: &str) -> Vec<u8> {
         ("guilds", Value::Arr(Vec::new())),
     ];
     block.extend(numbers.iter().cloned());
+    if let Some(n) = stage {
+        block.push(("series", obj(&[("id", word("8")), ("stage", Value::Int(n)), ("stages", Value::Int(2))])));
+    }
     let block = String::from_utf8(k1::canon::canonical(&obj(&block)).expect("canonical block")).expect("utf-8");
     let terms = format!("```eravon.terms/1\n{block}\n```");
     let mut signed = judge.to_vec();
@@ -78,7 +82,11 @@ fn listing(logic: &str) -> Vec<u8> {
 }
 
 fn pack(logic: &str, buyer: &str) -> Vec<u8> {
-    let l = listing(logic);
+    pack_on(k7::TRIAL_SEPOLIA.chain_id, logic, buyer)
+}
+
+fn pack_on(chain: u64, logic: &str, buyer: &str) -> Vec<u8> {
+    let l = listing_of(chain, logic, None);
     let read = eravon_link::listing::listing(&l).expect("the listing reads");
     let receipt = k1::canon::canonical(&obj(&[
         ("v", text("eravon.receipt/1")),
@@ -92,7 +100,7 @@ fn pack(logic: &str, buyer: &str) -> Vec<u8> {
     ]))
     .expect("canonical receipt");
     let (_, _, bound) = eravon_link::receipt::bind_receipt_bytes(&l, &receipt).expect("the receipt binds");
-    let chain = Value::Int(k7::TRIAL_SEPOLIA.chain_id);
+    let chain = Value::Int(chain);
     let value = |b: &[u8]| k1::canon::accept(b).expect("canonical");
     k1::canon::canonical(&obj(&[
         ("v", text("eravon.pack/1")),
@@ -217,4 +225,72 @@ fn a_number_whose_order_may_hold_money_is_not_given_to_another_order() {
     says(&word(0), 0);
     let r = put("other", k7::TRIAL_SEPOLIA.logic);
     assert_eq!(r.code, 0, "a number whose order never got money is free again: {} {}", r.text, r.err);
+}
+
+#[test]
+fn an_order_on_the_last_formal_contract_goes_on_only_where_it_is_paid_in_full() {
+    use eravon_cli::buyer::{order_payable, signing};
+    let (url, held) = board::chain();
+    let h = Home::bare("older-contract");
+    let first = k7::FIRST_MAINNET.logic;
+    let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
+    let w = eravon_cli::shared::Wire { t, table: eravon_chain::endpoints::Table::new(1, vec![url]).expect("a table"), source: eravon_cli::home::Source::Inline, chain_id: 1, logic: k7::STANDARD_TABLE.logic.to_string(), registries: Vec::new() };
+    let read = |logic: &str, stage: Option<u64>| eravon_link::listing::listing(&listing_of(1, logic, stage)).expect("a listing");
+    let (own, prev) = (format!("0x{}", "aa".repeat(20)), eravon_standard::chain::instance_at(first, &board::SALT).to_ascii_lowercase());
+    let none = eravon_standard::order::NO_PREV;
+    let holds = |on: &[(&str, u128)]| held.lock().unwrap_or_else(|e| e.into_inner()).held = on.iter().map(|(a, n)| (a.to_string(), *n)).collect();
+    let said = |r: eravon_cli::fault::R<()>| match r {
+        Ok(()) => "goes on".to_string(),
+        Err(eravon_cli::fault::Fault::Down { token, .. }) => token,
+        Err(f) => f.name().to_string(),
+    };
+    let pays = |p: &eravon_link::listing::Listing, prev: &str| said(order_payable(&w, h.data_s(), &h.address, p, &own, prev));
+    let signs = |p: &eravon_link::listing::Listing, prev: &str| said(signing(&w, h.data_s(), &h.address, p, Ok(prev.to_string())).map(|_| ()));
+    let past = "E_A1_PAST_LISTING";
+    let (sole, second) = (read(first, None), read(first, Some(2)));
+
+    holds(&[]);
+    assert_eq!((pays(&sole, none).as_str(), signs(&sole, none).as_str()), (past, past), "victim: a buyer paying a new order into the old contract after it was replaced");
+    holds(&[(&own, 999)]);
+    assert_eq!((pays(&sole, none).as_str(), signs(&sole, none).as_str()), (past, past), "victim: a buyer sending the rest of the price to a contract no longer in use");
+    holds(&[(&own, 1000)]);
+    assert_eq!((pays(&sole, none).as_str(), signs(&sole, none).as_str()), ("goes on", past), "victim: one who paid in full before the change and whose order can no longer open; a second order under the same listing is still a new one");
+    holds(&[]);
+    assert_eq!((pays(&second, &prev).as_str(), signs(&second, &prev).as_str()), (past, past), "an installment whose previous one nobody paid is a new order");
+    holds(&[(&prev, 5)]);
+    assert_eq!((pays(&second, &prev).as_str(), signs(&second, &prev).as_str()), (past, past), "some money at the previous one is not a paid one");
+    {
+        let mut b = held.lock().unwrap_or_else(|e| e.into_inner());
+        b.codes = vec![(prev.clone(), k1::hash::hex_encode(&k2::derive::runtime(first)))];
+        b.case = Some(board::Case { seller: h.address.clone(), buyer: h.address.clone(), phase: 1 });
+    }
+    holds(&[]);
+    assert_eq!((pays(&second, &prev).as_str(), signs(&second, &prev).as_str()), ("goes on", "goes on"), "victim: a buyer half way through installments whose next one cannot be paid");
+    assert_eq!(pays(&read(k7::STANDARD_TABLE.logic, None), none), "goes on");
+}
+
+#[test]
+fn a_part_paid_order_on_the_last_formal_contract_takes_no_more_and_gives_the_money_back() {
+    let (url, board) = board::chain();
+    let h = Home::new("older-part");
+    let bytes = pack_on(1, k7::FIRST_MAINNET.logic, &h.address);
+    let instance = k1::canon::accept(&bytes).expect("canonical").get("instance").and_then(Value::as_str).expect("its address").to_ascii_lowercase();
+    let path = h.root.join("old.json");
+    std::fs::write(&path, bytes).expect("the pack file");
+    let run = |verb: &str, more: &[&str]| {
+        let mut a = vec![verb, "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", common::PIN, "--endpoint", &url, "--log-index", &url, "--chain", "1", "--id", "old"];
+        a.extend_from_slice(more);
+        h.run(&a, |_| {})
+    };
+    assert_eq!(run("buyer-import", &["--pack", path.to_str().expect("utf-8")]).code, 0);
+    {
+        let mut b = board.lock().unwrap_or_else(|e| e.into_inner());
+        b.held = vec![(instance.clone(), 400)];
+        b.codes = vec![(k7::FIRST_MAINNET.logic.to_string(), "0x6001".into())];
+    }
+    let sent = || board.lock().unwrap_or_else(|e| e.into_inner()).sent.len();
+    let more = run("buyer-pay", &["--to", &instance, "--token", &format!("0x{}", "3".repeat(40)), "--amount", "600", "--wait", "1", "--send", "true"]);
+    assert_eq!((more.code, more.get("downToken"), sent()), (1, "E_A1_PAST_LISTING".to_string(), 0), "victim: a buyer sending the rest of the price to a contract no longer in use: {} {}", more.text, more.err);
+    let back = run("buyer-cancel", &["--wait", "1", "--send", "true"]);
+    assert_eq!((back.code, sent()), (0, 2), "victim: a buyer whose part payment stays at an old address with no way back: {} {}", back.text, back.err);
 }

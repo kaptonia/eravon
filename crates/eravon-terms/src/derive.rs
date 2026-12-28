@@ -214,7 +214,7 @@ pub struct Order {
 
 pub fn order_type(shape: Shape) -> String {
     match shape {
-        Shape::Current => lit::TYPE_ORDER_TERMS.to_string(),
+        Shape::Current | Shape::First => lit::TYPE_ORDER_TERMS.to_string(),
         Shape::Trial => lit::TYPE_ORDER_TERMS.replacen(",address prev)", ")", 1),
     }
 }
@@ -266,7 +266,7 @@ pub fn order_of(
     pre.extend_from_slice(&word_addr(buyer_key));
     pre.extend_from_slice(&word_addr(buyer_payout));
     pre.extend_from_slice(&word_u64(open_by));
-    if shape == Shape::Current {
+    if shape.reads_as_current() {
         pre.extend_from_slice(&word_addr(prev));
     }
     let salt = k1::hash::keccak256(&pre);

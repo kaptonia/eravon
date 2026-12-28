@@ -4,6 +4,7 @@ pub mod day;
 pub mod detail;
 pub mod ended;
 pub mod label;
+pub mod shipto;
 pub mod status;
 pub mod table;
 pub mod when;

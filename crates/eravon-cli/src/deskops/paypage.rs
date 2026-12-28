@@ -121,6 +121,19 @@ impl Cand {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rung {
+    pub buyer_bps: u64,
+    pub seller_bps: u64,
+    pub fee_bearer: u64,
+    pub note: String,
+}
+
+fn rungs_of(p: &k3::listing::Listing) -> Vec<Rung> {
+    let mut notes = eravon_goods::terms::rung_notes(&p.terms.block).into_iter();
+    p.order.ladder.iter().map(|r| Rung { buyer_bps: r.buyer_bps, seller_bps: r.seller_bps, fee_bearer: r.fee_bearer, note: notes.next().unwrap_or_default() }).collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opened {
     pub steps: Vec<(&'static str, State)>,
     pub title: String,
@@ -129,7 +142,7 @@ pub struct Opened {
     pub seller_key: String,
     pub t1: u64,
     pub t2: u64,
-    pub rungs: Vec<(u64, u64, u64)>,
+    pub rungs: Vec<Rung>,
     pub terms_text: Option<String>,
     pub expiry: u64,
     pub cands: Vec<Cand>,
@@ -184,15 +197,17 @@ fn quote_bytes_on(w: &Wire, p: &k3::listing::Listing, n: usize, buyer: &str) -> 
         judge: if judge.is_empty() { zero() } else { judge.to_ascii_lowercase() },
         guild: if guild.is_empty() { zero() } else { guild.to_ascii_lowercase() },
         amanah_hash: a1::order::b32_of("amanahHash", &amanah).map_err(|f| (f.name().to_string(), f.detail()))?,
+        quote_hash: a1::order::b32_of("quoteHash", &want).map_err(|f| (f.name().to_string(), f.detail()))?,
         token: p.token.to_ascii_lowercase(),
         parties: vec![p.order.seller_key.to_ascii_lowercase(), buyer.to_ascii_lowercase()],
     };
+    let w = &w.listed(&p.logic);
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     eravon_watch::act::quote_bytes(&sw, &cand, &want).map_err(|(name, why)| (name, why))
 }
 pub fn fees(c: &PayChain, p: &k3::listing::Listing, n: usize, quote: &[u8]) -> Result<a1::precheck::Quoted, Fail> {
     let offer = k2::derive::offer(&p.terms, n as u64).map_err(|f| (f.token.name().to_string(), "无法生成订单要约".to_string()))?;
-    a1::precheck::quoted(&c.w.t, &c.w.table, &offer, quote).map_err(|f| (f.name().to_string(), f.detail()))
+    a1::precheck::quoted(&c.w.t, &c.w.table, &c.w.logic, &offer, quote).map_err(|f| (f.name().to_string(), f.detail()))
 }
 pub type Each = Vec<(usize, Result<Vec<u8>, Fail>)>;
 
@@ -206,9 +221,29 @@ pub fn standard(c: &PayChain, p: &k3::listing::Listing) -> Result<(), Fail> {
         return Err(("E_P3_STANDARD_CHAIN".to_string(), format!("网络不匹配({} ≠ {chain_id})", p.chain_id)));
     }
     if !p.logic.eq_ignore_ascii_case(logic) {
-        a1::chain::listing_payable(p.chain_id, &p.logic).map_err(|f| (f.name().to_string(), f.detail()))?;
-        return Err(("E_P3_STANDARD_LOGIC".to_string(), format!("清单的逻辑地址 {} 不是标准表那一枚", p.logic)));
+        if eravon_literals::constants::generation_of_logic(p.chain_id, &p.logic).is_none() {
+            return Err(("E_P3_STANDARD_LOGIC".to_string(), format!("清单的逻辑地址 {} 不是标准表那一枚", p.logic)));
+        }
+        runs_out(c, p)?;
     }
+    present(c, p)
+}
+
+fn runs_out(c: &PayChain, p: &k3::listing::Listing) -> Result<(), Fail> {
+    crate::buyer::signing(c.w, c.data, c.buyer, p, crate::buyer::series_prev(c.data, c.buyer, c.buyer, p, &crate::buyer::live_on(c.w, c.now))).map(|_| ()).map_err(|f| match f {
+        crate::fault::Fault::Down { token, why, .. } => (token, why),
+        f => (f.name().to_string(), f.detail()),
+    })
+}
+
+fn standing_on(c: &PayChain, p: &k3::listing::Listing, said: Result<(), Fail>, begun: fn(&PayChain, &k3::listing::Listing) -> bool) -> Result<(), Fail> {
+    match said {
+        Err((n, _)) if n == a1::fault::PAST_LISTING && a1::chain::runs_out(p.chain_id, &p.logic) && begun(c, p) => present(c, p),
+        said => said,
+    }
+}
+
+fn present(c: &PayChain, p: &k3::listing::Listing) -> Result<(), Fail> {
     let (code, _) = a2::read::code(&c.w.t, &c.w.table, &p.logic, a2::seam::TAG_LATEST).map_err(|f| (f.name().to_string(), f.detail()))?;
     if code.is_empty() {
         return Err(("E_P3_STANDARD_NO_CODE".to_string(), format!("合约 {} 不存在", p.logic)));
@@ -303,6 +338,8 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
             return Ok(page(&p, link, steps, buyer, Some((&notes, &quotes)), h));
         }
     };
+    let w = c.w.listed(&p.logic);
+    let c = &PayChain { w: &w, cw: c.cw, registry: c.registry.clone(), buyer: c.buyer, now: c.now, data: c.data };
     steps.push((PL_STEP_EXPIRY, expiry_step(p.order.expiry, p.order.open_window, c.now)));
     land(&page(&p, link, ordered(p.terms.series.is_some(), &steps), buyer, None, h));
     let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
@@ -359,7 +396,7 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
         let (held, tx) = (held.clone(), tx.clone());
         jobs.push(Box::new(move || {
             let c = held.0.chain();
-            let _ = tx.send(Got::Standard((fns.standard)(&c, &held.1)));
+            let _ = tx.send(Got::Standard(standing_on(&c, &held.1, (fns.standard)(&c, &held.1), fns.begun)));
             let _ = tx.send(Got::Consent(consent(&c, &held.1)));
         }));
     }
@@ -708,7 +745,7 @@ pub fn page(p: &k3::listing::Listing, link: &[u8], steps: Vec<(&'static str, Sta
         seller_key: p.order.seller_key.clone(),
         t1: p.order.delivery_window,
         t2: p.order.confirm_window,
-        rungs: p.order.ladder.iter().map(|r| (r.buyer_bps, r.seller_bps, r.fee_bearer)).collect(),
+        rungs: rungs_of(p),
         terms_text: Some(p.terms_text.clone()),
         expiry: p.order.expiry,
         cands: list,
@@ -795,7 +832,7 @@ pub fn opened_rows(o: &Opened) -> Out {
         ("checks", Out::A(steps)),
         ("depositShort", Out::A(o.deposit_short.iter().map(|(n, name, why)| Out::O(vec![("candidate", Out::N(*n as u64)), ("why", Out::S(joined(name, why)))])).collect())),
         ("expiry", Out::N(o.expiry)),
-        ("rungs", Out::A(o.rungs.iter().map(|(b, s, f)| Out::O(vec![("buyerBps", Out::N(*b)), ("feeBearer", Out::N(*f)), ("sellerBps", Out::N(*s))])).collect())),
+        ("rungs", Out::A(o.rungs.iter().map(|r| Out::O(vec![("buyerBps", Out::N(r.buyer_bps)), ("feeBearer", Out::N(r.fee_bearer)), ("note", Out::S(r.note.clone())), ("sellerBps", Out::N(r.seller_bps))])).collect())),
         ("sellerKey", Out::S(o.seller_key.clone())),
         ("source", Out::S(o.source.clone())),
         ("t1", Out::N(o.t1)),

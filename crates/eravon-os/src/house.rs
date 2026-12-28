@@ -45,6 +45,53 @@ mod sys;
 #[path = "house_windows.rs"]
 mod sys;
 
+pub const QUARANTINE: &str = "com.apple.quarantine";
+
+pub fn quarantine_of(at: u64) -> String {
+    format!("0081;{at:08x};{APP_FOLDER};")
+}
+
+pub const ZONE_STREAM: &str = "Zone.Identifier";
+
+pub const ZONE_INTERNET: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+
+pub fn zone_stream_of(path: &Path) -> std::path::PathBuf {
+    let mut p = path.as_os_str().to_os_string();
+    p.push(":");
+    p.push(ZONE_STREAM);
+    p.into()
+}
+
+pub fn never_run(mode: u32) -> u32 {
+    mode & !0o111
+}
+
+std::thread_local! {
+    static MARK_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn refuse_marks(on: bool) {
+    MARK_REFUSED.with(|r| r.set(on));
+}
+
+pub fn received(path: &Path) -> std::io::Result<()> {
+    if MARK_REFUSED.with(std::cell::Cell::get) {
+        return Err(named("the mark of a file from outside", path.display(), std::io::ErrorKind::PermissionDenied.into()));
+    }
+    sys::mark_received(path).map_err(|e| named("the mark of a file from outside", path.display(), e))
+}
+
+pub fn mark_of(path: &Path) -> Option<String> {
+    sys::mark_of(path)
+}
+
+pub fn write_received(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)?;
+    received(path).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
+}
+
 pub const THREAD_HEAD: &str = "eravon-";
 
 std::thread_local! {
@@ -129,6 +176,50 @@ fn proxies_or(given: Option<crate::Proxies>, hosted: bool, read: fn() -> Option<
 pub(crate) fn system_or(read: fn() -> Option<crate::Proxies>) -> Option<crate::Proxies> {
     let given = HOSTED_PROXIES.read().unwrap_or_else(|e| e.into_inner()).clone();
     proxies_or(given, HOST_READS_PROXIES, read)
+}
+
+#[cfg(test)]
+mod received_tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_each_system_reads_is_written_in_its_own_words() {
+        assert_eq!(quarantine_of(0x6a5b_4c3d), "0081;6a5b4c3d;ERAVON;");
+        assert_eq!(zone_stream_of(Path::new("C:/kept/setup (2).exe")), Path::new("C:/kept/setup (2).exe:Zone.Identifier"));
+        assert_eq!(ZONE_INTERNET, "[ZoneTransfer]\r\nZoneId=3\r\n");
+        assert_eq!((never_run(0o755), never_run(0o644), never_run(0o100_711)), (0o644, 0o644, 0o100_600));
+    }
+
+    #[test]
+    fn a_file_from_someone_else_is_marked_whatever_its_name_and_one_written_here_is_not() {
+        let d = std::env::temp_dir().join(format!("eravon-os-received-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("a folder");
+        for n in ["setup.command", "合同.pdf", "no-extension"] {
+            let at = d.join(n);
+            write_received(&at, b"#!/bin/sh\n").expect("written");
+            assert_eq!(std::fs::read(&at).expect("reads"), b"#!/bin/sh\n");
+            assert!(mark_of(&at).is_some(), "victim: a person who opens {n} from the other party and is asked nothing by the system");
+        }
+        let own = d.join("own.txt");
+        std::fs::write(&own, b"x").expect("written");
+        #[cfg(any(windows, target_os = "macos"))]
+        assert!(mark_of(&own).is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).expect("mode");
+            received(&own).expect("marked");
+            #[cfg(not(target_os = "macos"))]
+            assert_eq!(std::fs::metadata(&own).expect("reads").permissions().mode() & 0o777, 0o644);
+        }
+        let unmarked = d.join("unmarked.pdf");
+        refuse_marks(true);
+        assert!(write_received(&unmarked, b"x").is_err() && !unmarked.exists(), "victim: a person told the file was not saved while it lies there whole and unmarked");
+        refuse_marks(false);
+        assert!(received(&d.join("gone")).is_err_and(|e| e.to_string().contains("gone")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 #[cfg(test)]

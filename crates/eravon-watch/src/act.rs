@@ -110,7 +110,7 @@ pub fn quote_bytes(w: &Wire<'_>, c: &eravon_cands::act::Candidate, quote_hash: &
     let ev = eravon_scan::evidence::OnChain { t: w.t, table: w.table };
     let book = eravon_cands::book::ChainBook { t: w.t, table: w.table, logic: w.logic };
     let a = act::Act { t: w.t, table: w.table, logs: &logs, book: &book, ev: &ev, chain_id: w.chain_id, head, now };
-    let (bytes, _) = act::seat(&a, c).map_err(|r| why_of(&r))?;
+    let (bytes, _) = act::seat(&a, c, w.logic).map_err(|r| why_of(&r))?;
     if !eravon_standard::order::hex_of(&eravon_terms::derive::keccak(&bytes)).eq_ignore_ascii_case(quote_hash) {
         return Err((E_QUOTE.to_string(), "候选现读出的报价与文书的 quoteHash 不合:报价已变更".to_string()));
     }

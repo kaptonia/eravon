@@ -242,6 +242,15 @@ pub enum Action {
     BookRename,
     BookReaddress,
     BookRemove,
+    ShipList,
+    ShipShow,
+    ShipAdd,
+    ShipEdit,
+    ShipRemove,
+    ShipAuto,
+    ShipSend,
+    ShipOpen,
+    ShipClose,
     MsgLines,
     MsgList,
     MsgInbox,
@@ -364,6 +373,9 @@ pub enum Action {
     PlStop,
     PlFresh,
     PlGas,
+    TgGas,
+    TgGo,
+    TgClose,
     PlForm,
     PlCompanyOpen,
     Win,
@@ -656,6 +668,15 @@ impl Action {
         Action::BookRename,
         Action::BookReaddress,
         Action::BookRemove,
+        Action::ShipList,
+        Action::ShipShow,
+        Action::ShipAdd,
+        Action::ShipEdit,
+        Action::ShipRemove,
+        Action::ShipAuto,
+        Action::ShipSend,
+        Action::ShipOpen,
+        Action::ShipClose,
         Action::MsgLines,
         Action::MsgList,
         Action::MsgInbox,
@@ -778,6 +799,9 @@ impl Action {
         Action::PlStop,
         Action::PlFresh,
         Action::PlGas,
+        Action::TgGas,
+        Action::TgGo,
+        Action::TgClose,
         Action::PlForm,
         Action::PlCompanyOpen,
         Action::Win,
@@ -1048,6 +1072,15 @@ impl Action {
             Action::BookRename => crate::house::seam::STEP_BOOK_RENAME,
             Action::BookReaddress => crate::house::seam::STEP_BOOK_READDRESS,
             Action::BookRemove => crate::house::seam::STEP_BOOK_REMOVE,
+            Action::ShipList => crate::house::seam::STEP_SHIP_LIST,
+            Action::ShipShow => crate::house::seam::STEP_SHIP_SHOW,
+            Action::ShipAdd => crate::house::seam::STEP_SHIP_ADD,
+            Action::ShipEdit => crate::house::seam::STEP_SHIP_EDIT,
+            Action::ShipRemove => crate::house::seam::STEP_SHIP_REMOVE,
+            Action::ShipAuto => crate::house::seam::STEP_SHIP_AUTO,
+            Action::ShipSend => crate::house::seam::STEP_SHIP_SEND,
+            Action::ShipOpen => crate::house::seam::STEP_SHIP_OPEN,
+            Action::ShipClose => crate::house::seam::STEP_SHIP_CLOSE,
             Action::MsgLines => crate::house::seam::STEP_MSG_LINES,
             Action::MsgList => crate::house::seam::STEP_MSG_LIST,
             Action::MsgInbox => crate::house::seam::STEP_MSG_INBOX,
@@ -1170,6 +1203,9 @@ impl Action {
             Action::PlStop => crate::house::seam::STEP_PL_STOP,
             Action::PlFresh => crate::house::seam::STEP_PL_FRESH,
             Action::PlGas => crate::house::seam::STEP_PL_GAS,
+            Action::TgGas => crate::house::seam::STEP_TG_GAS,
+            Action::TgGo => crate::house::seam::STEP_TG_GO,
+            Action::TgClose => crate::house::seam::STEP_TG_CLOSE,
             Action::PlForm => crate::house::seam::STEP_PL_FORM,
             Action::PlCompanyOpen => crate::house::seam::STEP_PL_COMPANY_OPEN,
             Action::Win => crate::house::seam::STEP_WIN,
@@ -1444,6 +1480,15 @@ impl Action {
             Action::BookRename => Cli::Both(&["book-rename"]),
             Action::BookReaddress => Cli::Both(&["book-readdress"]),
             Action::BookRemove => Cli::Both(&["book-remove"]),
+            Action::ShipList => Cli::Buyer(&["shipto-list"]),
+            Action::ShipShow => Cli::Buyer(&["shipto-show"]),
+            Action::ShipAdd => Cli::Buyer(&["shipto-add"]),
+            Action::ShipEdit => Cli::Buyer(&["shipto-edit"]),
+            Action::ShipRemove => Cli::Buyer(&["shipto-remove"]),
+            Action::ShipAuto => Cli::Buyer(&["shipto-auto"]),
+            Action::ShipSend => Cli::Buyer(&["shipto-send"]),
+            Action::ShipOpen => Cli::View,
+            Action::ShipClose => Cli::View,
             Action::MsgLines => Cli::Read(&["message-lines"]),
             Action::MsgList => Cli::Read(&["message-list"]),
             Action::MsgInbox => Cli::Read(&["message-inbox"]),
@@ -1566,6 +1611,9 @@ impl Action {
             Action::PlStop => Cli::View,
             Action::PlFresh => Cli::View,
             Action::PlGas => Cli::View,
+            Action::TgGas => Cli::View,
+            Action::TgGo => Cli::View,
+            Action::TgClose => Cli::View,
             Action::PlForm => Cli::View,
             Action::PlCompanyOpen => Cli::Buyer(&["deploy"]),
             Action::Win => Cli::Window,
@@ -1596,7 +1644,7 @@ impl Action {
     pub const fn posts(self) -> bool {
         matches!(
             self,
-            Action::MsgLines | Action::MsgList | Action::MsgInbox | Action::MsgStatus | Action::MsgLine | Action::MsgPick | Action::HomeInbox | Action::MsgRead | Action::MsgSend | Action::MsgSendFile | Action::MsgResend | Action::MsgFetch | Action::MsgMute | Action::MsgReceiving | Action::MsgEvidence | Action::SetMessages | Action::SetInboxAdd | Action::SetInboxRemove | Action::SetFilesAdd | Action::SetFilesRemove
+            Action::ShipAuto | Action::ShipSend | Action::MsgLines | Action::MsgList | Action::MsgInbox | Action::MsgStatus | Action::MsgLine | Action::MsgPick | Action::HomeInbox | Action::MsgRead | Action::MsgSend | Action::MsgSendFile | Action::MsgResend | Action::MsgFetch | Action::MsgMute | Action::MsgReceiving | Action::MsgEvidence | Action::SetMessages | Action::SetInboxAdd | Action::SetInboxRemove | Action::SetFilesAdd | Action::SetFilesRemove
         )
     }
 
@@ -1857,6 +1905,15 @@ impl Action {
             Action::BookRename => p(false, true),
             Action::BookReaddress => p(false, true),
             Action::BookRemove => p(false, true),
+            Action::ShipList => p(false, true),
+            Action::ShipShow => p(false, true),
+            Action::ShipAdd => p(false, true),
+            Action::ShipEdit => p(false, true),
+            Action::ShipRemove => p(false, true),
+            Action::ShipAuto => p(true, true),
+            Action::ShipSend => p(true, true),
+            Action::ShipOpen => p(false, true),
+            Action::ShipClose => p(false, false),
             Action::MsgLines => p(false, true),
             Action::MsgList => p(false, true),
             Action::MsgInbox => p(false, true),
@@ -1979,6 +2036,9 @@ impl Action {
             Action::PlStop => p(false, false),
             Action::PlFresh => p(false, false),
             Action::PlGas => p(false, false),
+            Action::TgGas => p(true, false),
+            Action::TgGo => p(true, false),
+            Action::TgClose => p(false, false),
             Action::PlForm => p(false, false),
             Action::PlCompanyOpen => p(true, false),
             Action::Win => p(false, false),
@@ -2076,7 +2136,7 @@ mod tests {
         assert_eq!(held_back(Action::SetBackupRestore, true), None, "restoring a backup works while locked");
         assert_eq!(held_back(Action::DeliverSend, false), None);
         let held: Vec<&str> = Action::ALL.iter().filter(|a| held_back(**a, true).is_some()).map(|a| a.name()).collect();
-        assert_eq!(held.len(), 102, "{held:?}");
+        assert_eq!(held.len(), 112, "{held:?}");
         assert_eq!((held_back(Action::PePublishGo, true), held_back(Action::PePublishSend, true)), (Some(Held::Locked), Some(Held::Locked)), "both publish sheets sign or send, held while locked as pe-publish is");
         assert_eq!(held_back(Action::DoorDecline, true), Some(Held::Locked), "the card's decline is held while locked, as its approve is");
         assert!(Action::ALL.iter().filter(|a| a.name().starts_with("win")).all(|a| held_back(*a, true).is_none()), "window steps go through the window's own gate");
@@ -2157,7 +2217,7 @@ mod tests {
         let client: Vec<&str> = Action::ALL.iter().filter(|a| a.cli() == Cli::Client).map(|a| a.name()).collect();
         assert_eq!(client, ["set-lang", "set-every", "set-look", "set-notify-all", "set-notify-others", "set-autolock", "ex-dir"]);
     }
-    const READ_BY_ONE_SEAT: [&str; 2] = ["buyer-offers", "seller-product-updates"];
+    const READ_BY_ONE_SEAT: [&str; 4] = ["buyer-offers", "buyer-shipto-list", "buyer-shipto-show", "seller-product-updates"];
 
     #[test]
     fn a_step_that_writes_names_only_verbs_the_schema_counts_as_writing() {
@@ -2205,6 +2265,6 @@ mod tests {
     fn the_steps_with_no_verb_of_their_own_are_a_closed_list() {
         let named = |c: Cli| Action::ALL.iter().filter(|a| a.cli() == c).map(|a| a.name()).collect::<Vec<&str>>();
         assert_eq!(named(Cli::Window), ["skin", "pin", "unlock", "lock", "take-over", "aside", "use-key", "stand", "identity", "passcode", "import", "done", "door-wait", "set-cli-desktop", "set-cli-alone", "set-cli-anchor", "set-cli-pass-add", "set-cli-pass-drop", "seat", "door-approve", "door-decline", "win", "win-page", "win-rail", "win-lock", "win-unlock", "win-key", "win-endpoints", "win-sync", "win-gas", "win-wallet-form", "win-wallet-send", "win-await", "win-release", "win-pick", "win-join", "win-frame", "win-settle", "win-vault", "i18n-miss", "start", "recover-cancel", "door-send"], "a new step is not let into the window-only list");
-        assert_eq!(named(Cli::View), ["forget", "words", "recover", "key-file", "route", "pick", "file-pass", "first", "way", "reveal", "skip", "land", "wizard-exit", "verify", "pick-file", "first-label", "fund", "open-window", "open-auto", "open-buyer", "cands-tab", "cand-open", "cand-tab", "cand-back", "cand-audit", "pe-new", "pe-open", "pe-set", "pe-chains", "pe-chain-token", "pe-every", "pe-series", "pe-tier-add", "pe-tier-del", "pe-tier-set", "pe-cand", "pe-cands", "pe-tab", "pe-publish-read", "pe-gas", "pe-publish-cancel", "pe-import", "pe-bundle-open", "pe-bundle-leave", "relist-close", "relist-auto", "pe-leave", "pe-ask", "goods-search", "pd-open", "pd-back", "pd-copy", "pd-preview", "pd-qr", "pd-qr-copy", "pd-qr-close", "evidence-judge-close", "bo-evidence-judge-close", "bo-back-page", "pd-edit", "case-docs", "inner-back", "lapse-open", "pd-doc", "pd-image-check", "pe-image", "pe-image-del", "url-open", "set-new", "set-new-reveal", "set-new-ask", "set-new-close", "set-phrase-close", "queue-direct-open", "set-resetup", "set-section", "set-token", "set-token-close", "set-key", "set-switch-open", "set-key-close", "input", "tick", "home-order", "home-cand", "order-info", "page", "page-marked", "id-open", "id-close", "id-move", "id-hover", "id-enter", "id-item", "mode", "close", "url", "word", "order-open", "deliver-open", "deliver-pick", "deliver-note", "deliver-method", "deliver-close", "todo-copy", "order-back", "order-tab", "order-list-tab", "order-search", "order-search-off", "order-row", "order-terms", "order-paste-open", "order-paste-close", "evidence-own", "note-copy", "home-acts", "refund-open", "refund-close", "evidence-open", "evidence-kit", "evidence-pick", "evidence-note", "evidence-close", "settle-open", "settle-preview", "settle-close", "time-ask", "bo-list-tab", "bo-open", "bo-tab", "bo-confirm-open", "bo-refund-open", "bo-offer", "bo-owed", "bo-evidence-open", "bo-search", "bo-sheet", "bo-sheet-close", "wl-vault-close", "wl-sheet", "wl-tx", "wl-txs", "wl-copy", "wl-swap-form", "ex-tab", "ex-picker", "ex-search", "ex-pick", "order-export", "bo-export", "pl-tab", "pl-pick", "pl-file", "pl-payout", "pl-back", "pl-count", "pl-stop", "pl-fresh", "pl-gas", "pl-form"], "a new step is not let into the look-only list: what it opens is read by a verb");
+        assert_eq!(named(Cli::View), ["forget", "words", "recover", "key-file", "route", "pick", "file-pass", "first", "way", "reveal", "skip", "land", "wizard-exit", "verify", "pick-file", "first-label", "fund", "open-window", "open-auto", "open-buyer", "cands-tab", "cand-open", "cand-tab", "cand-back", "cand-audit", "pe-new", "pe-open", "pe-set", "pe-chains", "pe-chain-token", "pe-every", "pe-series", "pe-tier-add", "pe-tier-del", "pe-tier-set", "pe-cand", "pe-cands", "pe-tab", "pe-publish-read", "pe-gas", "pe-publish-cancel", "pe-import", "pe-bundle-open", "pe-bundle-leave", "relist-close", "relist-auto", "pe-leave", "pe-ask", "goods-search", "pd-open", "pd-back", "pd-copy", "pd-preview", "pd-qr", "pd-qr-copy", "pd-qr-close", "evidence-judge-close", "bo-evidence-judge-close", "bo-back-page", "pd-edit", "case-docs", "inner-back", "lapse-open", "pd-doc", "pd-image-check", "pe-image", "pe-image-del", "url-open", "set-new", "set-new-reveal", "set-new-ask", "set-new-close", "set-phrase-close", "queue-direct-open", "set-resetup", "set-section", "set-token", "set-token-close", "set-key", "set-switch-open", "set-key-close", "input", "tick", "home-order", "home-cand", "order-info", "page", "page-marked", "id-open", "id-close", "id-move", "id-hover", "id-enter", "id-item", "mode", "close", "url", "word", "order-open", "deliver-open", "deliver-pick", "deliver-note", "deliver-method", "deliver-close", "todo-copy", "order-back", "order-tab", "order-list-tab", "order-search", "order-search-off", "order-row", "shipto-open", "shipto-close", "order-terms", "order-paste-open", "order-paste-close", "evidence-own", "note-copy", "home-acts", "refund-open", "refund-close", "evidence-open", "evidence-kit", "evidence-pick", "evidence-note", "evidence-close", "settle-open", "settle-preview", "settle-close", "time-ask", "bo-list-tab", "bo-open", "bo-tab", "bo-confirm-open", "bo-refund-open", "bo-offer", "bo-owed", "bo-evidence-open", "bo-search", "bo-sheet", "bo-sheet-close", "wl-vault-close", "wl-sheet", "wl-tx", "wl-txs", "wl-copy", "wl-swap-form", "ex-tab", "ex-picker", "ex-search", "ex-pick", "order-export", "bo-export", "pl-tab", "pl-pick", "pl-file", "pl-payout", "pl-back", "pl-count", "pl-stop", "pl-fresh", "pl-gas", "tg-gas", "tg-go", "tg-close", "pl-form"], "a new step is not let into the look-only list: what it opens is read by a verb");
     }
 }

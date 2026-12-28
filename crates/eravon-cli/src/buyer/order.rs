@@ -7,6 +7,7 @@ pub(super) struct Linked {
     pub s: k3::listing::Listing,
     pub kind: &'static str,
     pub back: bool,
+    pub ship: Option<bool>,
     pub follow: Option<crate::deskops::follow::Followed>,
     pub unfollowed: Option<(String, String)>,
     pub unsought: Option<eravon_vault::lang::Key>,
@@ -18,18 +19,18 @@ pub(super) fn linked(c: &Ctx, f: &Flags) -> R<Linked> {
 
 fn linked_as_given(c: &Ctx, f: &Flags) -> R<Linked> {
     let text = f.opt("--link").ok_or_else(|| Fault::Arg("要 --link".into()))?;
-    let (link, kind, back) = match home::read_bounded(&text) {
-        Ok(b) => (b, "file", false),
+    let (link, kind, back, ship) = match home::read_bounded(&text) {
+        Ok(b) => (b, "file", false, None),
         Err(_) => {
             let s = crate::deskops::launch::split(text.trim());
-            (k3::transport::decode_link(s.link.as_bytes()).map_err(Fault::from)?.0, "link", s.back.is_some())
+            (k3::transport::decode_link(s.link.as_bytes()).map_err(Fault::from)?.0, "link", s.back.is_some(), s.ship)
         }
     };
     let who = c.who(f.one("--address")).ok();
     let w = shared::wire(f, c, who.as_deref())?;
     let (listing, at) = posted_at(&w, &link)?;
     match k3::link::resolve(&link, &listing).map_err(Fault::from)? {
-        k3::link::Resolved::Listing(s) => Ok(Linked { link, listing, at, s: *s, kind, back, follow: None, unfollowed: None, unsought: None }),
+        k3::link::Resolved::Listing(s) => Ok(Linked { link, listing, at, s: *s, kind, back, ship, follow: None, unfollowed: None, unsought: None }),
         k3::link::Resolved::Settle(_) => Err(Fault::Arg("这条链接指向和解要约,不是清单".into())),
     }
 }
@@ -39,6 +40,30 @@ pub(super) fn unsought(l: &Linked) -> Option<(&'static str, Out)> {
         let (zh, en) = eravon_vault::lang::both(k);
         ("followUnsought", Out::S(crate::out::pick(zh.to_string(), en.to_string())))
     })
+}
+
+pub const E_ORDER_REVISED: &str = "E_ORDER_REVISED";
+
+const FIELD_GIVEN: &str = "openedFrom";
+
+fn given_hash(l: &Linked) -> String {
+    l.follow.as_ref().map_or(&l.s.terms_hash, |x| &x.from_hash).to_ascii_lowercase()
+}
+
+pub(super) fn as_opened(c: &Ctx, who: &str, l: &Linked) -> R<()> {
+    let given = given_hash(l);
+    let rows = match eravon_vault::store::open_read(&c.data)?.list(who, Box_::Products) {
+        Ok(r) => r,
+        Err(eravon_store::fault::Fault::Missing(_)) => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let last = rows.iter().filter(|r| r.kind == Kind::Payload && r.field(FIELD_GIVEN) == Some(given.as_str())).max_by_key(|r| r.updated);
+    let seen = last.and_then(|r| r.field("termsHash")).unwrap_or(given.as_str());
+    if seen.eq_ignore_ascii_case(&l.s.terms_hash) {
+        return Ok(());
+    }
+    let version = l.follow.as_ref().map(|x| format!("第 {} 版,", x.to_version)).unwrap_or_default();
+    Err(Fault::Named { name: E_ORDER_REVISED, why: format!("这条链接现在到的是另一版({version}termsHash {}),与上次打开时的 {seen} 不同;没有签名。请先用 buyer-open 打开看过,再签", l.s.terms_hash) })
 }
 
 pub(super) fn unread_first(l: &Linked, e: Fault) -> Fault {
@@ -76,12 +101,13 @@ pub fn posted_at(w: &shared::Wire, link: &[u8]) -> R<(Vec<u8>, u64)> {
             return Ok((p.document.clone(), p.block));
         }
     }
-    Err(refuse(format!("交易 {} 的回执里没有这份文书的公告板记录(公告板码、hash 与 key 三样)", l.tx)))
+    Err(refuse(format!("交易 {} 的回执里没有这份文书的公告板记录(公告板地址、hash 与 key 三样)", l.tx)))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn act_of(w: &shared::Wire, p: &k3::listing::Listing, candidate: u64, buyer: &str, payout: &str, open_by: u64, prev: &str, held: Option<&str>) -> R<(a1::order::Order, Result<eravon_cands::act::Passed, eravon_cands::act::Refused>)> {
     let o = shared::order_of(p.terms_text.as_bytes(), candidate, buyer, payout, open_by, prev)?;
+    let w = &w.listed(&p.logic);
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     if let Err(f) = a1::precheck::not_revoked(&w.t, &w.table, &o, &w.logic) {
         super::standing::key_stands(&sw, &o).map_err(|(token, why)| Fault::Down { layer: "P3", token, why })?;
@@ -146,7 +172,7 @@ pub fn live_on(w: &shared::Wire, now: u64) -> impl Fn(&k3::pack::Pack) -> bool +
         let ww = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
         let l = &pk.listing;
         let until = l.order.expiry.min(pk.receipt.open_by);
-        !eravon_watch::poll::lapsed(&ww, &pk.instance, &l.logic, &l.order.seller_key, &l.terms_hash, until, now).unwrap_or(false)
+        !eravon_watch::poll::lapsed(&ww, &pk.instance, &pk.case_id, &l.logic, &l.order.seller_key, &l.terms_hash, until, now).unwrap_or(false)
     }
 }
 
@@ -262,7 +288,7 @@ fn followed(c: &Ctx, f: &Flags, l: Linked) -> R<Linked> {
     let Some(i) = fw::chosen(&o, &pages, c.now) else { return Ok(l) };
     let x = tried[i].1;
     match k3::link::resolve(&x.link, &x.listing).map_err(Fault::from)? {
-        k3::link::Resolved::Listing(s) => Ok(Linked { link: x.link.clone(), listing: x.listing.clone(), at: l.at, s: *s, kind: l.kind, back: l.back, follow: Some(x.followed.clone()), unfollowed: None, unsought: None }),
+        k3::link::Resolved::Listing(s) => Ok(Linked { link: x.link.clone(), listing: x.listing.clone(), at: l.at, s: *s, kind: l.kind, back: l.back, ship: l.ship, follow: Some(x.followed.clone()), unfollowed: None, unsought: None }),
         k3::link::Resolved::Settle(_) => Ok(l),
     }
 }
@@ -275,7 +301,7 @@ pub(super) fn open(c: &Ctx, f: &Flags) -> R<Out> {
     for g in &p.guilds {
         pool.push(Out::O(vec![
             ("amanahHash", Out::S(g.amanah_hash.clone())),
-            ("bookCodeHash", Out::S(eravon_roster::pool::standard_code_hash().to_string())),
+            ("bookCodeHash", Out::S(hex(&k2::derive::proxy_code_hash(&p.logic)))),
             ("bookChainId", Out::N(p.chain_id)),
             ("guild", Out::S(g.address.clone())),
         ]));
@@ -288,7 +314,7 @@ pub(super) fn open(c: &Ctx, f: &Flags) -> R<Out> {
                 &who,
                 Kind::Payload,
                 &id,
-                &[("termsHash".into(), p.terms_hash.clone())],
+                &[("termsHash".into(), p.terms_hash.clone()), (FIELD_GIVEN.into(), given_hash(&l))],
                 &[(eravon_goods::goods::PART_LISTING.into(), l.listing.clone())],
                 c.now,
             )?;
@@ -423,7 +449,7 @@ pub fn pool_seq_on(w: &shared::Wire, p: &k3::listing::Listing, candidate: u64) -
     let root = eravon_roster::book::PanelBook::root_of(&book, &g.address).map_err(unread)?;
     let (head, _) = eravon_chain::read::height(&w.t, &w.table)?;
     let now = eravon_scan::scan::block_stamp(&w.t, &w.table, head).map_err(|e| Fault::Down { layer: "A3", token: e.name(), why: e.detail() })?;
-    let rec = eravon_roster::pool::frozen(&book, &root, eravon_roster::pool::standard_code_hash(), now, head.saturating_add(1))
+    let rec = eravon_roster::pool::frozen(&book, &root, &hex(&k2::derive::proxy_code_hash(&p.logic)), now, head.saturating_add(1))
         .map_err(unread)?
         .ok_or_else(|| Fault::Down {
             layer: "K5",
@@ -442,13 +468,13 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     let mut current = s.key_for(&who).map_err(home::down)?;
     current.fill(0);
     let l = linked(c, f)?;
+    as_opened(c, &who, &l)?;
     let follow = l.follow.clone();
     let p = &l.s;
-    new_order_under(p.chain_id, &p.logic)?;
     let candidate = f.int("--candidate").map_err(|_| Fault::Arg("要 --candidate".into()))?;
     let payout = shared::payout_flag(f, &who)?;
-    let w = shared::wire(f, c, Some(&who))?;
-    let prev = series_prev(&c.data, &who, &who, p, &live_on(&w, c.now))?;
+    let w = shared::wire(f, c, Some(&who))?.listed(&p.logic);
+    let (trade, prev) = signing(&w, &c.data, &who, p, series_prev(&c.data, &who, &who, p, &live_on(&w, c.now)))?;
     let seq = pool_seq(c, f, p, candidate)?;
     let open_by = shared::open_by_given(f, p.order.expiry, p.order.open_window, c.now)?;
     let second = f.opt("--open-by").is_none().then_some(c.now);
@@ -472,14 +498,15 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     let segs = segments(c, &who, p);
     let attachments: Vec<String> = segs.iter().filter_map(|(_, _, held)| held.clone()).collect();
     let missing: Vec<String> = segs.iter().filter(|(_, _, held)| held.is_none()).map(|(s, _, _)| s.to_string()).collect();
-    let signed = sign_order(&SignIn { key: &key, buyer: &pick.address, payout: &payout, link: &l.link, listing: &l.listing, p, candidate, seq, open_by, prev: &prev, attachments: &attachments });
+    let signed = sign_order(&SignIn { key: &key, buyer: &pick.address, payout: &payout, link: &l.link, listing: &l.listing, p, candidate, seq, open_by, prev: &prev, trade, attachments: &attachments });
     key.fill(0);
     let _ = std::hint::black_box(&key);
     let sd = signed?;
     let id = f.opt("--id").unwrap_or_else(|| super::case::pack_record_id(c, &who, &sd.case_id, l.s.chain_id));
     let decimals = shared::wire(f, c, Some(&who)).ok().and_then(|w| a1::chain::erc20_decimals(&w.t, &w.table, &p.token));
+    let ship = l.ship.map(|wanted| crate::deskops::buyerpage::Ship::at_payment(&c.data, &who, wanted));
     crate::write::free(&[("--out-receipt", sd.receipt.as_slice()), ("--out-pack", sd.pack.as_slice())].iter().filter_map(|(k, b)| f.one(k).map(|p| (p, *b))).collect::<Vec<_>>())?;
-    keep_order(&c.write()?, &who, &id, &sd, decimals, c.now, None)?;
+    keep_order(&c.write()?, &who, &id, &sd, decimals, c.now, None, ship)?;
     let (receipt_bytes, pack_bytes, case_id, sig) = (sd.receipt.clone(), sd.pack.clone(), sd.case_id.clone(), sd.sig.clone());
     let d_instance = sd.instance.clone();
     let d_digest = sd.order_digest.clone();
@@ -506,6 +533,7 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     }
     answer.extend(back_unfollowed(&l));
     answer.extend(unsought(&l));
+    answer.extend(ship.map(|x| ("ship", crate::deskops::buyerpage::ship_out(&c.data, &who, x))));
     if let Some(x) = follow {
         answer.push(("followed", x.out()));
     }
@@ -524,22 +552,25 @@ pub struct Pick {
 pub const RESIGN_SECONDS: u64 = 60;
 
 
-pub fn occupied<T: eravon_chain::transport::Transport>(t: &T, table: &eravon_chain::endpoints::Table, instance: &str, logic: &str, token: &str, here: &dyn Fn(&str) -> bool) -> R<bool> {
+pub fn occupied(w: &eravon_watch::Wire<'_>, instance: &str, token: &str, paid_before: bool, here: &dyn Fn(&str) -> bool) -> R<bool> {
     let down = |e: a1::fault::Fault| Fault::Down { layer: "A1", token: "E_A1_READ".into(), why: format!("{}:{e:?}", e.name()) };
     if here(instance) {
         return Ok(true);
     }
-    let coded = match a1::chain::code_matches(t, table, instance, logic) {
-        Ok(_) => true,
-        Err(a1::fault::Fault::CodeHash { got, .. }) => !got.trim_start_matches("0x").is_empty(),
-        Err(e) => return Err(down(e)),
-    };
+    let coded = a1::chain::has_code(w.t, w.table, instance).map_err(down)?;
     if coded || token.is_empty() {
         return Ok(coded);
     }
-    let held = a1::chain::erc20_balance(t, table, token, instance).map_err(down)?.value;
+    if paid_before {
+        use eravon_watch::poll::Budget;
+        let got = super::budget_at(w, instance, token, a1::chain::CaseOf::Itself, &ANY)?;
+        return Ok(!matches!(got, Budget::Lacks { made: false, .. }));
+    }
+    let held = a1::chain::erc20_balance(w.t, w.table, token, instance).map_err(down)?.value;
     Ok(held.iter().any(|b| *b != 0))
 }
+
+const ANY: k2::u256::U256 = k2::u256::U256([1, 0, 0, 0]);
 
 pub fn ordered_here(data: &str, owner: &str, instance: &str) -> bool {
     let Ok(s) = eravon_vault::store::open_read(data) else { return false };
@@ -549,10 +580,12 @@ pub fn ordered_here(data: &str, owner: &str, instance: &str) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 pub fn key_pick(_s: &h2::session::Session, me: &str, w: &shared::Wire, p: &k3::listing::Listing, n: usize, payout: &str, open_by: u64, second: Option<u64>, prev: &str) -> R<Pick> {
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let at = |ob: u64| -> R<(String, bool)> {
         let o = shared::order_of(p.terms_text.as_bytes(), n as u64, me, payout, ob, prev)?;
         let instance = shared::derive_rows(&o, p.chain_id, &p.logic).map(|x| x.1)?;
-        let taken = occupied(&w.t, &w.table, &instance, &p.logic, &p.token, &|i| ordered_here(_s.data(), me, i))?;
+        let paid_before = !a1::order::address_of_this_second(ob, second, p.order.expiry);
+        let taken = occupied(&sw, &instance, &p.token, paid_before, &|i| ordered_here(_s.data(), me, i))?;
         Ok((instance, taken))
     };
     let next = |s: u64| shared::open_by_at(p.order.expiry, p.order.open_window, s).ok();
@@ -583,6 +616,7 @@ pub struct SignIn<'a> {
     pub seq: Option<u64>,
     pub open_by: u64,
     pub prev: &'a str,
+    pub trade: a1::chain::Trade,
     pub attachments: &'a [String],
 }
 
@@ -598,7 +632,7 @@ pub struct Signed {
 
 pub fn sign_order(i: &SignIn<'_>) -> R<Signed> {
     let p = i.p;
-    new_order_under(p.chain_id, &p.logic)?;
+    new_order_under(p.chain_id, &p.logic, i.trade)?;
     let o = shared::order_of(p.terms_text.as_bytes(), i.candidate, i.buyer, i.payout, i.open_by, i.prev)?;
     let d = o.derive(p.chain_id, &p.logic)?;
     let sig = shared::sign(i.key, &d.order_digest)?;
@@ -608,18 +642,58 @@ pub fn sign_order(i: &SignIn<'_>) -> R<Signed> {
     Ok(Signed { instance: d.instance.clone(), case_id, order_digest: hex(&d.order_digest), sig, receipt, pack })
 }
 
-pub fn new_order_under(chain: u64, logic: &str) -> R<()> {
-    Ok(a1::chain::listing_payable(chain, logic)?)
+pub fn new_order_under(chain: u64, logic: &str, trade: a1::chain::Trade) -> R<()> {
+    Ok(a1::chain::listing_payable(chain, logic, trade)?)
 }
 
+
+fn need_of(data: &str, owner: &str, instance: &str) -> Option<k2::u256::U256> {
+    let s = eravon_vault::store::open_read(data).ok()?;
+    let owners = eravon_vault::store::archive_of(data, owner).unwrap_or_else(|_| vec![owner.to_string()]);
+    owners.iter().find_map(|me| {
+        let held = s.list(me, Box_::Packs).ok()?.into_iter().find(|r| r.kind == Kind::OrderFile && r.field("instance").is_some_and(|i| i.eq_ignore_ascii_case(instance)))?;
+        Some(k3::pack::pack(&s.part(me, Box_::Packs, &held.id, "pack.json").ok()?).ok()?.listing.order.amount)
+    })
+}
+
+fn stage_paid(w: &shared::Wire, data: &str, owner: &str, p: &k3::listing::Listing, prev: &str) -> R<bool> {
+    if prev.eq_ignore_ascii_case(a1::order::NO_PREV) || !a1::chain::runs_out(p.chain_id, &p.logic) {
+        return Ok(false);
+    }
+    Ok(a1::chain::arrived(&w.t, &w.table, &p.logic, prev, &p.token, need_of(data, owner, prev).as_ref())?)
+}
+
+pub fn signing(w: &shared::Wire, data: &str, owner: &str, p: &k3::listing::Listing, prev: R<String>) -> R<(a1::chain::Trade, String)> {
+    use a1::chain::Trade;
+    if new_order_under(p.chain_id, &p.logic, Trade::New).is_ok() {
+        return Ok((Trade::New, prev?));
+    }
+    let later = p.terms.series.as_ref().is_some_and(|s| !s.first());
+    new_order_under(p.chain_id, &p.logic, if later { Trade::Begun } else { Trade::New })?;
+    let prev = prev?;
+    let trade = if stage_paid(w, data, owner, p, &prev)? { Trade::Begun } else { Trade::New };
+    new_order_under(p.chain_id, &p.logic, trade)?;
+    Ok((trade, prev))
+}
+
+pub fn order_payable(w: &shared::Wire, data: &str, owner: &str, p: &k3::listing::Listing, instance: &str, prev: &str) -> R<()> {
+    use a1::chain::Trade;
+    if new_order_under(p.chain_id, &p.logic, Trade::New).is_ok() {
+        return Ok(());
+    }
+    new_order_under(p.chain_id, &p.logic, Trade::Begun)?;
+    let begun = a1::chain::arrived(&w.t, &w.table, &p.logic, instance, &p.token, Some(&p.order.amount))? || stage_paid(w, data, owner, p, prev)?;
+    new_order_under(p.chain_id, &p.logic, if begun { Trade::Begun } else { Trade::New })
+}
 
 pub fn new_order_held(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str) -> R<seller::Held> {
     let h = seller::held(c, f, w, who)?;
-    new_order_under(h.chain, &h.logic)?;
+    let (_, p, _) = super::standing::listing_of_pack(&h.pack)?;
+    order_payable(w, &c.data, who, &p, &h.o.derive(h.chain, &h.logic)?.instance, &h.o.prev)?;
     Ok(h)
 }
 
-pub fn keep_order(s: &eravon_vault::store::Store, owner: &str, id: &str, sd: &Signed, decimals: Option<u64>, now: u64, back: Option<&str>) -> R<()> {
+pub fn keep_order(s: &eravon_vault::store::Store, owner: &str, id: &str, sd: &Signed, decimals: Option<u64>, now: u64, back: Option<&str>, ship: Option<crate::deskops::buyerpage::Ship>) -> R<()> {
     let mut fields = vec![("caseId".to_string(), sd.case_id.clone()), ("instance".to_string(), sd.instance.clone())];
     if let Some(d) = decimals {
         fields.push((eravon_watch::units::FIELD.to_string(), d.to_string()));
@@ -628,6 +702,7 @@ pub fn keep_order(s: &eravon_vault::store::Store, owner: &str, id: &str, sd: &Si
     if let Some(b) = back.filter(|b| !b.is_empty()) {
         parts.push((crate::deskops::buyerpage::BACK_PAGE_PART.to_string(), b.as_bytes().to_vec()));
     }
+    parts.extend(ship.map(|x| x.part()));
     s.put(owner, Kind::OrderFile, id, &fields, &parts, now)?;
     Ok(())
 }
@@ -641,25 +716,28 @@ pub(super) fn pay(c: &Ctx, f: &Flags) -> R<Out> {
     if let Some(path) = exporting(f) {
         let word = k2::u256::U256::from_dec(&amount).ok_or_else(|| Fault::Arg(format!("--amount 要是十进制整数:{amount}")))?;
         return company_export(c, f, &who, &path, |w, co| {
-            order_check(c, f, w, &who, &to)?;
+            order_check(c, f, w, &who, &to, &|| false)?;
             let (pc, abi) = a1::proposal::wallet_pay(&co.views.wallet, &token, &to, &word.to_be())?;
             Ok(crate::company::Export { verb: "pay", calls: vec![pc], originals: vec![abi], items: Vec::new(), face: Vec::new(), deal: crate::company::Deal::None })
         });
     }
     let w = shared::wire(f, c, Some(&who))?;
-    order_check(c, f, &w, &who, &to)?;
-    let have = a1::chain::erc20_balance(&w.t, &w.table, &token, &who)?;
     let call = erc20_transfer(&token, &to, &amount)?;
+    order_check(c, f, &w, &who, &to, &|| c.key(&who, None).and_then(|k| crate::send::resumes(&k, w.chain_id, &who, &call, "0")).unwrap_or(false))?;
+    let have = a1::chain::erc20_balance(&w.t, &w.table, &token, &who)?;
     let balance = k2::u256::U256::from_be(&have.value).to_dec();
     let d = if shared::units_asked(f) { shared::decimals_for(&c.data, c.chain, Some(&w), &token) } else { None };
     let mut rows = shared::units_rows(f, "amount", &amount, d);
     rows.extend(shared::units_rows(f, "balance", &balance, d));
+    let at = to.to_ascii_lowercase();
+    let about = crate::deskops::underway::About { owner: who.to_ascii_lowercase(), kind: PAY_KIND.into(), order: at.clone(), token: token.to_ascii_lowercase(), amount: amount.clone(), payee: at, once: false };
     rows.extend(vec![("balance", Out::S(balance)), ("amount", Out::S(amount)), ("to", Out::S(to)), ("token", Out::S(token))]);
-    rows.extend(shared::deliver_rows(c, f, &w, &who, &call, "0")?);
+    rows.extend(shared::deliver_rows_about(c, f, &w, &who, &call, "0", Some(about))?);
     rows.extend(w.rows());
     Ok(ok(rows))
 }
 
+pub const PAY_KIND: &str = "pay";
 pub const E_ORDER_LATE: &str = "E_ORDER_LATE";
 pub const E_ORDER_ID_HELD: &str = "E_ORDER_ID_HELD";
 
@@ -678,18 +756,14 @@ fn id_free(c: &Ctx, f: &Flags, who: &str, id: &str, new: &str) -> R<()> {
             Err(e) => return Some(format!("读不到付没付款({})", e.name())),
         };
         let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-        match super::case_at(&sw, &old) {
-            Ok(super::Case::Unopened) => {}
-            Ok(_) => return Some("已开案".into()),
+        match super::budget_at(&sw, &old, &pk.listing.token, a1::chain::CaseOf::Text(&pk.case_id), &ANY) {
+            Ok(eravon_watch::poll::Budget::Opened(_)) => return Some("已开案".into()),
+            Ok(eravon_watch::poll::Budget::Holds(_)) => return Some("已收到付款".into()),
+            Ok(eravon_watch::poll::Budget::Lacks { .. }) => {}
+            Err(Fault::Down { token, .. }) => return Some(format!("读不到付没付款({token})")),
             Err(e) => return Some(format!("读不到付没付款({})", e.name())),
         }
-        match a1::chain::erc20_balance(&w.t, &w.table, &pk.listing.token, &old) {
-            Ok(b) if b.value.iter().any(|x| *x != 0) => return Some("已收到付款".into()),
-            Ok(_) => {}
-            Err(e) => return Some(format!("读不到付没付款({})", e.name())),
-        }
-        let count = |tag: &str| eravon_chain::sending::nonce_on(&w.t, &w.table, who, tag);
-        match count("pending").and_then(|p| count(eravon_chain::seam::TAG_LATEST).map(|n| p > n)) {
+        match eravon_chain::sending::in_flight(&w.t, &w.table, who) {
             Ok(false) => None,
             Ok(true) => Some("本席有交易在途,可能是它的付款".into()),
             Err(e) => Some(format!("读不到付没付款({})", e.name())),
@@ -704,22 +778,25 @@ fn order_at(c: &Ctx, who: &str, instance: &str) -> R<Option<String>> {
     Ok(owners.iter().find_map(|me| s.list(me, Box_::Packs).ok()?.into_iter().find(|r| r.kind == Kind::OrderFile && r.field("instance").is_some_and(|i| i.eq_ignore_ascii_case(instance))).map(|r| r.id)))
 }
 
-fn order_check(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str, to: &str) -> R<()> {
+fn order_check(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str, to: &str, resumes: &dyn Fn() -> bool) -> R<()> {
     let Some(id) = f.opt("--id").or(order_at(c, who, to)?) else { return Ok(()) };
     let h = seller::held_of(c, w, who, &id)?;
     if h.chain != w.chain_id {
         return Err(Fault::Down { layer: "desk", token: shared::E_CHAIN_PICK.into(), why: format!("这一单在链 {},这一趟站在链 {};用 --chain 指那一条", h.chain, w.chain_id) });
     }
-    new_order_under(h.chain, &h.logic)?;
-    let until = eravon_watch::poll::open_until(&h.o);
-    if c.now >= until {
+    let w = &w.listed(&h.logic);
+    let (listing, p, n) = super::standing::listing_of_pack(&h.pack)?;
+    let (_, instance, _) = shared::derive_rows(&h.o, w.chain_id, &w.logic)?;
+    order_payable(w, &c.data, who, &p, &instance, &h.o.prev)?;
+    if let Some(until) = eravon_watch::poll::open_passed(&h.o, c.now) {
         return Err(Fault::Down { layer: "P3", token: E_ORDER_LATE.into(), why: format!("这张单的开案期限 {until} 已过,付了也开不了案;没有付款") });
     }
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    let (listing, p, n) = super::standing::listing_of_pack(&h.pack)?;
+    if super::standing::may_have_paid(&c.data, who, w.chain_id, &instance) && !resumes() {
+        super::standing::not_yet_paid(&sw, &h.o)?;
+    }
     super::stands(&sw, &listing, &p, &h.o.buyer_key, n, &super::Money::Held)?;
     super::standing::must_pay(&sw, &h.o)?;
-    let (_, instance, _) = shared::derive_rows(&h.o, w.chain_id, &w.logic)?;
     if !instance.eq_ignore_ascii_case(to) {
         return Err(Fault::Arg(format!("--to 不是这张订单的预算地址 {instance}")));
     }
@@ -737,7 +814,7 @@ pub(super) fn deploy(c: &Ctx, f: &Flags) -> R<Out> {
     if let Some(path) = super::company::exporting(f) {
         return super::company::company_export(c, f, &who, &path, |w, co| {
             let h = new_order_held(c, f, w, &who)?;
-            let (p, seller) = super::company::open_plan(w, &h.o, &h.sig_seller, h.guild.is_some(), c.now, &co.address)?;
+            let (p, seller) = super::company::open_plan(w, &h.logic, &h.o, &h.sig_seller, h.guild.is_some(), c.now, &co.address)?;
             let mut e = crate::company::Export::of(p);
             e.deal = crate::company::Deal::Unopened(seller);
             Ok(e)

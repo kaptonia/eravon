@@ -498,7 +498,7 @@ pub fn post(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<Posted, Fa
         };
         tx_out = Some(tx.clone());
         if !read_back(&tx, super::relist::landed_of(&rt, &table, &terms_hash, &tx, &hash))? {
-            return Err(Fault::Chain { name: E_GOODS_POST_UNSEEN.into(), detail: format!("交易 {tx} 的回执里读不到这份清单(公告板码、hash 与 key 三样)") });
+            return Err(Fault::Chain { name: E_GOODS_POST_UNSEEN.into(), detail: format!("交易 {tx} 的回执里读不到这份清单(公告板地址、hash 与 key 三样)") });
         }
         let link = crate::link::link_of(chain, &tx, &listing).map_err(chain_fault)?;
         Ok((tx, link))
@@ -660,8 +660,7 @@ pub fn revoke_calls(data: &str, me: &str, id: &str, now: u64) -> Result<Vec<erav
 fn revoke_sent(c: &Ctx<'_>, t: &eravon_terms::doc::Terms, ask_first: bool, sender: &mut dyn Sender) -> (Result<Option<String>, Fault>, Option<String>) {
     let mut tx_out: Option<String> = None;
     let got = (|| -> Result<Option<String>, Fault> {
-        let (tr, table) = c.route.clone().map_err(chain_fault)?;
-        let read = || eravon_standard::chain::revoked(&tr, &table, &t.logic, &t.seller_key, &t.terms_hash).map_err(|f| Fault::Chain { name: f.name(), detail: f.detail() });
+        let read = || revoked_said(c, t);
         if ask_first && read()?.value {
             return Ok(None);
         }
@@ -857,6 +856,10 @@ pub fn sweep(c: &Ctx<'_>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
     sweep_told(c).map(|(rows, _)| rows)
 }
 
+pub fn sweep_by_hand(c: &Ctx<'_>, ids: &[&str]) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
+    crate::round::one(|| sweep_each(c, sweep_read(c)?.0.as_ref(), ids))
+}
+
 pub fn sweep_told(c: &Ctx<'_>) -> Result<(Vec<(String, Vec<String>, bool)>, Option<Fault>), Fault> {
     crate::round::one(|| {
         let (read, unread) = sweep_read(c)?;
@@ -884,6 +887,8 @@ pub fn sweep_read(c: &Ctx<'_>) -> Result<(Option<crate::resign::Read>, Option<Fa
     let table = eravon_cands::table::list(c.data, c.me);
     let mut asked: Vec<String> = table.as_ref().map(|t| t.iter().map(|r| r.address.clone()).collect()).unwrap_or_default();
     let mut docs: Vec<Vec<u8>> = Vec::new();
+    let mut stood: Vec<Vec<u8>> = Vec::new();
+    let mut heads: Vec<(String, String)> = Vec::new();
     for r in &rows {
         let s = eravon_vault::store::open_read(c.data)?;
         let owner = super::view::owner_in(&s, c.data, c.me, &r.id)?;
@@ -891,27 +896,112 @@ pub fn sweep_read(c: &Ctx<'_>) -> Result<(Option<crate::resign::Read>, Option<Fa
         let Some(tid) = rec.field(field::TERMS_ID).map(str::to_string) else { continue };
         if let Ok(bytes) = s.part(&owner, Box_::Products, &tid, PART_TERMS) {
             asked.extend(crate::resign::named(&bytes));
+            let up = last_up(&s, &owner, &rec)?.unwrap_or_else(|| Up { tid, terms: bytes.clone() });
             docs.push(bytes);
+            heads.push((r.id.clone(), up.tid));
+            stood.push(up.terms);
         }
     }
     if rows.is_empty() {
         return Ok((None, None));
     }
+    let down = taken_down(c, &stood).into_iter().zip(heads).filter(|(gone, _)| *gone).map(|(_, head)| head).collect::<Vec<_>>();
+    let only = |down| Some(crate::resign::Read::default().seen_down(down));
     let chain = match table {
         Ok(_) => eravon_cands::wire::Wire::on(&c.route, c.registries, c.now).and_then(|w| crate::round::logs_of(&w, &asked).map(|l| (w, l))),
-        Err(_) => return Ok((None, None)),
+        Err(_) => return Ok((only(down), None)),
     };
     Ok(match chain {
-        Ok((w, l)) => (Some(crate::resign::Read::of(&w, &l, &docs.iter().map(Vec::as_slice).collect::<Vec<_>>())), None),
-        Err(a) => (None, Some(Fault::Chain { name: a.name().to_string(), detail: a.detail() })),
+        Ok((w, l)) => (Some(crate::resign::Read::of(&w, &l, &docs.iter().map(Vec::as_slice).collect::<Vec<_>>()).seen_down(down)), None),
+        Err(a) => (only(down), Some(Fault::Chain { name: a.name().to_string(), detail: a.detail() })),
     })
 }
 
-pub fn sweep_with(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
-    crate::round::one(|| sweep_each(c, read))
+fn taken_down(c: &Ctx<'_>, docs: &[Vec<u8>]) -> Vec<bool> {
+    let ask = |bytes: &Vec<u8>| -> Option<eravon_standard::multi::Ask> {
+        let t = eravon_terms::doc::terms(bytes).ok()?;
+        let seller = eravon_standard::order::addr_of("卖家钥", &t.seller_key).ok()?;
+        Some(eravon_standard::multi::Ask { data: eravon_standard::call::revoked(&seller, &t.terms_hash).ok()?, to: t.logic })
+    };
+    let asks: Option<Vec<_>> = docs.iter().map(ask).collect();
+    let (Some(asks), Ok((t, table))) = (asks, c.route.clone()) else { return vec![false; docs.len()] };
+    match eravon_standard::multi::read(&t, &table, &asks, eravon_chain::seam::TAG_LATEST) {
+        Ok(Some(r)) => r.value.iter().map(|b| b.as_deref().and_then(eravon_standard::multi::word).is_some_and(|w| w != [0; 32])).collect(),
+        Ok(None) => docs.iter().map(|b| eravon_terms::doc::terms(b).is_ok_and(|t| revoked_said(c, &t).is_ok_and(|r| r.value))).collect(),
+        Err(_) => vec![false; docs.len()],
+    }
 }
 
-fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
+fn revoked_said(c: &Ctx<'_>, t: &eravon_terms::doc::Terms) -> Result<eravon_standard::chain::Read<bool>, Fault> {
+    let (tr, table) = c.route.clone().map_err(chain_fault)?;
+    eravon_standard::chain::revoked(&tr, &table, &t.logic, &t.seller_key, &t.terms_hash).map_err(|f| Fault::Chain { name: f.name(), detail: f.detail() })
+}
+
+fn stands_on_chain(c: &Ctx<'_>, id: &str, bytes: &[u8]) -> Result<bool, Fault> {
+    let t = eravon_terms::doc::terms(bytes).map_err(|f| Fault::Form(format!("{id}:{}", f.token.name())))?;
+    let r = revoked_said(c, &t)?;
+    if r.value {
+        return Ok(false);
+    }
+    let (_, table) = c.route.clone().map_err(chain_fault)?;
+    r.to_act_on(&table, &format!("{id} 没有下架")).map_err(|f| Fault::Chain { name: f.name(), detail: f.detail() })?;
+    Ok(true)
+}
+
+struct Up {
+    tid: String,
+    terms: Vec<u8>,
+}
+
+fn last_up(s: &eravon_vault::store::Store, owner: &str, rec: &eravon_store::record::Record) -> Result<Option<Up>, Fault> {
+    for v in (1..=super::relist::version_in(rec)).rev() {
+        let Some(listing) = there(s.get(owner, Box_::Products, &super::listing_id(&rec.id, v)))? else { continue };
+        if listing.field(field::POSTED_TX).is_none() || listing.field(field::POSTED_HASH).is_none() {
+            continue;
+        }
+        let tid = format!("terms-{}-v{v}", rec.id);
+        let Some(row) = there(s.get(owner, Box_::Products, &tid))? else { continue };
+        if row.field(field::REVOKED).is_some() {
+            return Ok(None);
+        }
+        let Some(terms) = there(s.part(owner, Box_::Products, &tid, PART_TERMS))? else { continue };
+        return Ok(Some(Up { tid, terms }));
+    }
+    Ok(None)
+}
+
+fn there<T>(r: Result<T, eravon_store::fault::Fault>) -> Result<Option<T>, Fault> {
+    match r {
+        Ok(x) => Ok(Some(x)),
+        Err(eravon_store::fault::Fault::Missing(_)) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn found_down(c: &Ctx<'_>, id: &str, tid: &str) -> Result<(), Fault> {
+    version_revoked(c.data, c.me, c.writer, c.now, tid, "chain")?;
+    revoked_recorded(c.data, c.me, c.writer, c.now, id, "chain")
+}
+
+pub fn noted_down(c: &Ctx<'_>, id: &str) -> Result<bool, Fault> {
+    let s = eravon_vault::store::open_read(c.data)?;
+    let owner = super::view::owner_in(&s, c.data, c.me, id)?;
+    let rec = s.get(&owner, Box_::Products, id)?;
+    let up = last_up(&s, &owner, &rec)?;
+    drop(s);
+    let Some(up) = up else { return Ok(false) };
+    if stands_on_chain(c, id, &up.terms)? {
+        return Ok(false);
+    }
+    found_down(c, id, &up.tid)?;
+    Ok(true)
+}
+
+pub fn sweep_with(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
+    crate::round::one(|| sweep_each(c, read, &[]))
+}
+
+fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>, by_hand: &[&str]) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
     let rows = pieces_on_ctx(c)?;
     let mut out = Vec::new();
     for r in &rows {
@@ -924,6 +1014,12 @@ fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec<(St
         }
         let Some(tid) = rec.field(field::TERMS_ID).map(str::to_string) else { continue };
         let Ok(bytes) = s.part(&owner, Box_::Products, &tid, PART_TERMS) else { continue };
+        let up = last_up(&s, &owner, &rec)?.unwrap_or_else(|| Up { tid, terms: bytes.clone() });
+        if read.is_some_and(|x| x.is_down(&r.id, &up.tid)) {
+            drop(s);
+            found_down(c, &r.id, &up.tid)?;
+            continue;
+        }
         let due = crate::resign::due_with(c.data, c.me, &bytes, c.now, read);
         let triggers: Vec<String> = due.iter().map(|x| x.word().to_string()).collect();
         let words = reason_words(&bytes, &due, read);
@@ -939,11 +1035,19 @@ fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec<(St
         if !words.is_empty() {
             super::relist::keep_reasons(c, &r.id, &words)?;
         }
-        if why.iter().all(|w| w == super::FEES_DUE) || !c.signer.is_open() {
+        let held = r.take_down_failed() && !by_hand.contains(&r.id.as_str());
+        if held || why.iter().all(|w| w == super::FEES_DUE) || !c.signer.is_open() {
             out.push((r.id.clone(), why, false));
             continue;
         }
+        let on_sale = stands_on_chain(c, &r.id, &up.terms);
+        if on_sale == Ok(false) {
+            drop(s);
+            found_down(c, &r.id, &up.tid)?;
+            continue;
+        }
         let one = (|| -> Result<bool, Fault> {
+            on_sale?;
             let mut d = load(c.data, c.me, &r.id)?;
             if let Ok(t) = eravon_terms::doc::terms(&bytes) {
                 d.open_window = Some(t.open_window);

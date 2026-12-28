@@ -44,6 +44,9 @@ impl Win {
         let mut tab: Option<bool> = None;
         let mut row: Option<String> = None;
         let since = self.hx.page_at.1;
+        if let Some(line) = crate::house::shown::home::former_line(h.former, lang) {
+            eravon_ui::states::banner(ui, eravon_ui::states::Banner::Note, &line, |_| {});
+        }
         eravon_ui::motion::stagger(ui, egui::Id::new(("eravon-stagger", 0)), since.to_bits(), 0, |ui| {
             eravon_ui::grid::tiles(ui, "tiles-1", HOME_CARDS.len(), |ui, i| {
                 let card_kind = HOME_CARDS[i];
@@ -69,7 +72,7 @@ impl Win {
             let make = |i: usize| {
                     let r = &h.orders[i];
                     let name = crate::house::shown::home::row_name(r);
-                    let (say, shade) = crate::house::shown::order::row_pill(r, lang, crate::house::shown::order::Past::Unsaid);
+                    let (say, shade) = crate::house::shown::order::row_pill(r, lang);
                     let tone = super::tone(shade);
                     let cells = vec![
                         table::Cell::Short(eravon_orders::table::short(&r.seller)),

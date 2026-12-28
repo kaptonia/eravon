@@ -15,6 +15,10 @@ pub struct WinDrive {
     gate_busy_filled: u64,
     #[cfg(test)]
     drawn: String,
+    #[cfg(test)]
+    spots: Vec<(String, egui::Rect)>,
+    #[cfg(test)]
+    next: Vec<egui::Event>,
 }
 
 const STEP: f64 = eravon_ui::frames::STEP;
@@ -31,11 +35,20 @@ fn arg(st: &In, k: &str) -> Result<String, String> {
 
 impl WinDrive {
     pub fn start(shell: Shell, passcode: Option<&str>) -> Result<WinDrive, String> {
+        WinDrive::start_as(shell, passcode, Ux::default())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn guided(shell: Shell) -> WinDrive {
+        WinDrive::start_as(shell, None, Ux { wizard_asked: true, ..Ux::default() }).expect("the window")
+    }
+
+    fn start_as(shell: Shell, passcode: Option<&str>, ux: Ux) -> Result<WinDrive, String> {
         let ctx = egui::Context::default();
         let _ = eravon_ui::skin::dress(&ctx);
-        let mut w = fresh_win(shell, Typed::default(), Ux::default());
+        let mut w = fresh_win(shell, Typed::default(), ux);
         w.faults_told = usize::MAX;
-        let mut d = WinDrive { size: egui::vec2(eravon_ui::house::WINDOW_W, eravon_ui::house::WINDOW_H), ctx, w, t: 0.0, vault_frames: 0, gate_busy_filled: 0, #[cfg(test)] drawn: String::new() };
+        let mut d = WinDrive { size: egui::vec2(eravon_ui::house::WINDOW_W, eravon_ui::house::WINDOW_H), ctx, w, t: 0.0, vault_frames: 0, gate_busy_filled: 0, #[cfg(test)] drawn: String::new(), #[cfg(test)] spots: Vec::new(), #[cfg(test)] next: Vec::new() };
         d.frame();
         if let Some(p) = passcode.filter(|_| !d.w.shell.unlocked()) {
             let now = d.t;
@@ -68,6 +81,8 @@ impl WinDrive {
     fn frame_typing(&mut self, keys: &str) {
         self.t += STEP;
         let events = if keys.is_empty() { Vec::new() } else { vec![egui::Event::Text(keys.to_string())] };
+        #[cfg(test)]
+        let events = [std::mem::take(&mut self.next), events].concat();
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             time: Some(self.t),
@@ -78,17 +93,59 @@ impl WinDrive {
         let _out = self.ctx.run_ui(raw, |ui| w.draw(ui));
         #[cfg(test)]
         {
-            fn into(s: &egui::Shape, out: &mut Vec<String>) {
+            fn into(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
                 match s {
                     egui::Shape::Vec(v) => v.iter().for_each(|s| into(s, out)),
-                    egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+                    egui::Shape::Text(t) => out.push((t.galley.job.text.clone(), t.visual_bounding_rect())),
                     _ => {}
                 }
             }
             let mut words = Vec::new();
             _out.shapes.iter().for_each(|c| into(&c.shape, &mut words));
-            self.drawn = words.join("\n");
+            self.drawn = words.iter().map(|(w, _): &(String, egui::Rect)| w.as_str()).collect::<Vec<_>>().join("\n");
+            self.spots = words;
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn past_the_guide(&mut self) {
+        self.w.ux.wizard_asked = true;
+        let d = &mut self.w.shell.desk;
+        (d.wizard_due, d.wizard_up, d.ready.seat, d.ready.chained) = (false, None, true, true);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn to_keys(&mut self) {
+        self.past_the_guide();
+        let (place, now) = (self.w.keys_place(), self.t);
+        self.w.go(place, now);
+        self.frame();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn press(&mut self, word: &str) -> bool {
+        let Some(at) = self.spots.iter().rev().find(|(w, _)| w == word).map(|(_, r)| r.center()) else { return false };
+        self.press_at(at);
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn press_on(&mut self, id: egui::Id) -> bool {
+        let Some(at) = self.ctx.read_response(id).map(|r| r.rect.center()) else { return false };
+        self.press_at(at);
+        true
+    }
+
+    #[cfg(test)]
+    fn press_at(&mut self, at: egui::Pos2) {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        self.next = vec![egui::Event::PointerMoved(at)];
+        self.frame();
+        self.next = vec![button(true)];
+        self.frame();
+        self.next = vec![button(false)];
+        self.frame();
+        self.vault_settle();
     }
 
     #[cfg(test)]

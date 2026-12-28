@@ -164,9 +164,7 @@ pub fn sheet_for(
         ("chainId".into(), k1::Value::Int(chain_id)),
         (
             "codeHash".into(),
-            k1::Value::Str(a1::order::hex_of(&eravon_terms::derive::proxy_code_hash(
-                logic,
-            ))),
+            k1::Value::Str(a1::order::hex_of(&eravon_terms::derive::proxy_code_hash(&a1::chain::logic_of_case(chain_id, logic, instance, case_id)))),
         ),
         ("contract".into(), k1::Value::Str(instance.to_string())),
         ("id".into(), k1::Value::Str(case_id.to_string())),
@@ -196,7 +194,7 @@ pub fn commit(
     post: &mut dyn Post,
 ) -> Result<String, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
+    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic, a1::chain::CaseOf::Text(&o.case_id)).map_err(a1w)?;
     let call = a1::call::Action::Commit {
         case_id: case_of(o)?,
         manifest: ev.manifest,

@@ -1,6 +1,7 @@
 use eravon_roster::book::PanelBook;
 
 use crate::{Why, Wire, why};
+use eravon_standard::chain::CaseOf;
 
 #[derive(Clone, Debug)]
 pub struct Panel {
@@ -23,7 +24,7 @@ fn words(e: &eravon_roster::book::Engaged) -> Result<Vec<[u8; 32]>, Why> {
 pub fn panel(w: &Wire<'_>, guild: &str, o: &eravon_standard::order::Order) -> Result<Panel, Why> {
     let cw = book_of(w);
     let book = eravon_goods::pool::LiveBook { w: &cw };
-    let key = eravon_roster::pool::standard_code_hash();
+    let key = &key_under(w.logic);
     let root = book.root_of(guild).map_err(|e| why("E_WATCH_POOL", format!("行会 {guild} 在换钥簿上的根读不成:{e}")))?;
     let (head, _) = eravon_chain::read::height(w.t, w.table).map_err(|e| why(e.name(), e.detail()))?;
     let now = eravon_scan::scan::block_stamp(w.t, w.table, head).map_err(|e| why(&e.name(), e.detail()))?;
@@ -41,10 +42,14 @@ pub fn panel(w: &Wire<'_>, guild: &str, o: &eravon_standard::order::Order) -> Re
     Ok(Panel { amanah_hashes: words(&e)?, members: e.members })
 }
 
+fn key_under(logic: &str) -> String {
+    eravon_standard::order::hex_of(&eravon_terms::derive::proxy_code_hash(logic))
+}
+
 pub fn panel_at(w: &Wire<'_>, root: &str, index: u64, panel_hash: &str) -> Result<Panel, Why> {
     let cw = book_of(w);
     let book = eravon_goods::pool::LiveBook { w: &cw };
-    let key = eravon_roster::pool::standard_code_hash();
+    let key = &key_under(w.logic);
     let e = book
         .engaged(root, key, index)
         .map_err(|e| why("E_WATCH_POOL", format!("根 {root} 第 {index} 条名单的本体读不成:{e}")))?
@@ -55,9 +60,9 @@ pub fn panel_at(w: &Wire<'_>, root: &str, index: u64, panel_hash: &str) -> Resul
     Ok(Panel { amanah_hashes: words(&e)?, members: e.members })
 }
 
-pub fn draw_due(w: &Wire<'_>, instance: &str) -> Result<Option<eravon_standard::call::Call>, Why> {
+pub fn draw_due(w: &Wire<'_>, instance: &str, case: CaseOf<'_>) -> Result<Option<eravon_standard::call::Call>, Why> {
     let a1w = |f: eravon_standard::fault::Fault| why(&f.name(), f.detail());
-    let Some((members, amanah_hashes)) = draw_lists(w, instance)? else { return Ok(None) };
+    let Some((members, amanah_hashes)) = draw_lists(w, instance, case)? else { return Ok(None) };
     Ok(Some(eravon_standard::call::Action::Redraw { members, amanah_hashes }.call(instance).map_err(a1w)?))
 }
 
@@ -69,11 +74,11 @@ pub fn drawn_elsewhere<E>(sent: Result<String, E>, still_due: impl FnOnce() -> b
     }
 }
 
-pub fn still_due(w: &Wire<'_>, instance: &str) -> bool {
-    !matches!(draw_lists(w, instance), Ok(None))
+pub fn still_due(w: &Wire<'_>, instance: &str, case: CaseOf<'_>) -> bool {
+    !matches!(draw_lists(w, instance, case), Ok(None))
 }
 
-pub fn draw_lists(w: &Wire<'_>, instance: &str) -> Result<Option<(Vec<String>, Vec<[u8; 32]>)>, Why> {
+pub fn draw_lists(w: &Wire<'_>, instance: &str, case: CaseOf<'_>) -> Result<Option<(Vec<String>, Vec<[u8; 32]>)>, Why> {
     use eravon_standard::chain::status_col as col;
     let a1w = |f: eravon_standard::fault::Fault| why(&f.name(), f.detail());
     let st = eravon_standard::chain::status(w.t, w.table, instance).map_err(a1w)?.value;
@@ -90,21 +95,24 @@ pub fn draw_lists(w: &Wire<'_>, instance: &str) -> Result<Option<(Vec<String>, V
         return Ok(None);
     }
     let index = at(col::PANEL_INDEX, "panelIndex")?.small().map_err(a1w)?;
-    let generation = eravon_standard::chain::code_generation(w.t, w.table, instance, w.logic).map_err(a1w)?.value;
-    let (members, amanah_hashes, logic) = match generation {
-        eravon_literals::constants::Generation::Past(row) => {
+    let generation = eravon_standard::chain::code_generation(w.t, w.table, instance, w.logic, case).map_err(a1w)?.value;
+    eravon_standard::chain::writable(generation).map_err(a1w)?;
+    let (members, amanah_hashes) = match generation {
+        eravon_literals::constants::Generation::Past(row) if generation.trial() => {
             let hash = at(col::PANEL_HASH, "panelHash")?.word().map_err(a1w)?;
-            let (m, h) = eravon_standard::chain::past_panel(w.t, w.table, instance, &row, index, &hash).map_err(a1w)?;
-            (m, h, row.logic.to_string())
+            eravon_standard::chain::past_panel(w.t, w.table, instance, &row, index, &hash).map_err(a1w)?
         }
-        eravon_literals::constants::Generation::Current => {
+        _ => {
             let root = eravon_standard::order::hex_of(&at(col::ROOT, "root")?.addr().map_err(a1w)?);
             let hash = eravon_standard::order::hex_of(&at(col::PANEL_HASH, "panelHash")?.word().map_err(a1w)?);
-            let p = panel_at(w, &root, index, &hash)?;
-            (p.members, p.amanah_hashes, w.logic.to_string())
+            let made = match generation {
+                eravon_literals::constants::Generation::Past(row) => row.logic,
+                eravon_literals::constants::Generation::Current => w.logic,
+            };
+            let p = panel_at(&w.under(made), &root, index, &hash)?;
+            (p.members, p.amanah_hashes)
         }
     };
-    eravon_standard::chain::code_matches(w.t, w.table, instance, &logic).map_err(a1w)?;
     Ok(Some((members, amanah_hashes)))
 }
 
@@ -139,8 +147,8 @@ pub const ADVANCE_NOT_DUE_SAYS: &str = "期限未到,现在到期结清不会推
 pub fn advance_due(w: &Wire<'_>, instance: &str, case_id: &[u8; 32], seat: u64) -> Result<Due, Why> {
     use eravon_standard::chain::{seat_col, status_col as col};
     let a1w = |f: eravon_standard::fault::Fault| why(&f.name(), f.detail());
-    let generation = eravon_standard::chain::code_generation(w.t, w.table, instance, w.logic).map_err(a1w)?.value;
-    if generation.is_past() {
+    let generation = eravon_standard::chain::code_generation(w.t, w.table, instance, w.logic, CaseOf::Id(case_id)).map_err(a1w)?.value;
+    if generation.trial() {
         return Ok(Due::Past);
     }
     let st = eravon_standard::chain::status(w.t, w.table, instance).map_err(a1w)?.value;

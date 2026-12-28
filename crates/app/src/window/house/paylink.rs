@@ -227,8 +227,8 @@ impl Win {
         }
         card::section(ui, &t(crate::house::i18n::Key::GoodsLadder), "", |ui| {
             card::form(ui, |ui, f| {
-                for (label, say) in crate::house::shown::pay::rung_rows(&o, lang) {
-                    let _ = f.row(ui, &label, "", card::Value::Text(&say));
+                for (label, say, note) in crate::house::shown::pay::rung_rows(&o, lang) {
+                    let _ = f.row(ui, &label, &note, card::Value::Text(&say));
                 }
             });
         });
@@ -684,6 +684,7 @@ impl Win {
         let (t_title, t_t1, t_pick, t_lapse, t_source) = (t(crate::house::i18n::Key::PlTitle), t(crate::house::i18n::Key::GoodsT1), t(crate::house::i18n::Key::PlPickedCand), t(crate::house::i18n::Key::CandsQLapse), t(crate::house::i18n::Key::PlSource));
         let reading = self.shell.key_busy(crate::task::Kind::PayLink, Step::PlGas);
         let fuel = pl.fuel.clone().filter(|_| !pl.company_on);
+        let ship = crate::house::shipto::at_pay(&self.shell.desk.data, &self.shell.desk.addr, &pl);
         let mut asked = None;
         let (_, go, back) = Self::sheet_with(ctx, "pl-pay-card", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, go_word, "");
@@ -710,6 +711,9 @@ impl Win {
             let fees: Vec<(String, kv::Val)> = fees.iter().map(|(k, v)| (if n > 1 { format!("{k} · {per}") } else { k.clone() }, v.clone())).collect();
             let refs: Vec<(&str, kv::Val)> = fees.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
             kv::kv(ui, &refs);
+            if let Some(x) = &ship {
+                kv::kv(ui, &[(&t(crate::house::i18n::Key::ShipOne), kv::Val::Text(x.clone()))]);
+            }
             if let Some(to) = back_to {
                 kv::kv(ui, &[(&t(if n > 1 { crate::house::i18n::Key::PlBackAll } else { crate::house::i18n::Key::PlBackRow }), kv::Val::Text(to.to_string()))]);
             }

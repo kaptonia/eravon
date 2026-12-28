@@ -159,9 +159,9 @@ fn opened(phase: u64) -> Fault {
     }
 }
 
-pub(super) fn phase_of(w: &shared::Wire, instance: &str) -> R<u64> {
+pub(super) fn phase_of(w: &shared::Wire, instance: &str, case: a1::chain::CaseOf<'_>) -> R<u64> {
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    Ok(eravon_watch::poll::phase(&sw, instance).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?.0)
+    Ok(eravon_watch::poll::phase(&sw, instance, case).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?.0)
 }
 
 pub fn cancel_legs(k: &Cancel) -> Vec<crate::send::Leg<'_>> {
@@ -184,28 +184,37 @@ pub fn cancel_afford(w: &shared::Wire, p: &crate::send::Plan) -> R<()> {
 }
 
 
+pub fn cancel_funded(w: &shared::Wire, who: &str, k: &Cancel, base: &crate::send::Opts) -> R<Option<crate::send::Plan>> {
+    if k.deploy.is_none() {
+        return Ok(None);
+    }
+    let legs = cancel_legs(k);
+    let calls: Vec<&a1::call::Call> = k.deploy.iter().chain([&k.cancel]).collect();
+    crate::topup::planned(w, who, &calls, &|| crate::send::plan(w, who, &legs, base), &|p| cancel_afford(w, p)).map(Some)
+}
+
 pub fn cancel_calls(w: &shared::Wire, o: &a1::order::Order, logic: &str) -> R<Cancel> {
     let d = o.derive(w.chain_id, logic)?;
-    let phase = phase_of(w, &d.instance)?;
+    let phase = phase_of(w, &d.instance, a1::chain::CaseOf::Id(&d.salt))?;
     if phase != 0 {
         return Err(opened(phase));
     }
-    stage_lets_cancel(w, o)?;
+    stage_lets_cancel(w, &o.prev)?;
     let (code, _) = eravon_chain::read::code(&w.t, &w.table, &d.instance, eravon_chain::seam::TAG_LATEST)?;
     let deploy = if code.is_empty() { Some(a1::call::deploy_instance(&d.salt, logic)?) } else { None };
     Ok(Cancel { case_id: hex(&d.salt), instance: d.instance.clone(), deploy, cancel: a1::call::cancel_at(o, &d.instance, &[], logic)? })
 }
 
-fn stage_lets_cancel(w: &shared::Wire, o: &a1::order::Order) -> R<()> {
-    if o.prev.eq_ignore_ascii_case(a1::order::NO_PREV) {
+fn stage_lets_cancel(w: &shared::Wire, prev: &str) -> R<()> {
+    if prev.eq_ignore_ascii_case(a1::order::NO_PREV) {
         return Ok(());
     }
-    let got = match a1::chain::stage(&w.t, &w.table, &o.prev) {
+    let got = match a1::chain::stage(&w.t, &w.table, prev) {
         Ok(r) => Ok(r.value),
         Err(e) if eravon_watch::act::unread(&e.name()) => return Err(e.into()),
         Err(e) => Err(e.detail()),
     };
-    match cancel_held(&o.prev, &got) {
+    match cancel_held(prev, &got) {
         None => Ok(()),
         Some(why) => Err(a1::fault::Fault::Precheck { gate: a1::precheck::GATE_STAGE, why }.into()),
     }
@@ -221,8 +230,8 @@ fn cancel_held(prev: &str, got: &Result<a1::chain::Stage, String>) -> Option<Str
     }
 }
 
-pub fn cancel_lost(w: &shared::Wire, instance: &str, reverted: Fault) -> Fault {
-    match phase_of(w, instance) {
+pub fn cancel_lost(w: &shared::Wire, instance: &str, case_id: &str, reverted: Fault) -> Fault {
+    match phase_of(w, instance, a1::chain::CaseOf::Text(case_id)) {
         Ok(p) if p != 0 => opened(p),
         _ => reverted,
     }
@@ -234,14 +243,11 @@ pub(super) fn cancel(c: &Ctx, f: &Flags) -> R<Out> {
     let h = seller::held(c, f, &w, &who)?;
     h.writable()?;
     let k = cancel_calls(&w, &h.o, &h.logic)?;
-    let plan = if crate::send::asked(f) { cancel_plan(&w, &who, &k, &crate::send::Opts::of(f)?)? } else { None };
-    if let Some(p) = &plan {
-        cancel_afford(&w, p)?;
-    }
+    let plan = if crate::send::asked(f) { cancel_funded(&w, &who, &k, &crate::send::Opts::of(f)?)? } else { None };
     let mut rows = vec![("caseId", Out::S(k.case_id.clone())), ("instance", Out::S(k.instance.clone()))];
     match seller::two_calls(c, f, &w, &who, k.deploy.as_ref(), &k.cancel, plan.as_ref()) {
         Ok(r) => rows.extend(r),
-        Err(e @ Fault::Reverted { .. }) => return Err(cancel_lost(&w, &k.instance, e)),
+        Err(e @ Fault::Reverted { .. }) => return Err(cancel_lost(&w, &k.instance, &k.case_id, e)),
         Err(e) => return Err(e),
     }
     rows.extend(seller::kept_end(c, f, &h, eravon_watch::order::State::Cancelled));
@@ -320,6 +326,30 @@ pub(super) fn offers(c: &Ctx, f: &Flags) -> R<Out> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ended_stage(logic: &'static str, buyer_bps: u64) -> String {
+        let word = |n: u64| format!("{n:064x}");
+        let stage = format!("\"0x{}\"", [word(1), word(2), word(1), word(buyer_bps), word(0), "11".repeat(32)].concat());
+        let code = format!("\"{}\"", eravon_standard::order::hex_of(&eravon_terms::derive::runtime(logic)));
+        crate::standin::node(move |method| match method {
+            "eth_chainId" => "\"0x1\"".to_string(),
+            "eth_blockNumber" => "\"0x64\"".to_string(),
+            "eth_getCode" => code.clone(),
+            "eth_call" => stage.clone(),
+            _ => "null".to_string(),
+        })
+    }
+
+    #[test]
+    fn an_installment_on_the_last_contract_is_taken_back_once_the_stage_before_ended_with_a_share() {
+        let logic = eravon_literals::constants::FIRST_MAINNET.logic;
+        let can = |bps: u64| {
+            let w = shared::Wire { t: eravon_chain::transport::Auto::web_roots().expect("a transport"), table: eravon_chain::endpoints::Table::new(1, vec![ended_stage(logic, bps)]).expect("a table"), source: crate::home::Source::Inline, chain_id: 1, logic: eravon_literals::constants::STANDARD_TABLE.logic.to_string(), registries: Vec::new() };
+            stage_lets_cancel(&w, &a1::chain::instance_at(logic, &[0x11; 32])).map_err(|e| e.detail())
+        };
+        assert_eq!(can(2_500), Ok(()), "victim: a buyer in installments who won the stage before and cannot take the next one's money back");
+        assert!(can(0).is_err_and(|w| w.contains("没有份额")));
+    }
 
     #[test]
     fn a_later_stage_cancels_only_over_a_stage_the_buyer_won() {

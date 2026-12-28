@@ -6,7 +6,7 @@ pub const E_RELIST_FEES_UNSEEN: &str = "E_RELIST_FEES_UNSEEN";
 pub const E_RELIST_PREV_STAGE: &str = "E_RELIST_PREV_STAGE";
 pub const E_RELIST_NONE: &str = "E_RELIST_NONE";
 
-pub const REASONS: [&str; 4] = ["candidate", "expiry", "payout", "fund"];
+pub const REASONS: [&str; 5] = ["standard", "candidate", "expiry", "payout", "fund"];
 pub const SINCE_SWEEP: u64 = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +53,7 @@ pub struct Item {
     pub stage: Option<(String, u64)>,
     pub done_at: Option<u64>,
     pub fault: Option<(String, String)>,
+    pub take_down_failed: bool,
 }
 
 impl Item {
@@ -62,6 +63,14 @@ impl Item {
 
     pub fn owes(&self) -> bool {
         !matches!(self.state, State::Done | State::Company | State::Rekeyed | State::Changed)
+    }
+
+    pub fn goes(&self, named: &[String]) -> bool {
+        self.owes() && (!self.take_down_failed || self.named_in(named))
+    }
+
+    fn named_in(&self, ids: &[String]) -> bool {
+        ids.iter().any(|x| *x == self.id || *x == self.group)
     }
 
     pub fn cands(&self) -> Vec<String> {
@@ -92,7 +101,7 @@ impl Filter {
     pub fn takes(&self, i: &Item) -> bool {
         self.candidate.as_ref().is_none_or(|c| i.cands().iter().any(|x| tail(x) == tail(c)))
             && self.reason.as_ref().is_none_or(|r| i.has(r))
-            && (self.ids.is_empty() || self.ids.iter().any(|x| *x == i.id || *x == i.group))
+            && (self.ids.is_empty() || i.named_in(&self.ids))
     }
 }
 
@@ -146,6 +155,7 @@ pub fn items(data: &str, me: &str) -> Result<Vec<Item>, super::No> {
             stage: r.series.as_ref().map(|s| (s.id.clone(), s.stage)),
             done_at: relist::done_at(rec),
             fault: relist::fault_of(rec),
+            take_down_failed: r.take_down_failed(),
         });
     }
     Ok(out)
@@ -403,15 +413,16 @@ pub struct Run<'a> {
     pub chains: &'a dyn Chains,
     pub fees_seen: &'a [String],
     pub held: &'a dyn Fn(&str) -> bool,
+    pub named: &'a [String],
 }
 
 pub fn run(r: &Run<'_>, picked: &[&Item]) -> Report {
     let mut rep = Report::default();
-    let mut chains: Vec<u64> = picked.iter().filter(|i| i.owes()).map(|i| i.chain).collect();
+    let mut chains: Vec<u64> = picked.iter().filter(|i| i.goes(r.named)).map(|i| i.chain).collect();
     chains.sort_unstable();
     chains.dedup();
     for chain in chains {
-        let on: Vec<&Item> = picked.iter().copied().filter(|i| i.chain == chain && i.owes()).collect();
+        let on: Vec<&Item> = picked.iter().copied().filter(|i| i.chain == chain && i.goes(r.named)).collect();
         let gas = gas(r.data, r.me, chain, &on, r.chains);
         let mut done: Vec<Done> = if gas.enough {
             on_chain(r, chain, &on)
@@ -448,7 +459,7 @@ fn on_chain(r: &Run<'_>, chain: u64, on: &[&Item]) -> Vec<Done> {
     };
     let mut send = Through { chains: r.chains, chain, w: &w, last: None };
     if on.iter().any(|i| i.state == State::Unsigned) {
-        let _ = g1::sweep(&c);
+        let _ = g1::sweep_by_hand(&c, &on.iter().filter(|i| i.named_in(r.named)).map(|i| i.id.as_str()).collect::<Vec<_>>());
     }
     let mut order: Vec<&Item> = on.to_vec();
     order.sort_by_key(|i| i.stage.as_ref().map_or(0, |(_, s)| *s));
@@ -474,13 +485,18 @@ fn on_chain(r: &Run<'_>, chain: u64, on: &[&Item]) -> Vec<Done> {
     let watching = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     for (id, step) in got.iter_mut() {
         let Ok(m) = step else { continue };
-        let owes = relist::owed(r.data, r.me, chain).map(|o| o.iter().any(|(x, _)| x == id)).unwrap_or(true);
-        match (&next, owes) {
+        let owed = relist::owed(r.data, r.me, chain);
+        match (&next, owes(&owed, id)) {
             (Err(e), true) => {
                 *step = Err(e.clone());
                 continue;
             }
-            (_, true) => continue,
+            (_, true) => {
+                if let Err(e) = owed {
+                    *step = Err(said(e));
+                }
+                continue;
+            }
             (Ok(Some(tx)), _) => m.next_tx = Some(tx.clone()),
             _ => {}
         }
@@ -507,6 +523,10 @@ fn on_chain(r: &Run<'_>, chain: u64, on: &[&Item]) -> Vec<Done> {
     got.into_iter().map(|(id, got)| Done { id, chain, got }).collect()
 }
 
+pub(super) fn owes(owed: &Result<Vec<(String, Vec<eravon_goods::next::Row>)>, g1::Fault>, id: &str) -> bool {
+    owed.as_ref().map_or(true, |o| o.iter().any(|(x, _)| x == id))
+}
+
 fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, send: &mut dyn g1::Sender) -> Result<Moved, (String, String)> {
     let now = g1::list(r.data, r.me, "").ok().and_then(|rows| rows.into_iter().find(|x| x.id == i.id)).ok_or_else(|| (E_RELIST_NONE.to_string(), i.id.clone()))?;
     if now.pending.iter().any(|p| p == g1::FEES_DUE) {
@@ -517,8 +537,14 @@ fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, send: &mut dyn g1::Sender) -> Re
         g1::confirm_fees(c, &i.id).map_err(said)?;
     }
     let now = g1::list(r.data, r.me, "").ok().and_then(|rows| rows.into_iter().find(|x| x.id == i.id)).ok_or_else(|| (E_RELIST_NONE.to_string(), i.id.clone()))?;
+    if now.revoked {
+        return Err(said(g1::Fault::Revoked(i.id.clone())));
+    }
     let mut m = Moved::default();
     if now.pending.iter().any(|p| p == g1::POST) {
+        if g1::noted_down(c, &i.id).map_err(said)? {
+            return Err(said(g1::Fault::Revoked(i.id.clone())));
+        }
         let p = g1::post(c, &i.id, send).map_err(said)?;
         m.link = Some(p.link);
         m.max = g1::load(r.data, r.me, &i.id).ok().and_then(|d| d.max_count);
@@ -531,7 +557,7 @@ fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, send: &mut dyn g1::Sender) -> Re
 }
 
 pub fn auto_picked(items: &[Item]) -> Vec<&Item> {
-    items.iter().filter(|i| i.auto && i.owes() && !i.fees_moved()).collect()
+    items.iter().filter(|i| i.auto && i.goes(&[]) && !i.fees_moved()).collect()
 }
 
 
@@ -567,7 +593,7 @@ pub fn moved_by(data: &str, me: &str, reason: eravon_goods::resign::Reason, now:
         if !eravon_goods::resign::due(data, me, &bytes, now, None).contains(&reason) {
             continue;
         }
-        if eravon_goods::opening::auto_relist_for(data, me, &r.id) {
+        if eravon_goods::opening::auto_relist_for(data, me, &r.id) && !r.take_down_failed() {
             m.auto.push(r.id.clone());
         } else {
             m.manual.push(r.id.clone());
@@ -623,8 +649,15 @@ mod tests {
     use super::*;
 
     fn item(id: &str, reasons: &[&str], state: State) -> Item {
-        Item { id: id.into(), chain: 10, group: id.into(), name: id.into(), version: 2, reasons: reasons.iter().map(|x| x.to_string()).collect(), state, fees_old: Vec::new(), fees_new: Vec::new(), auto: true, stage: None, done_at: (state == State::Done).then_some(7), fault: None }
+        Item { id: id.into(), chain: 10, group: id.into(), name: id.into(), version: 2, reasons: reasons.iter().map(|x| x.to_string()).collect(), state, fees_old: Vec::new(), fees_new: Vec::new(), auto: true, stage: None, done_at: (state == State::Done).then_some(7), fault: None, take_down_failed: false }
     }
+    #[test]
+    fn a_product_whose_debts_do_not_read_owes_its_successor_record() {
+        let row = |id: &str| (id.to_string(), Vec::new());
+        assert!(owes(&Ok(vec![row("a")]), "a") && !owes(&Ok(vec![row("a")]), "b"));
+        assert!(owes(&Err(g1::Fault::Form("the record does not read".into())), "a"), "victim: a seller whose old links are taken down while nothing leads from them to the new version");
+    }
+
     #[test]
     fn only_the_fees_a_page_showed_are_the_ones_seen_and_a_product_changed_in_content_is_never_owed() {
         let shown = fees_shown(&[&item("b", &["candidate"], State::Fees), &item("a", &["candidate"], State::Ready), &item("c", &["fund"], State::Fees)]);

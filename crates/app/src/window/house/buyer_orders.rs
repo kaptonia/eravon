@@ -77,8 +77,8 @@ impl Win {
                 let cols_of = |lean: bool| buyer_list_cols(&heads, super::number_col(ui, rows.iter().map(|r| super::no_shown(lean, &r.row.number))), co_col);
                 let row_of = |lean: bool, i: usize| {
                         let r = &rows[i];
-                        let name = crate::house::shown::bo::list_name(r, lang);
-                        let (say, shade) = crate::house::shown::order::row_pill(r, lang, crate::house::shown::order::Past::Said);
+                        let name = crate::house::shown::order::past_name(&r.row, crate::house::shown::bo::list_name(r, lang), lang);
+                        let (say, shade) = crate::house::shown::order::row_pill(r, lang);
                         let tone = super::tone(shade);
                         let mut cells = vec![
                             table::Cell::Mono(super::no_shown(lean, &r.row.number)),
@@ -150,9 +150,21 @@ impl Win {
             Tab::Delivery => {
                 let (done, more) = crate::house::shown::bo::delivery_rows(&d, lang);
                 let mut rows = vec![(t(crate::house::i18n::Key::SetZkState), if done { kv::Val::Mark(mark::Mark::Ok, t(crate::house::i18n::Key::BoDelivered)) } else { kv::Val::Mark(mark::Mark::Todo, t(crate::house::i18n::Key::BoNotDelivered)) })];
-                rows.extend(more.into_iter().map(|(k, v)| (k, if v == "·" { kv::Val::Quiet(v) } else { kv::Val::Text(v) })));
+                rows.extend(more.into_iter().map(|(k, v)| (k, kv::Val::Text(v))));
                 let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                rows_section(ui, &t(crate::house::i18n::Key::BoTabDelivery), &refs);
+                let there = crate::house::shown::bo::in_messages(&self.shell, row.as_ref(), done, lang);
+                let mut go = false;
+                card::section(ui, &t(crate::house::i18n::Key::BoTabDelivery), "", |ui| {
+                    let copied = card::form(ui, |ui, f| {
+                        let copied = info_rows(ui, f, &refs);
+                        go = there.as_ref().is_some_and(|x| f.go(ui, x, "", true, "").clicked());
+                        copied
+                    });
+                    tell_copied(ui.ctx(), copied);
+                });
+                if go {
+                    self.step(Step::BoTab, &[("v", Tab::Messages.word())]);
+                }
             }
             Tab::Dispute => {
                 if let Some(v) = crate::house::shown::bo::dispute_rows(row.as_ref(), &d, lang) {
@@ -462,7 +474,7 @@ impl Win {
             }
         }
         for c in [o.card.as_ref().and_then(|x| x.as_ref().err()), o.refund.as_ref().and_then(|x| x.as_ref().err())].into_iter().flatten() {
-            said_hint(ui, "buyer_orders-said-6", lang, &c.name, &c.detail, true);
+            states::err_box(ui, "buyer_orders-said-6", &crate::house::refusal::line(lang, &c.name, &c.detail), &crate::house::refusal::way_out(lang, c), &t(crate::house::i18n::Key::U3RawError), &raw_of(&c.name, &c.detail));
         }
         self.shell.desk.bo_input = input.clone();
         if let Some(w) = close {
@@ -528,7 +540,7 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let mut hit: Option<&'static str> = None;
-        let locked = super::orders::past_locked(r.row.past);
+        let locked = super::orders::past_locked(&r.row);
         let can = !locked && self.write_banner(ui, crate::house::shell::Write::order(co, r.row.chain_id));
         let why = super::orders::past_why(locked, lang);
         let judge = pick(d, &["overview", "judge"]);
@@ -560,7 +572,7 @@ impl Win {
                 let deadline = crate::house::shown::bo::deadline_line(r, lang);
                 used.extend(main.iter().copied());
                 card::form(ui, |ui, f| {
-                    f.summary(ui, glyph, tint, &say, super::orders::past_pill(&r.row, lang).as_deref().map(|p| (mark::Mark::Todo, p)), &deadline, |ui| {
+                    f.summary(ui, glyph, tint, &crate::house::shown::order::past_name(&r.row, say.clone(), lang), None, &deadline, |ui| {
                         for a in &main {
                             let (label, on) = (crate::house::shown::bo::act_label(lang, a), *a == "export" || can);
                             if key::show(ui, key::Key::new(&label, if *a == "export" { Role::Secondary } else { Role::Guide }).enabled(on).why(&why)).clicked() {
@@ -587,12 +599,17 @@ impl Win {
         let mut seller_copied = None;
         let back_host = crate::house::shown::bo::back_host(&self.shell.desk.data, r, d);
         let mut back_go = false;
+        let ship = crate::house::post::ship::stand(&self.shell.desk.data, &self.shell.desk.addr, r);
+        let mut ship_hit = false;
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
             card::form(ui, |ui, f| {
                 seller_copied = f.info(ui, &t(crate::house::i18n::Key::OrdersColNo), card::Show::CopyAs(&r.row.number, &r.row.instance));
                 let seller_word = t(crate::house::i18n::Key::IdSeatAuthor);
                 party = if r.seller.is_empty() { f.info(ui, &seller_word, card::Show::Text("·")); party } else { Self::party_row(ui, f, &t(crate::house::i18n::Key::IdSeatAuthor), &r.seller, &r.row.label) };
                 history = f.go(ui, &t(crate::house::i18n::Key::PlHistory), "", !r.seller.is_empty(), "").clicked();
+                if let Some(s) = &ship {
+                    ship_hit = Self::ship_row(ui, f, s);
+                }
                 match crate::house::shown::bo::lf_gap_line(r, lang) {
                     Some((x, false)) => f.info(ui, &t(crate::house::i18n::Key::BoColLfGap), card::Show::Text(&x)),
                     Some((x, true)) => f.info(ui, &t(crate::house::i18n::Key::BoColLfGap), card::Show::Mark(mark::Mark::Warn, &x)),
@@ -624,6 +641,9 @@ impl Win {
         });
         if back_go {
             self.step(Step::BoBackPage, &[]);
+        }
+        if let (true, Some(s)) = (ship_hit, &ship) {
+            self.ship_go(ui.ctx(), &r.row.instance, s);
         }
         tell_copied(ui.ctx(), seller_copied);
         if party {
@@ -678,7 +698,7 @@ impl Win {
         }
         self.terms_export_sheet(ui.ctx(), terms_hit);
         let mono = [t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::OrdersKvStateRaw)];
-        let det = crate::house::shown::bo::detail_rows(r, &judge, lang);
+        let det = crate::house::shown::bo::detail_rows(r, self.shell.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).and_then(|o| o.seller_now.as_deref()), &judge, lang);
         let rows: Vec<(&str, kv::Val)> = det.iter().map(|(k, v)| (k.as_str(), if *k == mono[0] { kv::Val::Text(v.clone()) } else if *k == mono[1] { kv::Val::Figure(v.clone()) } else { kv::Val::Mono(v.clone()) })).collect();
         details_card(ui, "bo-details", &rows);
         hit
@@ -703,8 +723,9 @@ impl Win {
 
     fn budget_card(&mut self, ui: &mut egui::Ui, r: &crate::house::buyer_orders::BRow, can: bool) -> Option<&'static str> {
         let lang = crate::lang::lang();
-        let why = super::orders::past_why(super::orders::past_locked(r.row.past), lang);
-        let lacks = |a: &str| r.row.past && eravon_after::act::PAST_LACKS_ACTS.contains(&a);
+        let why = super::orders::past_why(super::orders::past_locked(&r.row), lang);
+        let titled = |s: String| crate::house::shown::order::past_name(&r.row, s, lang);
+        let lacks = |a: &str| r.row.trial() && eravon_after::act::PAST_LACKS_ACTS.contains(&a);
         let why_of = |a: &str| if lacks(a) { super::orders::lacks_why(true, lang) } else { why.clone() };
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let b = match r.budget.as_ref()? {
@@ -726,7 +747,7 @@ impl Win {
             use crate::house::shown::bo::Budget;
             match crate::house::shown::bo::budget_of(r, b, lang) {
                 Budget::Lapsed { sub } => {
-                    f.summary(ui, Glyph::Vault, card::Tint::Warn, &t(crate::house::i18n::Key::BoActExpire), None, &sub, |ui| {
+                    f.summary(ui, Glyph::Vault, card::Tint::Warn, &titled(t(crate::house::i18n::Key::BoActExpire)), None, &sub, |ui| {
                         if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoActExpire), Role::Commit).enabled(can && !lacks("expire") && !busy(Step::BoExpire)).phase(phase(Step::BoExpire)).why(&why_of("expire"))).clicked() {
                             hit = Some("expire");
                         }
@@ -735,12 +756,12 @@ impl Win {
                     return;
                 }
                 Budget::Ended { title } => {
-                    f.summary(ui, Glyph::Vault, card::Tint::Blue, &title, None, &t(crate::house::i18n::Key::BoNothingLeft), |_| ());
+                    f.summary(ui, Glyph::Vault, card::Tint::Blue, &titled(title), None, &t(crate::house::i18n::Key::BoNothingLeft), |_| ());
                     f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
                     return;
                 }
                 Budget::StageOff { sub } => {
-                    f.summary(ui, Glyph::Vault, card::Tint::Warn, &t(crate::house::i18n::Key::BoStateStageOff), None, &sub, |ui| {
+                    f.summary(ui, Glyph::Vault, card::Tint::Warn, &titled(t(crate::house::i18n::Key::BoStateStageOff)), None, &sub, |ui| {
                         if key::show(ui, key::Key::new(&t(crate::house::shown::bo::cancel_key(b)), Role::Commit).enabled(can && !lacks("cancel") && !busy(Step::BoCancel)).phase(phase(Step::BoCancel)).why(&why_of("cancel"))).clicked() {
                             hit = Some("cancel");
                         }
@@ -749,12 +770,12 @@ impl Win {
                     return;
                 }
                 Budget::Short { sub } => {
-                    f.summary(ui, Glyph::Vault, card::Tint::Warn, &t(crate::house::i18n::Key::PlTabPay), None, &sub, |_| ());
+                    f.summary(ui, Glyph::Vault, card::Tint::Warn, &titled(t(crate::house::i18n::Key::PlTabPay)), None, &sub, |_| ());
                     f.facts(ui, &[(&t(crate::house::i18n::Key::BoArrived), card::Fact::Amount(&have_tip)), (&t(crate::house::i18n::Key::BoRefundTo), card::Fact::Mono(&payout))]);
                 }
                 Budget::Pay { sub, uri, waiting } => {
                     let local = r.access == eravon_after::act::Access::Key;
-                    f.summary(ui, Glyph::Vault, card::Tint::Blue, &t(crate::house::i18n::Key::PlTabPay), None, &sub, |ui| {
+                    f.summary(ui, Glyph::Vault, card::Tint::Blue, &titled(t(crate::house::i18n::Key::PlTabPay)), None, &sub, |ui| {
                         let room = ui.available_width() * TRAIL_SHARE - eravon_ui::tokens::MARK - eravon_ui::tokens::S2;
                         paint::line(ui, &waiting, Type::Note, c(C::Ink2), room);
                         mark::mark(ui, mark::Mark::Busy);
@@ -773,7 +794,7 @@ impl Win {
                                 ui.add_space(eravon_ui::metrics::S3);
                                 keys_row(ui, |ui| {
                                     let wallet_role = if local { Role::Secondary } else { Role::Primary };
-                                    if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoOpenInWallet), wallet_role).enabled(!r.row.past).why(&if r.row.past { crate::house::i18n::get_named(lang, "err.E_A1_PAST_LISTING").0 } else { why.clone() })).clicked() {
+                                    if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoOpenInWallet), wallet_role).why(&why)).clicked() {
                                         open_uri = Some(uri.clone());
                                     }
                                     if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::IdDoCopy), Role::Secondary)).clicked() {
@@ -791,7 +812,7 @@ impl Win {
                             }
                             if local {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoPayLocal), Role::Commit).enabled(can && !r.row.past && !busy(Step::BoPay)).phase(phase(Step::BoPay)).why(&why_of("pay"))).clicked() {
+                                    if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoPayLocal), Role::Commit).enabled(can && !busy(Step::BoPay)).phase(phase(Step::BoPay)).why(&why_of("pay"))).clicked() {
                                         hit = Some("pay");
                                     }
                                 });
@@ -801,7 +822,7 @@ impl Win {
                     return;
                 }
                 Budget::Wait { sub, open } => {
-                    f.summary(ui, Glyph::Vault, card::Tint::Blue, &t(crate::house::i18n::Key::WlKindOpen), None, &sub, |ui| {
+                    f.summary(ui, Glyph::Vault, card::Tint::Blue, &titled(t(crate::house::i18n::Key::WlKindOpen)), None, &sub, |ui| {
                         if let (false, Some(rc)) = (open, r.receipt.as_ref()) {
                             if key::show(ui, key::Key::new(&t(crate::house::i18n::Key::PlCopyReceipt), Role::Primary)).clicked() {
                                 copy = Some(rc.clone());

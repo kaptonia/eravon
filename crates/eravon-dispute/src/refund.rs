@@ -54,12 +54,24 @@ pub fn split(w: &Wire<'_>, amount: &U256, buyer_bps: u16, premium: &U256, deposi
 }
 
 pub fn card(data: &str, me: &str, w: &Wire<'_>, o: &Order) -> Result<Card, Why> {
-    crate::mark::mark(crate::mark::FEATURE);
     let _ = (data, me);
+    match refunds(w, o)? {
+        Refunds::Yes(c) => Ok(*c),
+        Refunds::No(why) => Err(why),
+    }
+}
+
+pub enum Refunds {
+    Yes(Box<Card>),
+    No(Why),
+}
+
+pub fn refunds(w: &Wire<'_>, o: &Order) -> Result<Refunds, Why> {
+    crate::mark::mark(crate::mark::FEATURE);
     let st = status(w, &o.instance)?;
     let phase = small(&st, col::PHASE)?;
     if !crate::open_phase(phase) {
-        return Err(why("E_DISPUTE_CLOSED", format!("当前阶段不能退款(phase {phase})")));
+        return Ok(Refunds::No(why("E_DISPUTE_CLOSED", format!("当前阶段不能退款(phase {phase})"))));
     }
     let seats = small(&st, col::SEATS)?;
     let seat = if seats == 0 { None } else { Some(a1::chain::seat_of(w.t, w.table, &o.instance, &case_of(o)?, seats - 1).map_err(a1w)?.value) };
@@ -69,7 +81,7 @@ pub fn card(data: &str, me: &str, w: &Wire<'_>, o: &Order) -> Result<Card, Why> 
         None => (None, 0, false),
     };
     if !refundable(phase, state, window_end, now) {
-        return Err(why("E_DISPUTE_T3", "争议正在判官的裁决期内:合约此时不收退款;和解或等裁决"));
+        return Ok(Refunds::No(why("E_DISPUTE_T3", "争议正在判官的裁决期内:合约此时不收退款;和解或等裁决")));
     }
     let seat = seat.ok_or_else(|| why("E_DISPUTE_READ", "案已开却没有席位"))?;
     let amount = big(&seat, seat_col::AMOUNT)?;
@@ -78,7 +90,7 @@ pub fn card(data: &str, me: &str, w: &Wire<'_>, o: &Order) -> Result<Card, Why> 
     let (premium, deposit, lf) = (big(&st, col::PREMIUM)?, big(&st, col::DEPOSIT)?, big(&st, col::LF_HELD)?);
     let [buyer_paid, _seller_a, judge_paid, to_fund, _] = split(w, &amount, 10_000, &premium, &deposit, &lf, earns, false, 0)?;
     let stray = eravon_watch::poll::stray(w, &o.instance, &token, &st, &amount)?;
-    Ok(Card {
+    Ok(Refunds::Yes(Box::new(Card {
         amount,
         accepted,
         earns,
@@ -88,7 +100,7 @@ pub fn card(data: &str, me: &str, w: &Wire<'_>, o: &Order) -> Result<Card, Why> 
         lf_back: lf,
         stray,
         phase,
-    })
+    })))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,7 +158,7 @@ pub fn dispute_open(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<(), W
 
 pub fn refund(w: &Wire<'_>, o: &Order, post: &mut dyn Post) -> Result<String, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
+    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic, a1::chain::CaseOf::Text(&o.case_id)).map_err(a1w)?;
     post.post(&a1::call::Action::Refund.call(&o.instance).map_err(a1w)?)
 }
 

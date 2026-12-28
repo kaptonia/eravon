@@ -1066,3 +1066,117 @@ it, `0x46feaa9dc616aec21db092d1b4e503297c49af0e30734c1920ee9852e0a41657`).
 
 The earlier section of this record that states the rule as every endpoint
 answering stands as the record of its day.
+
+## Textbook revision of 2026-12-25: the board at its address, an instance at the address its `Opened` derives
+
+The audit of the standard's contracts of 2026-12-25 (the audit record,
+`docs/eravon-standard-v1-audit.md`) found, three seats alike, that two reader
+rules of §10 recognised an emitter by its code hash: the Fetching bullet and
+the Reading the chain bullet took `Posted` from an account whose code hash
+is `boardCodeHash`, and the Reading the chain bullet took the logs of every
+account whose code hash is the standard's `proxyCodeHash`. A constructor
+emits any log and then returns any runtime, so an account elsewhere carries
+the board's code, or the proxy's, over logs its deployer chose: a `Posted`
+whose `poster` is any seller, which §6.2 would draw as that seller's own
+posting and §6.4 answer `PAYABLE`, and an `Opened` naming any seller, buyer
+and judge, which §6.5 would list as a case of theirs and §6.3's last
+sentence let stand. The judge ordered on 2026-12-25 that both rules
+recognise the emitter by its address.
+
+The Fetching bullet now takes `Posted` from the standard's board, the
+account at the `board` address the standard's CODEHASH.md lists, whose code
+hash is `boardCodeHash`. The Reading the chain bullet takes the `Posted`
+logs of that board and of no other account, whatever code it carries, and
+the logs of every instance of the standard: an account whose code hash is
+its `proxyCodeHash` and whose address is the one `eravon.standard/1` §1
+derives from the `caseId` of an `Opened` the account emitted, the `caseId`
+being the CREATE2 salt, so that the log itself says where its instance
+stands; an account of that code that emitted no such `Opened` gives no
+record. An `opened` of `R` therefore comes from an instance alone, which the
+standard opens only from the current key, as §6.3's last sentence says; an
+instance that opened no case (one cancelled, or one that ran the expiry
+branch alone) gave records no predicate of §6 reads, and gives none now.
+`eravon.dossier/1` §5.1 reads `posted.tx` by the board's code hash still:
+it compares the listing's bytes and asks no `poster`, and what it shows, that
+the bytes were on the chain at that transaction, holds of any emitter.
+
+The sentences are prose outside the grammar: §6.1 takes the record set as
+its input and leaves which logs a reader takes to §10, no predicate of the
+core reads an emitter's code or address, and no corpus measures the
+gathering. The core and its digest are unchanged, as
+`criterion-digest-link.sh` recomputes
+(`0x25eb3810d9a870633608d36054a8399e1445435caa703c7ed5e8fd1bae8f11dc`),
+`gen.py --seed 1` rebuilds the committed corpus byte for byte, and
+`compare.py link`, the criterion against the predictions, reads zero at
+seeds 1 to 6; `eravon.terms/1` and `eravon.dossier/1` recompute their
+digests likewise. §11.5's naming of 2026-12-13 stands. The text's own sha256
+after this revision is
+`0x721618f2533cc070f6fc3cbe1564ee8f078a458b1672ddeb67434204626a7b8d` (before
+it, `0xc9e36922c82840e00d6c64a5c4c4eaa52241562563b0f1f753eee2eaf5d3a545`).
+
+The earlier sections of this record that state the two rules by code hash
+stand as the record of their day.
+
+## Textbook revision of 2026-12-26: a listing whose key handed its record on takes no new order
+
+The judge ruled on 2026-12-19, and again on 2026-12-23, that once a seller
+moves its record the links it handed out before take no new order and the
+seller posts again under its current key what it goes on selling; the versions
+on sale are withdrawn at the move, the one under which a paid and unopened
+order stands being left standing. The reference client does this at the
+buyer's side, signing no new order where the listing's `sellerKey` has handed
+its record on, and at the seller's, revoking from the new key every document
+still on sale. Six sentences of this text still described the earlier form, in
+which such a listing stayed payable, and a reader building a client from them,
+or a seller following the Stages bullet's advice to list every stage before a
+move, was led wrong. This textbook revision of 2026-12-26 brings the six to
+the ruling.
+
+§6.4's sentence after the verdicts keeps what the predicate decides and says
+it as a verdict: a listing first posted while its key was current keeps the
+verdict `PAYABLE` after the key hands its record on, where it said the listing
+stays payable; and it adds that the verdict says how the listing stands on the
+record, a reader being free to ask more before it lets a buyer pay. §6.6
+states the two layers: a verdict of §6.4 is the least a reader asks, a reader
+may refuse where it answers `PAYABLE`, a buyer's client signs no new order on
+a listing whose `sellerKey` has handed its record on, and the seller posts
+under its current key what it goes on selling. In §10, the client's checks at
+the act gain the check that the listing's `sellerKey` is still the current key
+of its record, a buyer's client signing no new order where it is no longer,
+whatever §6.4 answers and whatever the registry holds, and adding only to an
+order whose instance already holds money. The Stages bullet drops the advice
+to list every stage of a series before a move: a stage paid before the move,
+whose receipt the seller holds, runs on; a stage nobody paid takes no order
+after it; and the stages left unpaid the seller posts under its current key as
+a series of their own, a stage chaining only to a stage before it that names
+the same `sellerKey` (`eravon.standard/1` §4a). The Rotation bullet's list of
+what a move changes says that every listing posted while the former key was
+current takes no new order from the accession on, where it said such a listing
+stays payable, an order already paid under it, whose receipt the seller holds,
+being opened by the new key's own call. Its sentence on the seller's client
+has the new key revoke on the logic every document still on sale
+(`revoke(former, termsHash)`, `eravon.standard/1` §4, §9), leave standing a
+document under which the seller holds the receipt of an order whose instance
+holds money or cannot be read, and register the offer digests of such a
+document where it admits the buyer's own `init`; a buyer who paid under a
+revoked document and handed the seller no receipt takes the money back by the
+standard's expiry branch (`eravon.standard/1` §4 step 3).
+
+The sentences are prose: `payCheck`'s order and its four verdicts, §6.3 and
+every sentence that decides are as they were, the changed sentence of §6.4
+explaining its verdict and deciding nothing, and no corpus measures what a
+client asks beyond the verdict. The core and its digest are unchanged, as
+`criterion-digest-link.sh` recomputes
+(`0x25eb3810d9a870633608d36054a8399e1445435caa703c7ed5e8fd1bae8f11dc`),
+`gen.py --seed 1` rebuilds the committed corpus byte for byte, and `compare.py
+link`, the criterion against the predictions, reads zero at seeds 1 to 6;
+`eravon.terms/1` and `eravon.dossier/1` recompute their digests, rebuild and
+read likewise, and the 76 fixtures replay with none differing. §11.5's naming
+of 2026-12-13 stands. The text's own sha256 after this revision is
+`0x2468d084066788c7f2cf57dc28fdb07d88561d615e861b122f69c4ec283444ff` (before
+it, `0x721618f2533cc070f6fc3cbe1564ee8f078a458b1672ddeb67434204626a7b8d`).
+
+The earlier sections of this record that state that a listing posted while its
+key was current stays payable after the move, and that a seller lists every
+stage of a series before it moves its record, stand as the record of their
+day.

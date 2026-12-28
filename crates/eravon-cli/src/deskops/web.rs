@@ -294,6 +294,10 @@ pub fn by_hand(verb: &str) -> bool {
     VERBS.contains(&verb)
 }
 
+pub fn signs_alone(verb: &str, data: &str) -> bool {
+    verb == "login-sign" && crate::home::machine_of(data).is_ok_and(|m| crate::desk::writes_alone(&m))
+}
+
 pub(super) fn link_of<L>(f: &Flags, read: impl Fn(&str) -> Option<Result<L, &'static str>>, name: &'static str) -> R<L> {
     let text = f.opt("--link").ok_or_else(|| Fault::Arg("要 --link".into()))?;
     match read(text.trim()) {

@@ -246,9 +246,7 @@ impl eravon_ethbridge::steps::Unsigned for Here<'_> {
 
     fn pending(&self, chain: u64, from: &str) -> bool {
         let Ok(w) = (self.0)(chain) else { return true };
-        let pending = eravon_chain::sending::pending_nonce(&w.t, &w.table, from).map(|(n, _)| n);
-        let latest = eravon_chain::sending::settled_nonce(&w.t, &w.table, from, "latest").map(|(n, _)| n);
-        !matches!((pending, latest), (Ok(p), Ok(l)) if p <= l)
+        eravon_chain::sending::in_flight(&w.t, &w.table, from).unwrap_or(true)
     }
 }
 
@@ -403,11 +401,8 @@ fn quantity(v: Option<&In>) -> Option<u64> {
 }
 
 pub(crate) fn receipt(w: &Wire, tx: &str) -> Result<Option<Got>, (String, String)> {
-    let r = eravon_chain::read::counted(|| eravon_chain::read::read_agreed(&w.t, &w.table, eravon_chain::seam::M_GET_RECEIPT, vec![Out::S(tx.to_string())])).map_err(|f| (f.name().to_string(), f.detail()))?;
-    let v = r.value;
-    if matches!(v, In::Null) {
-        return Ok(None);
-    }
+    let got = eravon_chain::read::counted(|| eravon_chain::sending::receipt_whole(&w.t, &w.table, tx)).map_err(|f| (f.name().to_string(), f.detail()))?;
+    let Some(v) = got else { return Ok(None) };
     let bad = |k: &str| (E_FLOW_UNREAD.to_string(), format!("{tx} 的收据上没有 {k}"));
     let status = quantity(v.get("status")).ok_or_else(|| bad("status"))?;
     let block = quantity(v.get("blockNumber")).ok_or_else(|| bad("blockNumber"))?;
@@ -524,10 +519,13 @@ fn approved(data: &str, me: &str, wires: Wires<'_>, f: Flow, unread: Option<(Str
     match a1::chain::erc20_allowance(&w.t, &w.table, &f.coin, &key, &spender) {
         Ok(r) => match left_of(&eravon_terms::u256::U256::from_be(&r.value), &f.amount) {
             Left::Same => row(f, true, unread),
-            Left::Zero => {
-                let _ = done(data, me, &f.id);
-                None
-            }
+            Left::Zero => match r.to_act_on(&w.table, "授权额是 0") {
+                Ok(()) => {
+                    let _ = done(data, me, &f.id);
+                    None
+                }
+                Err(e) => row(f, false, Some((e.name(), e.detail()))),
+            },
             Left::Other => row(f, false, unread),
         },
         Err(e) => row(f, false, Some((e.name(), e.detail()))),

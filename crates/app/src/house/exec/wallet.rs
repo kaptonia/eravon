@@ -183,6 +183,10 @@ fn vault_setup(sh: &mut Shell, a: &Act) -> Said {
     let token = a.arg("token")?;
     let amount = if token.is_empty() { String::new() } else { a.arg("amount")?.trim().to_string() };
     let chain = chain_asked(sh, a)?;
+    let former = a.opt("former").unwrap_or_default().to_string();
+    if !former.is_empty() && amount != "0" {
+        return Err("E_ARG:former takes amount 0".to_string());
+    }
     let say = format!("{token} · {amount}");
     let mut dir = String::new();
     let mut why = None;
@@ -198,14 +202,14 @@ fn vault_setup(sh: &mut Shell, a: &Act) -> Said {
         }
         sh.spawn_wallet_at(Site::Sheet(crate::house::wallet::VAULT_SEND), true, move |s, data, me, mut w, t| {
             let t = *t;
-            w.vault_setup(s, data, me, &dir, now, chain, &token, &amount, &move || t.live());
+            w.vault_setup(s, data, me, &dir, now, chain, &token, &amount, &former, &move || t.live());
             w
         });
         sh.desk.tr.push(Step::WlVaultSetup, eravon_goods::mark::FEATURE, say.clone());
         return Ok(say);
     }
     let go = sh.spawn_wallet_at(Site::Sheet(crate::house::wallet::VAULT_SHEET), crate::house::flow::Ask::Asked, move |s, data, me, mut w, _t| {
-        w.vault_setup(s, data, me, &dir, now, chain, &token, &amount, &|| true);
+        w.vault_setup(s, data, me, &dir, now, chain, &token, &amount, &former, &|| true);
         w
     });
     sh.started(go)?;

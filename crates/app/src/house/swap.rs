@@ -271,7 +271,7 @@ impl Wallet {
         let route = sw::route(chain, ask.pay.as_deref(), ask.get.as_deref());
         let wire = || crate::house::wallet::wire_once(data, me, chain, &ask.flags);
         let got = match route {
-            sw::Route::Wrap | sw::Route::Unwrap => wire().and_then(|w| sw::wrap_out(&k, &w, s, me, &ask.flags, route == sw::Route::Unwrap, &|t| held_fault(held_with(data, me, chain, Some(t), seller)), still).map(|d| (d, route))),
+            sw::Route::Wrap | sw::Route::Unwrap => wire().and_then(|w| sw::wrap_out(&k, &w, s, me, &ask.flags, route == sw::Route::Unwrap, &|t| held_fault(held_with(data, me, chain, Some(t), seller, Some(&ask.flags))), still).map(|d| (d, route))),
             _ => wire().and_then(|w| {
                 let (held, unread) = held_beside(data, me, chain, ask.pay.as_deref(), seller, &ask.flags)?;
                 let a = sw::SwapAsk { flags: &ask.flags, pay: ask.pay.clone(), get: ask.get.clone(), slippage: ask.slippage, minutes: ask.minutes, via_table: ask.via_table, seen: ask.seen.clone(), held };
@@ -333,7 +333,7 @@ impl Wallet {
 }
 
 pub(crate) fn held_on(data: &str, me: &str, chain: u64, pay: Option<&str>, seller: bool) -> Result<U256, Said> {
-    held_with(data, me, chain, pay, seller).map(|h| h.sum)
+    held_with(data, me, chain, pay, seller, None).map(|h| h.sum)
 }
 
 pub(crate) fn held_fault<T>(got: Result<T, Said>) -> eravon_cli::fault::R<T> {
@@ -342,7 +342,7 @@ pub(crate) fn held_fault<T>(got: Result<T, Said>) -> eravon_cli::fault::R<T> {
 
 pub(crate) fn held_beside(data: &str, me: &str, chain: u64, pay: Option<&str>, seller: bool, flags: &eravon_cli::shared::Flags) -> eravon_cli::fault::R<(U256, Option<String>)> {
     let Some(token) = pay else { return Ok((U256::ZERO, None)) };
-    let b = eravon_wallet::send::Beside::read(&|t| held_fault(held_with(data, me, chain, Some(t), seller)), token, flags)?;
+    let b = eravon_wallet::send::Beside::read(&|t| held_fault(held_with(data, me, chain, Some(t), seller, Some(flags))), token, flags)?;
     Ok((b.held.sum, b.unread))
 }
 
@@ -351,12 +351,15 @@ pub(crate) fn said_unread(mut d: eravon_wallet::send::Done, unread: Option<Strin
     d
 }
 
-pub(crate) fn held_with(data: &str, me: &str, chain: u64, pay: Option<&str>, seller: bool) -> Result<eravon_wallet::send::Held, Said> {
+pub(crate) fn held_with(data: &str, me: &str, chain: u64, pay: Option<&str>, seller: bool, flags: Option<&eravon_cli::shared::Flags>) -> Result<eravon_wallet::send::Held, Said> {
     let Some(token) = pay else { return Ok(Default::default()) };
     if !seller {
         return Ok(Default::default());
     }
-    let w = crate::house::orders::wire_on(data, me, chain)?;
+    let w = match flags {
+        Some(f) => crate::house::wallet::wire_once(data, me, chain, f).map_err(|f| crate::house::wallet::bad(eravon_wallet::fault::lift(f)))?,
+        None => crate::house::orders::wire_on(data, me, chain)?,
+    };
     let kept = crate::house::wallet::kept_from(data, me, me, &w)?;
     let sum = eravon_watch::kept::sum(&kept, token).map_err(|(n, d)| Said::bad(&n, d))?;
     Ok(eravon_wallet::send::Held { sum, orders: kept.into_iter().filter(|k| k.token.eq_ignore_ascii_case(token)).map(|k| k.id).collect() })

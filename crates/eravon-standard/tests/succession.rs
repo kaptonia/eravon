@@ -96,11 +96,13 @@ fn the_verifier_check_is_asked_as_from_the_logic() {
         open_by: 0,
         prev: order::NO_PREV.to_string(),
     };
-    let _ = chain::verifier_check(&n, &table(), &o, &[0u8; 480]);
-    let logic = eravon_literals::constants::STANDARD_TABLE.logic.to_ascii_lowercase();
-    let seen = n.seen.lock().expect("锁");
-    let call = seen.iter().find(|b| b.contains("eth_call")).expect("问了一次 eth_call");
-    assert!(call.to_ascii_lowercase().contains(&format!("\"from\":\"{logic}\"")), "{call}");
+    for logic in [eravon_literals::constants::STANDARD_TABLE.logic, eravon_literals::constants::FIRST_MAINNET.logic] {
+        n.seen.lock().expect("锁").clear();
+        let _ = chain::verifier_check(&n, &table(), logic, &o, &[0u8; 480]);
+        let seen = n.seen.lock().expect("锁");
+        let call = seen.iter().find(|b| b.contains("eth_call")).expect("问了一次 eth_call");
+        assert!(call.to_ascii_lowercase().contains(&format!("\"from\":\"{}\"", logic.to_ascii_lowercase())), "victim: a seller whose deposit is bound on the contract the order was signed for and is told it is not: {call}");
+    }
 }
 
 #[test]
@@ -147,7 +149,7 @@ fn a_stage_fault_is_refused_by_the_precheck_by_name() {
         static BODY: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new();
         *BODY.get_or_init(|| Mutex::new(String::new())).lock().expect("锁") = body;
         let n = Nodes { call: |_| Some(BODY.get().expect("已置").lock().expect("锁").clone()), seen: std::sync::Arc::new(Mutex::new(Vec::new())) };
-        let e = eravon_standard::precheck::priced(&n, &table(), &o, &quote).expect_err("前段不让开案");
+        let e = eravon_standard::precheck::priced(&n, &table(), eravon_literals::constants::STANDARD_TABLE.logic, &o, &quote).expect_err("前段不让开案");
         assert_eq!(e.precheck_gate(), Some(eravon_standard::precheck::GATE_STAGE), "{name}");
         assert!(format!("{e:?}").contains(name), "{name}: {e:?}");
     }

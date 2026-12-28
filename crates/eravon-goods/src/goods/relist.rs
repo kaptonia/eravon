@@ -126,6 +126,12 @@ pub fn payable(data: &str, me: &str, id: &str, now: u64) -> Result<Vec<Version>,
     Ok(versions(data, me, id)?.into_iter().filter(|v| !v.revoked && v.outside.is_some_and(|until| until >= now)).collect())
 }
 
+pub fn terms_doc(data: &str, me: &str, terms_hash: &str) -> Option<Vec<u8>> {
+    let want = super::limit::bare(terms_hash);
+    let (owner, r) = super::records(data, me).ok()?.into_iter().find(|(_, r)| r.kind == Kind::TermsDocument && r.field(field::TERMS_HASH).is_some_and(|h| super::limit::bare(h) == want))?;
+    eravon_vault::store::open_read(data).ok()?.part(&owner, Box_::Products, &r.id, PART_TERMS).ok()
+}
+
 pub fn versions(data: &str, me: &str, id: &str) -> Result<Vec<Version>, Fault> {
     let s = eravon_vault::store::open_read(data)?;
     let owner = super::view::owner_in(&s, data, me, id)?;
@@ -206,7 +212,11 @@ pub fn owed(data: &str, me: &str, chain: u64) -> Result<Vec<(String, Vec<Row>)>,
     let mut out = Vec::new();
     for r in list(data, me, "")?.into_iter().filter(|r| r.chain == chain) {
         let owner = super::view::owner_in(&s, data, me, &r.id)?;
-        let Ok(rec) = s.get(&owner, Box_::Products, &r.id) else { continue };
+        let rec = match s.get(&owner, Box_::Products, &r.id) {
+            Ok(rec) => rec,
+            Err(eravon_store::fault::Fault::Missing(_)) => continue,
+            Err(e) => return Err(e.into()),
+        };
         let rows = crate::next::rows_of_text(rec.field(NEXT_OWED).unwrap_or_default());
         if !rows.is_empty() {
             out.push((r.id.clone(), rows));
@@ -252,14 +262,17 @@ pub(super) fn landed_of<T: eravon_chain::transport::Transport>(t: &T, table: &er
         return Ok(Landed::Seen);
     }
     let receipt = eravon_chain::read::read_agreed(t, table, eravon_chain::seam::M_GET_RECEIPT, vec![eravon_literals::json::Out::S(tx.to_string())]).map_err(chain)?;
+    let void = |r: &eravon_chain::read::Reading, what: &str| r.to_act_on(table, &format!("交易 {tx} {what}")).map(|()| Landed::Void).map_err(chain);
     if !matches!(receipt.value, eravon_chain::json_in::In::Null) {
         if let Some(block) = receipt.value.get("blockNumber").and_then(|x| x.as_str()).and_then(|x| eravon_chain::seam::read_quantity(x).ok()) {
             eravon_scan::floor::landed_here(table.on, block, table);
         }
-        return Ok(Landed::Void);
+        return void(&receipt, "的收据里没有这份记录");
     }
-    let (known, _) = eravon_chain::read::transaction(t, table, tx).map_err(chain)?;
-    Ok(if matches!(known, eravon_chain::json_in::In::Null) { Landed::Void } else { Landed::Waiting })
+    if !eravon_chain::sending::unheld(t, table, &[tx.to_string()]).map_err(chain)? {
+        return Ok(Landed::Waiting);
+    }
+    void(&receipt, "没有收据")
 }
 
 fn sent_of(c: &Ctx<'_>, owed: &[(String, Vec<Row>)]) -> Result<Option<(String, String, Vec<Row>)>, Fault> {

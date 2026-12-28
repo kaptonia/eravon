@@ -57,11 +57,12 @@ fn enroll_one(
         notice_at: 0,
         deploy_tx: c.tx.clone(),
         expire_tx: String::new(),
-        source: "scan".into(),
+        source: order::FROM_SCAN.into(),
         opened: c.block,
         extra: Vec::new(),
     };
     o.set_chain(w.chain_id);
+    o.set_logic(w.table.on, w.logic);
     let r = match a3::scan::rebuild(w.t, w.table, &c.tx, w.chain_id, w.logic, &c.case_id)
         .map_err(a3w)?
     {
@@ -119,6 +120,9 @@ fn enroll_one(
     }
     if let Ok(rr) = k3::receipt::receipt(&receipt) {
         o.candidate = rr.candidate;
+        if crate::paste::unjoined(data, me, &p, &rr) {
+            o.note = crate::paste::UNJOINED_NOTE.to_string();
+        }
     }
     order::save(
         data,

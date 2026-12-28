@@ -497,7 +497,7 @@ pub const LOWER: [(&str, &str); 14] = [
     ("eravon-payways", include_str!("../../eravon-payways/src/fault.rs")),
     ("eravon-cands", include_str!("../../eravon-cands/src/fault.rs")),
     ("eravon-chain", include_str!("../../eravon-chain/src/fault.rs")),
-    ("eravon-chain", include_str!("../../eravon-chain/src/scan.rs")),
+    ("eravon-chain", include_str!("../../../vendor/zikaron-crates/crates/zikaron-anchor/src/scan.rs")),
     ("eravon-scan", include_str!("../../eravon-scan/src/fault.rs")),
     ("eravon-store", include_str!("../../eravon-store/src/fault.rs")),
     ("eravon-standard", include_str!("../../eravon-standard/src/fault.rs")),
@@ -518,7 +518,7 @@ pub fn lower_names() -> Vec<&'static str> {
     v
 }
 
-pub const DOWN: [&str; 598] = [
+pub const DOWN: [&str; 606] = [
     "E_A1_PAST_CONTRACT",
     "E_A1_PAST_LISTING",
     "E_A1_READ",
@@ -879,6 +879,8 @@ pub const DOWN: [&str; 598] = [
     "E_MSG_FILE_GONE",
     "E_MSG_FILE_HASH",
     "E_MSG_FILE_NAME",
+    "E_MSG_HIDDEN_LINE",
+    "E_MSG_HIDDEN_NO_JUDGE",
     "E_MSG_KEY",
     "E_MSG_LINE_ALONE",
     "E_MSG_NOT_CURRENT",
@@ -936,6 +938,7 @@ pub const DOWN: [&str; 598] = [
     "E_ORDER_LINK_CHAIN",
     "E_ORDER_LINK_FORM",
     "E_ORDER_OPENBY_BYCALL",
+    "E_ORDER_REVISED",
     "E_P1_NOT_LISTING",
     "E_P3_COMPANY_FORM",
     "E_P3_COMPANY_OFF",
@@ -967,6 +970,7 @@ pub const DOWN: [&str; 598] = [
     "E_P7_DEPOSITS_ONLY",
     "E_P7_FEES",
     "E_P7_FORMER_FEE",
+    "E_P7_FORMER_OWED",
     "E_P7_NO_ETH",
     "E_P7_NO_TOKEN",
     "E_P7_RECORD",
@@ -1054,6 +1058,10 @@ pub const DOWN: [&str; 598] = [
     "E_SEND_BUSY",
     "E_SEND_STOPPED",
     "E_SEQ",
+    "E_SHIPTO_COUNTRY",
+    "E_SHIPTO_FIELD",
+    "E_SHIPTO_NAMED",
+    "E_SHIPTO_NOT_IN",
     "E_SOME_UNDONE",
     "E_SPEC",
     "E_SWAP_IN_FLIGHT",

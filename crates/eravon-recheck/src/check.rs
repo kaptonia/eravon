@@ -66,7 +66,7 @@ impl Seen {
 }
 
 fn current_at(s: &Seen, a: &str, at: (u64, u64)) -> String {
-    if s.generation.is_past() {
+    if !s.shape().reads_as_current() {
         return a.to_ascii_lowercase();
     }
     a3::succession::current_at(&s.book, a, at)
@@ -251,8 +251,8 @@ fn book_keys(c: &Case, evs: &[Event]) -> Vec<String> {
 }
 
 fn generation_of<T: Transport>(t: &T, table: &Table, c: &Case) -> R<eravon_literals::constants::Generation> {
-    match a1::chain::case_generation(t, table, &c.instance, &c.logic, Some(&c.logic)) {
-        Err(eravon_standard::fault::Fault::CodeHash { .. }) => Ok(eravon_literals::constants::generation_of_logic(table.on, &c.logic).unwrap_or(eravon_literals::constants::Generation::Current)),
+    match a1::chain::case_generation(t, table, &c.instance, &c.logic, a1::chain::CaseOf::Text(&c.case_id), Some(&c.logic)) {
+        Err(eravon_standard::fault::Fault::CodeHash { .. } | eravon_standard::fault::Fault::Elsewhere { .. }) => Ok(eravon_literals::constants::generation_of_logic(table.on, &c.logic).unwrap_or(eravon_literals::constants::Generation::Current)),
         g => g.map_err(Into::into),
     }
 }
@@ -326,7 +326,7 @@ fn keys_of(c: &Case) -> Vec<String> {
 fn posted<T: Transport>(t: &T, table: &Table, c: &Case) -> R<(Item, Option<a3::board::Post>)> {
     let hash = b32("posted.hash", &c.posted.hash)?;
     let key = b32("terms.hash", &c.listing.terms_hash)?;
-    let posts = a3::board::by_tx(t, table, &c.posted.tx, &hash)?;
+    let posts = a3::board::carried_by_tx(t, table, &c.posted.tx, &hash)?;
     let hit = posts.iter().find(|p| p.key == key && p.document == c.listing_bytes).cloned();
     Ok(match hit {
         Some(p) => (Item::pass(Name::Posted, L_POSTED, format!("交易 {} 在第 {} 块:公告板发了 Posted,key 是 terms.hash,文书即清单档", c.posted.tx, p.block)), Some(p)),
@@ -1035,7 +1035,7 @@ fn panel<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<Item> {
     let seq = *c.listing.guild_seqs.get(g).ok_or_else(|| Fault::Form("载荷的行会元素没有 seq".into()))?;
     let want = c.listing.guild_panels.get(g).cloned().unwrap_or_default();
     let Some(op) = &s.opened else { return Ok(Item::mismatch(Name::PanelFrozen, L_PANEL, "实例没有开案".into())) };
-    if s.generation.is_past() {
+    if !s.shape().reads_as_current() {
         return Ok(Item::unread(Name::PanelFrozen, L_PANEL, format!("实例是往代 {} 的", s.generation.row().logic), "往代的名单簿每个行会一本、冻结时不记根,与现行名单簿无从比".into()));
     }
     let at = (op.log.block, op.log.log_index);

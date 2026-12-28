@@ -30,6 +30,7 @@ pub mod chains;
 pub mod deploy;
 pub mod family;
 pub mod firstseat;
+pub mod given;
 pub mod fault;
 pub mod feature;
 pub mod home;

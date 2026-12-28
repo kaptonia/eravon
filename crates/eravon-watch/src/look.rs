@@ -47,8 +47,8 @@ pub fn look(data: &str, me: &str, w: &Wire<'_>, x: &Weighed, now: u64) -> Result
     if state != State::Ready {
         return Ok(seen);
     }
-    if d.past {
-        return Ok(Look { state: State::Blocked, note: eravon_standard::fault::PAST_LISTING.to_string(), ..seen });
+    if let Err(f) = eravon_standard::chain::listing_payable(w.chain_id, &d.logic, eravon_standard::chain::Trade::Begun) {
+        return Ok(Look { state: State::Blocked, note: f.name(), ..seen });
     }
     if let Some((_, says)) = crate::limit::full(data, me, x.terms_hash()) {
         return Ok(Look { note: says.to_string(), ..seen });
@@ -62,6 +62,7 @@ pub fn look(data: &str, me: &str, w: &Wire<'_>, x: &Weighed, now: u64) -> Result
 }
 
 fn opening(w: &Wire<'_>, d: &Deal, passed: &eravon_cands::act::Passed, instance: &str) -> Result<Opening, Why> {
+    let w = &w.under(&d.logic);
     let panel = send::ready_panel(w, d)?;
     let work = match &passed.seat {
         eravon_cands::act::Seat::Guild { pool, routed, .. } => eravon_cands::gas::open_cost(*pool as u64, *routed),

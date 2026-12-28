@@ -45,8 +45,7 @@ pub fn send(data: &str, key_of: &dyn Fn() -> R<[u8; 32]>, w: &Wire, l: &ConsentL
     }
     let about = super::underway::About { owner: h.owner.clone(), kind: KIND.to_string(), once: true, ..Default::default() };
     let o = crate::send::Opts { about: Some(about), ..o.clone() };
-    let ours = crate::send::ours_in_flight(data, &h.address, w.chain_id);
-    crate::send::direct_ours(key_of, &o, w, &h.address, &call(l)?, "0", &ours)
+    crate::send::direct(key_of, &o, w, crate::send::Sender { data, who: &h.address }, &call(l)?, "0")
 }
 
 pub fn run(c: &crate::home::Ctx, f: &Flags) -> R<Out> {

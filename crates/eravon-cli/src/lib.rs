@@ -45,8 +45,11 @@ pub mod seam;
 pub mod seller;
 pub mod send;
 pub mod shared;
+#[cfg(test)]
+mod standin;
 pub mod stop;
 pub mod subject;
+pub mod topup;
 pub mod vaultverbs;
 pub mod verbwire;
 pub mod write;

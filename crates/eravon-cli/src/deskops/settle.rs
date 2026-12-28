@@ -19,6 +19,7 @@ pub fn offer_by_link(w: &Wire, link: &[u8]) -> R<k3::settle::Settle> {
 
 pub struct Settlement<'a> {
     pub instance: &'a str,
+    pub case_id: &'a str,
     pub buyer_key: &'a str,
     pub offer: &'a k3::settle::Settle,
     pub digest: &'a [u8; 32],
@@ -36,7 +37,7 @@ pub fn submit<T, E: From<No> + From<crate::fault::Fault> + From<a1::fault::Fault
     if by_call && !own {
         return Err(No::new("E_P6_BY_CALL_KEY", vec![format!("{} 不是当前钥,请使用签名确认", s.buyer_key)]).into());
     }
-    a1::chain::code_matches(&w.t, &w.table, s.instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, s.instance, &w.logic, a1::chain::CaseOf::Text(s.case_id))?;
     let sig_buyer = if by_call {
         Vec::new()
     } else {
@@ -65,8 +66,8 @@ pub struct Consent {
 
 pub fn consent(w: &Wire, instance: &str, pack: Option<&[u8]>, seller: &str, st: &k3::settle::Settle) -> Result<Consent, No> {
     let a1n = |f: a1::fault::Fault| No::new(&f.name(), vec![f.detail()]);
-    let (b, seller, logic) = match pack.map(k3::pack::pack) {
-        Some(Ok(pk)) => (k3::settle::bind_settle(&pk, st), pk.listing.order.seller_key.clone(), Some(pk.listing.logic.clone())),
+    let (b, seller, logic, case_id) = match pack.map(k3::pack::pack) {
+        Some(Ok(pk)) => (k3::settle::bind_settle(&pk, st), pk.listing.order.seller_key.clone(), Some(pk.listing.logic.clone()), pk.case_id.clone()),
         _ => {
             let seller = if seller.is_empty() {
                 let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
@@ -74,7 +75,7 @@ pub fn consent(w: &Wire, instance: &str, pack: Option<&[u8]>, seller: &str, st: 
             } else {
                 seller.to_string()
             };
-            (k3::settle::bind_settle_on(w.chain_id, instance, &seller, st), seller, None)
+            (k3::settle::bind_settle_on(w.chain_id, instance, &seller, st), seller, None, String::new())
         }
     };
     let b = b.map_err(|v| No::new(v.name, vec!["和解要约与订单不匹配".into()]))?;
@@ -84,7 +85,7 @@ pub fn consent(w: &Wire, instance: &str, pack: Option<&[u8]>, seller: &str, st: 
     }
     let seller_by_call = matches!(b.form, k2::sig::Form::Call);
     if seller_by_call {
-        let logic = a1::chain::case_generation(&w.t, &w.table, instance, &w.logic, logic.as_deref()).map_err(a1n)?.row().logic.to_string();
+        let logic = a1::chain::case_generation(&w.t, &w.table, instance, &w.logic, a1::chain::CaseOf::Text(&case_id), logic.as_deref()).map_err(a1n)?.row().logic.to_string();
         gate(w, &logic, &seller, &b.digest)?;
     }
     Ok(Consent { digest: b.digest, seller_by_call })

@@ -2378,9 +2378,9 @@ pub fn refusal_words(code: &str) -> String {
     Known::of_str(code).map(|k| crate::lang::t(k.what()).to_string()).unwrap_or_else(|| code.to_string())
 }
 
-pub fn known_of_sent(c: eravon_send::Code) -> Known {
+pub fn known_of_sent(c: eravon_send::Code) -> Option<Known> {
     use eravon_send::Code as C;
-    match c {
+    Some(match c {
         C::NoEndpoint => Known::NoEndpoint,
         C::SettingsShape => Known::SettingsShape,
         C::Unreachable => Known::Unreachable,
@@ -2407,14 +2407,29 @@ pub fn known_of_sent(c: eravon_send::Code) -> Known {
         C::ProxyCredentialsMissing => Known::ProxyCredentialsMissing,
         C::ProxyCredentialsRefused => Known::ProxyCredentialsRefused,
         C::ScanRefused => Known::ScanRefused,
-    }
+        C::GasRefused => Known::GasRefused,
+        C::KeyMalformed => Known::KeyMalformed,
+        C::AddressMismatch => Known::AddressMismatch,
+        C::ContentShape => Known::ContentShape,
+        C::QueueEmpty => Known::QueueEmpty,
+        C::AuditInput => Known::AuditInput,
+        C::NoChainId => Known::NoChainId,
+        C::NoRegistry => Known::NoRegistry,
+        C::Broken => Known::Broken,
+        C::NotFetched => Known::LedgerNotFetched,
+        C::NewerElsewhere => Known::NewerElsewhere,
+        C::NonceGap | C::OnChain | C::TooEarly | C::HandedOff | C::NotIncluded | C::NoNoticeVenue | C::NoticeContract | C::BookCode | C::RootNotInBook | C::NotAcceded | C::OfficeElsewhere | C::OfficeIsContract | C::RegistryCode => return None,
+    })
 }
 
 impl From<eravon_send::Trouble> for Fault {
     fn from(t: eravon_send::Trouble) -> Fault {
         let f = match (&t.code, &t.why) {
             (eravon_send::Code::ScanRefused, eravon_send::Why::Scan { refused, .. }) => Fault::scan_refused(crate::lang::both_of(|| crate::chainx::said_of(&t.why)), refused),
-            _ => Fault::known(known_of_sent(t.code), crate::lang::both_of(|| crate::chainx::said_of(&t.why))),
+            _ => match known_of_sent(t.code) {
+                Some(k) => Fault::known(k, crate::lang::both_of(|| crate::chainx::said_of(&t.why))),
+                None => Fault::unknown(eravon_send::said(&t.why)),
+            },
         };
         let f = Fault { each: nodes_said(&t.why).iter().map(|w| crate::lang::both_of(|| crate::chainx::said_of(w))).collect(), nodes: nodes_said(&t.why).to_vec(), ..f };
         let f = if f.which() == Some(Known::Unreachable) && reached_and_refused(nodes_said(&t.why)) { f.worded(Some(crate::lang::Key::FaultWhatUnanswered), Some(crate::lang::Key::FaultNextUnanswered)) } else { f };
@@ -2496,7 +2511,7 @@ mod shown_tests {
         let pointing: Vec<Known> = Known::ALL.iter().copied().filter(|k| k.next() == Some(crate::lang::Key::FaultNextNodeRefused)).collect();
         assert!(!pointing.is_empty());
         for k in pointing {
-            let codes: Vec<Code> = Code::ALL.iter().copied().filter(|c| known_of_sent(*c) == k).collect();
+            let codes: Vec<Code> = Code::ALL.iter().copied().filter(|c| known_of_sent(*c) == Some(k)).collect();
             assert!(!codes.is_empty(), "{k:?} comes from a node's answer");
             for c in codes {
                 for why in [refused(), Why::Each(vec![refused()])] {

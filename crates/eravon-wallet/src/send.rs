@@ -341,7 +341,7 @@ pub fn send_out(k: &Keep<'_>, wire_of: &dyn Fn() -> eravon_cli::fault::R<Wire>, 
     let (mut rows, mut value, mut tag, mut amount, mut o) = (rows, value, tag, amount, o);
     let mut attempt = 0;
     let mut d = loop {
-        match eravon_cli::send::direct_ours(&key, &tx::named(k, &o, &call, &tag), w, me, &call, &value, &eravon_cli::send::ours_in_flight(k.data, me, w.chain_id)) {
+        match eravon_cli::send::direct(&key, &tx::named(k, &o, &call, &tag), w, eravon_cli::send::Sender { data: k.data, who: me }, &call, &value) {
             Ok(d) => break d,
             Err(e) if all_eth && eravon_cli::former::lower_next(o.l1_fee.as_deref(), attempt, &e) => {
                 attempt += 1;
@@ -481,7 +481,7 @@ pub fn deposit_out(k: &Keep<'_>, wire_of: &dyn Fn() -> eravon_cli::fault::R<Wire
     let book = crate::flows::Kept { data: k.data, me };
     let tag = Tag::moving(Kind::Deposit, "", "", &amount);
     let o = tx::named(k, &e.o, &call, &tag);
-    let sender = Direct { key: &key, o: &o, w, me };
+    let sender = Direct { key: &key, o: &o, w, from: eravon_cli::send::Sender { data: k.data, who: me } };
     let _signing = crate::flows::signing_until_return(&id);
     let mut d = match eravon_ethbridge::deposit::send(&book, &sender, crate::flows::deposit(&id, w.chain_id, to, me, &amount, now), &component_call(&call), &amount) {
         Ok(d) => d,
@@ -516,7 +516,7 @@ pub(crate) struct Direct<'a> {
     pub(crate) key: &'a dyn Fn() -> eravon_cli::fault::R<[u8; 32]>,
     pub(crate) o: &'a eravon_cli::send::Opts,
     pub(crate) w: &'a Wire,
-    pub(crate) me: &'a str,
+    pub(crate) from: eravon_cli::send::Sender<'a>,
 }
 
 impl eravon_ethbridge::host::Sender for Direct<'_> {
@@ -524,7 +524,7 @@ impl eravon_ethbridge::host::Sender for Direct<'_> {
     type Fail = eravon_cli::fault::Fault;
     fn send(&self, call: &eravon_ethbridge::abi::Call, value: &str, note: &dyn Fn(&str) -> Result<(), String>) -> Result<Self::Sent, Self::Fail> {
         let noted = |tx: &str| note(tx).map_err(|why| eravon_cli::fault::Fault::Io(format!("搬钱的记录没记下这一笔:{why}")));
-        eravon_cli::send::direct_noted(self.key, self.o, self.w, self.me, &call_of(call.clone()), value, &noted)
+        eravon_cli::send::direct_noted(self.key, self.o, self.w, self.from, &call_of(call.clone()), value, &noted)
     }
     fn tx_of(&self, sent: &Self::Sent) -> String {
         sent.tx_hash.clone()

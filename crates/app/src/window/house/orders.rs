@@ -2,7 +2,7 @@ use super::*;
 use crate::house::action::Action as Step;
 
 pub(super) use crate::house::shown::figure::{day_or, short_at, thousands};
-pub(super) use crate::house::shown::order::{drew_tx, lacks_why, note_say, opened, past_locked, past_pill, past_why, state_raw, state_say, state_why};
+pub(super) use crate::house::shown::order::{drew_tx, lacks_why, note_say, opened, past_locked, past_why, state_raw, state_say, state_why};
 
 pub(super) fn state_tone(r: &eravon_orders::table::Row) -> eravon_ui::palette::Tone {
     tone(crate::house::shown::order::state_shade(r))
@@ -164,7 +164,7 @@ impl Win {
                 let cols_of = |lean: bool| seller_list_cols(&heads, number_col(ui, shown.iter().map(|r| no_shown(lean, &r.number))));
                 let row_of = |lean: bool, i: usize| {
                         let r = &shown[i];
-                        let product = crate::house::shown::order::product_name(r, lang);
+                        let product = crate::house::shown::order::past_name(r, crate::house::shown::order::product_name(r, lang), lang);
                         let product = match &r.series {
                             Some(x) => crate::fill_in!(lang, crate::house::i18n::Key::OrdersSeriesStage; product, x.stage.to_string(), x.stages.to_string()),
                             None => product,
@@ -327,7 +327,7 @@ impl Win {
         let ov = &d.overview;
         let order = os.order.clone();
         let co = os.company;
-        let locked = past_locked(r.past);
+        let locked = past_locked(r);
         let can = !locked && self.write_banner(ui, crate::house::shell::Write::order(co, r.chain_id));
         let why = past_why(locked, lang);
         let acts = crate::house::orders::shown_acts(r);
@@ -384,7 +384,7 @@ impl Win {
             let opening = r.status.as_ref().is_ok_and(|s| s.word == eravon_orders::status::Word::Opening);
             let sent = order.as_ref().and_then(|o| o.pending()).filter(|_| opening).map(|(_, tx)| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersSentWaiting, &[&eravon_orders::table::short(&tx)]));
             let head_sub = sent.or_else(|| (!opened(r)).then(|| state_why(r, lang)).flatten()).or_else(|| crate::house::shown::order::overdue_line(r, true, lang)).unwrap_or_else(|| deadline.clone());
-            f.summary(ui, glyph, tint, &crate::house::shown::order::state_head(r, lang), past_pill(r, lang).as_deref().map(|p| (Mark::Todo, p)), &head_sub, |ui| {
+            f.summary(ui, glyph, tint, &crate::house::shown::order::past_name(r, crate::house::shown::order::state_head(r, lang), lang), None, &head_sub, |ui| {
                 let (label, role, on) = match main {
                     Main::Deliver => (t(crate::house::i18n::Key::OrdersDeliverKey), Role::Guide, can),
                     Main::Refund => (t(crate::house::i18n::Key::OrdersRefundKey), Role::Guide, can),
@@ -705,7 +705,7 @@ impl Win {
     pub(super) fn overview_tail(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders, r: &eravon_orders::table::Row) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let keys = [t(crate::house::i18n::Key::OrdersColNo), t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::OrdersKvCase), t(crate::house::i18n::Key::SetContractAddr), t(crate::house::i18n::Key::OrdersKvBuyerAddr), t(crate::house::i18n::Key::OrdersKvJudgeAddr), t(crate::house::i18n::Key::PlToken), t(crate::house::i18n::Key::OrdersKvStateRaw)];
+        let keys = [t(crate::house::i18n::Key::OrdersColNo), t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::OrdersKvCase), t(crate::house::i18n::Key::SetContractAddr), t(crate::house::i18n::Key::OrdersKvBuyerAddr), t(crate::house::i18n::Key::OrdersKvJudgeAddr), t(crate::house::i18n::Key::PlToken), t(crate::house::i18n::Key::OrdersKvStateRaw), t(crate::house::i18n::Key::OrdersKvAddrNow)];
         let mut rows = vec![
             (keys[1].as_str(), kv::Val::Text(crate::house::coin::amount(r.chain_id, crate::lang::lang(), &r.amount, r.decimals, &r.token, crate::house::coin::Form::Full))),
             (keys[2].as_str(), kv::Val::Mono(r.case_id.clone())),
@@ -714,6 +714,9 @@ impl Win {
             (keys[5].as_str(), kv::Val::Mono(os.open.detail.as_ref().map(|d| d.overview.judge.addr.clone()).unwrap_or_default())),
             (keys[6].as_str(), kv::Val::Mono(r.token.clone())),
         ];
+        if let Some(now) = os.open.detail.as_ref().and_then(|d| d.party_now.clone()) {
+            rows.insert(4, (keys[8].as_str(), kv::Val::Mono(now)));
+        }
         if let Some(x) = state_raw(r) {
             rows.push((keys[7].as_str(), kv::Val::Figure(x)));
         }
@@ -726,7 +729,7 @@ impl Win {
             c
         });
         tell_copied(ui.ctx(), copied);
-        if refund && past_locked(r.past) {
+        if refund && past_locked(r) {
             card::form(ui, |ui, f| {
                 let _ = f.go(ui, &t(crate::house::i18n::Key::OrdersRefundKey), "", false, &past_why(true, lang));
             });
@@ -823,7 +826,7 @@ impl Win {
                         f.info(ui, &t(crate::house::i18n::Key::AutoTitle), card::Show::Mark(m, &eravon_home::notes::auto_said(p)));
                     }
                     if crate::house::orders::acts(r).contains(&eravon_orders::status::Act::Deliver) {
-                        deliver = f.act(ui, &t(crate::house::i18n::Key::OrdersDeliverKey), "", key::Key::new(&t(crate::house::i18n::Key::OrdersDeliverKey), Role::Guide).enabled(!r.past).why(&past_why(r.past, lang))).clicked();
+                        deliver = f.act(ui, &t(crate::house::i18n::Key::OrdersDeliverKey), "", key::Key::new(&t(crate::house::i18n::Key::OrdersDeliverKey), Role::Guide).enabled(!r.trial()).why(&past_why(r.trial(), lang))).clicked();
                     }
                 });
             });
@@ -882,7 +885,7 @@ impl Win {
 
     pub(super) fn dispute_tab(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders) {
         let lang = crate::lang::lang();
-        let past = past_locked(os.open_past());
+        let past = os.row().is_some_and(past_locked);
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let Some(x) = os.open.detail.as_ref().and_then(|d| d.dispute.clone()) else { return };
         let mut open_own: Option<u64> = None;
@@ -1140,20 +1143,6 @@ pub(super) fn state_cell(r: &eravon_orders::table::Row, lang: crate::lang::Lang)
     if crate::house::shown::order::state_busy(r) { eravon_ui::table::Cell::PillLive(said, tone(shade)) } else { eravon_ui::table::Cell::Pill(said, tone(shade)) }
 }
 
-#[cfg(test)]
-mod past_tests {
-    use super::*;
-
-    #[test]
-    fn a_case_on_an_older_contract_is_a_grey_pill_in_the_table() {
-        let mut r = crate::house::shown::order::tests_row(true);
-        let lang = crate::lang::Lang::Zh;
-        let pill = crate::house::i18n::get(lang, crate::house::i18n::Key::OrdersPastPill).0;
-        assert!(matches!(state_cell(&r, lang), eravon_ui::table::Cell::Pill(s, eravon_ui::palette::Tone::Grey) if s == pill));
-        r.past = false;
-        assert!(matches!(state_cell(&r, lang), eravon_ui::table::Cell::Pill(s, t) if s == state_say(&r, lang) && t == state_tone(&r)));
-    }
-}
 #[cfg(test)]
 mod who_column_tests {
     use super::*;

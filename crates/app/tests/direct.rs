@@ -3,14 +3,15 @@ mod common;
 use common::{error, node, ok, Home, Scene};
 
 #[test]
-fn a_nonce_that_is_not_a_number_signs_nothing_and_says_it_as_it_came() {
+fn a_nonce_that_is_not_a_number_signs_nothing_and_says_which_node_gave_it() {
     let h = Home::new("direct-nonce");
     let n = node();
     n.set(Scene { pending: None, ..Scene::default() });
     let r = h.send(&n);
     assert_eq!(r.code, 4, "{}", r.text);
-    assert!(r.get("detail").contains("not a number"), "the answer as it came: {}", r.text);
-    assert_eq!((n.asked("eth_getTransactionCount"), n.broadcasts()), (1, 0), "asked, nothing sent");
+    assert_eq!(r.get("downToken"), "E_CHAIN_ENDPOINT", "{}", r.text);
+    assert!(r.get("detail").contains(&n.url) && r.get("detail").contains("读不出"), "whose answer it was: {}", r.text);
+    assert_eq!((n.asked("eth_getTransactionCount"), n.broadcasts()), (3, 0), "asked, nothing sent");
     assert!(!h.record().exists(), "nothing signed, so nothing recorded");
 }
 

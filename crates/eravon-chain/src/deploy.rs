@@ -30,7 +30,11 @@ pub fn preset_in(chain_id: u64, table: &str) -> bool {
 
 pub fn preset_registry(chain_id: u64, registry: &[u8; 20]) -> bool {
     let hex = eravon::hexfmt::encode(registry);
-    k7::network_of(chain_id).is_some() && k7::STANDARD_TABLE.logic.eq_ignore_ascii_case(&hex)
+    k7::network_of(chain_id).is_some() && k7::generation_of_logic(chain_id, &hex).is_some()
+}
+
+pub fn past_registry(chain_id: u64, registry: &[u8; 20]) -> bool {
+    k7::generation_of_logic(chain_id, &eravon::hexfmt::encode(registry)).is_some_and(|g| g.is_past())
 }
 
 pub fn preset_index(chain_id: u64, registry: &[u8; 20], url: &str) -> Option<&'static str> {

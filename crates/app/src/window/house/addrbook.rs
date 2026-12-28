@@ -20,6 +20,12 @@ pub(in crate::window) enum BookWrite {
 
 impl Win {
     pub(super) fn addrbook_page(&mut self, ui: &mut egui::Ui) {
+        if self.ship_here() {
+            self.book_tabs(ui);
+            if self.shell.desk.ship.tab {
+                return self.ship_page(ui);
+            }
+        }
         let mut q = self.shell.desk.book_q.clone();
         let hint = t(Key::BookSearchHint);
         if input::search(ui, &mut q, &hint, ui.available_width()).changed() {

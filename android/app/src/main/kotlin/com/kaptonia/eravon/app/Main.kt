@@ -59,6 +59,7 @@ fun goBack(host: Host) {
     val order = ui.orders?.obj("shown")?.obj("open")
     val pay = payShown(ui)
     when {
+        ui.ship.form != null -> shipBack(host)
         ui.security -> ui.security = false
         ui.page == "messages" -> host.step("home-inbox", "open" to "false")
         ui.page == "chat" && ui.chatFrom == "inbox" -> {
@@ -92,6 +93,7 @@ private fun titleOf(ui: Ui, page: String, shell: JSONObject): String {
     val order = ui.orders?.obj("shown")?.obj("open")
     val pay = payShown(ui)
     return when (page) {
+        "ship" -> shipTitle(ui)
         "security" -> w("PhoneSecSecurity")
         "paylink" -> when {
             pay.obj("inner") != null -> when (pay.obj("inner")?.optString("kind")) {
@@ -147,19 +149,21 @@ fun MainScreen(host: Host, act: MainActivity) {
         ScanPage(host, act)
         return
     }
-    val page = if (ui.security) "security" else if (ui.actsPage && ui.page == "home") "acts" else ui.page
+    val page = if (ui.ship.form != null) "ship" else if (ui.security) "security" else if (ui.actsPage && ui.page == "home") "acts" else ui.page
     val shell = ui.shell?.obj("shown") ?: JSONObject()
     val sub = (page == "settings" && (settingsAt(ui) != "home" || ui.proxyPage || ui.licences || ui.wordsPage.isNotEmpty())) || (page == "wallet" && (swapOpen(ui) || crossOpen(ui)))
     val tab = TABS.any { it.first == page } && !sub
     if (tab) ui.lastTab = page
-    val back = ui.security || page == "acts" || sub || (!tab && shell.optBoolean("back", true))
+    val back = ui.security || page == "ship" || page == "acts" || sub || (!tab && shell.optBoolean("back", true))
     var more by remember { mutableStateOf(false) }
     val snack = remember { SnackbarHostState() }
     val bar = TopAppBarDefaults.pinnedScrollBehavior()
     LaunchedEffect(Unit) { act.askNotify() }
     LaunchedEffect(page, ui.payPage, payOpenShown(ui)) { bar.state.contentOffset = 0f }
     LaunchedEffect(page) { if (page != "settings" && ui.wordsPage.isNotEmpty()) dropWords(host) }
-    LaunchedEffect(ui.page) { if (ui.page != "home") ui.actsPage = false }
+    LaunchedEffect(ui.page) {
+        if (ui.page != "home") ui.actsPage = false
+    }
     BackHandler(enabled = back) { goBack(host) }
     val top = ui.said.lastOrNull()
     LaunchedEffect(top?.id) {
@@ -177,6 +181,7 @@ fun MainScreen(host: Host, act: MainActivity) {
                     navigationIcon = { if (back) IconButton(onClick = { goBack(host) }) { Icon(Sym.arrowBack, contentDescription = w("ModeBack")) } },
                     actions = {
                         if (page == "chat") ChatBarActions(host)
+                        ShipBarActions(host, page)
                         if (page == "home") {
                             val m = shell.optInt("messages")
                             IconButton(onClick = { host.step("home-inbox", "open" to "true", face = "messages") }) {
@@ -249,6 +254,7 @@ fun MainScreen(host: Host, act: MainActivity) {
                 "queue" -> QueuePage(host, act)
                 "export" -> ExportPage(host, act)
                 "addrbook" -> AddrbookPage(host, act)
+                "ship" -> ShipFormPage(host)
                 "chat" -> ChatPage(host, act)
                 "messages" -> MessagesPage(host)
                 else -> HomePage(host)

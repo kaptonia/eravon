@@ -34,7 +34,7 @@ fn reading() -> Reading {
         case: Case::new(31337, "0x00000000000000000000000000000000000000aa", "0x7").unwrap(),
         roles: "buyer,seller".into(),
         parties: vec![a(&BUYER), a(&SELLER), "0x00000000000000000000000000000000000000f1".into()],
-        seats: vec![SeatRead { judge: a(&JUDGE), state: member::SEATED }],
+        seats: vec![SeatRead { judge: a(&JUDGE), state: member::SEATED, accepted: 1 }],
         current: vec![],
     }
 }
@@ -155,7 +155,7 @@ fn the_judge_actor_reads_its_line_fetches_with_both_checks_and_answers_with_a_re
     let b = Me::of(&stand::keys::Raw(BUYER), "").unwrap();
     let r = reading();
     let text = format!(
-        r#"{{"case":[{},"{}","{}"],"roles":"buyer,seller","parties":["{}","{}"],"seats":[{{"judge":"{}","state":0}}]}}"#,
+        r#"{{"case":[{},"{}","{}"],"roles":"buyer,seller","parties":["{}","{}"],"seats":[{{"judge":"{}","state":0,"accepted":1}}]}}"#,
         r.case.chain,
         r.case.venue,
         r.case.case_id,

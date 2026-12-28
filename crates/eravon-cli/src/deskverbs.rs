@@ -375,10 +375,26 @@ fn direct_wire(c: &Ctx, f: &Flags, who: &str, d: &deskops::direct::Direct) -> R<
     }
 }
 
+fn direct_of(c: &Ctx, f: &Flags, who: &str, key: &[u8; 32]) -> R<deskops::direct::Direct> {
+    let tx = need(f, "--tx")?;
+    deskops::direct::find(who, key, &tx).map_err(|n| no(match order_of_tx(c, who, &tx).filter(|_| n.name == "E_V_MISSING") {
+        Some(said) => deskops::No::new(&n.name, vec![said]),
+        None => n,
+    }))
+}
+
+fn order_of_tx(c: &Ctx, who: &str, tx: &str) -> Option<String> {
+    let is = |t: &str| t.eq_ignore_ascii_case(tx.trim());
+    let o = eravon_watch::order::all(&c.data, who).ok()?.into_iter().find(|o| o.pending().is_some_and(|(_, t)| is(&t)) || is(&o.deploy_tx) || is(&o.expire_tx))?;
+    let at = &o.instance;
+    let read = format!("{} is a transaction of order {at}, not a direct send: seller-order-show --instance {at} reads it", tx.trim());
+    Some(if o.pending().is_some_and(|(_, t)| is(&t)) { format!("{read}; seller-pending-bump --instance {at} raises its fee, seller-pending-void --instance {at} ends it once it can no longer land") } else { read })
+}
+
 fn direct_check(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let key = c.key(&who, f.one("--passcode"))?;
-    let d = deskops::direct::find(&who, &key, &need(f, "--tx")?).map_err(no)?;
+    let d = direct_of(c, f, &who, &key)?;
     let w = direct_wire(c, f, &who, &d)?;
     let got = deskops::direct::check(&w, &d, &key, c.chains.len() < 2).map_err(no)?;
     let state = ("state", Out::S(got.word().into()));
@@ -391,7 +407,7 @@ fn direct_check(c: &Ctx, f: &Flags) -> R<Out> {
 fn direct_resend(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let key = c.key(&who, f.one("--passcode"))?;
-    let d = deskops::direct::find(&who, &key, &need(f, "--tx")?).map_err(no)?;
+    let d = direct_of(c, f, &who, &key)?;
     let w = direct_wire(c, f, &who, &d)?;
     let got = deskops::direct::resend(&c.data, &who, &w, &d, &key, c.chains.len() < 2).map_err(no)?;
     let (state, was) = (("state", Out::S(got.word().into())), ("was", Out::S(d.last().to_string())));
@@ -404,7 +420,7 @@ fn direct_resend(c: &Ctx, f: &Flags) -> R<Out> {
 fn direct_give_up(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let key = c.key(&who, f.one("--passcode"))?;
-    let d = deskops::direct::find(&who, &key, &need(f, "--tx")?).map_err(no)?;
+    let d = direct_of(c, f, &who, &key)?;
     let w = direct_wire(c, f, &who, &d)?;
     deskops::direct::give_up(&c.data, &who, &w, &d, &key, c.chains.len() < 2).map_err(no)?;
     Ok(ok(vec![("state", Out::S("void".into())), ("tx", Out::S(d.last().to_string()))]))

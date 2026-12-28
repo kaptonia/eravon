@@ -93,10 +93,25 @@ pub fn by_keys<T: Transport>(
     to: a2::seam::Upto,
     known: &[String],
 ) -> R<Sweep> {
-    crate::mark::mark(crate::mark::FEATURE);
     if keys.is_empty() {
+        crate::mark::mark(crate::mark::FEATURE);
         return Ok(Sweep { cases: Vec::new(), foreign: 0, agreement: "agreed" });
     }
+    by_keys_said(t, table, logic, side, keys, from, to, known).map(|(s, _)| s)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn by_keys_said<T: Transport>(
+    t: &T,
+    table: &Table,
+    logic: &str,
+    side: Side,
+    keys: &[String],
+    from: u64,
+    to: a2::seam::Upto,
+    known: &[String],
+) -> R<(Sweep, a2::read::Reading)> {
+    crate::mark::mark(crate::mark::FEATURE);
     let book = crate::succession::lines(t, table, keys)?;
     let mut all: Vec<String> = keys.iter().map(|k| k.to_ascii_lowercase()).collect();
     for k in keys {
@@ -109,23 +124,28 @@ pub fn by_keys<T: Transport>(
     }
     let keys = asked(&all);
     let topics = keys.iter().map(|k| log::address_topic(k)).collect::<R<Vec<String>>>()?;
-    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(None, keys_topics(side, &topics), key_at(side), from, to))?;
+    let (rows, said) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(None, keys_topics(side, &topics), key_at(side), from, to))?;
     let mut cases = Vec::new();
     let mut foreign = 0u64;
     let mut checked = Checked::default();
     let chain = table.chain.get().copied();
     let kept = if chain.is_some() { crate::codes::known() } else { crate::codes::Record::new() };
     let kept_ok = |a: &str| chain.is_some_and(|c| kept.contains(&(c, a.to_ascii_lowercase())));
-    let emitters: Vec<String> = rows.iter().filter_map(|row| Log::read(row).ok()).map(|l| l.address).filter(|a| !known.iter().any(|k| k.eq_ignore_ascii_case(a)) && !kept_ok(a)).collect();
+    let on = table.on;
+    let emitters: Vec<String> = rows.iter().filter_map(|row| Log::read(row).ok()).filter(|l| case_of(on, logic, l).is_some()).map(|l| l.address).filter(|a| !known.iter().any(|k| k.eq_ignore_ascii_case(a)) && !kept_ok(a)).collect();
     a2::read::ahead_codes(t, table, &emitters, a2::seam::TAG_LATEST);
     let mut passed: Vec<(String, u64)> = Vec::new();
     for row in &rows {
         let l = Log::read(row)?;
+        let Some(case_id) = case_of(on, logic, &l) else {
+            foreign += 1;
+            continue;
+        };
         let seen = known.iter().any(|k| k.eq_ignore_ascii_case(&l.address)) || kept_ok(&l.address);
         let ok = if seen {
             true
         } else {
-            match checked.gather(t, table, &l.address, logic)? {
+            match checked.gather(t, table, &l.address, logic, &case_id)? {
                 Some(x) => {
                     if x {
                         passed.push((l.address.to_ascii_lowercase(), l.block));
@@ -159,7 +179,7 @@ pub fn by_keys<T: Transport>(
         }
     }
     cases.sort_by_key(|c| (c.block, c.case_id.clone()));
-    Ok(Sweep { cases, foreign, agreement: if checked.single { "single" } else { "agreed" } })
+    Ok((Sweep { cases, foreign, agreement: if checked.single { "single" } else { "agreed" } }, said))
 }
 
 #[derive(Default)]
@@ -170,19 +190,19 @@ struct Checked {
 }
 
 impl Checked {
-    fn emitter_ok<T: Transport>(&mut self, t: &T, table: &Table, addr: &str, logic: &str) -> R<bool> {
+    fn emitter_ok<T: Transport>(&mut self, t: &T, table: &Table, addr: &str, logic: &str, case_id: &[u8; 32]) -> R<bool> {
         let k = addr.to_ascii_lowercase();
         if let Some(v) = self.seen.get(&k) {
             return Ok(*v);
         }
-        let (v, single) = emitter_ok(t, table, addr, logic)?;
+        let (v, single) = emitter_ok(t, table, addr, logic, case_id)?;
         self.single |= single;
         self.seen.insert(k, v);
         Ok(v)
     }
 
-    fn gather<T: Transport>(&mut self, t: &T, table: &Table, addr: &str, logic: &str) -> R<Option<bool>> {
-        match self.emitter_ok(t, table, addr, logic) {
+    fn gather<T: Transport>(&mut self, t: &T, table: &Table, addr: &str, logic: &str, case_id: &[u8; 32]) -> R<Option<bool>> {
+        match self.emitter_ok(t, table, addr, logic, case_id) {
             Ok(x) => Ok(Some(x)),
             Err(e) if is_unread(&e) => {
                 self.unread.get_or_insert(e);
@@ -201,10 +221,15 @@ fn is_unread(e: &Fault) -> bool {
     e.name() == a2::fault::Fault::Unread(String::new()).name()
 }
 
-fn emitter_ok<T: Transport>(t: &T, table: &Table, addr: &str, logic: &str) -> R<(bool, bool)> {
-    match a1::chain::code_generation(t, table, addr, logic) {
+fn case_of(chain: u64, logic: &str, l: &Log) -> Option<[u8; 32]> {
+    l.topics.get(1).copied().filter(|id| a1::chain::placed(chain, logic, &l.address, id))
+}
+
+
+fn emitter_ok<T: Transport>(t: &T, table: &Table, addr: &str, logic: &str, case_id: &[u8; 32]) -> R<(bool, bool)> {
+    match a1::chain::code_generation(t, table, addr, logic, a1::chain::CaseOf::Id(case_id)) {
         Ok(r) => Ok((true, r.agreement == "single")),
-        Err(a1::fault::Fault::CodeHash { .. }) => Ok((false, false)),
+        Err(a1::fault::Fault::CodeHash { .. } | a1::fault::Fault::Elsewhere { .. }) => Ok((false, false)),
         Err(e) => Err(e.into()),
     }
 }
@@ -263,7 +288,7 @@ pub fn rebuild_among<T: Transport>(
     want_case_id: &str,
 ) -> R<Rebuild> {
     let rows: Vec<(String, bool)> = std::iter::once((current.to_string(), false))
-        .chain(past.iter().filter(|r| r.chain_id == chain_id && !r.logic.eq_ignore_ascii_case(current)).map(|r| (r.logic.to_string(), true)))
+        .chain(past.iter().filter(|r| r.stands_on(chain_id) && !r.logic.eq_ignore_ascii_case(current)).map(|r| (r.logic.to_string(), true)))
         .collect();
     let (tx, _) = a2::read::transaction(t, table, tx_hash)?;
     let input = tx
@@ -338,9 +363,7 @@ fn inner_init<T: Transport>(
     logic: &str,
     case_id: &str,
 ) -> R<Inner> {
-    let salt = a1::order::b32_of("案号", case_id)?;
-    let code_hash = k2::derive::keccak(&k2::derive::initcode(logic));
-    let instance = k2::derive::create2(eravon_literals::constants::PUBLIC_DEPLOYER, &salt, &code_hash);
+    let instance = a1::chain::instance_at(logic, &a1::order::b32_of("案号", case_id)?);
     let trial = eravon_literals::constants::shape_of_logic(logic) == eravon_literals::constants::Shape::Trial;
     let sel = a1::order::hex_of(&if trial { a1::sol::TRIAL_INIT } else { a1::sol::INIT }.selector());
     match a2::trace::find(t, table, tx_hash, &instance, &sel)?.0 {
@@ -475,7 +498,7 @@ pub fn history<T: Transport>(
     for row in &rows {
         let l = Log::read(row)?;
         let decoded = a1::event::decode(&l.topics, &l.data)?;
-        if decoded.name == "Opened" && opened.is_none() {
+        if decoded.name == "Opened" && opened.is_none() && l.topics.get(1).is_some_and(|id| a1::chain::placed(chain_id, logic, instance, id)) {
             opened = Some((l.topic_hex(1)?, l.topic_address(2)?, l.topic_address(3)?, l.tx.clone()));
         }
         if decoded.name == "Settled" && settled.is_none() {

@@ -1,6 +1,7 @@
 use crate::book::{self, Find, Me, Session, Unwrapped};
 use crate::event::Event;
 use crate::hexs;
+use crate::hidden::{self, Hide, Mark, Pairs};
 use crate::host::{said, Fan, Host, InTurn, Job, Known, Said, Set, Shelf, Store, Want};
 use crate::json::{self as cj, Value};
 use crate::letter::{self, Case, Draft, Letter, Line, Type};
@@ -36,6 +37,7 @@ pub const CONFLICT: &str = "conflict";
 pub const STOPPED: &str = "stopped";
 pub const NOT_CURRENT: &str = "notCurrent";
 pub const NOT_MEMBER: &str = "notMember";
+pub const WAITING: &str = "waiting";
 
 pub const WHY_JUDGE_CHANGED: &str = "judgeChanged";
 
@@ -243,6 +245,36 @@ impl Book {
 
     pub fn deliveries(&self, id: &str) -> Vec<Delivery> {
         self.out.iter().find(|(i, _)| i == id).map(|(_, d)| d.clone()).unwrap_or_default()
+    }
+
+    fn halves(&self, id: &str) -> Option<(String, String)> {
+        let s = Pairs::of(self, &|_| true).0.into_iter().find(|s| s.id == id || s.content.as_deref() == Some(id))?;
+        s.content.filter(|c| self.entry(c).is_some_and(|e| e.mine)).map(|c| (c, s.id))
+    }
+
+    fn reached(&self, content: &str) -> bool {
+        let rows = self.deliveries(content);
+        rows.is_empty() || rows.iter().any(Delivery::done)
+    }
+
+    pub fn waits(&self, id: &str) -> bool {
+        self.halves(id).is_some_and(|(content, stand)| stand == id && !self.reached(&content))
+    }
+
+    pub fn told(&self, id: &str) -> Vec<Delivery> {
+        let Some((content, stand)) = self.halves(id) else { return self.deliveries(id) };
+        let held = !self.reached(&content);
+        let mut rows = if id == content { self.deliveries(&content) } else { Vec::new() };
+        for mut d in self.deliveries(&stand) {
+            if rows.iter().any(|r| r.same_seat(&d)) {
+                continue;
+            }
+            if held && d.state == SENDING {
+                d.state = WAITING.into();
+            }
+            rows.push(d);
+        }
+        rows
     }
 
     pub fn set_deliveries(&mut self, id: &str, d: Vec<Delivery>) {
@@ -567,8 +599,8 @@ fn row(m: &Members, x: &member::Member, state: &str) -> Delivery {
     Delivery { address: x.address.clone(), seat: role_word(m, &x.address), state: state.into(), why: None, stands_for: x.stands_for.clone() }
 }
 
-fn rows_on(m: &Members, line: &Line, owner: &str, book: &Book) -> Vec<Delivery> {
-    m.on(line).into_iter().filter(|x| !x.address.eq_ignore_ascii_case(owner)).map(|x| row(m, x, if closed_out(book, &x.address) { CLOSED } else { SENDING })).collect()
+fn rows_among<'a>(m: &Members, who: impl IntoIterator<Item = &'a member::Member>, owner: &str, book: &Book) -> Vec<Delivery> {
+    who.into_iter().filter(|x| !x.address.eq_ignore_ascii_case(owner)).map(|x| row(m, x, if closed_out(book, &x.address) { CLOSED } else { SENDING })).collect()
 }
 
 pub enum Landing {
@@ -674,7 +706,7 @@ fn settle_rows(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, f: impl FnOnce(
 }
 
 fn out_of(b: &Book, id: &str) -> Out {
-    Out { id: id.to_string(), seq: b.entry(id).map_or(0, |e| e.seq), to: b.deliveries(id) }
+    Out { id: id.to_string(), seq: b.entry(id).map_or(0, |e| e.seq), to: b.told(id) }
 }
 
 fn file_of(name: &str, plain: &[u8], servers: &[String]) -> Result<(letter::Blob, [u8; 32], Vec<u8>), Said> {
@@ -695,11 +727,16 @@ pub struct Entry {
     pub file: Option<(String, Vec<u8>)>,
     pub replies: Option<(Event, Vec<[u8; 32]>, Option<String>)>,
     pub only: Option<String>,
+    pub hide: Option<Hide>,
 }
 
 impl Entry {
     pub fn note(line: &str, text: &str, file: Option<(String, Vec<u8>)>) -> Entry {
-        Entry { kind: if file.is_some() { Type::File } else { Type::Note }, line: line.to_string(), text: text.to_string(), file, replies: None, only: None }
+        Entry { kind: if file.is_some() { Type::File } else { Type::Note }, line: line.to_string(), text: text.to_string(), file, replies: None, only: None, hide: None }
+    }
+
+    pub fn hidden(self, hide: Option<Hide>) -> Entry {
+        Entry { hide, ..self }
     }
 }
 
@@ -714,9 +751,7 @@ fn facts_now(h: &dyn Host, owner: &str, case: &Case, since: u64) -> Result<Optio
     }
 }
 
-pub fn enter(h: &dyn Host, owner: &str, c: &CaseRef, e: Entry) -> Result<Out, Said> {
-    let now = h.now();
-    let stamp = h.stamp();
+pub fn may(h: &dyn Host, owner: &str, c: &CaseRef, e: &Entry) -> Result<(Set, Members, Line), Said> {
     let set = need_on(h)?;
     if e.kind == Type::Note && e.text.trim().is_empty() {
         return Err(no(E_EMPTY, "the message is empty"));
@@ -727,11 +762,29 @@ pub fn enter(h: &dyn Host, owner: &str, c: &CaseRef, e: Entry) -> Result<Out, Sa
     if e.file.is_some() && set.files.is_empty() {
         return Err(no(E_NO_FILES, "no file server is set"));
     }
+    if let Some(x) = e.hide.as_ref().filter(|x| !x.of.fits(e.kind)) {
+        return Err(no(E_ARGS, format!("a {} is not hidden as {}", e.kind.word(), x.of.word())));
+    }
     let m = facts_now(h, owner, &c.case, 0)?.ok_or_else(|| no(E_CHAIN_UNREAD, format!("the members of order {} are not read yet on this machine", c.case.venue)))?;
     let line = line_of(&e.line, &m, owner)?;
-    if matches!(line, Line::Party(_)) && m.judges.is_empty() {
-        return Err(said(crate::Refusal::new(crate::refuse::LINE_ALONE, "no judge has a seat yet; the judge line has only one member")));
+    match e.hide {
+        Some(_) => m.hideable(&line, owner).map_err(said)?,
+        None => m.sendable(&line, owner).map(|_| ()).map_err(said)?,
     }
+    Ok((set, m, line))
+}
+
+pub fn open(b: &Book, kind: Type) -> Result<(), Said> {
+    if b.closed && !matches!(kind, Type::Closed | Type::Opened) {
+        return Err(no(E_CLOSED, "receiving is closed for this order"));
+    }
+    Ok(())
+}
+
+pub fn enter(h: &dyn Host, owner: &str, c: &CaseRef, e: Entry) -> Result<Out, Said> {
+    let now = h.now();
+    let stamp = h.stamp();
+    let (set, m, line) = may(h, owner, c, &e)?;
     let me = Me::of(h, owner)?;
     let mut d = Draft::new(&c.case, &line, e.kind);
     d.content = e.text.clone();
@@ -750,28 +803,43 @@ pub fn enter(h: &dyn Host, owner: &str, c: &CaseRef, e: Entry) -> Result<Out, Sa
     }
     let _g = guard();
     let mut b = load(h, owner, &case_record(&c.case))?.unwrap_or_else(|| fresh(owner, c));
-    if b.closed && !matches!(e.kind, Type::Closed | Type::Opened) {
-        return Err(no(E_CLOSED, "receiving is closed for this order"));
-    }
+    open(&b, e.kind)?;
     let cards = mine_of(h, owner);
-    let mut rows = rows_on(&m, &line, owner, &b);
+    let mut rows = match e.hide {
+        Some(_) => rows_among(&m, &m.parties, owner, &b),
+        None => rows_among(&m, m.on(&line), owner, &b),
+    };
     if let Some(o) = &e.only {
         rows.retain(|r| r.address.eq_ignore_ascii_case(o));
     }
-    d.to = rows.iter().filter(|r| r.state == SENDING).filter_map(|r| cards.card(&r.address, stamp).map(|c| c.key)).chain(std::iter::once(me.key)).collect();
+    let to_keys = |rows: &[Delivery]| rows.iter().filter(|r| r.state == SENDING).filter_map(|r| cards.card(&r.address, stamp).map(|c| c.key)).chain(std::iter::once(me.key)).collect();
+    d.to = to_keys(&rows);
     let letter = d.sign(&me.comm, b.next_at(now)).map_err(said)?;
     if crate::wrap::inner(&letter, &keys).len() > crate::TEXT_MAX {
         return Err(no(crate::refuse::TOO_LONG, "the message passes the bound of one message; send it as a file"));
     }
     let id = letter.id_hex();
-    let seq = b.push(line, letter, keys, owner, true, now, stamp);
-    b.set_deliveries(&id, rows.clone());
+    let stand = e.hide.as_ref().map(|x| hidden::write(&Mark { of: x.of, print: hidden::print_of(&letter) }, &x.before)).transpose().map_err(said)?;
+    b.push(line.clone(), letter, keys, owner, true, now, stamp);
+    b.set_deliveries(&id, rows);
     b.queued.push(id.clone());
     if let Some(ct) = sealed {
         b.sealed.push((id.clone(), ct));
     }
+    if let Some(words) = stand {
+        let rows = rows_among(&m, m.on(&line), owner, &b);
+        let mut d = Draft::new(&c.case, &line, Type::Note);
+        d.content = words;
+        d.to = to_keys(&rows);
+        let letter = d.sign(&me.comm, b.next_at(now)).map_err(said)?;
+        let stand = letter.id_hex();
+        b.push(line, letter, Vec::new(), owner, true, now, stamp);
+        b.set_deliveries(&stand, rows);
+        b.queued.push(stand);
+    }
+    let out = out_of(&b, &id);
     kept(h, &mut b)?;
-    Ok(Out { id, seq, to: rows })
+    Ok(out)
 }
 
 fn kept(h: &dyn Host, b: &mut Book) -> Result<(), Said> {
@@ -832,6 +900,27 @@ fn reach_rows(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, e: &Stored, m: &
 }
 
 pub fn deliver(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, fan: &dyn Fan) -> Result<Sent, Said> {
+    need_on(h)?;
+    let b = book_of(h, owner, c)?;
+    let Some((content, stand)) = b.halves(id) else { return one_out(h, owner, c, id, fan) };
+    if b.sending(&content) {
+        match one_out(h, owner, c, &content, fan)? {
+            Sent::Pending(_) => return Ok(Sent::Pending(out_of(&book_of(h, owner, c)?, id))),
+            Sent::Done(o) if o.to.iter().any(|d| d.state == NOT_CURRENT) && !o.reached() => {
+                return mark_rows(h, owner, c, &stand, NOT_CURRENT, None).map(|b| Sent::Done(out_of(&b, id)));
+            }
+            Sent::Done(_) => {}
+        }
+    }
+    let b = book_of(h, owner, c)?;
+    if !b.reached(&content) || !b.sending(&stand) || crate::halt::on() {
+        return Ok(Sent::Done(out_of(&b, id)));
+    }
+    let _ = one_out(h, owner, c, &stand, fan);
+    Ok(Sent::Done(out_of(&book_of(h, owner, c)?, id)))
+}
+
+fn one_out(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, fan: &dyn Fan) -> Result<Sent, Said> {
     let set = need_on(h)?;
     let b = book_of(h, owner, c)?;
     let e = b.entry(id).cloned().ok_or_else(|| no(E_NO_MESSAGE, id))?;
@@ -878,7 +967,7 @@ pub fn resume(h: &dyn Host, owner: &str, fan: &dyn Fan) -> usize {
     for b in all {
         let Some(case) = b.case.clone() else { continue };
         let c = CaseRef { case, title: b.title.clone(), seat: b.seat.clone() };
-        let ids: Vec<String> = b.entries.iter().filter(|e| e.mine && b.sending(&e.letter.id_hex())).map(|e| e.letter.id_hex()).collect();
+        let ids: Vec<String> = b.entries.iter().filter(|e| e.mine && b.sending(&e.letter.id_hex())).map(|e| e.letter.id_hex()).filter(|id| !b.waits(id)).collect();
         for id in ids {
             if crate::halt::on() {
                 return n;
@@ -1166,7 +1255,7 @@ fn receipt_landed(b: &mut Book, l: &Letter, sender: &str) {
 
 #[allow(clippy::too_many_arguments)]
 pub fn simple(h: &dyn Host, owner: &str, _me: &Me, _set: &Set, c: &CaseRef, line: &Line, kind: Type, replying: Option<(&Stored, Vec<[u8; 32]>)>) -> Result<String, Said> {
-    let mut e = Entry { kind, line: line_word_of(line), text: String::new(), file: None, replies: None, only: None };
+    let mut e = Entry { kind, line: line_word_of(line), text: String::new(), file: None, replies: None, only: None, hide: None };
     if let Some((s, got)) = replying {
         e.replies = Some((s.letter.clone(), got, letter::read(&s.letter).and_then(|l| l.manifest)));
         e.only = Some(s.from.clone());
@@ -1240,11 +1329,14 @@ pub fn receiving(h: &dyn Host, owner: &str, c: &CaseRef, on: bool) -> Result<Swi
         Stand::NotYet => return Err(no(E_CHAIN_UNREAD, format!("this seat's key on chain {} is being read; receiving was left as it was, try again", c.case.chain))),
         Stand::Unread(s) => return Err(s),
     }
+    if let Some(m) = facts_now(h, owner, &c.case, 0)? {
+        m.sendable(&Line::Group, owner).map_err(said)?;
+    }
     let book = change(h, owner, c, |b| {
         b.closed = !on;
         Ok(())
     })?;
-    let e = Entry { kind: if on { Type::Opened } else { Type::Closed }, line: line_word_of(&Line::Group), text: String::new(), file: None, replies: None, only: None };
+    let e = Entry { kind: if on { Type::Opened } else { Type::Closed }, line: line_word_of(&Line::Group), text: String::new(), file: None, replies: None, only: None, hide: None };
     let entered = enter(h, owner, c, e)?;
     let told = deliver(h, owner, c, &entered.id, &InTurn)?;
     Ok(Switched { book, told })
@@ -1330,13 +1422,18 @@ pub fn resend(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, only: Option<&st
         if !e.mine {
             return Err(no(E_NOT_MINE, id));
         }
+        let ids = b.halves(id).map_or_else(|| vec![id.to_string()], |(content, stand)| vec![content, stand]);
         if let Some(o) = only
-            && !b.deliveries(id).iter().any(|r| r.address.eq_ignore_ascii_case(o) || r.stands_for.eq_ignore_ascii_case(o))
+            && !ids.iter().flat_map(|i| b.deliveries(i)).any(|r| r.address.eq_ignore_ascii_case(o) || r.stands_for.eq_ignore_ascii_case(o))
         {
             return Err(no(E_ARGS, format!("--to {o} is not one of the recipients of message {id}")));
         }
         let pick = |r: &Delivery| !r.done() && only.is_none_or(|o| r.address.eq_ignore_ascii_case(o) || r.stands_for.eq_ignore_ascii_case(o));
-        if resealed(&mut b, id, &pick) {
+        let mut any = false;
+        for i in &ids {
+            any |= resealed(&mut b, i, &pick);
+        }
+        if any {
             b.save(h)?;
         }
     }

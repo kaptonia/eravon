@@ -54,6 +54,13 @@ pub fn open(me: &str, secret: &[u8; 32]) -> Result<Vec<Direct>, No> {
     })
 }
 
+pub fn flying(chain: u64, me: &str, secret: &[u8; 32]) -> Vec<(u64, String)> {
+    let Ok(machine) = eravon_store::writer::machine_dir() else { return Vec::new() };
+    let mine = |r: &eravon_send::sent::Rec| r.carried.from.is_empty() || r.carried.from.eq_ignore_ascii_case(me);
+    let open = eravon_send::sent::open(&machine, secret).unwrap_or_default();
+    open.into_iter().filter(|(dir, _)| chain_of(&machine, dir) == Some(chain)).flat_map(|(_, recs)| recs).filter(mine).map(|r| (r.nonce, r.tx_hex())).collect()
+}
+
 fn stands_of(machine: &std::path::Path) -> Option<Vec<u8>> {
     let root = machine.join(eravon_send::sent::DIR);
     let mut each: Vec<(String, Vec<u8>)> = Vec::new();
@@ -350,14 +357,8 @@ fn tx_of(machine: &std::path::Path, tx: &str) -> Option<(u64, String)> {
     Some((l.next()?.trim().parse().ok()?, l.next()?.trim().to_string()))
 }
 
-fn unheld_all(w: &Wire, txs: &[String]) -> Result<bool, No> {
-    for tx in txs {
-        let (held, _) = eravon_chain::read::transaction(&w.t, &w.table, tx).map_err(|e| No::new(e.name(), vec![e.detail()]))?;
-        if !matches!(held, eravon_literals::json::In::Null) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+fn nowhere(w: &Wire, txs: &[String]) -> Result<bool, No> {
+    eravon_chain::sending::unheld(&w.t, &w.table, txs).map_err(|e| No::new(e.name(), vec![e.detail()]))
 }
 
 fn read_back(w: &Wire, tx: &str) -> Result<Option<eravon_watch::send::Voided>, No> {
@@ -372,7 +373,7 @@ fn read_back(w: &Wire, tx: &str) -> Result<Option<eravon_watch::send::Voided>, N
 }
 
 pub fn lost(w: &Wire, tx: &str) -> Result<bool, No> {
-    Ok(matches!(read_back(w, tx)?, Some(eravon_watch::send::Voided::Unused { .. })) && unheld_all(w, &[tx.to_string()])?)
+    Ok(matches!(read_back(w, tx)?, Some(eravon_watch::send::Voided::Unused { .. })) && nowhere(w, &[tx.to_string()])?)
 }
 
 pub fn gone(w: &Wire, tx: &str) -> Result<bool, No> {
@@ -381,7 +382,7 @@ pub fn gone(w: &Wire, tx: &str) -> Result<bool, No> {
             super::underway::never(tx);
             Ok(true)
         }
-        Some(eravon_watch::send::Voided::Unused { .. }) => unheld_all(w, &[tx.to_string()]),
+        Some(eravon_watch::send::Voided::Unused { .. }) => nowhere(w, &[tx.to_string()]),
         _ => Ok(false),
     }
 }
@@ -416,7 +417,10 @@ fn closed(dir: &Path, seal: &eravon_send::sent::Seal) {
 }
 
 fn io(e: crate::fault::Fault) -> No {
-    No::new(e.name(), vec![e.detail()])
+    match e {
+        crate::fault::Fault::Down { token, why, .. } => No::new(&token, vec![why]),
+        e => No::new(e.name(), vec![e.detail()]),
+    }
 }
 
 pub fn check(w: &Wire, d: &Direct, secret: &[u8; 32], sole: bool) -> Result<Checked, No> {
@@ -439,7 +443,7 @@ pub fn check(w: &Wire, d: &Direct, secret: &[u8; 32], sole: bool) -> Result<Chec
             void(dir, d, secret)?;
             Ok(Checked::Void(d.last().to_string()))
         }
-        eravon_watch::send::Voided::Unused { .. } if unheld_all(w, &d.txs)? => Ok(lost_state(d.last())),
+        eravon_watch::send::Voided::Unused { .. } if nowhere(w, &d.txs)? => Ok(lost_state(d.last())),
         _ => Ok(Checked::Pending(d.last().to_string())),
     }
 }
@@ -449,7 +453,7 @@ fn lost_state(tx: &str) -> Checked {
 }
 
 
-fn resend_only(w: &Wire, d: &Direct, key: &[u8; 32], sole: bool) -> Result<Checked, No> {
+fn resend_only(data: &str, w: &Wire, d: &Direct, key: &[u8; 32], sole: bool) -> Result<Checked, No> {
     let machine = eravon_store::writer::machine_dir().map_err(No::store)?;
     let call = call_of(&machine, std::path::Path::new(&d.dir))?;
     match check(w, d, key, sole)? {
@@ -458,7 +462,7 @@ fn resend_only(w: &Wire, d: &Direct, key: &[u8; 32], sole: bool) -> Result<Check
     }
     let call = call.ok_or_else(|| No::new(E_NO_CALL, vec![d.last().to_string()]))?;
     let key = *key;
-    let sent = crate::send::direct(&|| Ok(key), &crate::send::Opts::default(), w, &d.from, &eravon_standard::call::Call { to: call.to, data: call.data }, &call.value).map_err(io)?;
+    let sent = crate::send::direct(&|| Ok(key), &crate::send::Opts::default(), w, crate::send::Sender { data, who: &d.from }, &eravon_standard::call::Call { to: call.to, data: call.data }, &call.value).map_err(io)?;
     Ok(match sent.receipt {
         Ok(Some(r)) => Checked::Done { tx: sent.tx_hash, block: r.block, status: r.status },
         _ => Checked::Pending(sent.tx_hash),
@@ -471,7 +475,7 @@ fn give_up_only(w: &Wire, d: &Direct, secret: &[u8; 32], sole: bool) -> Result<(
     }
     match eravon_watch::send::void_check(&d.from, &sw(w), d.last(), &d.at).map_err(|(n, why)| No::new(&n, vec![why]))? {
         eravon_watch::send::Voided::Void => void(std::path::Path::new(&d.dir), d, secret),
-        eravon_watch::send::Voided::Unused { .. } if unheld_all(w, &d.txs)? => void(std::path::Path::new(&d.dir), d, secret),
+        eravon_watch::send::Voided::Unused { .. } if nowhere(w, &d.txs)? => void(std::path::Path::new(&d.dir), d, secret),
         eravon_watch::send::Voided::Unused { done } => Err(No::new(eravon_watch::send::NOT_VOID, vec![d.last().to_string(), format!("{done} \u{2264} {}", d.at.nonce)])),
         eravon_watch::send::Voided::Held(said) => Err(No::new(eravon_watch::send::NOT_VOID, vec![d.last().to_string(), said])),
     }
@@ -497,7 +501,7 @@ pub fn follow(data: &str, me: &str, d: &Direct, now: Option<&str>) -> Result<(),
 }
 
 pub fn resend(data: &str, me: &str, w: &Wire, d: &Direct, key: &[u8; 32], sole: bool) -> Result<Checked, No> {
-    let got = resend_only(w, d, key, sole)?;
+    let got = resend_only(data, w, d, key, sole)?;
     let tx = match &got {
         Checked::Done { tx, .. } | Checked::Pending(tx) | Checked::Void(tx) | Checked::Lost(tx) => tx.clone(),
     };

@@ -19,6 +19,7 @@ pub struct PayIn<'a> {
     pub at: &'a dyn Fn(u8),
     pub taken: Option<&'a Taken>,
     pub back: Option<&'a str>,
+    pub ship: Option<eravon_cli::deskops::buyerpage::Ship>,
 }
 
 #[derive(Clone, Debug)]
@@ -62,17 +63,22 @@ pub struct Paid {
 pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
     crate::mark::mark(crate::mark::FEATURE);
     (i.at)(0);
-    let (c, p) = (i.c, i.p);
+    let c = &i.c.listed(i.p);
+    let i = &PayIn { c, ..*i };
+    let p = i.p;
     let n = i.candidate;
     let me = c.buyer.clone();
     let terms = p.terms_text.as_bytes();
     let again = again_of(i.taken, n, i.payout);
+    let paid_before = again.is_some_and(|t| may_have_paid(i.s.data(), &me, c.w.chain_id, t));
     let mut fresh: Option<eravon_cli::buyer::Pick> = None;
+    let mut trade = a1::chain::Trade::Begun;
     let (buyer_key, bumped, open_by, prev) = match again {
         Some(t) => (t.buyer_key.clone(), t.bumped, t.open_by, t.prev.clone()),
         None => {
             let open_by = eravon_cli::shared::open_by_at(p.order.expiry, p.order.open_window, c.now)?;
-            let prev = eravon_cli::buyer::series_prev(i.s.data(), &me, &me, p, &eravon_cli::buyer::live_on(&c.w, c.now))?;
+            let (new, prev) = eravon_cli::buyer::signing(&c.w, i.s.data(), &me, p, eravon_cli::buyer::series_prev(i.s.data(), &me, &me, p, &eravon_cli::buyer::live_on(&c.w, c.now)))?;
+            trade = new;
             let pick = eravon_cli::buyer::key_pick(i.s, &me, &c.w, p, n, i.payout, open_by, Some(c.now), &prev)?;
             eravon_cli::buyer::sign_gate(&c.w, i.listing, p, &pick.address, n as u64)?;
             let got = (pick.address.clone(), pick.bumped, pick.open_by, prev);
@@ -90,6 +96,9 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
         }
         let s = &t.signed;
         return Ok(Paid { buyer_key, bumped, instance: s.instance.clone(), case_id: s.case_id.clone(), sig: s.sig.clone(), id, stop: Stop::OpenMissed { pay_tx: String::new(), fault: late } });
+    }
+    if let Some(t) = again {
+        eravon_cli::buyer::order_payable(&c.w, i.s.data(), &me, p, &t.signed.instance, &prev)?;
     }
     let o = eravon_cli::shared::order_of(terms, n as u64, &buyer_key, i.payout, open_by, &prev)?;
     let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
@@ -121,20 +130,28 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
             let init = a1::call::Call { to: d.instance.clone(), data: a1::sol::INIT.selector().to_vec() };
             let mut legs: Vec<Leg<'_>> = transfer.iter().map(Leg::Call).collect();
             legs.extend(open_legs(deploy_call.as_ref(), opens.then_some(&init), open_work(seat.as_ref())));
-            let plan = eravon_cli::send::plan(&c.w, &me, &legs, &eravon_cli::send::Opts::default()).map_err(Fault::from)?;
-            pinned = Pinned::of(&plan, transfer.is_some(), deploy_call.is_some(), opens);
-            if let Err(f) = fees_afford(c, &plan) {
-                let f: Fault = f.into();
-                if eravon_cli::send::fee_gap(&f.detail).is_none() {
-                    return Err(f);
+            let calls: Vec<&a1::call::Call> = transfer.iter().chain(deploy_call.as_ref()).chain(opens.then_some(&init)).collect();
+            match eravon_cli::topup::planned(&c.w, &me, &calls, &|| eravon_cli::send::plan(&c.w, &me, &legs, &eravon_cli::send::Opts::default()), &|p| fees_afford(c, p)) {
+                Ok(plan) => pinned = Pinned::of(&plan, transfer.is_some(), deploy_call.is_some(), opens),
+                Err(f) => {
+                    let f: Fault = f.into();
+                    if eravon_cli::send::fee_gap(&f.detail).is_none() {
+                        return Err(f);
+                    }
+                    return unsigned(Stop::FeeShort(f));
                 }
-                return unsigned(Stop::FeeShort(f));
             }
         }
         ahead = Some((owe, bal));
     }
     let sd = match (again, &fresh) {
-        (Some(t), _) => t.signed.clone(),
+        (Some(t), _) => {
+            if let Some(ship) = i.ship {
+                let store = eravon_vault::store::open_write(i.s.data(), i.writer, c.now)?;
+                let _ = eravon_cli::deskops::buyerpage::keep_ship(&store, &me, &t.signed.case_id[2..18], ship, c.now);
+            }
+            t.signed.clone()
+        }
         (None, Some(pick)) => {
             let mut key = eravon_cli::buyer::signing_key(i.s, &me, pick)?;
             let seq = eravon_cli::buyer::pool_seq_on(&c.w, p, n as u64)?;
@@ -149,6 +166,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
                 seq,
                 open_by,
                 prev: &prev,
+                trade,
                 attachments: i.attachments,
             });
             for b in key.iter_mut() {
@@ -158,7 +176,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
             let sd = signed?;
             let decimals = a1::chain::erc20_decimals(&c.w.t, &c.w.table, &p.token);
             let store = eravon_vault::store::open_write(i.s.data(), i.writer, c.now)?;
-            eravon_cli::buyer::keep_order(&store, &me, &sd.case_id[2..18], &sd, decimals, c.now, i.back)?;
+            eravon_cli::buyer::keep_order(&store, &me, &sd.case_id[2..18], &sd, decimals, c.now, i.back, i.ship)?;
             drop(store);
             sd
         }
@@ -185,7 +203,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
         id: id.clone(),
         stop,
     };
-    let case = eravon_cli::buyer::case_at(&sw, &sd.instance)?;
+    let (case, left) = stands(&sw, &p.token, &p.order.amount, &sd, paid_before)?;
     if let eravon_cli::buyer::Case::Live(_) = case {
         return Ok(paid(Stop::Opened { pay_tx: String::new(), open_tx: String::new() }));
     }
@@ -197,16 +215,15 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
         eravon_cli::buyer::Gate::AwaitStage(..) => true,
         _ => false,
     };
-    let (owe, bal) = match ahead {
-        Some(x) => x,
-        None => owed(c, p, &sd.instance)?,
+    let (owe, bal) = match (ahead, left) {
+        (Some(x), _) => x,
+        (None, Some(owe)) => (owe, check::balance(c, &p.token)?),
+        (None, None) => owed(c, p, &sd.instance)?,
     };
     let sent = took.as_ref().map(|t| t.sent.clone()).unwrap_or_default();
     if !owe.is_zero() && !sent.is_empty() {
-        match eravon_chain::sending::receipt(&c.w.t, &c.w.table, &sent) {
-            Ok(None) => return Ok(paid(Stop::Unsure(Fault::new(UNCONFIRMED, format!("{sent} 还在路上,等它落定;不发第二笔"))))),
-            Ok(Some(r)) => eravon_cli::send::landed(&c.w, r.block),
-            Err(f) => return Ok(paid(Stop::Unsure(f.into()))),
+        if let Some(f) = unsettled_yet(&c.w, &sent) {
+            return Ok(paid(Stop::Unsure(f)));
         }
     }
     if let Some(g) = check::gap(&owe, &bal.have) {
@@ -231,7 +248,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
         match r {
             Ok(tx) => tx,
             Err(f) if eravon_cli::send::fee_gap(&f.detail).is_some() => return Ok(paid(Stop::FeeShort(f))),
-            Err(f) => match landed_after(c, p, &sd.instance, &f, head) {
+            Err(f) => match landed_after(&sw, i.s.data(), &me, p, &sd, &f, head) {
                 Landed::Yes => String::new(),
                 Landed::No => return Err(f),
                 Landed::Maybe => return Ok(paid(Stop::Unsure(f))),
@@ -254,6 +271,46 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
         Err(f) => return Ok(paid(missed(&sd.instance, &pay_tx, f))),
     };
     Ok(paid(Stop::Opened { pay_tx, open_tx }))
+}
+
+fn may_have_paid(data: &str, me: &str, chain: u64, t: &Taken) -> bool {
+    !t.sent.is_empty() || !eravon_cli::buyer::signed_here(data, me, &t.signed.instance) || sent_from_here(data, me, chain, &t.signed.instance)
+}
+
+fn sent_from_here(data: &str, me: &str, chain: u64, instance: &str) -> bool {
+    eravon_wallet::tx::list_on(data, me, chain).map_or(true, |rows| rows.iter().any(|t| t.went_to(instance)))
+}
+
+fn named(f: eravon_cli::fault::Fault) -> Fault {
+    match f {
+        eravon_cli::fault::Fault::Down { token, why, .. } => Fault::new(token, why),
+        f => f.into(),
+    }
+}
+
+fn stands(w: &eravon_watch::Wire<'_>, token: &str, amount: &k2::u256::U256, sd: &eravon_cli::buyer::Signed, paid_before: bool) -> R<(eravon_cli::buyer::Case, Option<k2::u256::U256>)> {
+    use eravon_cli::buyer::Case;
+    use eravon_watch::poll::Budget;
+    let case = a1::chain::CaseOf::Text(&sd.case_id);
+    if !paid_before {
+        return Ok((eravon_cli::buyer::case_at(w, &sd.instance, case)?, None));
+    }
+    Ok(match eravon_cli::buyer::budget_at(w, &sd.instance, token, case, amount).map_err(named)? {
+        Budget::Opened(phase) => (eravon_cli::buyer::case_of(phase), None),
+        Budget::Holds(_) => (Case::Unopened, Some(k2::u256::U256::ZERO)),
+        Budget::Lacks { have, .. } => (Case::Unopened, Some(amount.overflowing_sub(&have).0)),
+    })
+}
+
+fn unsettled_yet(w: &eravon_cli::shared::Wire, sent: &str) -> Option<Fault> {
+    match eravon_chain::sending::receipt(&w.t, &w.table, sent) {
+        Ok(None) => Some(Fault::new(UNCONFIRMED, format!("{sent} 还在路上,等它落定;不发第二笔"))),
+        Ok(Some(r)) => {
+            eravon_cli::send::landed(w, r.block);
+            None
+        }
+        Err(f) => Some(f.into()),
+    }
 }
 
 const UNCONFIRMED: &str = "E_V_UNCONFIRMED";
@@ -299,7 +356,8 @@ pub fn times(each: &k2::u256::U256, n: u64) -> k2::u256::U256 {
 }
 
 pub fn afford(i: &PayIn<'_>, n: u64) -> R<Afford> {
-    let (c, p) = (i.c, i.p);
+    let c = &i.c.listed(i.p);
+    let p = i.p;
     let me = c.buyer.clone();
     let open_by = eravon_cli::shared::open_by_at(p.order.expiry, p.order.open_window, c.now)?;
     let prev = eravon_cli::buyer::series_prev(i.s.data(), &me, &me, p, &eravon_cli::buyer::live_on(&c.w, c.now))?;
@@ -378,7 +436,7 @@ fn still_mine(have: &Offer, want: &Offer, open_by: u64, now: u64) -> bool {
 
 pub fn begun(c: &eravon_cli::deskops::paypage::PayChain, p: &k3::listing::Listing) -> bool {
     let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
-    unpaid_on(&sw, c.data, c.buyer, c.now, p).is_ok_and(|v| v.iter().any(|(_, at)| !at.is_zero()))
+    unpaid_on(&sw, c.data, c.buyer, c.now, p).is_ok_and(|v| v.iter().any(|(_, at)| at.cmp_u(&p.order.amount) != std::cmp::Ordering::Less))
 }
 
 pub fn unsettled(c: &Chain, p: &k3::listing::Listing) -> R<Vec<(Taken, bool)>> {
@@ -410,7 +468,7 @@ fn unpaid_on(w: &eravon_watch::Wire<'_>, data: &str, buyer: &str, now: u64, p: &
     found.sort_by(|a, b| b.open_by.cmp(&a.open_by));
     let mut out = Vec::new();
     for t in found {
-        if !matches!(eravon_cli::buyer::case_at(w, &t.signed.instance)?, eravon_cli::buyer::Case::Unopened) {
+        if !matches!(eravon_cli::buyer::case_at(w, &t.signed.instance, a1::chain::CaseOf::Text(&t.signed.case_id))?, eravon_cli::buyer::Case::Unopened) {
             continue;
         }
         let at = k2::u256::U256::from_be(&a1::chain::erc20_balance(w.t, w.table, &p.token, &t.signed.instance)?.value);
@@ -470,18 +528,29 @@ enum Landed {
     Maybe,
 }
 
-fn landed_after(c: &Chain, p: &k3::listing::Listing, instance: &str, f: &Fault, head: Option<u64>) -> Landed {
+fn landed_after(w: &eravon_watch::Wire<'_>, data: &str, me: &str, p: &k3::listing::Listing, sd: &eravon_cli::buyer::Signed, f: &Fault, head: Option<u64>) -> Landed {
+    let went_out = sent_from_here(data, me, w.chain_id, &sd.instance);
     let read = eravon_chain::action::within(Some(eravon_chain::action::fresh(None)), || {
         let unknown = f.token == UNCONFIRMED || f.detail.starts_with(eravon_chain::fault::Fault::Echo(String::new()).name());
         if let Some(h) = head.filter(|_| unknown) {
-            c.w.table.list.iter().for_each(|n| eravon_chain::action::landed(n, h.saturating_add(1)));
+            w.table.list.iter().for_each(|n| eravon_chain::action::landed(n, h.saturating_add(1)));
         }
-        a1::chain::erc20_balance(&c.w.t, &c.w.table, &p.token, instance)
-    })
-    .map(|b| k2::u256::U256::from_be(&b.value));
+        there(w, &p.token, &p.order.amount, sd, went_out)
+    });
     landed_of(read.as_ref().ok(), &p.order.amount, &f.token)
 }
 
+
+fn there(w: &eravon_watch::Wire<'_>, token: &str, amount: &k2::u256::U256, sd: &eravon_cli::buyer::Signed, went_out: bool) -> R<k2::u256::U256> {
+    use eravon_watch::poll::Budget;
+    if !went_out {
+        return Ok(k2::u256::U256::from_be(&a1::chain::erc20_balance(w.t, w.table, token, &sd.instance)?.value));
+    }
+    Ok(match eravon_cli::buyer::budget_at(w, &sd.instance, token, a1::chain::CaseOf::Text(&sd.case_id), amount).map_err(named)? {
+        Budget::Opened(_) => *amount,
+        Budget::Holds(have) | Budget::Lacks { have, .. } => have,
+    })
+}
 
 fn landed_of(at: Option<&k2::u256::U256>, amount: &k2::u256::U256, token: &str) -> Landed {
     match at {
@@ -534,6 +603,7 @@ fn deploy(i: &PayIn<'_>, buyer_key: &str, sig_buyer: &str, open_by: u64, prev: &
     let seq = eravon_cli::buyer::pool_seq_on(&c.w, p, n as u64)?;
     let opened = eravon_cli::seller::open_calls(&eravon_cli::seller::OpenIn {
         w: &c.w,
+        logic: &p.logic,
         o: &o,
         sig_seller: &sig_seller,
         sig_buyer: &sig_buyer,
@@ -684,13 +754,116 @@ mod afford_tests {
         (at, st)
     }
 
+    #[test]
+    fn a_transfer_one_node_alone_says_was_reverted_is_not_paid_again_and_one_two_nodes_say_it_of_is() {
+        let sent = format!("0x{}", "ab".repeat(32));
+        let giving = |status: u8| {
+            node_by(move |m, _| match m {
+                "eth_getTransactionReceipt" => Some(Ok(format!("{{\"blockNumber\":\"0x9\",\"gasUsed\":\"0x5208\",\"status\":\"0x{status}\"}}"))),
+                _ => None,
+            })
+            .0
+        };
+        let on = |nodes: &[&str]| {
+            let w = eravon_cli::shared::Wire { table: eravon_chain::endpoints::Table::new(31337, nodes.iter().map(|n| n.to_string()).collect()).expect("a table"), ..wire(nodes[0]) };
+            super::unsettled_yet(&w, &sent)
+        };
+        let (a, b, down) = (giving(0), giving(0), "http://127.0.0.1:9");
+        let one = on(&[&a, down]).expect("victim: a buyer who presses Pay again after one node is wrong about the first transfer, and pays twice");
+        assert_eq!(one.token, super::UNCONFIRMED);
+        assert!(one.detail.contains(&sent) && one.detail.contains(&a) && one.detail.contains(":9"), "which node says it, and which did not answer: {}", one.detail);
+        assert!(on(&[&a, &b]).is_none() && on(&[&a]).is_none(), "two nodes that say it, or the only one of the table: nothing moved, paying goes on");
+        assert!(on(&[&giving(1), down]).is_none(), "one that went through is settled by one node");
+    }
+
+    fn holding(at: u64) -> String {
+        node_by(move |m, _| match m {
+            "eth_call" => Some(Ok(format!("\"0x{at:064x}\""))),
+            _ => None,
+        })
+        .0
+    }
+
+    fn signed(instance: &str) -> eravon_cli::buyer::Signed {
+        eravon_cli::buyer::Signed { instance: instance.into(), case_id: format!("0x{}", "ab".repeat(32)), order_digest: String::new(), sig: String::new(), receipt: b"{}".to_vec(), pack: b"{}".to_vec() }
+    }
+
+    #[test]
+    fn an_order_that_may_be_paid_already_is_paid_again_only_when_two_nodes_say_it_is_not_and_a_first_payment_goes_by_one() {
+        use eravon_cli::buyer::Case;
+        const DOWN: &str = "http://127.0.0.1:9";
+        let sd = signed(INSTANCE);
+        let price = amount("1000");
+        let on = |nodes: &[&str]| eravon_cli::shared::Wire { table: eravon_chain::endpoints::Table::new(31337, nodes.iter().map(|n| n.to_string()).collect()).expect("a table"), ..wire(nodes[0]) };
+        let left = |nodes: &[&str], before: bool| {
+            let w = on(nodes);
+            super::stands(&eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: 31337, logic: "", registries: &[] }, TOKEN, &price, &sd, before).map_err(|f| (f.token, f.detail))
+        };
+        let there = |nodes: &[&str], went_out: bool| {
+            let w = on(nodes);
+            super::there(&eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: 31337, logic: "", registries: &[] }, TOKEN, &price, &sd, went_out).map_err(|f| f.token)
+        };
+        let (a, b, full) = (holding(0), holding(0), holding(1000));
+        let (token, detail) = left(&[&a, DOWN], true).expect_err("victim: a buyer who comes back to an order already paid and pays it again, one node behind saying its address is empty");
+        assert_eq!(token, "E_CHAIN_UNREAD");
+        assert!(detail.contains(":9") && detail.contains("没有两处同答"), "the node that did not answer is named: {detail}");
+        assert_eq!(left(&[&a, DOWN], false), Ok((Case::Unopened, None)), "victim: a buyer paying a new order for the first time, held past its opening time because one node does not answer");
+        for nodes in [&[a.as_str(), b.as_str()][..], &[a.as_str()][..]] {
+            assert_eq!(left(nodes, true), Ok((Case::Unopened, Some(price))), "two nodes that say it is empty, or the only one of the table: the rest is paid");
+        }
+        assert_eq!(left(&[&full, DOWN], true), Ok((Case::Unopened, Some(super::k2::u256::U256::ZERO))), "one node that shows the money is enough");
+        assert_eq!(left(&[&holding(400), &holding(400)], true), Ok((Case::Unopened, Some(amount("600")))));
+
+        assert_eq!(there(&[&a, DOWN], true), Err("E_CHAIN_UNREAD".to_string()), "victim: a buyer whose transfer went through and failed to be written down, told it did not arrive by one node that is behind, who pays again");
+        assert_eq!(super::landed_of(None, &price, "E_P7_KEEP"), super::Landed::Maybe);
+        assert_eq!((there(&[&a, DOWN], false), there(&[&a, &b], true), there(&[&a], true)), (Ok(amount("0")), Ok(amount("0")), Ok(amount("0"))), "nothing went out, or it is said by two, or by the only one");
+        assert_eq!(there(&[&full, DOWN], true), Ok(price));
+    }
+
+    #[test]
+    fn an_order_may_be_paid_already_when_a_payment_left_here_or_it_was_brought_from_elsewhere() {
+        use eravon_store::vault::Seat;
+        use eravon_vault::onboard;
+        const NOW: u64 = 1_790_000_000;
+        const OTHER: &str = "0x00000000000000000000000000000000000000d2";
+        let data = eravon_vault::testing::fresh();
+        let me = onboard::land(&data, onboard::Mode::First, Seat::Buyer, "主钥", false, onboard::Source::Words("test test test test test test test test test test test junk"), "48261537", None, None, NOW).expect("first run").address.to_ascii_lowercase();
+        let mut s = eravon_vault::session::Session::locked(&data);
+        s.unlock("48261537").expect("opens");
+        {
+            let st = eravon_vault::store::open_write(&data, "t", NOW).expect("writable");
+            eravon_cli::buyer::keep_order(&st, &me, "o1", &signed(INSTANCE), None, NOW, None, None).expect("signed here");
+            st.put(&me, eravon_store::record::Kind::OrderFile, "o2", &[("instance".to_string(), OTHER.to_string())], &[("pack.json".to_string(), b"{}".to_vec())], NOW).expect("brought here");
+        }
+        let may = |instance: &str, sent: &str| super::may_have_paid(&data, &me, 31337, &super::Taken { candidate: 0, payout: String::new(), buyer_key: String::new(), bumped: false, open_by: 10, prev: String::new(), signed: signed(instance), sent: sent.into() });
+        let hash = format!("0x{}", "ab".repeat(32));
+        assert!(!may(INSTANCE, ""), "signed here, and nothing was ever sent to it");
+        assert!(may(INSTANCE, &hash), "sent on this page");
+        assert!(may(OTHER, ""), "victim: a buyer who brings an order paid on another device here and pays it twice");
+        let mined = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let is = mined.clone();
+        let (at, _) = node_by(move |m, _| match m {
+            "eth_getBlockByNumber" => Some(Ok("{\"number\":\"0x20\",\"baseFeePerGas\":\"0x1\",\"timestamp\":\"0x6ab1a480\"}".into())),
+            "eth_getTransactionReceipt" if is.load(std::sync::atomic::Ordering::SeqCst) => Some(Ok("{\"blockNumber\":\"0x9\",\"effectiveGasPrice\":\"0x1\",\"gasUsed\":\"0x5208\",\"status\":\"0x0\"}".into())),
+            _ => None,
+        });
+        let w = wire(&at);
+        let k = eravon_wallet::tx::Keep { data: &data, writer: "t", owner: &me };
+        let transfer = super::a1::call::erc20_transfer(TOKEN, INSTANCE, &amount("1000").to_be()).expect("a transfer");
+        eravon_wallet::tx::keep(&k, &w, &me, &transfer, &hash, &eravon_wallet::tx::Tag::moving(eravon_wallet::tx::Kind::Pay, INSTANCE, TOKEN, "1000")).expect("written down");
+        assert!(may(INSTANCE, ""), "victim: a buyer who opens the page again after a payment that was slow to land, and pays twice");
+        mined.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(eravon_wallet::tx::fill(&k, &w).is_ok_and(|(n, _)| n == 1));
+        assert!(!may(INSTANCE, ""), "a payment the chain reverted moved nothing");
+    }
+
     type Went = Result<u64, eravon_cli::fault::Fault>;
 
     fn send(w: &eravon_cli::shared::Wire, st: &Arc<Mutex<Script>>, call: &super::a1::call::Call, o: &eravon_cli::send::Opts) -> Went {
         let who = eravon_cli::shared::address_of(&KEY).expect("an address");
         let mut gas = 0;
         let o = eravon_cli::send::Opts { wait: Some(0), ..o.clone() };
-        eravon_cli::send::deliver_key_landed(&|| Ok(KEY), &o, w, &who, call, "0", &mut |_, tx, b| {
+        eravon_cli::send::deliver_key_landed(&|| Ok(KEY), &o, w, eravon_cli::send::Sender { data: "/nowhere", who: &who }, call, "0", &mut |_, tx, b| {
             let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
             s.sent.push(tx.to_string());
             s.balance -= u128::from(b.gas_limit) * b.max_fee.parse::<u128>().expect("a fee");

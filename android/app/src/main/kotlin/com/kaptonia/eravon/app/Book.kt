@@ -69,6 +69,12 @@ fun AddrbookPage(host: Host, act: MainActivity) {
     }
     val book = s.obj("book") ?: JSONObject()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        TabStrip(listOf(w("ShipTabChain"), w(if (Words.lang == "zh") "ShipOne" else "ShipTab")), if (ui.ship.tab) 1 else 0) { ui.ship.tab = it == 1 }
+        Gap(8)
+        if (ui.ship.tab) {
+            ShipBook(host)
+            return@Column
+        }
         SearchPill(b.q, { b.q = it; host.step("book-list", "q" to it) }, w("BookSearchHint"))
         Gap(8)
         AddRow(w("BookAdd")) { b.open("add") }

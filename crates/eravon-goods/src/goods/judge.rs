@@ -307,7 +307,7 @@ pub fn terms_fees(c: &Ctx<'_>, w: &eravon_cands::wire::Wire, bytes: &[u8]) -> Re
         each.push((candidate, quote, offer, ready));
     }
     let (tt, tb) = (w.t.clone(), w.table.clone());
-    let priced = eravon_chain::read::side_by_side(each.iter().map(|(_, _, offer, ready)| (offer.clone(), ready.clone())).collect::<Vec<_>>(), move |(offer, ready)| ready.and_then(|b| eravon_standard::precheck::quoted(&tt, &tb, &offer, &b).map_err(|f| (f.name(), f.detail()))));
+    let priced = eravon_chain::read::side_by_side(each.iter().map(|(_, _, offer, ready)| (offer.clone(), ready.clone())).collect::<Vec<_>>(), move |(offer, ready)| ready.and_then(|b| eravon_standard::precheck::quoted(&tt, &tb, eravon_literals::constants::STANDARD_TABLE.logic, &offer, &b).map_err(|f| (f.name(), f.detail()))));
     Ok(each.into_iter().zip(priced).map(|((candidate, quote, offer, _), priced)| resolve::Fee { candidate, quote, token: offer.token.clone(), decimals, amount: offer.amount, priced }).collect())
 }
 

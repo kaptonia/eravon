@@ -199,10 +199,25 @@ pub struct StandardTable {
     pub shape: Shape,
 }
 
+pub const ANY_ADDED_CHAIN: u64 = 0;
+
+impl StandardTable {
+    pub fn stands_on(&self, chain_id: u64) -> bool {
+        self.chain_id == chain_id || (self.chain_id == ANY_ADDED_CHAIN && network_of(chain_id).is_none())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
     Current,
+    First,
     Trial,
+}
+
+impl Shape {
+    pub const fn reads_as_current(self) -> bool {
+        !matches!(self, Shape::Trial)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -230,10 +245,23 @@ pub const TRIAL_IDENTITY: PastIdentity = PastIdentity {
     board_code_hash: "0xac601fba7fc2b8f38d9116c746dd485944f06d5306c4ed6930321b82b6035353",
 };
 
+pub const FIRST_IDENTITY: PastIdentity = PastIdentity {
+    logic_initcode_hash: "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14",
+    panel_initcode_hash: "0x7a8e34943181637c413e9889d06e945dfd2ed5496eac89f445e9f099f401e864",
+    panel_code_hash: "0x91dc1b8a8092f9a24232897224f2cef9234c75b42e625d3b162092b49f5073d8",
+    verifier_initcode_hash: "0x1b71b7e340dd6e1882635ae2b80b0dd4726e604608169e90a40eb091291b1596",
+    verifier: "0x86e73507BB79c888C968Fe7eF733688957af18aF",
+    verifier_code_hash: "0x2bbc633e66fd4b81e7660302716aec28dc978145093b7cb3cd2f399ad1c4991d",
+    board_initcode_hash: "0x2fdb06cfcf689779f3148cee2bfb0662266ac99f7b9763e3df145e3408c457d7",
+    board: "0x62D4040839c4d4b9480f0Fb60028b257acEf6420",
+    board_code_hash: "0xac601fba7fc2b8f38d9116c746dd485944f06d5306c4ed6930321b82b6035353",
+};
+
 impl Shape {
     pub fn past_identity(self) -> Option<&'static PastIdentity> {
         match self {
             Shape::Current => None,
+            Shape::First => Some(&FIRST_IDENTITY),
             Shape::Trial => Some(&TRIAL_IDENTITY),
         }
     }
@@ -241,17 +269,47 @@ impl Shape {
 
 pub const STANDARD_TABLE: StandardTable = StandardTable {
     chain_id: 1,
-    logic: "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875",
-    proxy_code_hash: "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f",
+    logic: "0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80",
+    proxy_code_hash: "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519",
     laws: &[crate::literals::DOC_TERMS, crate::literals::DOC_LINK, crate::literals::DOC_DOSSIER],
     views: &["feeQuoted()"],
-    first_block: MAINNET_FIRST_BLOCK,
+    first_block: STANDARD_MAINNET_BLOCK,
     shape: Shape::Current,
 };
+
+pub const STANDARD_MAINNET_BLOCK: u64 = 26_717_660;
 
 pub const MAINNET_FIRST_BLOCK: u64 = 26_496_124;
 
 pub const SEPOLIA_FIRST_BLOCK: u64 = 12_010_682;
+
+pub const OP_SEPOLIA_FIRST_BLOCK: u64 = 52_436_774;
+
+pub const BASE_SEPOLIA_FIRST_BLOCK: u64 = 74_004_571;
+
+pub const OP_FIRST_BLOCK: u64 = 160_086_540;
+
+pub const BASE_FIRST_BLOCK: u64 = 70_877_459;
+
+const fn first_on(chain_id: u64, first_block: u64) -> StandardTable {
+    StandardTable {
+        chain_id,
+        logic: "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875",
+        proxy_code_hash: "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f",
+        laws: &[crate::literals::DOC_TERMS, crate::literals::DOC_LINK, crate::literals::DOC_DOSSIER],
+        views: &["feeQuoted()"],
+        first_block,
+        shape: Shape::First,
+    }
+}
+
+pub const FIRST_MAINNET: StandardTable = first_on(crate::factory::MAINNET.chain_id, MAINNET_FIRST_BLOCK);
+pub const FIRST_SEPOLIA: StandardTable = first_on(11_155_111, SEPOLIA_FIRST_BLOCK);
+pub const FIRST_OP_SEPOLIA: StandardTable = first_on(11_155_420, OP_SEPOLIA_FIRST_BLOCK);
+pub const FIRST_BASE_SEPOLIA: StandardTable = first_on(84_532, BASE_SEPOLIA_FIRST_BLOCK);
+pub const FIRST_OP: StandardTable = first_on(crate::factory::OP.chain_id, OP_FIRST_BLOCK);
+pub const FIRST_BASE: StandardTable = first_on(crate::factory::BASE.chain_id, BASE_FIRST_BLOCK);
+pub const FIRST_ADDED: StandardTable = first_on(ANY_ADDED_CHAIN, 0);
 
 pub const TRIAL_SEPOLIA: StandardTable = StandardTable {
     chain_id: 11_155_111,
@@ -315,7 +373,7 @@ pub const NETWORK_MAINNET: Network = Network {
     word: "set.chainMain",
     kind: PresetKind::of(crate::factory::MAINNET.kind),
     chain_id: crate::factory::MAINNET.chain_id,
-    past: &[],
+    past: &[FIRST_MAINNET],
     factory: crate::factory::MAINNET.nodes,
     registries: JUDGE_REGISTRIES,
     tokens: SETTLEMENT_TOKENS_MAINNET,
@@ -331,7 +389,7 @@ pub const NETWORK_SEPOLIA: Network = Network {
     word: "set.chainSepolia",
     kind: PresetKind::Test,
     chain_id: 11_155_111,
-    past: &[TRIAL_SEPOLIA],
+    past: &[FIRST_SEPOLIA, TRIAL_SEPOLIA],
     factory: &["https://sepolia.gateway.tenderly.co", "https://sepolia.drpc.org", "https://rpc.sepolia.ethpandaops.io"],
     registries: Slot::Fixed(JUDGE_REGISTRIES_SEPOLIA),
     tokens: SETTLEMENT_TOKENS_SEPOLIA,
@@ -351,7 +409,7 @@ pub const NETWORK_OP_SEPOLIA: Network = Network {
     word: "set.chainOpSepolia",
     kind: PresetKind::Test,
     chain_id: 11_155_420,
-    past: &[],
+    past: &[FIRST_OP_SEPOLIA],
     factory: &["https://sepolia.optimism.io", "https://optimism-sepolia.gateway.tenderly.co", "https://optimism-sepolia.drpc.org"],
     registries: Slot::Fixed(JUDGE_REGISTRIES_OP_SEPOLIA),
     tokens: SETTLEMENT_TOKENS_OP_SEPOLIA,
@@ -375,7 +433,7 @@ pub const NETWORK_BASE_SEPOLIA: Network = Network {
     word: "set.chainBaseSepolia",
     kind: PresetKind::Test,
     chain_id: 84_532,
-    past: &[],
+    past: &[FIRST_BASE_SEPOLIA],
     factory: &["https://sepolia.base.org", "https://base-sepolia.gateway.tenderly.co"],
     registries: Slot::Fixed(JUDGE_REGISTRIES_BASE_SEPOLIA),
     tokens: SETTLEMENT_TOKENS_BASE_SEPOLIA,
@@ -395,7 +453,7 @@ pub const NETWORK_OP: Network = Network {
     word: "set.chainOp",
     kind: PresetKind::of(crate::factory::OP.kind),
     chain_id: crate::factory::OP.chain_id,
-    past: &[],
+    past: &[FIRST_OP],
     factory: crate::factory::OP.nodes,
     registries: Slot::Fixed(JUDGE_REGISTRIES_OP),
     tokens: SETTLEMENT_TOKENS_OP,
@@ -411,7 +469,7 @@ pub const NETWORK_BASE: Network = Network {
     word: "set.chainBase",
     kind: PresetKind::of(crate::factory::BASE.kind),
     chain_id: crate::factory::BASE.chain_id,
-    past: &[],
+    past: &[FIRST_BASE],
     factory: crate::factory::BASE.nodes,
     registries: Slot::Fixed(JUDGE_REGISTRIES_BASE),
     tokens: SETTLEMENT_TOKENS_BASE,
@@ -870,7 +928,7 @@ pub fn preset_named(name: &str) -> Option<Network> {
 }
 
 pub fn past_rows(chain_id: u64) -> &'static [StandardTable] {
-    network_of(chain_id).map_or(&[], |n| n.past)
+    network_of(chain_id).map_or(&[FIRST_ADDED], |n| n.past)
 }
 
 static PAST_SWITCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -904,6 +962,14 @@ impl Generation {
     pub fn shape(&self) -> Shape {
         self.row().shape
     }
+
+    pub fn trial(&self) -> bool {
+        !self.shape().reads_as_current()
+    }
+}
+
+pub fn trial_logic(logic: &str) -> bool {
+    !shape_of_logic(logic).reads_as_current()
 }
 
 pub fn generation_among(logic: &str, chain_id: u64, past: &[StandardTable]) -> Option<Generation> {
@@ -911,7 +977,7 @@ pub fn generation_among(logic: &str, chain_id: u64, past: &[StandardTable]) -> O
     if logic.eq_ignore_ascii_case(STANDARD_TABLE.logic) {
         return Some(Generation::Current);
     }
-    past.iter().find(|r| r.chain_id == chain_id && logic.eq_ignore_ascii_case(r.logic)).copied().map(Generation::Past)
+    past.iter().find(|r| r.stands_on(chain_id) && logic.eq_ignore_ascii_case(r.logic)).copied().map(Generation::Past)
 }
 
 pub fn generation_of_logic(chain_id: u64, logic: &str) -> Option<Generation> {
@@ -940,7 +1006,7 @@ impl Facts {
 }
 
 pub const LOGIC_INITCODE_HASH: &str =
-    "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14";
+    "0xf53728c787f5f39858e5cfa3eac4e947cc42bad32d928569762549ab663e03e9";
 pub const PANEL_INITCODE_HASH: &str =
     "0x7a8e34943181637c413e9889d06e945dfd2ed5496eac89f445e9f099f401e864";
 pub const PANEL: &str = "0x4eD1d231cD27a84517F183f1455188713dbD06d1";
@@ -1324,13 +1390,13 @@ mod tests {
     }
 
     fn past_on(n: Network) -> StandardTable {
-        StandardTable { chain_id: n.chain_id, logic: "0x00000000000000000000000000000000000F1A57", first_block: 7, ..STANDARD_TABLE }
+        StandardTable { chain_id: n.chain_id, logic: "0x00000000000000000000000000000000000F1A57", first_block: 7, shape: Shape::First, ..STANDARD_TABLE }
     }
 
     #[test]
     fn one_current_row_and_past_rows_told_apart_by_logic() {
         for n in PRESETS {
-            assert!(n.past.iter().all(|p| !p.logic.eq_ignore_ascii_case(STANDARD_TABLE.logic) && p.shape != Shape::Current), "往代行不许是现行行");
+            assert!(n.past.iter().all(|p| !p.logic.eq_ignore_ascii_case(STANDARD_TABLE.logic) && p.shape != Shape::Current && p.shape.past_identity().is_some()), "往代行不许是现行行");
             assert!(n.past.iter().all(|p| p.chain_id == n.chain_id), "往代行同链");
         }
         for n in PRESETS {
@@ -1348,10 +1414,23 @@ mod tests {
         }
         assert!(matches!(generation_of_logic(NETWORK_SEPOLIA.chain_id, TRIAL_SEPOLIA.logic), Some(Generation::Past(r)) if r.shape == Shape::Trial));
         assert!(generation_of_logic(NETWORK_MAINNET.chain_id, TRIAL_SEPOLIA.logic).is_none());
-        assert!(generation_of_logic(31_337, TRIAL_SEPOLIA.logic).is_none(), "a chain the presets do not know has no past rows");
+        assert!(generation_of_logic(31_337, TRIAL_SEPOLIA.logic).is_none(), "the trial generation stood on Sepolia alone");
+        for n in PRESETS {
+            let rows: Vec<Shape> = n.past.iter().map(|r| r.shape).collect();
+            let want: &[Shape] = match n.chain_id {
+                42_161 => &[],
+                11_155_111 => &[Shape::First, Shape::Trial],
+                _ => &[Shape::First],
+            };
+            assert_eq!(rows, want, "{}: the generations that stood on it; victim: one whose open case is of a generation the chain's rows leave out", n.name);
+        }
+        assert!(matches!(generation_of_logic(31_337, FIRST_ADDED.logic), Some(Generation::Past(r)) if r.shape == Shape::First), "victim: one whose own added chain holds a case under the first generation");
+        assert!(generation_of_logic(42_161, FIRST_ADDED.logic).is_none(), "a preset chain's rows are its own, not an added chain's");
+        assert_eq!((shape_of_logic(FIRST_ADDED.logic), shape_of_logic(FIRST_OP.logic)), (Shape::First, Shape::First));
+        assert!(Shape::First.reads_as_current() && Shape::Current.reads_as_current() && !Shape::Trial.reads_as_current());
         assert_eq!(shape_of_logic(TRIAL_SEPOLIA.logic), Shape::Trial);
         assert_eq!(shape_of_logic(STANDARD_TABLE.logic), Shape::Current);
-        assert!(Shape::Trial.past_identity().is_some() && Shape::Current.past_identity().is_none());
+        assert!(Shape::Trial.past_identity().is_some() && Shape::First.past_identity().is_some() && Shape::Current.past_identity().is_none());
         assert!(Generation::Past(past_on(NETWORK_MAINNET)).is_past() && !Generation::Current.is_past());
         assert_eq!(Generation::Current.row().logic, STANDARD_TABLE.logic, "the current row is one constant on every chain");
     }
@@ -1396,7 +1475,7 @@ mod tests {
         assert_eq!((NETWORK_BASE.kind, NETWORK_ARBITRUM.kind), (PresetKind::Factory, PresetKind::Wallet));
         assert!(PRESETS.iter().filter(|n| !n.kind.trades()).all(|n| !n.guild_lane && n.registries.get().copied().unwrap_or(&[]).is_empty()), "a wallet chain carries no records and no lane");
         assert_eq!((trade_network_of(42_161).is_none(), trade_network_of(10).map(|n| n.chain_id), trade_network_of(8453).map(|n| n.chain_id)), (true, Some(10), Some(8453)));
-        assert!(network_of(31_337).is_none() && past_rows(31_337).is_empty());
+        assert!(network_of(31_337).is_none() && past_rows(31_337).iter().all(|r| r.stands_on(31_337) && r.first_block == 0));
         assert_eq!(CCTPS.iter().filter(|c| c.l1_blocks).map(|c| c.chain_id).collect::<Vec<_>>(), vec![42_161], "victim: a person claiming on Arbitrum whose message expiry is judged against Arbitrum's own block height and never seen as expired");
         let default = PRESETS.iter().filter(|n| n.name == default_network().name).count();
         assert_eq!(default, 1, "默认那一行在表里恰一行");
@@ -1411,14 +1490,14 @@ mod tests {
         let n = network_of(11_155_420).expect("OP Sepolia is a preset");
         assert_eq!((n.name, n.kind, n.chain_id, n.block_ms, n.guild_lane, n.native), ("op-sepolia", PresetKind::Test, 11_155_420, 2_000, true, NATIVE_SYMBOL));
         assert_eq!(n.factory, &["https://sepolia.optimism.io", "https://optimism-sepolia.gateway.tenderly.co", "https://optimism-sepolia.drpc.org"]);
-        assert!(n.past.is_empty(), "no trial generation was ever deployed on OP Sepolia");
+        assert!(n.past.iter().all(|r| r.shape != Shape::Trial), "no trial generation was ever deployed on OP Sepolia");
         let deployed: [(&str, u64); 6] = [
             (SUCCESSION_BOOK, 52_436_766),
             (JUDGE_REGISTRIES_MAINNET[0].address, 52_436_772),
             (VERIFIER, 52_436_774),
             (PANEL, 52_436_777),
             (BOARD, 52_436_780),
-            (STANDARD_TABLE.logic, 52_436_783),
+            (FIRST_OP_SEPOLIA.logic, 52_436_783),
         ];
         let earliest = deployed.iter().map(|(_, b)| *b).min().unwrap_or(0);
         assert_eq!((n.records_first_block, n.lowest_block()), (earliest, earliest), "victim: one whose OP Sepolia record is read from above the block the first contract landed in");
@@ -1484,7 +1563,7 @@ mod tests {
             (VERIFIER, 74_004_571),
             (PANEL, 74_004_580),
             (BOARD, 74_004_589),
-            (STANDARD_TABLE.logic, 74_004_600),
+            (FIRST_BASE_SEPOLIA.logic, 74_004_600),
         ];
         let earliest = deployed.iter().map(|(_, b)| *b).min().unwrap_or(0);
         assert_eq!((n.records_first_block, n.lowest_block()), (earliest, earliest), "victim: one whose Base Sepolia record is read from above the block the first contract landed in");
@@ -1505,13 +1584,24 @@ mod tests {
             (VERIFIER, 70_877_459),
             (PANEL, 70_877_497),
             (BOARD, 70_877_536),
-            (STANDARD_TABLE.logic, 70_877_549),
+            (FIRST_BASE.logic, 70_877_549),
         ];
         let earliest = deployed.iter().map(|(_, b)| *b).min().unwrap_or(0);
         assert!(base.records_first_block <= earliest && base.lowest_block() <= earliest, "victim: one whose Base record is read from above the block the first contract landed in");
         assert!(base.registry_from(judge_registry()).is_some_and(|b| b <= 70_877_419), "the registry scan starts no later than its deployment");
         assert!(base.tokens.iter().any(|t| t.symbol == SHEET_TOKEN), "the check's token cell is one of the row's tokens");
         assert!(trade_network_of(8453).is_some(), "Base trades");
+    }
+
+    #[test]
+    fn the_first_generations_rows_start_at_or_before_its_contracts_on_each_chain() {
+        let logic_at = [(1, 26_496_128), (11_155_111, 12_010_705), (11_155_420, 52_436_783), (84_532, 74_004_600), (10, 160_086_565), (8453, 70_877_549)];
+        let panel_at = [(1, 26_496_126), (11_155_111, 12_010_697), (11_155_420, 52_436_777), (84_532, 74_004_580), (10, 160_086_544), (8453, 70_877_497)];
+        for (chain, block) in logic_at.into_iter().chain(panel_at) {
+            let row = past_rows(chain).iter().find(|r| r.shape == Shape::First).expect("the chain carries the first generation");
+            assert!(row.first_block <= block, "{chain}: victim: one whose old case or panel record is read from above the block it landed in");
+            assert!(network_of(chain).is_some_and(|n| n.lowest_block() <= row.first_block), "{chain}");
+        }
     }
 
     #[test]
@@ -1527,7 +1617,7 @@ mod tests {
         let n = network_of(1).expect("Ethereum mainnet is a preset");
         assert_eq!(n.records_first_block, 26_387_027);
         assert_eq!(n.lowest_block(), 26_387_027);
-        let deployed: [(&str, u64); 4] = [(SUCCESSION_BOOK, 26_387_027), ("0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", 26_387_028), (JUDGE_REGISTRIES_MAINNET[0].address, 26_496_122), (STANDARD_TABLE.logic, 26_496_124)];
+        let deployed: [(&str, u64); 5] = [(SUCCESSION_BOOK, 26_387_027), ("0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", 26_387_028), (JUDGE_REGISTRIES_MAINNET[0].address, 26_496_122), (VERIFIER, 26_496_124), (FIRST_MAINNET.logic, 26_496_128)];
         let earliest = deployed.iter().map(|(_, b)| *b).min().unwrap_or(0);
         assert!(earliest > 0 && n.records_first_block == earliest && n.lowest_block() <= earliest, "mainnet is read from the block the succession book landed in, not block zero; the list holds the deployments this code names; victim: a mainnet user whose log index refuses an event read from before its first block");
         assert_eq!(n.registry_from(judge_registry()), Some(26_496_122));
@@ -1547,7 +1637,7 @@ mod tests {
             (VERIFIER, 160_086_540),
             (PANEL, 160_086_544),
             (BOARD, 160_086_552),
-            (STANDARD_TABLE.logic, 160_086_565),
+            (FIRST_OP.logic, 160_086_565),
         ];
         let earliest = deployed.iter().map(|(_, b)| *b).min().unwrap_or(0);
         assert!(op.records_first_block <= earliest && op.lowest_block() <= earliest, "no scan of OP starts above the first block anything of this product was deployed in");

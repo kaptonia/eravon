@@ -31,7 +31,7 @@ fn export(sh: &mut Shell, a: &Act) -> Said {
     let place = eravon_cli::deskops::terms::Place::Folder(dir);
     let got = eravon_watch::wire_parts(&data, &addr, chain)
         .map_err(|(n, d)| eravon_cli::fault::Fault::Down { layer: "A3", token: n, why: d })
-        .and_then(|(t, table)| eravon_cli::deskops::terms::export(&t, &table, &eravon_cli::deskops::terms::Asked::Order(instance.clone()), &place));
+        .and_then(|(t, table)| eravon_cli::deskops::terms::export(&t, &table, &eravon_scan::terms::declared(table.on), &eravon_cli::deskops::terms::Asked::Order(instance.clone()), &place));
     let t = |k: Key| crate::house::i18n::t(k);
     let said = match got {
         Ok(x) => {

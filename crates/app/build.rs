@@ -21,7 +21,7 @@ fn main() {
     let target = std::env::var("TARGET").expect("TARGET");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let notices = if std::env::var_os("CARGO_FEATURE_DESKTOP").is_some() {
-        eravon_pack::notices::make(&cargo, &workspace.join("Cargo.toml"), &target, &["app"], &[workspace.join("packaging/licences/BIP39-english-wordlist.txt")]).unwrap_or_else(|e| panic!("third-party notices: {e}"))
+        eravon_pack::notices::make(&cargo, &workspace.join("Cargo.toml"), &target, &["app"], &[workspace.join("packaging/licences/BIP39-english-wordlist.txt"), workspace.join("packaging/licences/Unicode-CLDR.txt")]).unwrap_or_else(|e| panic!("third-party notices: {e}"))
     } else {
         String::new()
     };

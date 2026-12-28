@@ -74,9 +74,20 @@ fn the_command_line_signs_a_consent_with_the_seats_own_key_and_refuses_the_payou
     let (again, out2) = consent("eravon-seller");
     assert_eq!((again, member(&out2, "consent")), (0, text.clone()), "the same text each time: one key, one root, one role");
 
-    let (code, out) = consent("payout");
-    assert_ne!(code, 0, "the payout address is no role to sign in: {out}");
-    assert!(out.contains("--role") && !out.contains("zikaron-consent:"), "{out}");
+    for role in ["payout", "eravon-buyer"] {
+        let (code, out) = consent(role);
+        assert_ne!(code, 0, "victim: a seller whose address joins an identity as a buyer: {role} {out}");
+        assert!(out.contains("--role") && !out.contains("zikaron-consent:"), "{out}");
+        assert_eq!(out.contains("buyer-face-consent"), role == "eravon-buyer", "the verb to use is named: {out}");
+    }
+    let (code, out) = b.run(&["seller-face-consent", "--data", &data, "--writer", "w", "--now", "2", "--passcode", PIN, "--address", &me, "--identity", ROOT]);
+    assert_eq!((code, member(&out, "consent"), member(&out, "role")), (0, text.clone(), "eravon-seller".to_string()), "the seat gives the role: {out}");
+    let (code, out) = b.run(&["buyer-face-consent", "--data", &data, "--writer", "w", "--now", "2", "--passcode", PIN, "--identity", ROOT]);
+    assert_eq!(code, 0, "{out}");
+    let c = eravon_glue::face::Consent::parse(&member(&out, "consent")).unwrap_or_else(|_| panic!("a consent text: {out}"));
+    assert!(c.holds() && c.role == "eravon-buyer" && !eravon::hexfmt::encode(&c.address).eq_ignore_ascii_case(&me), "the buyer seat signs as the buyer with its own key: {out}");
+    let (code, out) = b.run(&["buyer-face-consent", "--data", &data, "--writer", "w", "--now", "2", "--passcode", PIN, "--address", &me, "--identity", ROOT]);
+    assert!(code != 0 && !out.contains("zikaron-consent:"), "victim: a seller whose own address is signed in as a buyer: {out}");
 
     // SAFETY: this test binary runs this one test that touches the environment; nothing else reads it meanwhile.
     unsafe { std::env::set_var(eravon_os::HOME_VAR, &b.user) };

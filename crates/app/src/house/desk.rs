@@ -198,6 +198,7 @@ pub struct Desk {
     pub chain_homed: Option<Homed>,
     pub wiz_custom: bool,
     pub pending_url: VecDeque<String>,
+    pub url_after_draft: bool,
     pub web: Option<crate::house::web::Card>,
     pub web_consent: Option<crate::house::consent::Under>,
     pub receipt: Option<crate::house::receipt_link::Card>,
@@ -208,6 +209,13 @@ pub struct Desk {
     pub ahead_stage: Arc<std::sync::atomic::AtomicU64>,
     pub ahead_done: Arc<std::sync::atomic::AtomicU64>,
     pub ahead_tried: Vec<String>,
+    pub pressed: Option<crate::house::act::Act>,
+    pub topup: Option<crate::house::topup::Asking>,
+    pub topup_act: Option<(Kind, crate::house::act::Act)>,
+    pub topup_go: Option<crate::house::topup::Go>,
+    pub topup_done: Arc<std::sync::Mutex<Vec<crate::house::topup::Swapped>>>,
+    pub topup_seen: crate::house::topup::Seen,
+    pub topup_left: Arc<AtomicBool>,
     pub pay_halt: Arc<std::sync::atomic::AtomicBool>,
     pub pay_seen: Arc<std::sync::Mutex<Option<(u64, String, eravon_cli::deskops::paypage::Opened)>>>,
     pub chain_at: Arc<AtomicUsize>,
@@ -220,6 +228,7 @@ pub struct Desk {
     pub book_form: Option<crate::house::addrbook::Form>,
     pub book_bad: Option<(String, String, String)>,
     pub book_wrote: Option<(String, String)>,
+    pub ship: crate::house::shipto::Ui,
     pub link_paid: Option<Result<eravon_literals::json::Out, eravon_cli::fault::Fault>>,
     pub complaint: Option<crate::house::complaint::Form>,
     pub add_form: Option<(eravon_cands::table::Side, String, String)>,
@@ -279,6 +288,7 @@ pub struct Desk {
     pub bo_opening_chain: Option<u64>,
     pub bo_open_kind: Option<crate::task::Kind>,
     pub bo_open_owed: bool,
+    pub bo_let_go: Option<String>,
     pub bo_receipt_owed: Option<String>,
     pub focused: bool,
     pub watch_read: bool,
@@ -362,6 +372,7 @@ impl Default for Desk {
             chain_homed: None,
             wiz_custom: false,
             pending_url: VecDeque::new(),
+            url_after_draft: false,
             web: None,
             web_consent: None,
             receipt: None,
@@ -372,6 +383,13 @@ impl Default for Desk {
             ahead_stage: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             ahead_done: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             ahead_tried: Vec::new(),
+            pressed: None,
+            topup: None,
+            topup_act: None,
+            topup_go: None,
+            topup_done: Default::default(),
+            topup_seen: Default::default(),
+            topup_left: Default::default(),
             pay_halt: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             pay_seen: Arc::new(std::sync::Mutex::new(None)),
             chain_at: Arc::new(AtomicUsize::new(0)),
@@ -384,6 +402,7 @@ impl Default for Desk {
             book_form: None,
             book_bad: None,
             book_wrote: None,
+            ship: crate::house::shipto::Ui::default(),
             link_paid: None,
             complaint: None,
             add_form: None,
@@ -443,6 +462,7 @@ impl Default for Desk {
             bo_opening_chain: None,
             bo_open_kind: None,
             bo_open_owed: false,
+            bo_let_go: None,
             bo_receipt_owed: None,
             focused: true,
             watch_read: false,
@@ -511,6 +531,7 @@ impl Desk {
         self.wl_again.clear();
         self.wl_from = None;
         self.book_q.clear();
+        self.ship = crate::house::shipto::Ui::default();
         self.book_form = None;
         self.book_bad = None;
     }
@@ -666,7 +687,6 @@ pub fn wall_now() -> u64 {
 #[derive(Default)]
 pub struct Consent {
     pub identity: String,
-    pub role: Option<usize>,
     pub pin: crate::secret::Secret,
     pub text: Option<String>,
     pub trouble: Option<crate::fault::Fault>,

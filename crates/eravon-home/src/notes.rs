@@ -28,6 +28,8 @@ pub enum Kind {
     Identity,
     Claim,
     Overdue,
+    Gas,
+    Ship,
 }
 
 impl Kind {
@@ -52,6 +54,8 @@ impl Kind {
             Kind::Identity => "identity",
             Kind::Claim => "claim",
             Kind::Overdue => "overdue",
+            Kind::Gas => "gas",
+            Kind::Ship => "ship",
         }
     }
 
@@ -203,7 +207,7 @@ fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Res
             match o.state {
                 State::Ready => out.push(note(Kind::Arrived, &name, &r.instance, fill1(Key::HomeNoteArrived, &name), 0)),
                 State::PendingConsent => out.push(note(Kind::Arrived, &name, &r.instance, fill1(Key::HomeNoteArrivedConsent, &name), 0).waiting()),
-                State::DepositShort => out.push(note(Kind::Deposit, &name, &r.instance, format!("{name} · {}", eravon_vault::lang::t(Key::OrdersStateDepositShort)), 0)),
+                State::DepositShort => out.push(note(Kind::Deposit, &name, &r.instance, format!("{name} · {}", eravon_vault::lang::t(eravon_orders::status::deposit_says(&o.note).1)), 0)),
                 _ => {}
             }
             if !o.notice.is_empty() {

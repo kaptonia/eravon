@@ -3,14 +3,17 @@ pub mod auto;
 pub mod evidence;
 pub mod facts;
 pub mod held;
+pub mod hidden;
 pub mod listen;
 pub mod motion;
 pub mod page;
 pub mod ops;
 pub mod rows;
+pub mod ship;
+pub mod autoship;
 pub mod words;
 #[cfg(test)]
-mod bench;
+pub(crate) mod bench;
 #[cfg(test)]
 mod bench_live;
 #[cfg(test)]
@@ -25,6 +28,16 @@ mod door_live;
 mod door_told;
 #[cfg(test)]
 mod seat_live;
+#[cfg(test)]
+mod order_pages_live;
+#[cfg(test)]
+mod received_live;
+#[cfg(test)]
+mod nodes_live;
+#[cfg(test)]
+mod hidden_live;
+#[cfg(test)]
+mod ship_live;
 
 use eravon_casepost::letter::Case;
 use eravon_store::vault::Seat;
@@ -94,6 +107,27 @@ pub fn case_on_chain(data: &str, owner: &str, seat: Seat, instance: &str) -> Res
     }
 }
 
+pub fn seller_wrote(data: &str, owner: &str, instance: &str, seller: &str) -> bool {
+    type Seen = (String, u64, bool);
+    static LAST: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let (key, now) = (format!("{data}|{owner}|{instance}"), listen::generation());
+    if let Some((_, _, said)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, g, _)| *k == key && *g == now) {
+        return *said;
+    }
+    let said = (|| {
+        let Ok(Found::Here(c)) = case_known(data, owner, Seat::Buyer, instance) else { return false };
+        let f = facts::load_case(data, owner, Some(c.case.chain), instance);
+        let is_seller = |a: &str| a.eq_ignore_ascii_case(seller) || f.as_ref().is_some_and(|f| f.seat_of(a) == "seller");
+        use eravon_casepost::letter::{read, Line, Type};
+        ops::book_of(data, owner, &c).is_ok_and(|b| {
+            let pairs = hidden::pairs(data, owner, &b);
+            b.entries.iter().any(|e| !e.mine && e.line == Line::Group && is_seller(&e.from) && pairs.stand(&e.letter.id_hex()).is_none() && read(&e.letter).is_some_and(|l| matches!(l.kind, Type::Note | Type::File)))
+        })
+    })();
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, now, said));
+    said
+}
+
 pub fn case_ref(data: &str, owner: &str, seat: Seat, instance: &str) -> Result<ops::CaseRef, String> {
     match case_known(data, owner, seat, instance)? {
         Found::Here(c) => Ok(c),
@@ -108,20 +142,29 @@ mod rotated_tests {
     const PHRASE: &str = "test test test test test test test test test test test junk";
     const PIN: &str = "48261537";
     const NOW: u64 = 1_765_000_000;
-    const INST: &str = "0x00000000000000000000000000000000000000aa";
     const BUYER: &str = "0x00000000000000000000000000000000000000b1";
     const STRANGER: &str = "0x00000000000000000000000000000000000000c3";
-    const OTHER: &str = "0x00000000000000000000000000000000000000ab";
-    const BOUGHT: &str = "0x00000000000000000000000000000000000000ac";
+
+    const INST: u8 = 7;
+    const OTHER: u8 = 8;
+    const BOUGHT: u8 = 9;
+
+    fn venue(case: u8) -> String {
+        eravon_standard::chain::instance_at(eravon_literals::constants::STANDARD_TABLE.logic, &[case; 32]).to_ascii_lowercase()
+    }
+
+    fn id(case: u8) -> String {
+        format!("0x{}", format!("{case:02x}").repeat(32))
+    }
 
     fn facts(seller: &str) -> super::facts::CaseFacts {
         super::facts::CaseFacts {
             chain: 31337,
-            venue: INST.into(),
-            case_id: format!("0x{}", "07".repeat(32)),
+            venue: venue(INST),
+            case_id: id(INST),
             roles: String::new(),
             parties: vec![seller.to_string(), BUYER.into()],
-            seats: Vec::new(), accepted: 0,
+            seats: Vec::new(),
             current: vec![(seller.to_string(), seller.to_string()), (BUYER.into(), BUYER.into())],
             phase: 1,
             events: Vec::new(),
@@ -140,28 +183,28 @@ mod rotated_tests {
         super::facts::keep_case(&data, &seller, &facts(&seller)).expect("the case read before the rotation");
         let role = |k: &str, seat: Seat| eravon_vault::records::seat_of(k).expect("the row").0.current(eravon_vault::vault::role_of(seat)).expect("the seat's key in office").hex().to_ascii_lowercase();
         let buyer = role(&seller, Seat::Buyer);
-        let bought = super::facts::CaseFacts { venue: BOUGHT.into(), parties: vec![STRANGER.into(), buyer.clone()], current: vec![(STRANGER.into(), STRANGER.into()), (buyer.clone(), buyer.clone())], ..facts(&seller) };
+        let bought = super::facts::CaseFacts { venue: venue(BOUGHT), case_id: id(BOUGHT), parties: vec![STRANGER.into(), buyer.clone()], current: vec![(STRANGER.into(), STRANGER.into()), (buyer.clone(), buyer.clone())], ..facts(&seller) };
         super::facts::keep_case(&data, &buyer, &bought).expect("the buyer's case read before the rotation");
         let (new, _) = eravon_vault::accounts::next_words(&s, &seller).expect("a new key");
         eravon_vault::accounts::hand_over(&data, &new).expect("handed over");
         let carried = eravon_vault::store::read_identity(&data, &seller).unwrap_or_default();
         eravon_vault::store::change_identity(&data, &new, |t| t.take_over(&seller, &carried)).expect("the record taken over");
         assert_eq!(eravon_vault::store::archive_of(&data, &new).expect("homes"), vec![new.to_ascii_lowercase()], "one home: the same case record is read under the new key");
-        match super::case_known(&data, &new, Seat::Seller, INST) {
-            Ok(super::Found::Here(c)) => assert!(c.case.venue.eq_ignore_ascii_case(INST)),
+        match super::case_known(&data, &new, Seat::Seller, &venue(INST)) {
+            Ok(super::Found::Here(c)) => assert!(c.case.venue.eq_ignore_ascii_case(&venue(INST))),
             Ok(super::Found::NotYet) => panic!("the case kept on disk is found"),
             Err(e) => panic!("victim: a seller who rotated the key in the same home and is refused every message verb on an order the old key opened: {e}"),
         }
         let new_buyer = role(&new, Seat::Buyer);
         assert_ne!(new_buyer, buyer, "the buyer seat handed on with the row");
-        match super::case_known(&data, &new_buyer, Seat::Buyer, BOUGHT) {
-            Ok(super::Found::Here(c)) => assert!(c.case.venue.eq_ignore_ascii_case(BOUGHT)),
+        match super::case_known(&data, &new_buyer, Seat::Buyer, &venue(BOUGHT)) {
+            Ok(super::Found::Here(c)) => assert!(c.case.venue.eq_ignore_ascii_case(&venue(BOUGHT))),
             Ok(super::Found::NotYet) => panic!("the buyer's case kept on disk is found"),
             Err(e) => panic!("victim: a buyer whose seat handed on in the same home and is refused every message verb on an order the old key paid: {e}"),
         }
-        let theirs = super::facts::CaseFacts { venue: OTHER.into(), parties: vec![STRANGER.into(), BUYER.into()], current: vec![(STRANGER.into(), STRANGER.into())], ..facts(&seller) };
+        let theirs = super::facts::CaseFacts { venue: venue(OTHER), case_id: id(OTHER), parties: vec![STRANGER.into(), BUYER.into()], current: vec![(STRANGER.into(), STRANGER.into())], ..facts(&seller) };
         super::facts::keep_case(&data, &new, &theirs).expect("an order of another home kept here");
-        let refused = super::case_known(&data, &new, Seat::Seller, OTHER).err().expect("refused");
+        let refused = super::case_known(&data, &new, Seat::Seller, &venue(OTHER)).err().expect("refused");
         assert!(refused.starts_with(super::facts::E_NO_CASE), "a key of no party is still refused by name: {refused}");
     }
 }

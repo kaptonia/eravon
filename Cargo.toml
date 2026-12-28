@@ -29,6 +29,7 @@ members = [
     "crates/eravon-send",
     "crates/eravon-together",
     "crates/eravon-addrbook",
+    "crates/eravon-shipto",
     "crates/eravon-ethbridge",
     "crates/eravon-ui",
     "crates/eravon-payways",

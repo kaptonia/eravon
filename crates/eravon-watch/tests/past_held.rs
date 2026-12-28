@@ -142,10 +142,12 @@ fn the_round_holds_a_past_order_by_the_one_gate() {
     assert!(!past_held(&data, &me, &current), "on: a current order is not held");
     k7::set_past_switch(false);
 
-    assert!(k7::past_rows(1).is_empty(), "mainnet carries no past row");
+    assert!(k7::past_rows(1).iter().all(|r| r.shape != k7::Shape::Trial), "mainnet never carried the trial generation");
     let on_main = keep("on-main", &[(order::part_listing(), listing_on(1, k7::TRIAL_SEPOLIA.logic))]);
     k7::set_past_switch(false);
-    assert!(!past_held(&data, &me, &on_main), "no past row on the order's chain: nothing is a past order");
+    assert!(!past_held(&data, &me, &on_main), "the trial row is not of the order's chain: nothing is a past order");
+    let first = keep("first", &[(order::part_listing(), listing_on(1, k7::FIRST_MAINNET.logic))]);
+    assert!(!past_held(&data, &me, &first), "victim: a seller whose paid order on the last formal contract is never opened, waiting on a switch about another contract");
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(format!("{data}-machine")).ok();
 }

@@ -4,7 +4,7 @@ pub(super) use tests::FLAG;
 
 #[cfg(test)]
 mod tests {
-    use super::super::bench::{alone, kinds, Bench, INSTANCE, NOW};
+    use super::super::bench::{alone, kinds, Bench, case_at, NOW};
     use eravon_casepost::host::Host;
     use super::super::ops;
     use eravon_casepost::letter::{Line, Type};
@@ -106,9 +106,9 @@ mod tests {
         std::fs::write(drop.join(super::super::evidence::packed_name(0, "合同.pdf")), b"%PDF the contract").expect("a file");
         std::fs::write(drop.join("transcript.html"), b"<html>messages</html>").expect("the transcript");
         let (items, origins) = eravon_dispute::evidence::items("", None, None, Some(&drop.display().to_string())).expect("the dropped files");
-        let ev = eravon_dispute::evidence::sheet_for(items, origins, &b.me, INSTANCE, &format!("0x{:0>64}", "7"), 1, &format!("0x{}", "ee".repeat(20)), None).expect("a manifest");
+        let ev = eravon_dispute::evidence::sheet_for(items, origins, &b.me, case_at(), &format!("0x{:0>64}", "7"), 1, &format!("0x{}", "ee".repeat(20)), None).expect("a manifest");
         let held = eravon_dispute::seal::held(&ev.origins, &ev.bytes).expect("the originals read");
-        let s = eravon_dispute::outbox::submit(&b.data, crate::house::seam::WRITER, NOW, &b.me, INSTANCE, 1, "0x7", &held, Some(&[b.pick()])).expect("the evidence is staged");
+        let s = eravon_dispute::outbox::submit(&b.data, crate::house::seam::WRITER, NOW, &b.me, case_at(), 1, "0x7", &held, Some(&[b.pick()])).expect("the evidence is staged");
         eravon_dispute::outbox::counted(&b.data, crate::house::seam::WRITER, NOW, &b.me, &s.id, 2).expect("the messages are counted");
         let manifest = eravon_casepost::hexs::prefixed(&ev.manifest);
         let first = b.evidence_rows();
@@ -168,16 +168,16 @@ mod tests {
         let marks = super::super::page::seat_marks(&[("Seated", std::slice::from_ref(&old)), ("Committed", &["0x01".to_string(), "0xbb".to_string()]), ("Seated", std::slice::from_ref(&new))]);
         assert_eq!(marks, vec![("judgeOn", old.clone()), ("evidenceIn", "0xbb".to_string()), ("judgeSwap", new.clone())], "victim: a party who never learns the judge changed");
         let case = super::super::bench::case();
-        let reading = eravon_casepost::member::Reading { case: case.clone(), roles: "buyer,seller".into(), parties: vec!["0x00000000000000000000000000000000000000b1".into(), "0x00000000000000000000000000000000000000b2".into()], seats: vec![eravon_casepost::member::SeatRead { judge: new.clone(), state: eravon_casepost::member::SEATED }], current: vec![] };
+        let reading = eravon_casepost::member::Reading { case: case.clone(), roles: "buyer,seller".into(), parties: vec!["0x00000000000000000000000000000000000000b1".into(), "0x00000000000000000000000000000000000000b2".into()], seats: vec![eravon_casepost::member::SeatRead { judge: new.clone(), state: eravon_casepost::member::SEATED, accepted: 1 }], current: vec![] };
         let members = reading.members().expect("members");
         let me = "0x00000000000000000000000000000000000000b1";
-        let mut book = super::super::keep::fresh(me, &case, "buyer", INSTANCE);
+        let mut book = super::super::keep::fresh(me, &case, "buyer", case_at());
         let mut d = eravon_casepost::letter::Draft::new(&case, &Line::Group, Type::Note);
         d.content = "原判官的话".into();
         let ev = eravon_casepost::event::Event { id: [9; 32], pubkey: [3; 32], created_at: NOW, kind: eravon_casepost::KIND_LETTER, tags: d.tags(), content: d.content.clone(), sig: [0; 64] };
         book.push(Line::Group, ev, Vec::new(), &old, false, NOW, 0);
         let judges = vec![old.clone(), new.clone()];
-        let shown = super::super::rows::Shown { me, book: &book, members: Some(&members), labels: &Default::default(), live: false, pulled_at: None, outbox: &[], judges: &judges };
+        let shown = super::super::rows::Shown { me, book: &book, members: Some(&members), labels: &Default::default(), live: false, pulled_at: None, outbox: &[], judges: &judges, pairs: &Default::default() };
         let list = shown.list(&Line::Group, 0, 200, false, None);
         let from = super::super::rows::get(&super::super::rows::list(&list, "messages")[0], "from").cloned().expect("a sender");
         assert!(super::super::rows::flag(&from, "former"), "victim: a party reading old letters as if the judge who left still sat");
@@ -190,7 +190,7 @@ mod tests {
             return;
         }
         let b = Bench::new("takeover");
-        let c = super::super::ops::CaseRef { case: super::super::bench::case(), title: INSTANCE.into(), seat: eravon_store::vault::Seat::Buyer };
+        let c = super::super::ops::CaseRef { case: super::super::bench::case(), title: case_at().into(), seat: eravon_store::vault::Seat::Buyer };
         let kept = |text: &str| ops::book_of(&b.data, &b.me, &c).is_ok_and(|bk| text_of(&bk, text));
         let heard_within = |text: &str, secs: u64| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(secs);
@@ -202,7 +202,7 @@ mod tests {
             }
             kept(text)
         };
-        let facts = super::super::facts::CaseFacts { chain: 1, venue: INSTANCE.to_string(), case_id: super::super::bench::case().case_id.clone(), roles: "buyer,seller".into(), parties: b.chain.parties.borrow().clone(), seats: vec![(b.chain.judge.clone(), 0)], accepted: 0, current: Vec::new(), phase: 2, events: Vec::new(), block: 1, read: u64::MAX, ev_read: u64::MAX };
+        let facts = super::super::facts::CaseFacts { chain: 1, venue: case_at().to_string(), case_id: super::super::bench::case().case_id.clone(), roles: "buyer,seller".into(), parties: b.chain.parties.borrow().clone(), seats: vec![eravon_casepost::member::SeatRead { judge: b.chain.judge.clone(), state: 0, accepted: 0 }], current: Vec::new(), phase: 2, events: Vec::new(), block: 1, read: u64::MAX, ev_read: u64::MAX };
         super::super::facts::keep_case(&b.data, &b.me, &facts).expect("the facts are kept");
         let mut first = super::super::listen::Listener::start(b.session.fork().expect("a fork"), b.data.clone(), std::sync::Arc::new(|| NOW)).expect("the listener starts");
         post::send(&b.seller, &b.seller.me, &b.seller.case(), "all", "接手之前已在线上", None).expect("the other party sends");
@@ -228,7 +228,7 @@ mod tests {
     fn a_transcript_names_each_member_by_the_seat_word_of_its_language() {
         let case = super::super::bench::case();
         let judge = "0x00000000000000000000000000000000000000d2";
-        let reading = eravon_casepost::member::Reading { case, roles: "buyer,seller".into(), parties: vec!["0x00000000000000000000000000000000000000b1".into(), "0x00000000000000000000000000000000000000b2".into()], seats: vec![eravon_casepost::member::SeatRead { judge: judge.into(), state: eravon_casepost::member::SEATED }], current: vec![] };
+        let reading = eravon_casepost::member::Reading { case, roles: "buyer,seller".into(), parties: vec!["0x00000000000000000000000000000000000000b1".into(), "0x00000000000000000000000000000000000000b2".into()], seats: vec![eravon_casepost::member::SeatRead { judge: judge.into(), state: eravon_casepost::member::SEATED, accepted: 1 }], current: vec![] };
         let members = reading.members().expect("members");
         let roles = |lang| super::super::evidence::people_of(&members, lang).into_iter().map(|p| p.role).collect::<Vec<_>>();
         assert_eq!(roles(crate::house::i18n::Lang::Zh), vec!["买家", "卖家", "判官"], "victim: a judge handed a Chinese transcript whose speakers are named buyer, seller and judge in English");
@@ -239,13 +239,13 @@ mod tests {
     fn a_company_seat_is_answered_as_company_on_its_case() {
         let case = super::super::bench::case();
         let me = "0x00000000000000000000000000000000000000b1";
-        let book = super::super::keep::fresh(me, &case, "seller", INSTANCE);
+        let book = super::super::keep::fresh(me, &case, "seller", case_at());
         let company = "0x00000000000000000000000000000000000000c0";
         let judge = "0x00000000000000000000000000000000000000d2";
-        let reading = eravon_casepost::member::Reading { case: case.clone(), roles: "buyer,seller".into(), parties: vec!["0x00000000000000000000000000000000000000b2".into(), company.into()], seats: vec![eravon_casepost::member::SeatRead { judge: judge.into(), state: eravon_casepost::member::SEATED }], current: vec![] };
+        let reading = eravon_casepost::member::Reading { case: case.clone(), roles: "buyer,seller".into(), parties: vec!["0x00000000000000000000000000000000000000b2".into(), company.into()], seats: vec![eravon_casepost::member::SeatRead { judge: judge.into(), state: eravon_casepost::member::SEATED, accepted: 1 }], current: vec![] };
         let members = reading.members().expect("members");
-        let shown = super::super::rows::Shown { me, book: &book, members: Some(&members), labels: &Default::default(), live: false, pulled_at: None, outbox: &[], judges: &[] };
-        let out = shown.lines(&[Line::Group], &[], true, true, true);
+        let shown = super::super::rows::Shown { me, book: &book, members: Some(&members), labels: &Default::default(), live: false, pulled_at: None, outbox: &[], judges: &[], pairs: &Default::default() };
+        let out = shown.lines(&[Line::Group], &[], true, true, true, Default::default());
         assert!(super::super::rows::flag(&out, "company"), "victim: a company seat offered a messaging key it does not have");
         let rows = super::super::rows::list(&out, "members");
         let mine = rows.iter().find(|m| super::super::rows::flag(m, "me")).cloned().expect("this seat");
@@ -293,12 +293,12 @@ mod tests {
         let judge = b.judge();
         let jkey = judge.setup(true).expect("the judge sets up").member("key").and_then(|v| v.str()).expect("the judge's messaging key").to_string();
         let judge_at = b.chain.judge.clone();
-        let facts = super::super::facts::CaseFacts { chain: 1, venue: INSTANCE.to_string(), case_id: super::super::bench::case().case_id.clone(), roles: "buyer,seller".into(), parties: b.chain.parties.borrow().clone(), seats: vec![(judge_at.clone(), 0)], accepted: 0, current: Vec::new(), phase: 2, events: Vec::new(), block: 1, read: u64::MAX, ev_read: u64::MAX };
+        let facts = super::super::facts::CaseFacts { chain: 1, venue: case_at().to_string(), case_id: super::super::bench::case().case_id.clone(), roles: "buyer,seller".into(), parties: b.chain.parties.borrow().clone(), seats: vec![eravon_casepost::member::SeatRead { judge: judge_at.clone(), state: 0, accepted: 0 }], current: Vec::new(), phase: 2, events: Vec::new(), block: 1, read: u64::MAX, ev_read: u64::MAX };
         super::super::facts::keep_case(&b.data, &b.me, &facts).expect("the facts are kept");
         let in_office = |k: &str| super::super::facts::keep_key(&b.data, &b.me, &super::super::facts::SeatKey { chain: 1, current: k.to_string(), block: 1, read: u64::MAX }).expect("the key in office is kept");
         in_office(&b.me);
         let x = ops::Sending { s: &b.session, data: &b.data, me: &b.me, now: NOW, inline: false };
-        let c = ops::CaseRef { case: super::super::bench::case(), title: INSTANCE.into(), seat: eravon_store::vault::Seat::Buyer };
+        let c = ops::CaseRef { case: super::super::bench::case(), title: case_at().into(), seat: eravon_store::vault::Seat::Buyer };
         let code = |r: Result<ops::Out, String>| r.err().map(|e| e.split_once(':').map_or(e.clone(), |(n, _)| n.to_string()));
         let resent = |only: Option<&str>| ops::resend(&x, &c, &id_of(&b), only).and_then(|r| r.undone.map_or(Ok(r.sent.out()), Err));
         b.refusing(&[jkey.clone(), b.seller_key()]);
@@ -341,11 +341,11 @@ mod tests {
         let here = b.here();
         assert!(post::publish(&here, &added, &here.set().expect("set up here"), true).iter().all(|(_, ok)| *ok), "the new key publishes its binding");
         *b.chain.parties.borrow_mut() = vec![added.clone(), super::super::bench::address(&super::super::bench::SELLER)];
-        let facts = super::super::facts::CaseFacts { chain: 1, venue: INSTANCE.to_string(), case_id: super::super::bench::case().case_id.clone(), roles: "buyer,seller".into(), parties: b.chain.parties.borrow().clone(), seats: vec![(b.chain.judge.clone(), 0)], accepted: 0, current: Vec::new(), phase: 2, events: Vec::new(), block: 1, read: u64::MAX, ev_read: u64::MAX };
+        let facts = super::super::facts::CaseFacts { chain: 1, venue: case_at().to_string(), case_id: super::super::bench::case().case_id.clone(), roles: "buyer,seller".into(), parties: b.chain.parties.borrow().clone(), seats: vec![eravon_casepost::member::SeatRead { judge: b.chain.judge.clone(), state: 0, accepted: 0 }], current: Vec::new(), phase: 2, events: Vec::new(), block: 1, read: u64::MAX, ev_read: u64::MAX };
         super::super::facts::keep_case(&b.data, &added, &facts).expect("the facts are kept");
         std::thread::sleep(super::super::listen::KEYS_EVERY + std::time::Duration::from_millis(500));
         post::send(&b.seller, &b.seller.me, &b.seller.case(), "all", "给新钥的一句", None).expect("the other party sends");
-        let c = super::super::ops::CaseRef { case: super::super::bench::case(), title: INSTANCE.into(), seat: eravon_store::vault::Seat::Buyer };
+        let c = super::super::ops::CaseRef { case: super::super::bench::case(), title: case_at().into(), seat: eravon_store::vault::Seat::Buyer };
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut heard = false;
         while std::time::Instant::now() < until && !heard {
@@ -374,11 +374,11 @@ mod tests {
         };
         eravon_vault::accounts::switch(&b.data, eravon_store::vault::Seat::Buyer, &added).expect("the key is this seat's key in office");
         *b.chain.parties.borrow_mut() = vec![added.clone(), super::super::bench::address(&super::super::bench::SELLER)];
-        let facts = super::super::facts::CaseFacts { chain: 1, venue: INSTANCE.to_string(), case_id: super::super::bench::case().case_id.clone(), roles: "buyer,seller".into(), parties: b.chain.parties.borrow().clone(), seats: vec![(b.chain.judge.clone(), 0)], accepted: 0, current: Vec::new(), phase: 2, events: Vec::new(), block: 1, read: u64::MAX, ev_read: u64::MAX };
+        let facts = super::super::facts::CaseFacts { chain: 1, venue: case_at().to_string(), case_id: super::super::bench::case().case_id.clone(), roles: "buyer,seller".into(), parties: b.chain.parties.borrow().clone(), seats: vec![eravon_casepost::member::SeatRead { judge: b.chain.judge.clone(), state: 0, accepted: 0 }], current: Vec::new(), phase: 2, events: Vec::new(), block: 1, read: u64::MAX, ev_read: u64::MAX };
         super::super::facts::keep_case(&b.data, &added, &facts).expect("the facts are kept");
         super::super::facts::keep_key(&b.data, &added, &super::super::facts::SeatKey { chain: 1, current: added.clone(), block: 1, read: u64::MAX }).expect("the key in office is kept");
         let x = ops::Sending { s: &b.session, data: &b.data, me: &added, now: NOW, inline: false };
-        let c = ops::CaseRef { case: super::super::bench::case(), title: INSTANCE.into(), seat: eravon_store::vault::Seat::Buyer };
+        let c = ops::CaseRef { case: super::super::bench::case(), title: case_at().into(), seat: eravon_store::vault::Seat::Buyer };
         let out = ops::send(&x, &c, "all", "换钥之后的头一句", None).expect("the key in office sends");
         let row = out.to.iter().find(|d| d.address.eq_ignore_ascii_case(&b.seller.me)).expect("the seller is a recipient");
         assert_eq!(row.state, "delivered", "{:?}", out.to);

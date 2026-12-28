@@ -10,7 +10,8 @@ const HEAD: u64 = 500;
 #[derive(Clone)]
 struct Chain {
     logs: Vec<String>,
-    standard: Vec<String>,
+    proxies: Vec<(String, &'static str)>,
+    coded: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl Chain {
@@ -28,10 +29,10 @@ impl Chain {
             "eth_blockNumber" => format!("\"0x{HEAD:x}\""),
             "eth_getCode" => {
                 let addr = params[0].as_str().expect("地址").to_ascii_lowercase();
-                if self.standard.contains(&addr) {
-                    format!("\"{}\"", eravon_standard::order::hex_of(&eravon_terms::derive::runtime(k7::STANDARD_TABLE.logic)))
-                } else {
-                    "\"0x6000600055\"".into()
+                self.coded.lock().unwrap().push(addr.clone());
+                match self.proxies.iter().find(|(a, _)| *a == addr) {
+                    Some((_, logic)) => format!("\"{}\"", eravon_standard::order::hex_of(&eravon_terms::derive::runtime(logic))),
+                    None => "\"0x6000600055\"".into(),
                 }
             }
             "eth_getLogs" => match params[0].get("address") {
@@ -71,21 +72,29 @@ fn opened(emitter: &str, topics: &[String], block: u64) -> String {
     )
 }
 
+fn chain(logs: Vec<String>, proxies: Vec<(String, &'static str)>) -> Chain {
+    Chain { logs, proxies, coded: Default::default() }
+}
+
+fn at(logic: &str, case: u8) -> String {
+    eravon_standard::chain::instance_at(logic, &[case; 32]).to_ascii_lowercase()
+}
+
+fn case(b: u8) -> String {
+    format!("\"0x{}\"", format!("{b:02x}").repeat(32))
+}
+
 fn table(host: u8) -> Table {
     Table::new(1, vec![format!("http://127.0.9.{host}:1")]).expect("端点表")
 }
 
 #[test]
 fn a_foreign_three_topic_opened_is_dropped_and_counted() {
-    let (instance, forger, seller, buyer) = (addr(0x11), addr(0x22), addr(0xa1), addr(0xb1));
-    let case = format!("\"0x{}\"", "c7".repeat(32));
-    let t = Chain {
-        logs: vec![
-            opened(&forger, &[case.clone(), topic_of(&seller)], 10),
-            opened(&instance, &[case, topic_of(&seller), topic_of(&buyer)], 20),
-        ],
-        standard: vec![instance.clone()],
-    };
+    let (instance, forger, seller, buyer) = (at(k7::STANDARD_TABLE.logic, 0xc7), addr(0x22), addr(0xa1), addr(0xb1));
+    let t = chain(
+        vec![opened(&forger, &[case(0xc7), topic_of(&seller)], 10), opened(&instance, &[case(0xc7), topic_of(&seller), topic_of(&buyer)], 20)],
+        vec![(instance.clone(), k7::STANDARD_TABLE.logic)],
+    );
     let sw = eravon_scan::scan::by_key(&t, &table(1), k7::STANDARD_TABLE.logic, Side::Seller, &seller, 0, Upto::Block(HEAD))
         .expect("他码发出者的三 topic 日志不拒整趟");
     assert_eq!(sw.foreign, 1, "他码那一条丢掉并计数");
@@ -94,11 +103,44 @@ fn a_foreign_three_topic_opened_is_dropped_and_counted() {
 }
 
 #[test]
-fn a_standard_emitter_out_of_form_is_refused() {
-    let (instance, seller) = (addr(0x33), addr(0xa2));
-    let case = format!("\"0x{}\"", "d8".repeat(32));
-    let t = Chain { logs: vec![opened(&instance, &[case, topic_of(&seller)], 30)], standard: vec![instance.clone()] };
-    let e = eravon_scan::scan::by_key(&t, &table(2), k7::STANDARD_TABLE.logic, Side::Seller, &seller, 0, Upto::Block(HEAD))
-        .expect_err("标准码发出者的不合形日志是坏读数");
-    assert_eq!(e.name(), "E_A3_FORM");
+fn an_account_of_the_proxys_code_off_its_cases_address_opens_nothing_and_stops_no_scan() {
+    let now = k7::STANDARD_TABLE.logic;
+    let was = k7::FIRST_MAINNET.logic;
+    let (seller, buyer) = (addr(0xa3), addr(0xb3));
+    let four = |c: u8| vec![case(c), topic_of(&seller), topic_of(&buyer)];
+    let (real, old) = (at(now, 0x01), at(was, 0x02));
+    let (stray, copies, three, past, past_three) = (addr(0x41), addr(0x42), addr(0x43), addr(0x44), addr(0x45));
+    let t = chain(
+        vec![
+            opened(&stray, &four(0x03), 10),
+            opened(&copies, &four(0x01), 11),
+            opened(&three, &[case(0x04), topic_of(&seller)], 12),
+            opened(&past, &four(0x02), 13),
+            opened(&past_three, &[case(0x05), topic_of(&seller)], 14),
+            opened(&real, &four(0x01), 20),
+            opened(&old, &four(0x02), 21),
+        ],
+        vec![(stray.clone(), now), (copies.clone(), now), (three.clone(), now), (past.clone(), was), (past_three.clone(), was), (real.clone(), now), (old.clone(), was)],
+    );
+    let sweep = |known: &[String], host: u8| {
+        eravon_scan::scan::by_keys(&t, &table(host), now, Side::Seller, std::slice::from_ref(&seller), 0, Upto::Block(HEAD), known).expect("victim: a seller whose start-up scan stops at one forged log")
+    };
+    let sw = sweep(&[], 3);
+    let got: Vec<(&str, u64)> = sw.cases.iter().map(|c| (c.instance.as_str(), c.block)).collect();
+    assert_eq!(got, vec![(real.as_str(), 20), (old.as_str(), 21)], "the two generations' own cases, each once, by the address its case id derives");
+    assert_eq!(sw.foreign, 5, "each forged form is dropped and counted");
+    let asked = t.coded.lock().unwrap().clone();
+    assert!([&stray, &copies, &three, &past, &past_three].iter().all(|a| !asked.contains(a)), "an address no case id derives is not even asked its code: {asked:?}");
+    let sw = sweep(&[stray.clone(), copies.clone(), three, past, past_three], 4);
+    assert_eq!((sw.cases.len(), sw.foreign), (2, 5), "victim: one upgrading with a forged account already on the list of accounts whose code was read");
+}
+
+#[test]
+fn a_case_under_a_logic_given_by_hand_is_still_a_case() {
+    let own = "0x1111111111111111111111111111111111111111";
+    let (seller, buyer) = (addr(0xa4), addr(0xb4));
+    let mine = at(own, 0x06);
+    let t = chain(vec![opened(&mine, &[case(0x06), topic_of(&seller), topic_of(&buyer)], 9)], vec![(mine.clone(), "0x1111111111111111111111111111111111111111")]);
+    let sw = eravon_scan::scan::by_key(&t, &table(5), own, Side::Seller, &seller, 0, Upto::Block(HEAD)).expect("the scan");
+    assert_eq!((sw.cases.len(), sw.foreign), (1, 0), "victim: one running against a chain of their own with --logic");
 }

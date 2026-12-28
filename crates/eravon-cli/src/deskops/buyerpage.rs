@@ -48,8 +48,20 @@ pub struct Case {
 
 impl Case {
     pub fn past(&self) -> bool {
-        self.chain.as_ref().is_some_and(|v| v.past)
-                || self.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b)).is_some_and(|p| eravon_literals::constants::generation_of_logic(p.chain_id, &p.listing.logic).is_some_and(|g| g.is_past()))
+        self.chain.as_ref().is_some_and(|v| v.past) || self.listed().is_some_and(|g| g.is_past())
+    }
+
+    fn listed(&self) -> Option<eravon_literals::constants::Generation> {
+        let p = self.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b))?;
+        eravon_literals::constants::generation_of_logic(p.chain_id, &p.listing.logic)
+    }
+
+    pub fn logic(&self) -> String {
+        match (&self.chain, self.listed()) {
+            (Some(v), _) if !v.logic.is_empty() => v.logic.clone(),
+            (_, Some(g)) => g.row().logic.to_string(),
+            _ => String::new(),
+        }
     }
 }
 
@@ -134,9 +146,9 @@ pub fn acts_for(company: &str, recorded: &str, acting: Option<String>) -> bool {
     acting.as_deref().unwrap_or(recorded).eq_ignore_ascii_case(company)
 }
 
-pub fn acting_on(w: &Wire, instance: &str, key: &str) -> Option<String> {
-    let g = eravon_standard::chain::case_generation(&w.t, &w.table, instance, &w.logic, None).ok()?;
-    eravon_standard::chain::acting_key(&w.t, &w.table, key, g.is_past()).ok()
+pub fn acting_on(w: &Wire, instance: &str, case_id: &str, key: &str) -> Option<String> {
+    let g = eravon_standard::chain::case_generation(&w.t, &w.table, instance, &w.logic, eravon_standard::chain::CaseOf::Text(case_id), None).ok()?;
+    eravon_standard::chain::acting_key(&w.t, &w.table, key, g.trial()).ok()
 }
 
 pub const E_READONLY: &str = "E_P6_READONLY";
@@ -160,6 +172,64 @@ pub struct BRow {
 }
 
 pub const BACK_PAGE_PART: &str = "back-page.txt";
+pub const SHIP_PART: &str = "ship.txt";
+pub const SHIP_AUTO_PART: &str = "ship-auto.txt";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ship {
+    pub wanted: bool,
+    pub auto: bool,
+}
+
+impl Ship {
+    pub fn at_payment(data: &str, me: &str, wanted: bool) -> Ship {
+        Ship { wanted, auto: wanted && eravon_orders::shipto::auto_on(data, me).unwrap_or(false) }
+    }
+
+    fn word(self) -> &'static str {
+        match (self.wanted, self.auto) {
+            (true, true) => "ship auto",
+            (true, false) => "ship",
+            (false, _) => "no-ship",
+        }
+    }
+
+    fn of(word: &[u8]) -> Option<Ship> {
+        [Ship { wanted: true, auto: true }, Ship { wanted: true, auto: false }, Ship { wanted: false, auto: false }].into_iter().find(|s| s.word().as_bytes() == word)
+    }
+
+    pub fn part(self) -> (String, Vec<u8>) {
+        (SHIP_PART.to_string(), self.word().as_bytes().to_vec())
+    }
+}
+
+pub fn ship_out(data: &str, me: &str, ship: Ship) -> Out {
+    let label = eravon_orders::shipto::book(data, me).ok().and_then(|b| b.default_one().map(|k| k.address.label.clone())).filter(|_| ship.auto);
+    Out::O(vec![("auto", Out::B(ship.auto)), ("label", label.map_or(Out::Null, Out::S)), ("wanted", Out::B(ship.wanted))])
+}
+
+pub fn keep_ship(s: &eravon_vault::store::Store, owner: &str, id: &str, ship: Ship, now: u64) -> Result<(), eravon_store::fault::Fault> {
+    let r = s.get(owner, Box_::Packs, id)?;
+    s.put(owner, Kind::OrderFile, id, &r.fields, &[ship.part()], now).map(|_| ())
+}
+
+pub fn keep_auto_letter(s: &eravon_vault::store::Store, owner: &str, id: &str, letter: &str, now: u64) -> Result<(), eravon_store::fault::Fault> {
+    let r = s.get(owner, Box_::Packs, id)?;
+    s.put(owner, Kind::OrderFile, id, &r.fields, &[(SHIP_AUTO_PART.to_string(), letter.as_bytes().to_vec())], now).map(|_| ())
+}
+
+pub fn auto_letter(data: &str, owner: &str, record: &str) -> Option<String> {
+    let st = eravon_vault::store::open_read(data).ok()?;
+    String::from_utf8(st.part(owner, Box_::Packs, record, SHIP_AUTO_PART).ok()?).ok()
+}
+
+pub fn ship_of(data: &str, owner: &str, record: &str) -> Option<Ship> {
+    if record.is_empty() {
+        return None;
+    }
+    let st = eravon_vault::store::open_read(data).ok()?;
+    Ship::of(&st.part(owner, Box_::Packs, record, SHIP_PART).ok()?)
+}
 
 
 pub fn back_page(data: &str, r: &BRow) -> Option<String> {
@@ -191,6 +261,7 @@ pub struct Budget {
     pub receipt: String,
     pub pay_uri: String,
     pub deposit_short: bool,
+    pub payable: bool,
 }
 
 impl Budget {
@@ -204,7 +275,7 @@ pub fn pre_open(r: &BRow) -> bool {
     r.row.chain.as_ref().is_none_or(|v| v.phase == 0) && matches!(r.row.status.as_ref().map(|s| s.word), Ok(Word::AwaitDeploy | Word::AwaitPay | Word::Revoked))
 }
 
-pub fn budget_of(w: &Wire, r: &BRow, now: Option<u64>) -> Option<Result<Budget, Said>> {
+pub fn budget_of(w: &Wire, data: &str, r: &BRow, now: Option<u64>) -> Option<Result<Budget, Said>> {
     use eravon_terms::u256::U256;
     if !pre_open(r) {
         return None;
@@ -224,7 +295,12 @@ pub fn budget_of(w: &Wire, r: &BRow, now: Option<u64>) -> Option<Result<Budget, 
             Some(Take::Stage(bps)) => (None, Some(bps)),
             how => (how, None),
         };
-        let pay_uri = if owe.is_zero() || short || stage_off.is_some() {
+        let payable = match crate::buyer::order_payable(w, data, &r.owner, &pk.listing, &r.row.instance, &pk.receipt.prev) {
+            Ok(()) => true,
+            Err(crate::fault::Fault::Down { token, .. }) if token == a1::fault::PAST_LISTING => false,
+            Err(f) => return Err(Said::bad(f.name(), f.detail())),
+        };
+        let pay_uri = if owe.is_zero() || short || stage_off.is_some() || !payable {
             String::new()
         } else {
             let call = eravon_standard::call::erc20_transfer(&r.row.token, &r.row.instance, &owe.to_be()).map_err(|e| Said::bad(&e.name(), e.detail()))?;
@@ -248,6 +324,7 @@ pub fn budget_of(w: &Wire, r: &BRow, now: Option<u64>) -> Option<Result<Budget, 
             payout: pk.receipt.buyer_payout.to_ascii_lowercase(),
             receipt: receipt_of(r.pack.as_deref()).unwrap_or_default(),
             deposit_short: short,
+            payable,
         })
     })())
 }
@@ -255,6 +332,7 @@ pub fn budget_of(w: &Wire, r: &BRow, now: Option<u64>) -> Option<Result<Budget, 
 pub fn deposit_short(w: &Wire, r: &BRow) -> bool {
     let Some(pk) = r.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b)) else { return false };
     let Ok(o) = crate::shared::order_of(pk.listing.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev) else { return false };
+    let w = w.listed(&pk.listing.logic);
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     matches!(crate::buyer::act_gate(&sw, &o).0, crate::buyer::Gate::DepositShort(..))
 }
@@ -451,7 +529,7 @@ fn rows_for(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, 
             }
             let (product, pack_seller) = facts(pack.as_deref(), p.private_goods);
             let seller = if pack_seller.is_empty() { rebuilt_seller } else { pack_seller };
-            let ours = (p.company_row)(co_addr.as_deref(), &row.buyer, &|| acting_on(w, &row.instance, &row.buyer));
+            let ours = (p.company_row)(co_addr.as_deref(), &row.buyer, &|| acting_on(w, &row.instance, &row.case_id, &row.buyer));
             let access = if ours { Access::Company } else { access };
             let opened = row.chain.as_ref().is_some_and(|v| v.phase != 0);
             let lf_gap = match (&co, ours && opened) {
@@ -488,7 +566,8 @@ fn rows_for(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, 
         }
     });
     let wire = std::sync::Arc::new(w.clone());
-    let budgets = eravon_chain::read::side_by_side(rows.to_vec(), move |r| budget_of(&wire, &r, at));
+    let held = data.to_string();
+    let budgets = eravon_chain::read::side_by_side(rows.to_vec(), move |r| budget_of(&wire, &held, &r, at));
     for (r, b) in rows.iter_mut().zip(budgets) {
         r.budget = b;
         worded(r);
@@ -523,14 +602,14 @@ pub fn acts(r: &BRow, read_only: fn(&BRow) -> bool) -> Vec<&'static str> {
 }
 
 pub fn acts_under(r: &BRow, switch: bool, read_only: fn(&BRow) -> bool) -> Vec<&'static str> {
-    if r.row.past && !switch {
+    if r.row.trial() && !switch {
         return Vec::new();
     }
     shown_acts(r, read_only).iter().copied().filter(|a| !past_lacks(r, read_only).contains(a)).collect()
 }
 
 pub fn past_lacks(r: &BRow, read_only: fn(&BRow) -> bool) -> Vec<&'static str> {
-    if !r.row.past {
+    if !r.row.trial() {
         return Vec::new();
     }
     shown_acts(r, read_only).iter().copied().filter(|a| PAST_LACKS_ACTS.contains(a)).collect()
@@ -728,7 +807,7 @@ pub(crate) mod page_tests {
     }
 
     fn budget(owe: &str, lapsed: bool, revoked: bool) -> Budget {
-        Budget { have: "0".into(), need: "10".into(), owe: owe.into(), until: 0, lapsed, revoked, emptied: None, stage_off: None, buyer_may_open: true, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false }
+        Budget { have: "0".into(), need: "10".into(), owe: owe.into(), until: 0, lapsed, revoked, emptied: None, stage_off: None, buyer_may_open: true, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false, payable: true }
     }
 
     #[test]

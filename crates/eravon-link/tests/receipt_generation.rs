@@ -7,7 +7,7 @@ const TERMS: &str = "0xf44db2165e72662499b472548965aac9cb5a7d940a0a677f7830a2780
 #[test]
 fn a_receipt_is_read_in_its_listings_generation() {
     use eravon_literals::constants as k7;
-    assert_eq!(k7::past_rows(k7::TRIAL_SEPOLIA.chain_id).first().map(|r| r.logic), Some(k7::TRIAL_SEPOLIA.logic), "Sepolia carries the trial row");
+    assert!(k7::past_rows(k7::TRIAL_SEPOLIA.chain_id).iter().any(|r| r.logic == k7::TRIAL_SEPOLIA.logic), "Sepolia carries the trial row");
     let zero = "0x0000000000000000000000000000000000000000";
     let doc = |prev: Option<&str>| {
         let mut m = vec![
@@ -35,4 +35,7 @@ fn a_receipt_is_read_in_its_listings_generation() {
     assert!(k3::receipt::receipt_under(trial, &doc(Some(&format!("0x{}", "3".repeat(40))))).is_err(), "a trial order knows no other prev");
     assert_eq!(k3::receipt::receipt_under(current, &doc(None)).expect_err("current form").token, Token::ReceiptMissing);
     assert!(k3::receipt::receipt_under(current, &doc(Some(zero))).is_ok());
+    let first = k7::FIRST_SEPOLIA.logic;
+    assert_eq!(k3::receipt::receipt_under(first, &doc(None)).expect_err("the current form").token, Token::ReceiptMissing, "the first generation's receipts are of the current form");
+    assert!(k3::receipt::receipt_under(first, &doc(Some(&format!("0x{}", "3".repeat(40))))).is_ok());
 }

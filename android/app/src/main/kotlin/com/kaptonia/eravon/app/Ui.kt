@@ -151,6 +151,40 @@ class Complain {
     }
 }
 
+data class Goes(val text: String, val hidden: String, val back: String, val backHidden: String)
+
+class Draft {
+    var text by mutableStateOf("")
+    var file by mutableStateOf<Picked?>(null)
+    var hide by mutableStateOf<Boolean?>(null)
+    private var back: Pair<String, Boolean>? = null
+    private var going = false
+
+    fun take(unsent: String, hidden: Boolean) {
+        val now = (unsent to hidden).takeIf { unsent.isNotEmpty() }
+        if (going || now == back || (text.isNotEmpty() && text != back?.first)) return
+        back = now
+        if (now == null) return
+        text = unsent
+        hide = hidden
+    }
+
+    fun hiding(line: String): Boolean = line == "all" && hide == true
+
+    fun goes(line: String): Goes = Goes(text.trim(), if (line == "all") hide?.toString().orEmpty() else "", back?.first.orEmpty(), back?.second?.toString().orEmpty())
+
+    fun gone() {
+        text = ""
+        file = null
+        back = null
+        going = true
+    }
+
+    fun answered() {
+        going = false
+    }
+}
+
 class Ui {
     var vault by mutableStateOf<JSONObject?>(null)
     var wallet by mutableStateOf<JSONObject?>(null)
@@ -159,7 +193,9 @@ class Ui {
     var addrbook by mutableStateOf<JSONObject?>(null)
     var post by mutableStateOf<JSONObject?>(null)
     var chatFrom by mutableStateOf("overview")
+    private val drafts = HashMap<String, Draft>()
     val book = BookUi()
+    val ship = ShipUi()
     var settings by mutableStateOf<JSONObject?>(null)
     var resultFor by mutableStateOf("")
     var scan by mutableStateOf("")
@@ -235,6 +271,18 @@ class Ui {
     val export = Export()
     val said = mutableStateListOf<Said>()
     private var next = 0
+
+    fun draft(instance: String, line: String): Draft = drafts.getOrPut(instance.lowercase() + "|" + line) { Draft() }
+
+    fun locked() {
+        swapAmount = ""
+        swapTake = false
+        ship.clear()
+        drafts.clear()
+        addrbook = null
+        post = null
+        orders = null
+    }
 
     fun say(head: String, next: String = "", bad: Boolean = false) {
         if (head.isEmpty()) return

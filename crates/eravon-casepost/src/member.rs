@@ -24,6 +24,7 @@ pub fn state_word(s: u8) -> Option<&'static str> {
 pub struct SeatRead {
     pub judge: String,
     pub state: u8,
+    pub accepted: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +47,7 @@ pub struct Member {
     pub address: String,
     pub stands_for: String,
     pub role: Role,
+    pub accepted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,14 +75,18 @@ impl Reading {
         if let Some(bad) = self.seats.iter().find(|s| state_word(s.state).is_none()) {
             return Err(Refusal::new(refuse::SHAPE, format!("seat state {} is not one of the venue's six", bad.state)));
         }
-        let parties = self.parties[..n].iter().enumerate().map(|(i, p)| Member { address: self.now_of(p), stands_for: p.to_ascii_lowercase(), role: Role::Party(i) }).collect();
+        let parties = self.parties[..n].iter().enumerate().map(|(i, p)| Member { address: self.now_of(p), stands_for: p.to_ascii_lowercase(), role: Role::Party(i), accepted: false }).collect();
         let mut judges: Vec<Member> = Vec::new();
         let last = self.seats.len().checked_sub(1);
         for (i, s) in self.seats.iter().enumerate() {
             let live = matches!(s.state, SEATED | DISPUTED | RULED) || Some(i) == last;
             let address = self.now_of(&s.judge);
-            if live && !s.judge.is_empty() && !judges.iter().any(|j| j.address == address) {
-                judges.push(Member { address, stands_for: s.judge.to_ascii_lowercase(), role: Role::Judge });
+            if !live || s.judge.is_empty() {
+                continue;
+            }
+            match judges.iter_mut().find(|j| j.address == address) {
+                Some(j) => j.accepted |= s.accepted > 0,
+                None => judges.push(Member { address, stands_for: s.judge.to_ascii_lowercase(), role: Role::Judge, accepted: s.accepted > 0 }),
             }
         }
         Ok(Members { case: self.case.clone(), parties, judges })
@@ -121,6 +127,24 @@ impl Members {
             return Err(Refusal::new(refuse::LINE_ALONE, "no judge has a seat yet; the judge line has only one member"));
         }
         Ok(on)
+    }
+
+    pub fn judge_accepted(&self) -> bool {
+        self.judges.iter().any(|j| j.accepted)
+    }
+
+    pub fn hideable(&self, line: &Line, me: &str) -> R<()> {
+        if *line != Line::Group {
+            return Err(Refusal::new(refuse::HIDDEN_LINE, "a message is hidden from the judge only on the line of all members"));
+        }
+        self.sendable(line, me)?;
+        if !self.parties.iter().any(|p| p.address.eq_ignore_ascii_case(me)) {
+            return Err(Refusal::new(refuse::HIDDEN_LINE, format!("{me} is not one of the two parties; only a party hides a message from the judge")));
+        }
+        if !self.judge_accepted() {
+            return Err(Refusal::new(refuse::HIDDEN_NO_JUDGE, "no judge has accepted this case yet; a hidden message needs one who can be told of it"));
+        }
+        Ok(())
     }
 }
 
@@ -193,10 +217,10 @@ mod tests {
 
     #[test]
     fn the_members_are_the_current_keys_of_the_parties_and_the_live_and_last_judges() {
-        let m = reading(vec![SeatRead { judge: J.into(), state: RESIGNED }, SeatRead { judge: J2.into(), state: SEATED }]).members().unwrap();
+        let m = reading(vec![SeatRead { judge: J.into(), state: RESIGNED, accepted: 0 }, SeatRead { judge: J2.into(), state: SEATED, accepted: 0 }]).members().unwrap();
         assert_eq!(m.parties.iter().map(|p| p.address.as_str()).collect::<Vec<_>>(), [B2, S], "victim: a buyer who rotated, shut out by the opening key");
         assert_eq!(m.judges.iter().map(|j| j.address.as_str()).collect::<Vec<_>>(), [J2], "a resigned judge who is not the last seat is out");
-        let ended = reading(vec![SeatRead { judge: J.into(), state: SEATED }, SeatRead { judge: J2.into(), state: LAPSED }]).members().unwrap();
+        let ended = reading(vec![SeatRead { judge: J.into(), state: SEATED, accepted: 0 }, SeatRead { judge: J2.into(), state: LAPSED, accepted: 0 }]).members().unwrap();
         assert_eq!(ended.judges.len(), 2, "the last seat stays in whatever its state");
         let short = Reading { parties: vec![B.into()], ..reading(vec![]) };
         assert_eq!(short.members().unwrap_err().name, refuse::PARTIES_SHORT);
@@ -206,7 +230,7 @@ mod tests {
 
     #[test]
     fn a_letter_is_kept_only_on_its_line_from_a_member_and_by_its_table() {
-        let m = reading(vec![SeatRead { judge: J.into(), state: SEATED }]).members().unwrap();
+        let m = reading(vec![SeatRead { judge: J.into(), state: SEATED, accepted: 0 }]).members().unwrap();
         let sk = [1u8; 32];
         let mk = |line: Line, kind: Type| {
             let mut d = Draft::new(&m.case, &line, kind);
@@ -237,5 +261,21 @@ mod tests {
         let none = reading(vec![]).members().unwrap();
         assert_eq!(none.sendable(&Line::Party(S.into()), S).unwrap_err().name, refuse::LINE_ALONE);
         assert!(none.sendable(&Line::Group, S).is_ok(), "the group stands with no judge");
+    }
+
+    #[test]
+    fn a_message_is_hidden_only_by_a_party_on_the_group_once_a_judge_in_it_has_accepted() {
+        let at = |seats: &[(&str, u8, u64)]| reading(seats.iter().map(|(j, s, a)| SeatRead { judge: (*j).into(), state: *s, accepted: *a }).collect()).members().unwrap();
+        let no = |m: &Members| m.hideable(&Line::Group, S).err().map(|r| r.name);
+        for (what, m) in [("no seat", at(&[])), ("drawn and not accepted", at(&[(J, SEATED, 0)])), ("declined, the next one drawn", at(&[(J, LAPSED, 0), (J2, SEATED, 0)])), ("one who accepted has left and is not the last seat", at(&[(J, RESIGNED, 9), (J2, SEATED, 0)]))] {
+            assert_eq!(no(&m), Some(refuse::HIDDEN_NO_JUDGE), "victim: a buyer who sent an address no judge can ever say was sent: {what}");
+        }
+        for (what, m) in [("accepted", at(&[(J, SEATED, 9)])), ("accepted, then resigned, still the last seat", at(&[(J, RESIGNED, 9)])), ("ruled", at(&[(J, RULED, 9)]))] {
+            assert_eq!(no(&m), None, "{what}");
+        }
+        let m = at(&[(J, SEATED, 9)]);
+        assert_eq!(m.hideable(&Line::Party(S.into()), S).unwrap_err().name, refuse::HIDDEN_LINE, "on the judge's own line");
+        assert_eq!(m.hideable(&Line::Group, J).unwrap_err().name, refuse::HIDDEN_LINE, "said by the judge");
+        assert_eq!(m.hideable(&Line::Group, B).unwrap_err().name, refuse::NOT_MEMBER, "an old key is still named as no member");
     }
 }

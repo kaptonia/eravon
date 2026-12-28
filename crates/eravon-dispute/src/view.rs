@@ -1,4 +1,5 @@
 use eravon_standard as a1;
+use eravon_casepost::member::SeatRead;
 use eravon_terms::u256::U256;
 
 use a1::chain::status_col as col;
@@ -89,7 +90,7 @@ pub fn case_now(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<CaseView,
 
 fn case_with(w: &Wire<'_>, instance: &str, case_id: &str, opened: u64, with_events: bool) -> Result<CaseView, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    let g = a1::chain::code_generation(w.t, w.table, instance, w.logic).map_err(a1w)?.value;
+    let g = a1::chain::deployed_generation(w.t, w.table, instance, w.logic, a1::chain::CaseOf::Text(case_id)).map_err(a1w)?;
     case_of(w, instance, case_id, opened, with_events, g)
 }
 
@@ -114,7 +115,11 @@ fn deployed(w: &Wire<'_>, instance: &str, case_id: &str, opened: u64, with_event
         return Ok(None);
     }
     crate::mark::mark(crate::mark::FEATURE);
-    let g = a1::chain::generation_of_code(w.table.on, &code, w.logic).map_err(a1w)?;
+    let g = if case_id.trim().is_empty() {
+        a1::chain::deployed_generation(w.t, w.table, instance, w.logic, a1::chain::CaseOf::Text(case_id)).map_err(a1w)?
+    } else {
+        a1::chain::generation_of_code(w.table.on, &code, w.logic, instance, &a1::order::b32_of("案号", case_id).map_err(a1w)?).map_err(a1w)?
+    };
     case_of(w, instance, case_id, opened, with_events, g).map(Some)
 }
 
@@ -227,8 +232,7 @@ fn read_with(w: &Wire<'_>, instance: &str, case_id: &str, opened: u64, with_even
 pub struct PostRead {
     pub roles: String,
     pub parties: Vec<String>,
-    pub seats: Vec<(String, u8)>,
-    pub accepted: u64,
+    pub seats: Vec<SeatRead>,
     pub current: Vec<(String, String)>,
     pub phase: u64,
 }
@@ -241,15 +245,18 @@ pub fn post_read(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<Option<P
     if code.is_empty() {
         return Ok(None);
     }
-    a1::chain::generation_of_code(w.table.on, &code, w.logic).map_err(a1w)?;
+    let case = a1::order::b32_of("案号", case_id).map_err(a1w)?;
+    match a1::chain::generation_of_code(w.table.on, &code, w.logic, instance, &case) {
+        Ok(_) => {}
+        Err(a1::fault::Fault::CodeHash { .. } | a1::fault::Fault::Elsewhere { .. }) => return Ok(None),
+        Err(e) => return Err(a1w(e)),
+    }
     let st = a1::chain::status(w.t, w.table, instance).map_err(a1w)?.value;
     let seats = small(&st, col::SEATS)?;
     let phase = small(&st, col::PHASE)?;
     let roles = a1::chain::party_roles(w.t, w.table, instance).map_err(a1w)?.value;
-    let case = a1::order::b32_of("案号", case_id).map_err(a1w)?;
     let mut parties: Vec<String> = Vec::new();
-    let mut seat_rows: Vec<(String, u8)> = Vec::new();
-    let mut accepted = 0;
+    let mut seat_rows: Vec<SeatRead> = Vec::new();
     for i in 0..seats {
         let seat = a1::chain::seat_of(w.t, w.table, instance, &case, i).map_err(a1w)?.value;
         let judge = a1::order::hex_of(&seat.get(seat_col::JUDGE).ok_or_else(|| why("E_DISPUTE_READ", "seatOf 缺判官"))?.addr().map_err(a1w)?);
@@ -258,8 +265,7 @@ pub fn post_read(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<Option<P
             let items = seat.get(seat_col::PARTIES).ok_or_else(|| why("E_DISPUTE_READ", "seatOf 没有答当事人表"))?.items().map_err(a1w)?;
             parties = items.iter().map(|p| p.addr().map(|a| a1::order::hex_of(&a)).map_err(a1w)).collect::<Result<Vec<_>, Why>>()?;
         }
-        accepted = small(&seat, seat_col::ACCEPTED)?;
-        seat_rows.push((judge, state));
+        seat_rows.push(SeatRead { judge: judge.to_ascii_lowercase(), state, accepted: small(&seat, seat_col::ACCEPTED)? });
     }
     if parties.is_empty() {
         let (opened_case, seller, buyer, _) = crate::settle::opened(w, instance).map_err(|(_, d)| why(CHAIN_UNREAD_HEAD, d))?;
@@ -270,7 +276,7 @@ pub fn post_read(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<Option<P
         parties = vec![buyer, seller];
     }
     let mut ask: Vec<String> = parties.iter().take(eravon_casepost::member::role_count(&roles)).cloned().collect();
-    ask.extend(seat_rows.iter().map(|(j, _)| j.clone()).filter(|j| !j.is_empty()));
+    ask.extend(seat_rows.iter().map(|s| s.judge.clone()).filter(|j| !j.is_empty()));
     ask.sort();
     ask.dedup();
     let mut current = Vec::new();
@@ -278,5 +284,5 @@ pub fn post_read(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<Option<P
         let now = a1::chain::current(w.t, w.table, &a).map_err(a1w)?.value;
         current.push((a.to_ascii_lowercase(), now.to_ascii_lowercase()));
     }
-    Ok(Some(PostRead { roles, parties: parties.iter().map(|p| p.to_ascii_lowercase()).collect(), seats: seat_rows.into_iter().map(|(j, s)| (j.to_ascii_lowercase(), s)).collect(), accepted, current, phase }))
+    Ok(Some(PostRead { roles, parties: parties.iter().map(|p| p.to_ascii_lowercase()).collect(), seats: seat_rows, current, phase }))
 }

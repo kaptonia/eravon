@@ -34,6 +34,8 @@ pub struct Board {
     pub revoked: Vec<String>,
     pub case: Option<Case>,
     pub registered: bool,
+    pub codes: Vec<(String, String)>,
+    pub lost: bool,
 }
 
 pub struct Case {
@@ -42,7 +44,7 @@ pub struct Case {
     pub phase: u64,
 }
 
-const SALT: [u8; 32] = [0x5a; 32];
+pub const SALT: [u8; 32] = [0x5a; 32];
 
 pub fn instance() -> String {
     let logic = eravon_literals::constants::STANDARD_TABLE.logic;
@@ -101,6 +103,9 @@ impl Board {
 
     pub fn mined(&mut self, raw: &[u8]) -> String {
         let tx = hex(&eravon::cryptox::keccak256(raw));
+        if self.sent.contains(&tx) {
+            return tx;
+        }
         let block = self.head() + 1;
         self.sent.push(tx.clone());
         let selector = eravon_standard::call::post(eravon_literals::constants::BOARD, &[0; 32], b"x").expect("a post").data[..4].to_vec();
@@ -144,6 +149,9 @@ pub fn view(b: &Board, data: &[u8]) -> String {
     }
     if let Some(out) = b.case.as_ref().and_then(|c| case_view(c, data)) {
         return out;
+    }
+    if !b.codes.is_empty() && data.get(..4) == eravon_standard::call::view(eravon_standard::sol::STATUS).expect("status").get(..4) {
+        return "0".repeat(64 * 16);
     }
     if data.get(..4) == current.get(..4) {
         let now = b.current.iter().find(|(k, _)| k.eq_ignore_ascii_case(&asked)).map_or(asked, |(_, n)| n.clone());
@@ -217,7 +225,7 @@ pub fn answer(body: &str, board: &Mutex<Board>) -> String {
         "eth_feeHistory" => "{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".to_string(),
         "eth_getCode" if first.eq_ignore_ascii_case(eravon_literals::constants::BOARD) => format!("\"0x{BOARD_RUNTIME}\""),
         "eth_getCode" if b.case.is_some() && first.eq_ignore_ascii_case(&instance()) => format!("\"{}\"", hex(&eravon_terms::derive::runtime(eravon_literals::constants::STANDARD_TABLE.logic))),
-        "eth_getCode" => "\"0x\"".to_string(),
+        "eth_getCode" => format!("\"{}\"", b.codes.iter().find(|(a, _)| a.eq_ignore_ascii_case(&first)).map_or("0x", |(_, c)| c)),
         "eth_getLogs" => b.logs(body),
         "eth_call" => {
             let data = params.first().and_then(|x| x.member("data").or_else(|| x.member("input"))).and_then(|v| v.as_str()).and_then(eravon::hexfmt::decode).unwrap_or_default();
@@ -227,6 +235,7 @@ pub fn answer(body: &str, board: &Mutex<Board>) -> String {
         "eth_getTransactionCount" => format!("\"0x{:x}\"", b.sent.len()),
         "eth_estimateGas" => "\"0x186a0\"".to_string(),
         "eth_sendRawTransaction" => format!("\"{}\"", b.mined(&eravon::hexfmt::decode(&first).unwrap_or_default())),
+        "eth_getTransactionReceipt" if b.lost => "null".to_string(),
         "eth_getTransactionReceipt" => {
             let found = b.posts.iter().find(|p| p.tx == first).cloned();
             if found.is_none() && !b.sent.contains(&first) {
@@ -242,9 +251,13 @@ pub fn answer(body: &str, board: &Mutex<Board>) -> String {
 }
 
 pub fn chain() -> (String, Arc<Mutex<Board>>) {
+    let board: Arc<Mutex<Board>> = Arc::default();
+    (node_on(&board), board)
+}
+
+pub fn node_on(board: &Arc<Mutex<Board>>) -> String {
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}", l.local_addr().expect("addr"));
-    let board: Arc<Mutex<Board>> = Arc::default();
     let held = board.clone();
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
@@ -257,13 +270,14 @@ pub fn chain() -> (String, Arc<Mutex<Board>>) {
             });
         }
     });
-    (url, board)
+    url
 }
 
 pub struct Shop {
     pub h: Home,
     pub url: String,
     pub board: Arc<Mutex<Board>>,
+    pub series: std::cell::Cell<Option<(&'static str, u64, u64)>>,
 }
 
 pub struct Signed {
@@ -315,7 +329,7 @@ impl Shop {
             guilds: &[],
             nonce,
             expiry,
-            series: None,
+            series: self.series.get(),
         });
         let doc = String::from_utf8(g.bytes).expect("utf-8");
         let at = |n: &str| self.h.root.join(format!("{n}-{nonce}")).display().to_string();
@@ -327,6 +341,19 @@ impl Shop {
         let sigs = sign(&bytes);
         let l = self.run("seller-product-link", &["--terms", &terms, "--judge-sig", &sigs[0], "--out", &listing]);
         assert_eq!(l.code, 0, "the listing is built: {}", l.text);
+        Signed { terms_hash: hex(&eravon_terms::doc::terms_hash(&bytes)), terms: bytes, listing: std::fs::read(&listing).expect("the listing"), sigs }
+    }
+
+    pub fn version_on(&self, logic: &str, nonce: u64, payout: &str, expiry: u64) -> Signed {
+        let now = String::from_utf8(self.version(nonce, payout, expiry, false).terms).expect("utf-8");
+        let was = eravon_terms::doc::terms(now.as_bytes()).expect("terms").logic;
+        let bytes = now.replace(&was, &logic.to_ascii_lowercase()).into_bytes();
+        let sigs = eravon_goods::sign::sign_all(&self.signer(), &bytes).expect("signed");
+        let at = |n: &str| self.h.root.join(format!("{n}-on-{nonce}")).display().to_string();
+        let (terms, listing) = (at("terms"), at("listing"));
+        std::fs::write(&terms, &bytes).expect("a terms file");
+        let l = self.run("seller-product-link", &["--terms", &terms, "--judge-sig", &sigs[0], "--out", &listing]);
+        assert_eq!(l.code, 0, "the listing is built: {} {}", l.text, l.err);
         Signed { terms_hash: hex(&eravon_terms::doc::terms_hash(&bytes)), terms: bytes, listing: std::fs::read(&listing).expect("the listing"), sigs }
     }
 
@@ -371,7 +398,7 @@ pub fn shop() -> Shop {
     unsafe { std::env::set_var(eravon_os::HOME_VAR, &h.home) };
     app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(h.data.clone()), user_home: None });
     app::keybox::unlock(PIN).expect("the vault opens in this process");
-    Shop { h, url, board }
+    Shop { h, url, board, series: std::cell::Cell::new(None) }
 }
 
 pub fn opened(buyer: &Home, s: &Shop, link: &str) -> Ran {

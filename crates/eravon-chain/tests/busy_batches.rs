@@ -66,7 +66,7 @@ fn busy_run(port: u16, limit_once: usize) -> (usize, usize, usize, bool) {
     let _ = tb.chain.set(1);
     let hashes: Vec<String> = (0..60).map(hash).collect();
     let _a = eravon_chain::action::open(None);
-    let got = eravon_chain::read::block_transactions_proven(&t, &tb, &hashes, |_| Ok(())).expect("原文取齐");
+    let got = eravon_chain::read::block_transactions_whole(&t, &tb, &hash(0), &hashes, |_| None, |_| Ok(())).expect("原文取齐");
     let unbatched = eravon_chain::read::unbatched().iter().any(|(said, _)| said.contains(&port.to_string()));
     (got.len(), *t.batches.lock().unwrap(), *t.singles.lock().unwrap(), unbatched)
 }

@@ -23,6 +23,10 @@ fn fault((name, why): eravon_cli::deskops::paypage::Fail) -> Fault {
 }
 
 impl Chain {
+    pub fn listed(&self, p: &k3::listing::Listing) -> Chain {
+        Chain { w: self.w.listed(&p.logic), cw: self.cw.clone(), registry: self.registry.clone(), buyer: self.buyer.clone(), now: self.now, data: self.data.clone() }
+    }
+
     pub fn view(&self) -> eravon_cli::deskops::paypage::PayChain<'_> {
         eravon_cli::deskops::paypage::PayChain {
             w: &self.w,

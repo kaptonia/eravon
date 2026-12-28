@@ -161,13 +161,15 @@ pub struct Errand {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ahead {
     pub least: U256,
-    pub errand: Errand,
+    pub errand: Option<Errand>,
 }
 
 impl Ahead {
     pub fn keep(&self, f: &mut Flow) {
-        f.put(KEEP_FOR, &self.errand.kind);
-        f.put(KEEP_ERRAND, &self.errand.body);
+        if let Some(e) = &self.errand {
+            f.put(KEEP_FOR, &e.kind);
+            f.put(KEEP_ERRAND, &e.body);
+        }
     }
 
     pub fn stands(&self, o: Offer) -> CR<Offer> {
@@ -327,7 +329,7 @@ mod tests {
 
     #[test]
     fn the_order_never_promises_less_than_the_card_did() {
-        let a = Ahead { least: u(100), errand: Errand { kind: "pay".into(), body: String::new() } };
+        let a = Ahead { least: u(100), errand: Some(Errand { kind: "pay".into(), body: String::new() }) };
         let o = |buy: u64, least: u64| Offer { chain: 1, sell: u(5), buy: u(buy), least: u(least), fee: u(1), cap: u(3), valid_to: 9 };
         assert_eq!(a.stands(o(101, 99)).map(|x| x.least).ok(), Some(u(100)), "victim: a buyer stopped at every breath of the price");
         assert_eq!(a.stands(o(120, 119)).map(|x| x.least).ok(), Some(u(119)));

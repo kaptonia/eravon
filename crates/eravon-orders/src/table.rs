@@ -69,6 +69,14 @@ impl Row {
         format!("{:?}", Row { unread: None, ..self.clone() })
     }
 
+    pub fn on_former(&self) -> bool {
+        self.past && !self.trial()
+    }
+
+    pub fn trial(&self) -> bool {
+        self.past && eravon_literals::constants::trial_logic(&self.logic)
+    }
+
     pub fn wire<'a>(&'a self, w: &Wire<'a>) -> Wire<'a> {
         Wire { logic: if self.logic.is_empty() { w.logic } else { &self.logic }, ..*w }
     }
@@ -110,7 +118,7 @@ struct Local {
     decimals: Option<u64>,
     until: u64,
     handed_by: Option<String>,
-    past: bool,
+    past: Option<String>,
     series: Option<eravon_terms::doc::Series>,
     party: String,
 }
@@ -129,8 +137,8 @@ pub fn listing_of(bytes: &[u8]) -> Option<std::sync::Arc<eravon_link::listing::L
     (*read).clone()
 }
 
-pub fn hand_holds(w: &Wire<'_>, by: &str, instance: &str) -> Result<bool, Why> {
-    eravon_watch::order::still_acting(w, by, instance)
+pub fn hand_holds(w: &Wire<'_>, by: &str, instance: &str, case_id: &str) -> Result<bool, Why> {
+    eravon_watch::order::still_acting(w, by, instance, case_id)
 }
 
 
@@ -165,13 +173,13 @@ pub fn hand_outs(data: &str, owners: &[String]) -> Result<Vec<HandOut>, Why> {
 }
 
 fn in_force(w: &Wire<'_>, l: Option<&Local>) -> bool {
-    l.and_then(|l| l.handed_by.as_deref().map(|k| (k, l.instance.as_str()))).is_some_and(|(k, at)| hand_holds(w, k, at).unwrap_or(true))
+    l.and_then(|l| l.handed_by.as_deref().map(|k| (k, l.instance.as_str(), l.case_id.as_str()))).is_some_and(|(k, at, case)| hand_holds(w, k, at, case).unwrap_or(true))
 }
 
 pub fn handed_on(data: &str, owners: &[String], instance: &str, w: &Wire<'_>) -> Result<bool, Why> {
     for o in owners {
-        if let Some(by) = locals(data, o, Side::Buyer, w.table.on)?.into_iter().find(|l| l.instance.eq_ignore_ascii_case(instance)).and_then(|l| l.handed_by) {
-            return hand_holds(w, &by, instance);
+        if let Some((by, case_id)) = locals(data, o, Side::Buyer, w.table.on)?.into_iter().find(|l| l.instance.eq_ignore_ascii_case(instance)).and_then(|l| l.handed_by.map(|by| (by, l.case_id))) {
+            return hand_holds(w, &by, instance, &case_id);
         }
     }
     Ok(false)
@@ -291,6 +299,14 @@ fn locals_on(data: &str, me: &str, side: Side, only: Option<u64>) -> Result<Vec<
             (None, Side::Buyer) => s.part(me, b, &r.id, "pack.json").ok().and_then(|p| pack_of(&p)),
             _ => None,
         };
+        let (instance, case_id) = match &order {
+            Some(o) => (o.instance.clone(), o.case_id.clone()),
+            None => (r.field("instance").unwrap_or_default().to_string(), r.field("caseId").unwrap_or_default().to_string()),
+        };
+        let learned = match &order {
+            Some(o) => o.source == eravon_watch::order::FROM_SCAN,
+            None => pack.is_none(),
+        };
         let until = pack.as_ref().map(|p| open_until(p)).unwrap_or(0);
         let party = match (&order, &pack) {
             (Some(o), _) => o.buyer_key.to_ascii_lowercase(),
@@ -316,20 +332,26 @@ fn locals_on(data: &str, me: &str, side: Side, only: Option<u64>) -> Result<Vec<
             continue;
         }
         let chain = on;
-        let past = !eravon_literals::constants::past_rows(chain).is_empty()
-            && match (&order, side) {
-                (Some(o), _) => eravon_watch::poll::made_past(data, me, o),
-                (None, Side::Buyer) => s
-                    .part(me, b, &r.id, "pack.json")
-                    .ok()
-                    .and_then(|p| pack_of(&p))
-                    .is_some_and(|p| eravon_watch::poll::made_under(p.listing.chain_id, &p.listing.logic, "").1),
-                (None, Side::Seller) => false,
-            };
+        if learned && !instance.is_empty() {
+            let made = order.as_ref().and_then(|o| o.extra(eravon_watch::order::LOGIC)).unwrap_or(eravon_literals::constants::STANDARD_TABLE.logic);
+            if eravon_standard::chain::misplaced(chain, made, &instance, &case_id) {
+                continue;
+            }
+        }
+        let past = match (&order, side) {
+            _ if eravon_literals::constants::past_rows(chain).is_empty() => None,
+            (Some(o), _) => eravon_watch::poll::made_logic(data, me, o),
+            (None, Side::Buyer) => s
+                .part(me, b, &r.id, "pack.json")
+                .ok()
+                .and_then(|p| pack_of(&p))
+                .and_then(|p| eravon_watch::poll::past_logic(p.listing.chain_id, &p.listing.logic)),
+            (None, Side::Seller) => None,
+        };
         out.push(Local {
             chain,
-            instance: order.as_ref().map(|o| o.instance.clone()).or_else(|| r.field("instance").map(str::to_string)).unwrap_or_default().to_ascii_lowercase(),
-            case_id: order.as_ref().map(|o| o.case_id.clone()).or_else(|| r.field("caseId").map(str::to_string)).unwrap_or_default(),
+            instance: instance.to_ascii_lowercase(),
+            case_id,
             record: r.id.clone(),
             created: r.created,
             order,
@@ -345,8 +367,8 @@ fn locals_on(data: &str, me: &str, side: Side, only: Option<u64>) -> Result<Vec<
     Ok(out)
 }
 
-pub fn shown(past: bool, switch: bool) -> bool {
-    !past || switch
+pub fn shown(trial: bool, switch: bool) -> bool {
+    !trial || switch
 }
 
 fn union(locals: Vec<Local>, cases: &[a3::Case], chain: u64) -> Vec<(Option<Local>, Option<a3::Case>)> {
@@ -591,8 +613,9 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
             Ok(_) => status::judge_seen(local, chain.as_ref(), handed, &note, seen.clone(), &clock),
         };
         let deadline = deadline_of(status.as_ref().ok(), chain.as_ref(), l.as_ref().and_then(|l| l.order.as_ref())).max(l.as_ref().filter(|_| matches!(status.as_ref().map(|s| s.word), Ok(w) if w.unopened())).map_or(0, |l| l.until));
-        let past = chain.as_ref().is_some_and(|v| v.past) || l.as_ref().is_some_and(|l| l.past);
-        let chain_logic = chain.as_ref().map(|v| v.logic.clone()).unwrap_or_else(|| reach.logic());
+        let listed = l.as_ref().and_then(|l| l.past.clone());
+        let past = chain.as_ref().is_some_and(|v| v.past) || listed.is_some();
+        let logic = chain.as_ref().map(|v| v.logic.clone()).or(listed).unwrap_or_else(|| reach.logic());
         let number = eravon_literals::constants::order_number(reach.chain_id(), &instance);
         let placed = c.as_ref().map(|c| stamp_of(c.block)).or_else(|| l.as_ref().map(|l| l.created)).unwrap_or(0);
         let party = match side {
@@ -632,14 +655,14 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
             terms_hash,
             decimals: l.as_ref().and_then(|l| l.order.as_ref().and_then(eravon_watch::units::of).or(l.decimals)),
             past,
-            logic: chain_logic,
+            logic,
             series: l.as_ref().and_then(|l| l.series.clone()),
             unread: None,
         });
     }
     crate::ended::add(ended);
     keep_scanned(data, me, side, &rows);
-    rows.retain(|r| shown(r.past, eravon_literals::constants::past_switch()));
+    rows.retain(|r| shown(r.trial(), eravon_literals::constants::past_switch()));
     rows.sort_by(|a, b| b.placed.cmp(&a.placed).then(b.case_id.cmp(&a.case_id)));
     let rows = group(rows);
     Ok(Table { rows, foreign: sweep.foreign, agreement: sweep.agreement.to_string(), unscanned })
@@ -861,7 +884,7 @@ mod tests {
     use super::*;
 
     fn local_on(chain: u64, instance: &str) -> Local {
-        Local { chain, instance: instance.into(), case_id: String::new(), record: format!("r-{chain}"), created: 1, order: None, state: None, decimals: None, until: 0, handed_by: None, past: false, series: None, party: String::new() }
+        Local { chain, instance: instance.into(), case_id: String::new(), record: format!("r-{chain}"), created: 1, order: None, state: None, decimals: None, until: 0, handed_by: None, past: None, series: None, party: String::new() }
     }
 
     #[test]

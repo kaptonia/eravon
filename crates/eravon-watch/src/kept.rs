@@ -45,7 +45,7 @@ pub fn from_key(data: &str, me: &str, fund: &str, chain: u64, now: u64, w: &Wire
         if !d.o.offer.seller_fund.eq_ignore_ascii_case(fund) {
             continue;
         }
-        out.extend(row(&o, chain, &eravon_chain::recall::outside(|| crate::act::needed(w, &d.o))));
+        out.extend(row(&o, chain, &eravon_chain::recall::outside(|| crate::act::needed(&w.under(&d.logic), &d.o))));
     }
     Ok(out)
 }

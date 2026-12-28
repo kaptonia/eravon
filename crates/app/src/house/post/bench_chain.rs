@@ -17,6 +17,7 @@ pub(crate) mod stub {
         pub rekeyed: Vec<(String, String)>,
         pub party: Option<String>,
         pub down: bool,
+        pub misses: usize,
         pub asked: usize,
         pub natives: Vec<(String, u128)>,
         pub base_fee: Option<u64>,
@@ -26,9 +27,13 @@ pub(crate) mod stub {
         pub opened: Option<u64>,
         pub phase: Option<u64>,
         pub placed: Option<String>,
+        pub former: Option<String>,
+        pub trial: Option<String>,
         pub claims: Vec<String>,
         pub paid: Vec<(String, u128)>,
         pub balances: Vec<String>,
+        pub stage_buyer: Option<String>,
+        pub fee: u64,
     }
 
     impl Told {
@@ -68,7 +73,10 @@ pub(crate) mod stub {
             return [word(t.phase.unwrap_or(3)), word(t.seats.len().max(1) as u64)].into_iter().chain((2..16).map(|_| word(0))).collect();
         }
         if is(&call::view(sol::STAGE).expect("stage")) {
-            return [addr(&p.seller), addr(&p.buyer), word(0), word(0), word(0), word(7)].concat();
+            return [addr(&p.seller), addr(t.stage_buyer.as_ref().unwrap_or(&p.buyer)), word(0), word(0), word(0), word(7)].concat();
+        }
+        if is(&call::view(sol::FEE_QUOTED).expect("feeQuoted")) {
+            return std::iter::once(word(t.fee)).chain((1..8).map(|_| word(0))).collect();
         }
         if is(&call::view(sol::PARTY_ROLES).expect("partyRoles")) {
             let roles = "buyer,seller";
@@ -180,12 +188,14 @@ pub(crate) mod stub {
             t.balances.push(body.to_ascii_lowercase());
         }
         match method.as_str() {
-            "eth_chainId" => "\"0x1\"".to_string(),
+            "eth_chainId" => format!("\"0x{:x}\"", if t.trial.is_some() { eravon_literals::constants::TRIAL_SEPOLIA.chain_id } else { 1 }),
             "eth_blockNumber" => format!("\"0x{:x}\"", 0x40 + t.mined),
             "eth_getBlockByNumber" if t.headless && first != "latest" => "null".to_string(),
             "eth_getBlockByNumber" | "eth_getBlockByHash" => format!("{{\"baseFeePerGas\":\"0x{:x}\",\"hash\":\"0x{}\",\"number\":\"0x{:x}\",\"parentHash\":\"0x{}\",\"timestamp\":\"0x{AT:x}\"}}", t.base_fee.unwrap_or(1_000_000_000), "ab".repeat(32), 0x40 + t.mined, "aa".repeat(32)),
             "eth_feeHistory" => "{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".to_string(),
             "eth_getCode" if first == p.instance || t.placed.as_ref() == Some(&first) => format!("\"{}\"", hex(&eravon_terms::derive::runtime(eravon_literals::constants::STANDARD_TABLE.logic))),
+            "eth_getCode" if t.former.as_ref() == Some(&first) => format!("\"{}\"", hex(&eravon_terms::derive::runtime(eravon_literals::constants::FIRST_MAINNET.logic))),
+            "eth_getCode" if t.trial.as_ref() == Some(&first) => format!("\"{}\"", hex(&eravon_terms::derive::runtime(eravon_literals::constants::TRIAL_SEPOLIA.logic))),
             "eth_getCode" => "\"0x\"".to_string(),
             "eth_getLogs" => {
                 t.logs.push(body.to_ascii_lowercase());
@@ -239,7 +249,9 @@ pub(crate) mod stub {
                         let down = {
                             let mut t = told.lock().unwrap_or_else(|e| e.into_inner());
                             t.asked += 1;
-                            t.down
+                            let missed = t.misses > 0;
+                            t.misses = t.misses.saturating_sub(1);
+                            t.down || missed
                         };
                         if down {
                             return;

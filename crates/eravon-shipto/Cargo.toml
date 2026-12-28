@@ -1,0 +1,9 @@
+[package]
+name = "eravon-shipto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "A shipping address: the fields each country asks for, the checks before one is kept, the words it is sent as and read back from, and the form a courier label takes"
+
+[dependencies]

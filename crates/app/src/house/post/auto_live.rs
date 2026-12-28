@@ -1,4 +1,4 @@
-use super::bench::{alone, case, INSTANCE, NOW, SELLER};
+use super::bench::{alone, case, case_at, NOW, SELLER};
 use super::bench_live::FLAG;
 use super::evidence_live::Desk;
 use crate::house::orders::Key;
@@ -14,10 +14,7 @@ use eravon_watch::order::{self, Order};
 const HASH: &str = "0x7777777777777777777777777777777777777777777777777777777777777777";
 
 fn placed() -> String {
-    let logic = eravon_literals::constants::STANDARD_TABLE.logic;
-    let mut salt = [0u8; 32];
-    salt[31] = 7;
-    eravon_terms::derive::create2(eravon_literals::constants::PUBLIC_DEPLOYER, &salt, &eravon_terms::derive::keccak(&eravon_terms::derive::initcode(logic))).to_ascii_lowercase()
+    case_at().to_string()
 }
 
 fn name(t: &str) -> String {
@@ -38,7 +35,7 @@ impl Shop {
         st.put(me, Kind::Product, "p1", &[f("draft", "false"), f("version", "1"), f("listed", "true"), f("chainId", "1"), f("termsId", "terms-p1-v1")], &[(eravon_goods::goods::PART_DRAFT.into(), Draft { name: "模板".into(), price: "5".into(), ..Draft::default() }.seal())], NOW).expect("the product");
         st.put(me, Kind::TermsDocument, "terms-p1-v1", &[f("termsHash", HASH)], &[], NOW).expect("its terms");
         drop(st);
-        let mut facts = super::facts::load_case(data, me, Some(1), INSTANCE).expect("the case is kept");
+        let mut facts = super::facts::load_case(data, me, Some(1), case_at()).expect("the case is kept");
         facts.venue = placed();
         super::facts::keep_case(data, me, &facts).expect("the order's own case");
         s
@@ -68,7 +65,11 @@ impl Shop {
     fn buyer_reads(&self) -> Vec<(String, Option<String>)> {
         self.d.b.pull_seller();
         let books = post::books(&self.d.b.seller, &self.d.b.seller.me).expect("the buyer's books");
-        books.iter().flat_map(|b| b.entries.iter()).filter(|e| !e.mine).filter_map(|e| eravon_casepost::letter::read(&e.letter)).map(|l| (l.event.content.clone(), l.blobs.first().map(|b| b.name.clone()))).collect()
+        books.iter().flat_map(|b| b.entries.iter()).filter(|e| !e.mine && eravon_casepost::hidden::read(&e.letter.content).is_none()).filter_map(|e| eravon_casepost::letter::read(&e.letter)).map(|l| (l.event.content.clone(), l.blobs.first().map(|b| b.name.clone()))).collect()
+    }
+
+    fn judge_reads(&self) -> Vec<String> {
+        self.d.b.judge().pull(&self.d.b.chain.reading()).expect("the judge pulls").into_iter().map(|k| k.letter.event.content).collect()
     }
 
     fn claims(&self) -> usize {
@@ -94,6 +95,7 @@ fn an_order_opened_after_it_was_set_up_is_sent_whole_then_claimed_once() {
         return;
     }
     let s = Shop::new("auto-same");
+    s.d.b.judge().setup(true).expect("the judge is set up");
     s.order("before");
     s.desk().text("p1", "谢谢购买,说明见附件。").expect("a text");
     s.desk().files("p1", vec![("模板.zip".into(), b"PK template".to_vec()), ("read-me.txt".into(), b"hello".to_vec())], true).expect("two files");
@@ -107,6 +109,9 @@ fn an_order_opened_after_it_was_set_up_is_sent_whole_then_claimed_once() {
     let got = s.buyer_reads();
     assert_eq!(got.len(), 3, "{got:?}");
     assert!(got.iter().any(|(t, f)| t == "谢谢购买,说明见附件。" && f.is_none()) && got.iter().any(|(_, f)| f.as_deref() == Some("模板.zip")), "{got:?}");
+    let told = s.judge_reads();
+    assert_eq!(told.iter().filter_map(|t| eravon_casepost::hidden::read(t)).map(|m| m.of.word()).collect::<Vec<_>>().len(), 3, "{told:?}");
+    assert!(told.len() == 3 && told.iter().all(|t| !t.contains("谢谢购买") && !t.contains("模板")), "victim: a seller of digital goods whose judge holds every code sold, with no dispute: {told:?}");
     assert_eq!(s.claims(), 1);
     let kept = eravon_dispute::outbox::list(&s.d.b.data, &s.d.b.me).expect("kept for the judge");
     let listed: Vec<String> = eravon_evidence::sheet::check(&kept[0].manifest_bytes).expect("the list reads").files.iter().map(|f| f.name().to_string()).collect();
@@ -140,7 +145,7 @@ fn a_round_cut_off_anywhere_gives_the_same_unit_once() {
     auto::save_plan(&data, "t", &me, NOW, &p).expect("the unit is fixed");
     let c = super::case_ref(&data, &me, Seat::Seller, &placed()).expect("the case");
     let x = super::ops::Sending { s: &s.d.b.session, data: &data, me: &me, now: NOW, inline: true };
-    let entered = super::ops::enter(&x, &c, "all", "AAA-1", None).expect("entered, and the process ends before its number is written down");
+    let entered = super::ops::enter(&x, &c, "all", "AAA-1", None, super::hidden::Hiding::As(eravon_casepost::hidden::Of::Message)).expect("entered, and the process ends before its number is written down");
     assert_eq!(state(&s.round()), vec![(State::Claimed, String::new())]);
     assert_eq!(s.plan("o1").messages[0].id, entered.id, "the message already in the book is the one sent");
     assert_eq!(s.buyer_reads(), vec![("AAA-1".to_string(), None)], "victim: a buyer handed two codes, or a seller who lost one");
@@ -217,6 +222,33 @@ fn a_claim_still_on_its_way_is_not_sent_again() {
 }
 
 #[test]
+fn a_claim_one_node_alone_says_was_reverted_is_not_sent_again_and_one_the_only_node_says_it_of_is() {
+    if !alone(&name("a_claim_one_node_alone_says_was_reverted_is_not_sent_again_and_one_the_only_node_says_it_of_is"), FLAG) {
+        return;
+    }
+    eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+    let s = Shop::new("auto-one-reverted");
+    s.desk().text("p1", "HELLO").expect("a text");
+    s.desk().mode("p1", Mode::Same).expect("on");
+    s.order("o1");
+    s.d.chain.hold();
+    assert_eq!((s.round()[0].state, s.claims()), (State::Sent, 1));
+    let tx = s.plan("o1").tx;
+    s.d.chain.on(|t| t.reverted.push(tx.clone()));
+    s.d.chain.mine();
+    let nodes = |more: &[&str]| {
+        let all: Vec<String> = std::iter::once(s.d.chain.url.clone()).chain(more.iter().map(|x| x.to_string())).collect();
+        eravon_vault::store::write_endpoints(&s.d.b.data, &s.d.b.me, &all).expect("the nodes");
+    };
+    nodes(&["http://127.0.0.1:9"]);
+    let r = s.round();
+    assert_eq!((r[0].state, r[0].why.as_str(), s.claims(), s.plan("o1").tx == tx), (State::Sent, super::auto::PENDING, 1, true), "victim: a seller whose claim one node is wrong about and who pays to send it again");
+    nodes(&[]);
+    s.round();
+    assert_eq!(s.claims(), 2, "the only node of the table says it: sent again");
+}
+
+#[test]
 fn one_delivered_by_hand_meanwhile_is_left_alone() {
     if !alone(&name("one_delivered_by_hand_meanwhile_is_left_alone"), FLAG) {
         return;
@@ -237,4 +269,42 @@ fn one_delivered_by_hand_meanwhile_is_left_alone() {
     s.desk().mode("p1", Mode::Off).expect("off");
     s.order("o2");
     assert!(s.round().is_empty(), "off sends nothing");
+}
+
+#[test]
+fn a_case_on_the_test_contract_that_goes_no_further_here_takes_no_unit_and_sends_nothing() {
+    if !alone(&name("a_case_on_the_test_contract_that_goes_no_further_here_takes_no_unit_and_sends_nothing"), FLAG) {
+        return;
+    }
+    let s = Shop::new("auto-trial");
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    let trial = eravon_literals::constants::TRIAL_SEPOLIA;
+    let mut case_id = [0u8; 32];
+    case_id[31] = 7;
+    let at = eravon_standard::chain::instance_at(trial.logic, &case_id).to_ascii_lowercase();
+    eravon_vault::store::found_home(&data, &me, trial.chain_id, true).expect("a test home");
+    eravon_vault::store::change_home(&data, &me, |h| {
+        eravon_vault::chains::set_nodes(h, trial.chain_id, vec![s.d.chain.url.clone()]);
+        for c in h.chains.iter_mut() {
+            c.log_indexes.clear();
+            c.log_indexes_seeded.clear();
+        }
+    })
+    .expect("the stub is the node");
+    let mut facts = super::facts::load_case(&data, &me, Some(1), &placed()).expect("the case is kept");
+    (facts.chain, facts.venue, facts.read, facts.ev_read) = (trial.chain_id, at.clone(), u64::MAX, u64::MAX);
+    super::facts::keep_case(&data, &me, &facts).expect("the members read here");
+    s.d.chain.on(|t| (t.placed, t.trial) = (None, Some(at.clone())));
+    s.desk().units("p1", vec![Item::Text("KEY".into())], true).expect("one unit");
+    s.desk().mode("p1", Mode::Each).expect("on");
+    s.order("o1");
+    let mut o = order::load(&data, &me, "o1").expect("the order");
+    o.instance = at.clone();
+    o.set_chain(trial.chain_id);
+    order::save(&data, "t", NOW, &me, &o, &[]).expect("kept");
+    let c = super::case_ref(&data, &me, Seat::Seller, &at).expect("the case");
+    assert!(super::ops::members_of(&data, &me, &c.case, true).is_ok(), "who is in the case reads here");
+    eravon_literals::constants::set_past_switch(false);
+    assert!(s.round().is_empty());
+    assert_eq!((s.claims(), s.buyer_reads().len(), auto::load(&data, &me, "p1").expect("read").left()), (0, 0, 1), "victim: a seller whose code is used up, or handed out, on a case this app does not go on with");
 }

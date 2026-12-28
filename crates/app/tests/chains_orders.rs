@@ -36,7 +36,8 @@ fn an_order_held_on_two_chains_must_be_named_and_records_without_a_chain_take_th
     let own = eravon_literals::constants::default_network().chain_id;
     let r = h.run(&["seller-settings-endpoints", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--chain", &own.to_string(), "--nodes", &first.url], |_| {});
     assert_eq!(r.code, 0, "{} {}", r.text, r.err);
-    let instance = "0x00000000000000000000000000000000000000d1";
+    let at = common::case_at(0xab);
+    let instance = at.as_str();
     let order = |id: &str, chain: Option<u64>| {
         let mut o = eravon_watch::order::Order {
             id: id.into(),

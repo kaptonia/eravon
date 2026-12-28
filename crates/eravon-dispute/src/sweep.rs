@@ -36,7 +36,7 @@ pub fn due(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &Order
     let token = a1::order::hex_of(&token);
     let acct = a1::chain::account_of(w.t, w.table, &o.instance, &judge, &token).map_err(a1w)?.value;
     if !registered(&acct.0) {
-        a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
+        a1::chain::code_matches(w.t, w.table, &o.instance, w.logic, a1::chain::CaseOf::Text(&o.case_id)).map_err(a1w)?;
         let mut o2 = order::load(data, me, &o.id)?;
         let note = format!("判官 {judge} 未登记收款,已跳过推付");
         o2.set_extra("sweepNote", &note);
@@ -46,7 +46,7 @@ pub fn due(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &Order
     if acct.1 == [0u8; 32] {
         return Ok(Due::Done(Swept::Nothing(format!("判官 {judge} 没有待付款项"))));
     }
-    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
+    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic, a1::chain::CaseOf::Text(&o.case_id)).map_err(a1w)?;
     Ok(Due::Call(a1::call::Action::Sweep { who: judge, token }.call(&o.instance).map_err(a1w)?))
 }
 

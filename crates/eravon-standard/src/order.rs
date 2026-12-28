@@ -69,7 +69,7 @@ impl Order {
     pub fn abi_of(&self, shape: eravon_literals::constants::Shape) -> R<Val> {
         if shape == eravon_literals::constants::Shape::Trial {
             if !self.prev.eq_ignore_ascii_case(NO_PREV) {
-                return Err(Fault::Form(format!("往代合约的订单没有前段,这一单的 prev 是 {}", self.prev)));
+                return Err(Fault::Form(format!("试作代合约的订单没有前段,这一单的 prev 是 {}", self.prev)));
             }
             return Ok(Val::Tuple(vec![
                 self.offer_abi()?,
@@ -290,6 +290,10 @@ pub fn read_json(bytes: &[u8]) -> R<Order> {
             Some(_) => addr_norm("prev", &str_member(&v, "prev")?)?,
         },
     })
+}
+
+pub fn address_of_this_second(open_by: u64, second: Option<u64>, expiry: u64) -> bool {
+    second.is_some() && open_by < expiry
 }
 
 pub fn bump<E>(open_by: u64, second: Option<u64>, limit: u64, next: &dyn Fn(u64) -> Option<u64>, at: &dyn Fn(u64) -> Result<(String, bool), E>) -> Result<(u64, String, bool, bool), E> {

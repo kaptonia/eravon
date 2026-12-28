@@ -56,6 +56,10 @@ pub fn paper(x: &super::page::Ask, ids: &[String], c: &super::ops::CaseRef) -> R
     if picked.iter().any(|e| e.line != picked[0].line) {
         return Err(ops::no(ops::E_PICK_LINE, "the messages are on different lines"));
     }
+    let pairs = super::hidden::pairs(data, me, &book);
+    if let Some(e) = picked.iter().find(|e| pairs.stand(&e.letter.id_hex()).is_some()) {
+        return Err(ops::no(ops::E_NOT_FILE, format!("{} only stands in for a message hidden from the judge", e.letter.id_hex())));
+    }
     let mk = ops::me_of(&x.s, me)?;
     let m = ops::members(data, me, c)?;
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -120,18 +124,12 @@ pub fn fault_of(f: eravon_cli::fault::Fault) -> String {
     format!("{n}: {d}")
 }
 
-fn file_rows(files: &[(String, Vec<u8>)], at: Option<&str>) -> Out {
+fn file_rows(files: &[(String, Vec<u8>)]) -> Out {
     Out::A(
         files
             .iter()
             .map(|(n, b)| {
-                let mut m = vec![("bytes", Out::N(b.len() as u64))];
-                if let Some(d) = at {
-                    m.push(("file", Out::S(std::path::Path::new(d).join(n).display().to_string())));
-                }
-                m.push(("name", Out::S(n.clone())));
-                m.push(("sha256", Out::S(eravon_casepost::hexs::prefixed(&eravon_casepost::file::sha256(b)))));
-                Out::O(m)
+                Out::O(vec![("bytes", Out::N(b.len() as u64)), ("name", Out::S(n.clone())), ("sha256", Out::S(eravon_casepost::hexs::prefixed(&eravon_casepost::file::sha256(b))))])
             })
             .collect(),
     )
@@ -147,20 +145,6 @@ fn fee_of(w: &eravon_cli::shared::Wire, me: &str, call: &eravon_standard::call::
         }
         Err(f) => Out::O(vec![("unread", Out::S(fault_of(f)))]),
     }
-}
-
-fn landed_here(dir: &str, files: &[(String, Vec<u8>)]) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| ops::no("E_APP_IO", e))?;
-    for (n, b) in files {
-        let at = std::path::Path::new(dir).join(n);
-        if std::fs::read(&at).ok().as_deref() == Some(b.as_slice()) {
-            continue;
-        }
-        let tmp = std::path::Path::new(dir).join(format!(".{n}.part"));
-        std::fs::write(&tmp, b).map_err(|e| ops::no("E_APP_IO", e))?;
-        std::fs::rename(&tmp, &at).map_err(|e| ops::no("E_APP_IO", e))?;
-    }
-    Ok(())
 }
 
 fn copied_out(out: &str, name: &str, files: &[(String, Vec<u8>)]) -> Result<String, String> {
@@ -207,15 +191,19 @@ struct At<'a> {
 }
 
 struct Package {
-    folder: String,
     ev: eravon_dispute::evidence::Evidence,
     held: eravon_dispute::seal::Held,
     files: Vec<(String, Vec<u8>)>,
 }
 
+enum From {
+    Sealed(eravon_dispute::papers::Paper),
+    Folder(String),
+}
+
 struct Kept {
     mark: String,
-    folder: String,
+    from: From,
     html: String,
     by: String,
 }
@@ -226,24 +214,44 @@ enum Group {
     New,
 }
 
+fn whole(ev: eravon_dispute::evidence::Evidence, held: eravon_dispute::seal::Held) -> Package {
+    let mut files: Vec<(String, Vec<u8>)> = held.files().iter().map(|(n, _, b)| (n.clone(), b.clone())).collect();
+    files.sort_by_key(|(n, _)| n != super::rows::TRANSCRIPT);
+    Package { ev, held, files }
+}
+
 fn package_at(folder: &str, at: &At<'_>) -> Result<Package, (String, String)> {
     let (items, origins) = eravon_dispute::evidence::items("", None, None, Some(folder))?;
     let ev = eravon_dispute::evidence::sheet_for(items, origins, at.party, at.instance, at.case_hex, at.w.chain_id, &at.w.logic, None)?;
     let held = eravon_dispute::seal::held(&ev.origins, &ev.bytes)?;
-    let mut files: Vec<(String, Vec<u8>)> = held.files().iter().map(|(n, _, b)| (n.clone(), b.clone())).collect();
-    files.sort_by_key(|(n, _)| n != super::rows::TRANSCRIPT);
-    Ok(Package { folder: folder.to_string(), ev, held, files })
+    Ok(whole(ev, held))
+}
+
+fn package_of(files: Vec<(String, Vec<u8>)>, at: &At<'_>) -> Result<Package, (String, String)> {
+    let (items, origins) = eravon_dispute::evidence::listed(&files)?;
+    let ev = eravon_dispute::evidence::sheet_for(items, origins, at.party, at.instance, at.case_hex, at.w.chain_id, &at.w.logic, None)?;
+    let held = eravon_dispute::papers::held(&ev.bytes, files)?;
+    Ok(whole(ev, held))
 }
 
 fn group_of(x: &super::page::Ask, ids: &[String], chain: u64, at: &At<'_>) -> Result<Group, String> {
     let mine = eravon_vault::store::keys_of(&x.data, &x.me).unwrap_or_else(|_| vec![x.me.to_ascii_lowercase()]);
     let same = |p: &Paper| mine.iter().any(|k| k.eq_ignore_ascii_case(&p.params.by)) && p.letters.iter().all(|l| ids.contains(&l.id_hex())) && ids.iter().all(|i| p.letters.iter().any(|l| l.id_hex() == *i));
     let mut kept: Vec<Kept> = Vec::new();
-    for (mark, folder) in crate::house::seam::evidence_dirs(&x.data, chain, at.instance).map_err(|e| ops::no("E_APP_IO", e))? {
-        let Ok(html) = std::fs::read_to_string(std::path::Path::new(&folder).join(super::rows::TRANSCRIPT)) else { continue };
+    let mut read = |mark: String, from: From, html: Option<Vec<u8>>| {
+        let Some(html) = html.and_then(|b| String::from_utf8(b).ok()) else { return };
         if let Some(p) = eravon_casepost::transcript::read(&html).ok().filter(same) {
-            kept.push(Kept { mark, folder, html, by: p.params.by.to_ascii_lowercase() });
+            kept.push(Kept { mark, from, html, by: p.params.by.to_ascii_lowercase() });
         }
+    };
+    let owners = super::facts::lineage(&x.data, &x.me);
+    for p in eravon_dispute::papers::all(&x.data, &owners, chain, at.instance).map_err(why_of)? {
+        let html = eravon_dispute::papers::file(&x.data, &p, super::rows::TRANSCRIPT);
+        read(crate::house::seam::evidence_mark(&p.manifest), From::Sealed(p), html);
+    }
+    for (mark, folder) in crate::house::seam::evidence_dirs(&x.data, chain, at.instance).map_err(|e| ops::no("E_APP_IO", e))? {
+        let html = std::fs::read(std::path::Path::new(&folder).join(super::rows::TRANSCRIPT)).ok();
+        read(mark, From::Folder(folder), html);
     }
     if kept.is_empty() {
         return Ok(Group::New);
@@ -251,7 +259,10 @@ fn group_of(x: &super::page::Ask, ids: &[String], chain: u64, at: &At<'_>) -> Re
     let made_as = |manifest: &str| kept.iter().find(|k| k.mark == crate::house::seam::evidence_mark(manifest));
     let open = |k: &Kept| {
         let by_then = if x.seat == eravon_store::vault::Seat::Seller { At { party: &k.by, ..*at } } else { *at };
-        package_at(&k.folder, &by_then)
+        match &k.from {
+            From::Folder(d) => package_at(d, &by_then),
+            From::Sealed(p) => package_of(eravon_dispute::papers::files(&x.data, p).ok_or_else(|| (eravon_dispute::seal::E_SEAL_CHANGED.to_string(), p.manifest.clone()))?, &by_then),
+        }
     };
     let dw = eravon_dispute::Wire { t: &at.w.t, table: &at.w.table, chain_id: at.w.chain_id, logic: &at.w.logic, registries: &at.w.registries };
     let on_chain = eravon_dispute::view::commits_by(&dw, at.instance, &mine).map_err(why_of)?.into_iter().find(|(m, _)| made_as(m).is_some());
@@ -265,18 +276,22 @@ fn group_of(x: &super::page::Ask, ids: &[String], chain: u64, at: &At<'_>) -> Re
         }
     };
     if let Some((k, manifest, tx)) = done.and_then(|(m, tx)| Some((made_as(&m)?, m, tx))) {
-        let changed = |why: String| ops::no(eravon_dispute::seal::E_SEAL_CHANGED, format!("{}: {why} · {tx}", k.folder));
+        let place = match &k.from {
+            From::Folder(d) => d.clone(),
+            From::Sealed(p) => p.manifest.clone(),
+        };
+        let changed = |why: String| ops::no(eravon_dispute::seal::E_SEAL_CHANGED, format!("{place}: {why} · {tx}"));
         let p = open(k).map_err(|e| changed(why_of(e)))?;
         if !eravon_standard::order::hex_of(&p.ev.manifest).eq_ignore_ascii_case(&manifest) {
             return Err(changed(manifest));
         }
         return Ok(Group::Lodged(p, tx));
     }
-    let whole = |k: &Kept| {
+    let sound = |k: &Kept| {
         eravon_casepost::transcript::verify(&k.html, None).ok().filter(|_| k.by.eq_ignore_ascii_case(&x.me))?;
         open(k).ok().filter(|p| k.mark == crate::house::seam::evidence_mark(&eravon_standard::order::hex_of(&p.ev.manifest)))
     };
-    Ok(kept.iter().find_map(whole).map_or(Group::New, Group::Made))
+    Ok(kept.iter().find_map(sound).map_or(Group::New, Group::Made))
 }
 
 pub fn run(x: super::page::Ask, q: &Asked) -> Result<Out, String> {
@@ -308,7 +323,7 @@ pub fn run(x: super::page::Ask, q: &Asked) -> Result<Out, String> {
         let call = eravon_standard::call::Action::Commit { case_id, manifest }.call(&instance).map_err(|e| format!("{}: {}", e.name(), e.detail()))?;
         let mut m = vec![
             ("fee", fee_of(&w, &x.me, &call, c.case.chain)),
-            ("files", file_rows(&files, None)),
+            ("files", file_rows(&files)),
             ("instance", Out::S(instance.clone())),
             ("manifest", Out::S(eravon_standard::order::hex_of(&manifest))),
             ("messages", Out::N(messages)),
@@ -333,12 +348,8 @@ pub fn run(x: super::page::Ask, q: &Asked) -> Result<Out, String> {
         Group::New => {
             let built = paper(&x, &q.ids, &c)?;
             let manifest = eravon_standard::order::hex_of(&listed_at(&built.files, &at)?.manifest);
-            let folder = crate::house::seam::evidence_dir(&x.data, c.case.chain, &instance, &manifest);
-            landed_here(&folder, &built.files)?;
-            let p = package_at(&folder, &at).map_err(why_of)?;
-            if eravon_standard::order::hex_of(&p.ev.manifest) != manifest {
-                return Err(ops::no("E_APP_IO", format!("{folder}: the copy kept here does not hash to {manifest}")));
-            }
+            eravon_dispute::papers::keep(&x.data, crate::house::seam::WRITER, x.now, &x.me, c.case.chain, &instance, &manifest, &built.files).map_err(why_of)?;
+            let p = package_of(built.files, &at).map_err(why_of)?;
             (p, None)
         }
     };
@@ -349,9 +360,9 @@ pub fn run(x: super::page::Ask, q: &Asked) -> Result<Out, String> {
     };
     let ctx = ctx_of(&x.s, &x.data, x.now, x.seat, &x.me, c.case.chain)?;
     let flags = flags_of(&instance, &case_hex, c.case.chain, &x.me, true, &q.opts)?;
-    let lodge = eravon_cli::shared::Lodge { who: &x.me, instance: &instance, case_id, ev: &p.ev, messages };
+    let lodge = eravon_cli::shared::Lodge { who: &x.me, instance: &instance, case_id, ev: &p.ev, messages, held: Some(&p.held) };
     let got = match tx {
-        Some(tx) => eravon_cli::shared::evidence_already(&ctx, &flags, &w, &lodge, tx, &Ok(p.held)),
+        Some(tx) => eravon_cli::shared::evidence_already(&ctx, &flags, &w, &lodge, tx, &Ok(p.held.clone())),
         None => {
             ops::card_out(&ops::laid(Some(&x.s), &x.data, x.now, true), &x.me);
             lodged(&x, &ctx, &flags, &w, &lodge)?
@@ -359,8 +370,7 @@ pub fn run(x: super::page::Ask, q: &Asked) -> Result<Out, String> {
     };
     let Out::O(mut m) = got else { return Err(ops::no("E_APP_IO", "the commit answered no object")) };
     m.retain(|(k, _)| !matches!(*k, "files" | "ok"));
-    m.push(("files", file_rows(&p.files, Some(&p.folder))));
-    m.push(("folder", Out::S(p.folder)));
+    m.push(("files", file_rows(&p.files)));
     m.push(("messages", Out::N(messages)));
     m.push(("out", copy.map_or(Out::Null, Out::S)));
     m.push(("send", Out::B(true)));

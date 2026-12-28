@@ -133,7 +133,7 @@ fn a_read_floor_is_written_wherever_this_home_reads_its_own_transaction_landed()
         v
     };
     assert_eq!(count("floor::landed_here("), vec![("eravon-cli/src/send.rs".to_string(), 1), ("eravon-deliver/src/deliver.rs".to_string(), 1), ("eravon-dispute/src/settle.rs".to_string(), 1), ("eravon-goods/src/goods/relist.rs".to_string(), 2), ("eravon-watch/src/send.rs".to_string(), 1)], "the floor is kept through the send path's one door, the watch's own check, the seller's claim and settlement offer read back, and what this home posted, a listing or a successor record, read back in one place");
-    assert_eq!(count("send::landed("), vec![("app/src/house/post/auto.rs".to_string(), 1), ("eravon-cli/src/deskops/direct.rs".to_string(), 2), ("eravon-pay/src/pay.rs".to_string(), 1), ("eravon-wallet/src/flows.rs".to_string(), 1), ("eravon-wallet/src/tx.rs".to_string(), 1)], "an automatic delivery's claim looked at again, a direct send checked later, a payment sent before, a move of money in flight, a wallet transaction read back");
+    assert_eq!(count("send::landed("), vec![("app/src/house/post/auto.rs".to_string(), 1), ("eravon-cli/src/deskops/direct.rs".to_string(), 2), ("eravon-pay/src/pay.rs".to_string(), 1), ("eravon-wallet/src/flows.rs".to_string(), 1), ("eravon-wallet/src/gasless.rs".to_string(), 1), ("eravon-wallet/src/tx.rs".to_string(), 1)], "an automatic delivery's claim looked at again, a direct send checked later, a payment sent before, a move of money in flight, a gas-free swap found in the logs, a wallet transaction read back");
     let send = code_only(&read_src_file("eravon-cli/src/send.rs").expect("读得出"));
     assert!(body_of(&send, "fn waited(").is_some_and(|b| b.contains("landed(w, r.block)")), "the receipt a send waited for is kept");
     let reading_only = ["eravon-after/src/act.rs", "eravon-cli/src/buyer/order.rs", "eravon-cli/src/deskops/follow.rs", "eravon-export/src/assemble.rs", "eravon-home/src/activity.rs", "eravon-recheck/src/check.rs", "eravon-recheck/src/read.rs", "eravon-scan/src/bin/erx.rs", "eravon-scan/src/board.rs", "eravon-scan/src/evidence.rs"];
@@ -143,6 +143,17 @@ fn a_read_floor_is_written_wherever_this_home_reads_its_own_transaction_landed()
         }
         let keeps = code.contains("landed_here(") || code.contains("send::landed(") || code.contains("landed(w,");
         assert!(keeps || reading_only.contains(&name.as_str()), "{name} reads a receipt and keeps no floor; victim: one who sees the state before a transaction of their own that landed");
+    }
+    let others_too = [
+        "app/src/house/case.rs", "eravon-after/src/act.rs", "eravon-cands/src/book.rs", "eravon-cands/src/registry.rs", "eravon-deliver/src/todo.rs", "eravon-dispute/src/seat.rs", "eravon-dispute/src/view.rs",
+        "eravon-recheck/src/read.rs", "eravon-scan/src/board.rs", "eravon-scan/src/ledger.rs", "eravon-scan/src/scan.rs", "eravon-scan/src/succession.rs", "eravon-scan/src/terms.rs", "eravon-standard/src/chain.rs",
+    ];
+    for (name, code) in shipped() {
+        if name.starts_with("eravon-chain/") || !code.contains("read::logs_asked") {
+            continue;
+        }
+        let keeps = code.contains("landed_here(") || code.contains("send::landed(");
+        assert!(keeps != others_too.contains(&name.as_str()), "{name} reads logs: it keeps a floor where it finds a transaction of this home's own, or is listed as reading what anybody did; victim: one whose swap filled and whose payment still says there is no ETH");
     }
     assert_eq!(count("floor::held_here"), vec![("app/src/house/sync.rs".to_string(), 1), ("eravon-scan/src/evidence.rs".to_string(), 1)], "the floor is taken where every chain read finds its head and where the kept reading is handed out; victim: one whose reader forgot to ask for it");
     let floor = code_only(&read_src_file("eravon-scan/src/floor.rs").expect("读得出"));
@@ -480,29 +491,29 @@ fn every_write_to_a_case_passes_the_past_contract_gate_first() {
         assert_eq!(first(body, &gates, &writes), Ok(()), "{f}:\n{body}");
     }
     let gate = body_of(&act, "fn past_gate(").expect("past_gate");
-    assert!(gate.contains("past_gate(c.past())"), "{gate}");
+    assert!(gate.contains("past_gate(&c.logic())"), "{gate}");
     for g in ["fn guard(", "fn guard_any("] {
         assert!(body_of(&act, g).is_some_and(|b| b.contains("past_gate(c)")), "{g} asks the past gate");
     }
     let chain = code_only(&read_src_file("eravon-standard/src/chain.rs").expect("chain.rs"));
-    assert!(body_of(&chain, "pub fn code_matches<").is_some_and(|b| b.contains("writable(judge(")), "the code gate judges past rows");
+    assert!(body_of(&chain, "pub fn code_matches<").is_some_and(|b| b.contains("code_generation(") && b.contains("writable(g.value)")), "the code gate judges past rows");
     let orders = code_only(&read_src_file("app/src/house/orders.rs").expect("orders.rs"));
     let plan = method_of(&orders, "    pub fn plan(").expect("Orders::plan");
-    assert!(plan.contains("past_gate(r.past)"), "{plan}");
+    assert!(plan.contains("past_gate(&r.logic)"), "{plan}");
     let bo = code_only(&read_src_file("app/src/house/buyer_orders/acts.rs").expect("acts.rs"));
     let bplan = method_of(&bo, "    pub fn plan(").expect("BOrders::plan");
-    assert!(bplan.contains("past_gate(r.row.past)"), "{bplan}");
+    assert!(bplan.contains("past_gate(&r.row.logic)"), "{bplan}");
     let watch = code_only(&read_src_file("eravon-cli/src/seller/watch.rs").expect("watch.rs"));
     for f in ["pub fn expire(", "pub fn deploy("] {
         let body = body_of(&watch, f).unwrap_or_else(|| panic!("{f}"));
-        assert!(body.contains("h.writable()") || body.contains("made_past("), "{f}:\n{body}");
+        assert!(body.contains("h.writable()") || body.contains("made_logic("), "{f}:\n{body}");
     }
     let case = code_only(&read_src_file("eravon-cli/src/buyer/case.rs").expect("case.rs"));
     assert!(body_of(&case, "pub(super) fn cancel(").is_some_and(|b| b.contains("h.writable()")), "cancel");
     let bact = code_only(&read_src_file("eravon-cli/src/buyer/actions.rs").expect("actions.rs"));
     assert_eq!(first(body_of(&bact, "pub(super) fn settle_sign(").expect("settle_sign"), &["past_at("], &["shared::sign("]), Ok(()));
     let sact = code_only(&read_src_file("eravon-cli/src/seller/actions.rs").expect("actions.rs"));
-    assert_eq!(first(body_of(&sact, "pub(super) fn settle_offer(").expect("settle_offer"), &["past_gate(g.is_past())", "code_matches("], &["offer(&sign", "post_offer(", "company::settle("]), Ok(()));
+    assert_eq!(first(body_of(&sact, "pub(super) fn settle_offer(").expect("settle_offer"), &["past_gate(g.row().logic)", "code_matches("], &["offer(&sign", "post_offer(", "company::settle("]), Ok(()));
 }
 
 #[test]
@@ -778,6 +789,36 @@ fn a_child_started_with_a_cleared_environment_is_still_held_to_loopback() {
     }
     let tools = root.join("tools").join("Cargo.toml").is_file();
     assert!((seen > 0 || !tools) && off.is_empty(), "victim: whoever's public node a program started without the switch asks: {seen} {off:#?}");
+}
+
+#[test]
+fn wherever_this_products_loopback_switch_is_given_the_one_the_transport_reads_is_given_beside_it() {
+    let root = crates().join("..");
+    let (own, read) = (concat!("ERAVON_LOOP", "BACK_ONLY"), concat!("ZIKARON_LOOP", "BACK_ONLY"));
+    assert_eq!((eravon_net::LOOPBACK_ONLY_VAR, std::env::var(own).as_deref(), std::env::var(read).as_deref()), (own, Ok("1"), Ok("1")), "every program cargo starts here is held");
+    let config = std::fs::read_to_string(root.join(".cargo").join("config.toml")).expect("the build settings");
+    for name in [own, read] {
+        assert!(config.lines().any(|l| l.trim() == format!("{name} = \"1\"")), "{name} in .cargo/config.toml");
+    }
+    let mut dirs: Vec<PathBuf> = ["tools", "android", "staging-feature", "packaging", ".github"].iter().map(|d| root.join(d)).collect();
+    dirs.extend(std::fs::read_dir(crates()).expect("the crates").flatten().map(|e| e.path().join("tests")));
+    let mut off = Vec::new();
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if !["target", "build", "node_modules", "family"].iter().any(|n| p.ends_with(n)) {
+                    dirs.push(p);
+                }
+                continue;
+            }
+            let text = std::fs::read_to_string(&p).unwrap_or_default();
+            if text.contains(own) && !text.contains(read) {
+                off.push(p.display().to_string());
+            }
+        }
+    }
+    assert!(off.is_empty(), "victim: whoever's public node is asked by a program given {own} alone: {off:#?}");
 }
 
 #[test]

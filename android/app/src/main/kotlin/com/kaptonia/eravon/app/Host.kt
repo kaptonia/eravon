@@ -225,10 +225,7 @@ class Host(private val app: Context) : Listener {
             ui.wizard = wizard
             ui.card = card
             ui.page = face
-            if (!unlocked) {
-                ui.swapAmount = ""
-                ui.swapTake = false
-            }
+            if (!unlocked) ui.locked()
             when (snap) {
                 "home" -> ui.home = page
                 "orders" -> ui.orders = page

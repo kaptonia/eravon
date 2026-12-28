@@ -154,7 +154,7 @@ fn a_rotation_registers_unless_the_registry_holds_it_on_two_endpoints() {
 fn the_buyer_page_asks_who_acts_by_generation_before_any_money_moves() {
     let act = code_of("eravon-after/src/act.rs");
     let acts = Some(act.as_str()).map(|x| body_of(x, "acts")).unwrap_or_default();
-    assert!(acts.contains("acting_key(") && acts.contains("c.past()") && !acts.contains("chain::current("), "acts reads acting_key by generation: {acts}");
+    assert!(acts.contains("acting_key(") && acts.contains("trial_logic(&c.logic())") && !acts.contains("chain::current("), "acts reads acting_key by generation: {acts}");
     let dispute = body_of(&act, "dispute");
     let gate = dispute.find("acting(w, b, c)?").expect("the refund request asks who acts");
     let fee = dispute.find("erc20_transfer(").expect("the fee transfer");

@@ -2,6 +2,7 @@ use crate::house::act::{Act, Said};
 use crate::shell::Shell;
 
 mod addrbook;
+pub(crate) mod shipto;
 mod bo;
 mod cands;
 mod complaint;
@@ -29,14 +30,15 @@ pub(crate) fn resume_ahead(sh: &mut Shell) {
 
 pub fn run(sh: &mut Shell, a: &Act) -> Said {
     let was = sh.desk.acting.replace(a.step);
+    let pressed = sh.desk.pressed.replace(a.clone());
     let said = domains(sh, a);
-    sh.desk.acting = was;
+    (sh.desk.acting, sh.desk.pressed) = (was, pressed);
     said
 }
 
 fn domains(sh: &mut Shell, a: &Act) -> Said {
     sh.desk.rows_gen += 1;
-    let domains: [fn(&mut Shell, &Act) -> Option<Said>; 17] = [core::run, complaint::run, first::run, settings::run, addrbook::run, orders::run, goods::run, inner::run, cands::run, payways::run, wallet::run, export::run, queue::run, bo::run, paylink::run, terms::run, post::run];
+    let domains: [fn(&mut Shell, &Act) -> Option<Said>; 19] = [core::run, crate::house::topup::step, complaint::run, first::run, settings::run, addrbook::run, shipto::run, orders::run, goods::run, inner::run, cands::run, payways::run, wallet::run, export::run, queue::run, bo::run, paylink::run, terms::run, post::run];
     for d in domains {
         if let Some(said) = d(sh, a) {
             return said;

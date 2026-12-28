@@ -28,6 +28,7 @@ pub(super) fn company_export(
 
 pub(super) fn order_export(c: &Ctx, f: &Flags, who: &str, path: &str) -> R<Out> {
     let l = linked(c, f)?;
+    super::order::as_opened(c, who, &l)?;
     let p = &l.s;
     let candidate = f.int("--candidate").map_err(|_| Fault::Arg("要 --candidate".into()))?;
     must_pass(&gate_of(c, f, p), candidate).map_err(|e| super::order::unread_first(&l, e))?;
@@ -41,8 +42,8 @@ pub(super) fn order_export(c: &Ctx, f: &Flags, who: &str, path: &str) -> R<Out> 
         opens_by = open_by;
         let attachments: Vec<String> = segments(c, who, p).into_iter().filter_map(|(_, _, held)| held).collect();
         let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-        let prev = crate::buyer::series_prev(&c.data, who, &co.address, p, &crate::buyer::live_on(w, c.now))?;
-        let d = co_draft(&CoOrder { p, link: &l.link, listing: &l.listing, candidate, seq, buyer: &co.address, payout: &co.views.wallet, open_by, chain: w.chain_id, attachments: &attachments, w: &sw, prev: &prev })?;
+        let (trade, prev) = crate::buyer::signing(w, &c.data, who, p, crate::buyer::series_prev(&c.data, who, &co.address, p, &crate::buyer::live_on(w, c.now)))?;
+        let d = co_draft(&CoOrder { p, link: &l.link, listing: &l.listing, candidate, seq, buyer: &co.address, payout: &co.views.wallet, open_by, chain: w.chain_id, attachments: &attachments, w: &sw, prev: &prev, trade })?;
         crate::write::free(&[("--out-receipt", d.receipt.as_slice()), ("--out-pack", d.pack.as_slice())].iter().filter_map(|(k, b)| f.one(k).map(|p| (p, *b))).collect::<Vec<_>>())?;
         let e = co_registered(&d, p, &co.views.wallet);
         company = co.address.clone();
@@ -97,6 +98,7 @@ pub struct CoOrder<'a> {
     pub chain: u64,
     pub attachments: &'a [String],
     pub w: &'a eravon_watch::Wire<'a>,
+    pub trade: a1::chain::Trade,
 }
 
 pub struct CoDraft {
@@ -117,19 +119,20 @@ pub fn co_draft(i: &CoOrder<'_>) -> R<CoDraft> {
     if p.chain_id != i.chain {
         return Err(Fault::Precheck { gate: crate::fault::GATE_COMPANY.into(), why: format!("清单的 chainId 是 {},连线的链是 {}:提案与订单摘要不在同一条链上", p.chain_id, i.chain) });
     }
-    crate::buyer::new_order_under(p.chain_id, &p.logic)?;
-    super::stands(i.w, i.listing, p, i.buyer, i.candidate, &super::Money::None)?;
+    crate::buyer::new_order_under(p.chain_id, &p.logic, i.trade)?;
+    let w = &i.w.listed(&p.logic);
+    super::stands(w, i.listing, p, i.buyer, i.candidate, &super::Money::None)?;
     let o = shared::order_of(p.terms_text.as_bytes(), i.candidate, i.buyer, i.payout, i.open_by, i.prev)?;
-    super::standing::must_pay(i.w, &o)?;
+    super::standing::must_pay(w, &o)?;
     let d = o.derive(p.chain_id, &p.logic)?;
-    if occupied(i.w.t, i.w.table, &d.instance, &p.logic, &p.token, &|_| false)? {
+    if occupied(i.w, &d.instance, &p.token, false, &|_| false)? {
         return Err(Fault::Down { layer: "P3", token: E_COMPANY_TAKEN.into(), why: format!("地址 {} 已有订单", d.instance) });
     }
     let case_id = hex(&d.salt);
     let receipt = write::receipt(&p.terms_hash, i.candidate, i.buyer, i.payout, i.open_by, i.prev, "", i.seq)?;
     let pack = write::pack(p.chain_id, &d.instance, &case_id, i.link, i.listing, &receipt, i.attachments)?;
     let cand = eravon_cands::act::Candidate::of(&o);
-    let q = eravon_watch::act::quote(i.w, &cand, &a1::order::hex_of(&o.offer.quote_hash)).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?;
+    let q = eravon_watch::act::quote(w, &cand, &a1::order::hex_of(&o.offer.quote_hash)).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?;
     let zero = |a: &str| a.trim_start_matches("0x").bytes().all(|b| b == b'0');
     let who = if zero(&o.offer.judge) { o.offer.guild.clone() } else { o.offer.judge.clone() }.to_ascii_lowercase();
     let items = vec![
@@ -204,7 +207,7 @@ pub(super) fn pull_route(f: &Flags) -> R<bool> {
 pub fn expire_plan(w: &shared::Wire, o: &a1::order::Order, logic: &str, now: u64) -> R<(a1::proposal::Plan, String)> {
     let (d, deploy, init) = crate::seller::expire_calls(w, o, logic, now)?;
     if deploy.is_none() {
-        a1::chain::code_matches(&w.t, &w.table, &d.instance, logic)?;
+        a1::chain::code_matches(&w.t, &w.table, &d.instance, logic, a1::chain::CaseOf::Id(&d.salt))?;
     }
     let mut calls = Vec::with_capacity(2);
     for c in deploy.iter().chain(std::iter::once(&init)) {
@@ -226,11 +229,11 @@ pub fn seat_party(data: &str, me: &str) -> R<String> {
     Ok(parties.last().cloned().unwrap_or_else(|| me.to_ascii_lowercase()))
 }
 
-pub fn open_plan(w: &shared::Wire, o: &a1::order::Order, sig_seller: &[u8], guild: bool, now: u64, company: &str) -> R<(a1::proposal::Plan, String)> {
+pub fn open_plan(w: &shared::Wire, logic: &str, o: &a1::order::Order, sig_seller: &[u8], guild: bool, now: u64, company: &str) -> R<(a1::proposal::Plan, String)> {
     if guild {
         return Err(Fault::Down { layer: "buyer", token: E_COMPANY_GUILD.into(), why: "行会轨上公司不经提案开案:这一单由卖家开".into() });
     }
-    let p = crate::seller::open_calls(&crate::seller::OpenIn { w, o, sig_seller, sig_buyer: &[], from: company, guild: None, now })?;
+    let p = crate::seller::open_calls(&crate::seller::OpenIn { w, logic, o, sig_seller, sig_buyer: &[], from: company, guild: None, now })?;
     let mut calls = Vec::with_capacity(2);
     for c in p.deploy.iter().chain(std::iter::once(&p.init)) {
         calls.push(a1::proposal::of_call(c)?);

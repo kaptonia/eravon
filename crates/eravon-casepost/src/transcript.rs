@@ -196,6 +196,18 @@ pub fn verify(html: &str, members: Option<&[String]>) -> R<(Paper, Members)> {
     Ok((p, if members.is_some() { Members::Checked } else { Members::Unchecked }))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Original {
+    pub letter: Event,
+    pub from: String,
+    pub print: [u8; 32],
+}
+
+pub fn originals(p: &Paper) -> Vec<Original> {
+    let bindings: Vec<key::Binding> = p.bindings.iter().filter_map(key::read).collect();
+    p.letters.iter().filter_map(|e| Some(Original { letter: e.clone(), from: bindings.iter().find(|b| b.key == e.pubkey)?.address.clone(), print: crate::hidden::print_of(e) })).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,8 +237,10 @@ mod tests {
     #[test]
     fn a_transcript_verifies_and_one_changed_character_is_refused() {
         let html = render(&paper("请看合同第 3 条")).unwrap();
-        let (_, m) = verify(&html, None).unwrap();
+        let (p, m) = verify(&html, None).unwrap();
         assert_eq!(m, Members::Unchecked, "no members given: the member test is not reported as passed");
+        let of = originals(&p);
+        assert_eq!(of.iter().map(|o| (o.from.clone(), o.print)).collect::<Vec<_>>(), vec![(p.params.by.clone(), crate::hidden::print_of(&p.letters[0]))], "each original comes out with its signer's address and its fingerprint");
         let changed = html.replacen("第 3 条", "第 4 条", 1);
         assert_eq!(verify(&changed, None).unwrap_err().name, refuse::TRANSCRIPT_CHANGED, "victim: a judge shown edited words");
         assert_eq!(verify(&html, Some(&["0x00000000000000000000000000000000000000ff".to_string()])).unwrap_err().name, refuse::TRANSCRIPT_MEMBER);

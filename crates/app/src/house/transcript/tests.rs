@@ -253,3 +253,17 @@ fn a_transcript_is_written_from_the_faces_the_program_carries_with_no_font_insta
     assert!(std::fs::read(&pdf).expect("pdf").starts_with(b"%PDF-"));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_zip_of_an_exported_dossier_is_marked_as_from_outside_and_the_pdf_drawn_here_is_not() {
+    let root = scratch("zip-mark");
+    let dir = root.join("d001");
+    copy_dir(&corpus("d001_ok_ruled"), &dir);
+    let made = super::dossier(&dir.display().to_string(), &facts(Lang::Zh, None));
+    let zip = made.zip.expect("a zip is made").expect("it is written");
+    assert!(eravon_os::mark_of(std::path::Path::new(&zip)).is_some(), "victim: one who opens or hands on the zip of what the other party wrote with no word that it came from outside");
+    if let (true, Some(Ok(pdf))) = (cfg!(target_os = "macos"), made.pdf) {
+        assert!(eravon_os::mark_of(std::path::Path::new(&pdf)).is_none(), "drawn on this machine");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -22,8 +22,8 @@ fn walk(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
 fn shipped() -> Vec<(String, String)> {
     let root = workspace();
     let mut files = Vec::new();
-    for e in std::fs::read_dir(root.join("crates")).expect("the crates").flatten() {
-        let c = e.path();
+    let of = |d: &str| std::fs::read_dir(root.join(d)).expect("the crates").flatten().map(|e| e.path()).collect::<Vec<_>>();
+    for c in [of("crates"), of("vendor/zikaron-crates/crates")].concat() {
         walk(&c.join("src"), &["rs"], &mut files);
         if c.join("build.rs").is_file() {
             files.push(c.join("build.rs"));

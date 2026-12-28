@@ -419,6 +419,32 @@ fn a_release_is_found_downloaded_checked_on_its_anchor_and_opened_and_an_unancho
 }
 
 #[test]
+fn a_release_is_checked_on_its_anchor_though_one_node_gives_its_receipts_logs_a_member_more() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let rec = fixture();
+    let (chain, block, registry) = (int(&rec, "chainId"), int(&rec, "block"), text(&rec, "registry"));
+    let node = |more: bool| {
+        let mut answers = BTreeMap::new();
+        if let Some(Value::Arr(rows)) = rec.member("rpc") {
+            for r in rows {
+                let (method, said) = (text(r, "method"), text(r, "answer"));
+                let receipt = more && method == "eth_getTransactionReceipt";
+                let said = if receipt { said.replace("\"logIndex\":", "\"blockTimestamp\":\"0x64\",\"logIndex\":") } else { said };
+                assert!(!receipt || said.contains("blockTimestamp"), "the member is there: {said}");
+                answers.insert((method, text(r, "params")), said);
+            }
+        }
+        stand(Arc::new(Mutex::new(answers)), None)
+    };
+    let (a, b) = (node(false), node(true));
+    let kit = hexfmt::decode(&text(&rec, "kit")).expect("the recorded kit");
+    let src = u::Source { nodes: vec![a.rpc.clone(), b.rpc.clone()], ..a.source(chain, &registry) };
+    let name = names_at(VERSION).first().cloned().expect("a package name");
+    let got = u::on_chain(&src, &kit, &name, &digest());
+    assert!(matches!(got, u::Chain::Held(b) if b == block), "victim: a desktop user on two nodes of which one adds a member to each log, never offered the release it checked: {got:?}");
+}
+
+#[test]
 fn a_small_version_is_taken_only_with_the_switch_on_held_to_its_checksum_alone_and_never_by_itself() {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     use app::action::{apply, Action, Applied};

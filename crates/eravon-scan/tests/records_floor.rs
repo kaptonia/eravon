@@ -76,16 +76,37 @@ fn every_record_read_starts_at_the_network_floor() {
         let w = eravon_scan::ledger::Window::to_head(chain, table.facts.floor, t.head, vec![class.clone()], vec![word(0xd1)]);
         let declared = if chain == k7::NETWORK_MAINNET.chain_id { 0 } else { floor };
         assert_eq!((w.from, w.to), (declared, t.head), "链 {chain}:基底声明的起块,主网照法文写 0(GALEED 文书法 §9.2 覆盖),其余照下界");
-        assert_eq!(eravon_scan::ledger::Window::to_head(chain, table.facts.floor, 5, vec![class], vec![word(0xd1)]).from, if floor > 5 || declared == 0 { 0 } else { floor }, "链头低于下界即不抬");
-        let registry_from = k7::network_of(chain).and_then(|n| n.registries.get().copied()).and_then(|rs| rs.iter().map(|r| r.from_block).min()).expect("这一网的登记簿");
-        let ledger_from = floor.max(registry_from);
+        assert_eq!(eravon_scan::ledger::Window::to_head(chain, table.facts.floor, 5, vec![class.clone()], vec![word(0xd1)]).from, if floor > 5 || declared == 0 { 0 } else { floor }, "链头低于下界即不抬");
+        let first = k7::past_rows(chain).iter().map(|r| r.first_block).min().expect("这一网上标准头一代的首块");
+        let ledger_from = floor.max(first);
         let tall = Tally { chain, head: t.head.max(ledger_from + 1_000), asked: t.asked.clone() };
         let w = eravon_scan::ledger::Window { to: tall.head, ..w };
         let ev = eravon_scan::evidence::OnChain { t: &tall, table: &table };
         eravon_scan::ledger::read(&tall, &table, &ev, chain, &word(0xd1), &eravon_scan::ledger::basis_of(&[w]), tall.head).expect("判官账本读得成");
         let asked = t.asked.lock().unwrap().clone();
-        assert!(!asked.is_empty() && asked.iter().all(|(_, from)| *from == ledger_from), "链 {chain} 读者自拼的账本窗自记录下界与登记簿起始块里高的那一个 {ledger_from} 起:{asked:#?}");
+        assert!(!asked.is_empty() && asked.iter().all(|(_, from)| *from == ledger_from), "链 {chain} 读者按标准实例那一类问的账本窗自这一类头一代的首块 {ledger_from} 起:{asked:#?}");
         assert!(ledger_from >= floor && ledger_from > 0, "链 {chain}:账本窗不早于记录下界");
+
+        let anchors = eravon_standard::present::ANCHORS.to_ascii_lowercase();
+        let deployed = eravon_scan::ledger::deployed_block(chain, &anchors);
+        let named = |head: u64, more: Vec<eravon_scan::ledger::Emitter>| {
+            let regs = std::iter::once(eravon_scan::ledger::Emitter::Address(anchors.clone())).chain(more).collect();
+            eravon_scan::ledger::Window::to_head(chain, table.facts.floor, head, regs, vec![word(0xd1)])
+        };
+        t.asked.lock().unwrap().clear();
+        for more in [Vec::new(), vec![class.clone()]] {
+            let w = named(tall.head, more);
+            let want = deployed.map_or(declared, |d| declared.min(d));
+            assert_eq!(w.from, want, "链 {chain}:基底声明的窗自它点名的发出者最早的部署块起");
+            eravon_scan::ledger::read(&tall, &table, &ev, chain, &word(0xd1), &eravon_scan::ledger::basis_of(&[w]), tall.head).expect("判官账本读得成");
+        }
+        let asked = std::mem::take(&mut *t.asked.lock().unwrap());
+        if let Some(d) = deployed {
+            assert!(!asked.is_empty() && asked.iter().all(|(_, from)| *from == d), "链 {chain}:受害者:换钥簿部署之前就在锚登记簿上锚过账的判官,那一段锚读不到;锚登记簿的部署块 {d}:{asked:#?}");
+        }
+        if [10, 8453].contains(&chain) {
+            assert!(deployed.is_some_and(|d| d + 1_000_000 < floor), "链 {chain}:锚登记簿比换钥簿早得多");
+        }
 
         use eravon_chain::recall::{self, Recall, Store, Want};
         let mut store = Store::fresh(chain);

@@ -9,6 +9,10 @@ pub(super) enum Ask {
 }
 
 pub(super) fn fuel(ui: &mut egui::Ui, sh: &crate::shell::Shell, f: &Fuel, buyer: bool, live: bool) -> Option<Ask> {
+    fuel_form(ui, sh, f, buyer, live, true)
+}
+
+fn fuel_form(ui: &mut egui::Ui, sh: &crate::shell::Shell, f: &Fuel, buyer: bool, live: bool, optional: bool) -> Option<Ask> {
     let lang = crate::lang::lang();
     let t = |k: K| get(lang, k).0;
     let v = view(f, buyer, lang);
@@ -28,11 +32,13 @@ pub(super) fn fuel(ui: &mut egui::Ui, sh: &crate::shell::Shell, f: &Fuel, buyer:
     card::form(ui, |ui, form| {
         form.key(&format!("ahead-{}", f.chain));
         let via = if buyer { t(K::GlVia) } else { String::new() };
-        form.row_with(ui, None, &t(K::AheadSwitch), &via, card::Value::None, |ui| {
-            if eravon_ui::toggle::switch(ui, v.on, live).clicked() {
-                ask = Some(Ask::On(!v.on));
-            }
-        });
+        if optional {
+            form.row_with(ui, None, &t(K::AheadSwitch), &via, card::Value::None, |ui| {
+                if eravon_ui::toggle::switch(ui, v.on, live).clicked() {
+                    ask = Some(Ask::On(!v.on));
+                }
+            });
+        }
         if v.on {
             let r = form.field(ui, &t(K::AheadCell), None, None, |ui, w| ui.add_enabled_ui(live, |ui| eravon_ui::input::field(ui, &mut text, "0", w, eravon_ui::input::Look { mono: true, bad: v.why.is_some(), ..Default::default() })).inner);
             if r.lost_focus() && text.trim() != of {
@@ -93,6 +99,35 @@ impl Win {
 
     pub(super) fn may_send(&self) -> bool {
         self.shell.desk.sh.seller.goods.as_ref().is_some_and(crate::house::seller::Goods::may_send) && !self.fuel_busy()
+    }
+
+    pub(super) fn step_gas_modal(&mut self, ctx: &egui::Context) {
+        let Some(x) = crate::house::topup::shown(&self.shell).filter(|_| !self.shell.covered()) else { return };
+        let buyer = self.shell.desk.seat() == crate::house::shell::Seat::Buyer;
+        let t = |k: K| get(crate::lang::lang(), k).0;
+        let sh = &self.shell;
+        let (asked, go, back) = Self::sheet_with(ctx, "step-gas", eravon_ui::metrics::MODAL_W, |ui, keys| {
+            Self::sheet_head(ui, &t(K::AheadStepTitle), &x.say);
+            let asked = x.fuel.as_ref().and_then(|f| {
+                let a = fuel_form(ui, sh, f, buyer, !x.reading && !x.going, false);
+                notes(ui, buyer);
+                a
+            });
+            if let Some(w) = x.word.clone().or_else(|| x.fuel.is_none().then(|| t(K::MsgEvFeeReading))) {
+                states::okline(ui, mark::Mark::Busy, &w);
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            Self::sheet_keys(keys, &t(K::CfBack), Some((&t(K::AheadStepGo), Role::Primary, x.ready)));
+            asked
+        });
+        if let (Some(a), Some(f)) = (asked, &x.fuel) {
+            self.fuel_ask(Step::TgGas, f.chain, a);
+        }
+        if go {
+            self.step(Step::TgGo, &[]);
+        } else if back {
+            self.step(Step::TgClose, &[]);
+        }
     }
 
     pub(super) fn fuel_ask(&mut self, step: Step, chain: u64, ask: Ask) {

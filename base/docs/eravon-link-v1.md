@@ -523,13 +523,15 @@ string yields one verdict, in this order: `S` fails §2.5 (`LISTING_INVALID`,
 carrying the token); `R` holds no posting of its own (§6.2) whose `document`
 is byte-equal to `S` (`UNPLACED`); the least such posting stands (`PAYABLE`,
 §6.3); otherwise `SELLER_KEY_RETIRED`. The verdict is the listing's own and
-never its document's: a listing first posted while its key was current stays
-payable after the key hands its record on, its case opening on the current
-key's consent (`eravon.standard/1` §9), and no later posting of it changes
-that; a listing a key first posts after handing its record on is refused,
-whatever document it shares with an earlier listing; a listing its key never
-posted is unplaced, whoever posted it; a declaration no accession took up
-moves nothing and refuses nothing.
+never its document's: a listing first posted while its key was current keeps
+the verdict `PAYABLE` after the key hands its record on, a case under it
+opening on the current key's consent (`eravon.standard/1` §9), and no later
+posting of it changes that; a listing a key first posts after handing its
+record on is refused, whatever document it shares with an earlier listing; a
+listing its key never posted is unplaced, whoever posted it; a declaration
+no accession took up moves nothing and refuses nothing. The verdict says how
+the listing stands on the record, and a reader may ask more than the verdict
+before it lets a buyer pay (§6.6).
 
 **[R] 6.5 History.** `history(a, R)` is the object with `keys`, the keys of
 `a`'s record in order; `documents`, one per document whose `sellerKey` is
@@ -552,7 +554,12 @@ holds the text proves it by §5.3's comparison.
 
 **6.6 Meaning.** Identity decides what a reader shows and whether it lets a
 buyer pay; the standard decides who acts, from the same book on the same
-chain, so that the two never disagree about a key. A record carries every
+chain, so that the two never disagree about a key. A verdict of §6.4 is the
+least a reader asks: `PAYABLE` says the listing stands on the record, and a
+reader may refuse where it answers `PAYABLE`. A buyer's client signs no new
+order on a listing whose `sellerKey` has handed its record on, and the
+seller posts under its current key what it goes on selling (§10, the
+client's checks at the act and Rotation). A record carries every
 key's history up to the key's handing on, a key that acceded included; what
 it carries cannot be shed by moving it, and a key that does not continue its
 record takes a new key that enters no book and shares nothing with the old
@@ -755,9 +762,12 @@ has used, the version's prefix takes it and the client's address moves.
 
 - **Fetching a listing or a settlement offer.** A client handed a link asks
   the endpoints it trusts for chain `chainId` for the receipt of transaction
-  `tx`, takes from it the `Posted` logs emitted by an account whose code
-  hash is the standard's `boardCodeHash` (`eravon.standard/1` §7b,
-  CODEHASH.md), keeps those whose `hash` topic equals the link's `hash` (one
+  `tx`, takes from it the `Posted` logs emitted by the standard's board,
+  the account at the `board` address its CODEHASH.md lists, whose code hash
+  is `boardCodeHash` (`eravon.standard/1` §7b: an account elsewhere that
+  carries the board's code is no board, its constructor having emitted
+  whatever logs its deployer chose), keeps those whose `hash` topic equals
+  the link's `hash` (one
   byte string, the board hashing what it emits), and hands those bytes to
   `resolveLink` (§3.3); it takes the bytes only where at least two of the
   endpoints it asked answer the same and none that answered answers
@@ -818,7 +828,11 @@ has used, the version's prefix takes it and the client's address moves.
   revoked the document on the logic (`revoked(sellerKey, termsHash)`,
   `eravon.standard/1` §4), a revoked listing being shown to nobody and
   signed by nobody; whether the listing passes §6.4 with `PAYABLE`, a
-  listing that answers otherwise being paid by nobody; and whether each
+  listing that answers otherwise being paid by nobody; whether the listing's
+  `sellerKey` is still the current key of its record on the succession book,
+  a buyer's client signing no new order where it has handed the record on,
+  whatever §6.4 answers and whatever the registry holds, and adding only to
+  an order whose instance already holds money; and whether each
   signature the client hands the standard recovers to that party's current
   key (`eravon.standard/1` §9), a buyer's client opening no case itself
   under a signature by a key the seller has moved from, whose case the
@@ -876,11 +890,18 @@ has used, the version's prefix takes it and the client's address moves.
   it, by its own `init` or `settle` or by registering later.
 - **Reading the chain for §6.** A reader takes §6.1's records from block 0,
   or from a later block before which the chain holds none of them, to the
-  head it read: the board's `Posted` logs from an account whose code
-  hash is `boardCodeHash`, the logic's logs from a `logic` it matched to a
-  declared standard, the logs of every account whose code hash is that
-  standard's `proxyCodeHash`, and the `Declared` and `Acceded` logs of the
-  succession book §1 names, never mixing two chains' records; it resolves
+  head it read: the `Posted` logs of the standard's board at the `board`
+  address its CODEHASH.md lists and of no other account, whatever code it
+  carries; the logic's logs from a `logic` it matched to a declared
+  standard; the logs of every instance of that standard, an account whose
+  code hash is its `proxyCodeHash` and whose address is the one
+  `eravon.standard/1` §1 derives from the `caseId` of an `Opened` the
+  account emitted, that `caseId` being the CREATE2 salt, so that the log
+  itself says where its instance stands (an account of that code that
+  emitted no such `Opened`, a constructor emitting any log before it returns
+  the proxy's code, gives no record); and the `Declared` and `Acceded` logs
+  of the succession book §1 names, never mixing two chains' records; it
+  resolves
   only the addresses put before it (the seller of a link it opens, the
   judges and guilds it chooses among, the other party of its own cases),
   walks a record's history only where a person asks for it, and never puts
@@ -898,12 +919,15 @@ has used, the version's prefix takes it and the client's address moves.
   step 3); a seller's client takes the receipts of a series only where the
   documents name one `chainId`, one `logic` and one `sellerKey`, agree in
   `stages` with their `stage`s running 1 to `stages`, and the receipts name
-  one `buyerKey` (where the seller's record moved, a later stage's listing
-  is one posted while the former key was current and naming it, §6.4, its
-  candidate honoured by the current key's own `init` or by the digest that
-  key registers under the former, as Rotation states; a stage listed after
-  the move, naming the former key, is paid by nobody under §6.4, so a seller
-  lists every stage of a series before it moves its record), the `prev`s
+  one `buyerKey` (where the seller's record moved, a stage paid before the
+  move, whose receipt the seller holds, runs on, its candidate honoured by
+  the current key's own `init` or by the digest that key registers under the
+  former, as Rotation states; a stage nobody paid before the move takes no
+  order after it, a buyer's client signing none on a listing whose key has
+  handed its record on, whatever §6.4 answers; and the stages left unpaid
+  the seller posts under its current key as a series of their own, a stage
+  chaining only to a stage before it that names the same `sellerKey`,
+  `eravon.standard/1` §4a), the `prev`s
   chain the stages in that order from a zero `prev` at `stage` 1, and each
   later stage's `openBy` falls after the latest second at which the stages
   before it can still end under their windows and quotes
@@ -941,8 +965,11 @@ has used, the version's prefix takes it and the client's address moves.
   enters no book, its former key staying the current key of its own record
   for the cases it opened. Before it moves, a client lists what the move
   changes: every case in flight is acted on by the new key from the
-  accession on; every listing posted while the former key was current stays
-  payable (§6.4), its cases opening by the new key's own call; every
+  accession on; every listing posted while the former key was current takes
+  no new order from the accession on, whatever §6.4 answers, so that the
+  seller posts under the new key what it goes on selling and hands out the
+  new links; an order already paid under such a listing, whose receipt the
+  seller holds, has its case opened by the new key's own call; every
   signature the former key handed out that nobody submitted (a receipt of an
   order paid and not opened, an action message, a settlement offer) is
   refused from the accession on, and a buyer's client registers each paid
@@ -950,11 +977,16 @@ has used, the version's prefix takes it and the client's address moves.
   (`consent(former, orderDigest)`, `eravon.standard/1` §9) or lets it run
   out to its refund; a funder's bond for the former key keeps serving every
   offer naming that key, and a funder of offers naming the new key binds the
-  new key (`eravon.standard/1` §7a); a seller's client registers from the
-  new key under the former the offer digest of every candidate of a listing
-  still on sale whose document admits the buyer's own `init`
-  (`buyerMayOpen`), whose buyer, holding no receipt the seller sees, would
-  otherwise open nothing, or revokes the document; the fee of a dispute is
+  new key (`eravon.standard/1` §7a); a seller's client, from the new key
+  once it has acceded, revokes on the logic every document still on sale
+  (`revoke(former, termsHash)`, `eravon.standard/1` §4, §9), leaving
+  standing a document under which it holds the receipt of an order whose
+  instance holds money or cannot be read; for a document it leaves standing
+  that admits the buyer's own `init` (`buyerMayOpen`) it registers under the
+  former the offer digest of every candidate, so that the buyer who paid
+  still opens; a buyer who paid under a document the seller revoked, having
+  handed the seller no receipt, takes the money back by the expiry branch
+  (`eravon.standard/1` §4 step 3); the fee of a dispute is
   pulled from `buyerKey`'s own address and a deposit from the offer's
   `sellerFund`, whatever key acts (`eravon.standard/1` §7a, §8), so that a
   buyer's client whose record moved transfers the fee to the instance after

@@ -41,6 +41,14 @@ fn ours(k: &eravon_roster::adapter::QuoteKey, chain: u64) -> bool {
 }
 
 
+pub fn former(quotes: Option<&Value>, chain: u64) -> bool {
+    use eravon_roster::adapter::QuoteItem;
+    let Some(Value::Obj(members)) = quotes else { return false };
+    let past: Vec<&str> = eravon_literals::constants::past_rows(chain).iter().filter(|r| r.shape.reads_as_current()).map(|r| r.proxy_code_hash).collect();
+    let under = |hash: &str| past.iter().any(|p| p.eq_ignore_ascii_case(hash));
+    members.iter().filter_map(|(k, _)| eravon_roster::adapter::quote_key(k).ok()).any(|k| k.chain == chain && k.token.is_some() && matches!(&k.item, QuoteItem::Standard(h) if under(h)))
+}
+
 pub fn rows(quotes: Option<&Value>, chain: u64, pace_ms: Option<u64>) -> Vec<Row> {
     let Some(Value::Obj(members)) = quotes else { return Vec::new() };
     let mut out = Vec::new();

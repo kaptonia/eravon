@@ -164,6 +164,8 @@ pub struct PayLink {
     pub count: u64,
     pub count_bad: bool,
     pub cap: Option<u64>,
+    pub ship: Option<bool>,
+    pub ship_now: Option<eravon_cli::deskops::buyerpage::Ship>,
     pub batch: Option<Batch>,
     pub old_held: Option<OldOrder>,
     pub answer: Option<Result<Out, eravon_cli::fault::Fault>>,
@@ -530,7 +532,7 @@ impl PayLink {
         let pick = self.pick.ok_or_else(|| Said::bad("E_APP_SCRIPT", crate::house::seam::PL_KEY_NO_PICK))?;
         let p = k3::listing::listing(&o.listing).map_err(|e| Said::bad(e.token.name(), crate::house::i18n::t(crate::house::i18n::Key::PlLinkBroken)))?;
         let c = eravon_pay::check::Chain::of(s.data(), buyer, o.chain_id, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
-        eravon_pay::pay::afford(&eravon_pay::pay::PayIn { c: &c, s, link: &o.link, listing: &o.listing, p: &p, candidate: pick, payout: &self.payout, writer: crate::house::seam::WRITER, attachments: &[], stop, at, taken: None, back: None }, n)
+        eravon_pay::pay::afford(&eravon_pay::pay::PayIn { c: &c, s, link: &o.link, listing: &o.listing, p: &p, candidate: pick, payout: &self.payout, writer: crate::house::seam::WRITER, attachments: &[], stop, at, taken: None, back: None, ship: None }, n)
             .map(|a| (a, o.chain_id, p.token.clone()))
             .map_err(|f| Said::bad(&f.token, f.detail))
     }
@@ -630,6 +632,8 @@ impl PayLink {
             Some(m) => Some(m.unwrap_or(1)),
             None => self.cap.filter(|_| again),
         };
+        self.ship = s.ship.or_else(|| self.ship.filter(|_| again));
+        self.ship_now = None;
         self.batch = None;
         let kept = self.back.take().filter(|b| again && b.link == s.link);
         self.back = match s.back {
@@ -785,6 +789,7 @@ impl PayLink {
             ("count", Out::N(self.orders_now(now))),
             ("link", Out::S(self.link.trim().to_string())),
             ("payout", Out::S(self.payout.clone())),
+            ("ship", self.ship_now.map_or(Out::Null, |x| Out::O(vec![("auto", Out::B(x.auto)), ("wanted", Out::B(x.wanted))]))),
             ("token", Out::S(token)),
         ]))
     }
@@ -803,6 +808,11 @@ impl PayLink {
             return false;
         }
         self.set_payout(&text("payout"));
+        let ship = |k: &str| v.get("ship").and_then(|x| x.get(k)).map(|x| matches!(x, Raw::Bool(true)));
+        if let (Some(wanted), Some(auto)) = (ship("wanted"), ship("auto")) {
+            self.ship = Some(wanted);
+            self.ship_now = Some(eravon_cli::deskops::buyerpage::Ship { wanted, auto });
+        }
         let count = v.get("count").and_then(Raw::as_u64).unwrap_or(1);
         self.payout_said.is_none() && self.set_count(count, now).is_ok()
     }
@@ -987,6 +997,7 @@ impl PayLink {
                 at,
                 taken: again.as_ref(),
                 back: back.as_deref(),
+                ship: self.ship_now,
             }, &mut took)
             .map_err(|f| Said::bad(&f.token, f.detail))?;
             let mut v = paid_view(r);
@@ -1007,6 +1018,10 @@ impl PayLink {
         let q = o.quotes.get(n).cloned().flatten()?;
         let p = eravon_link::listing::listing(&o.listing).ok()?;
         Some(eravon_pay::company::default_form(&q, &p, n))
+    }
+
+    pub fn ship_at(&mut self, data: &str, me: &str) {
+        self.ship_now = self.ship.map(|wanted| eravon_cli::deskops::buyerpage::Ship::at_payment(data, me, wanted));
     }
 
     pub fn pay_plan(&self) -> Result<(), Said> {
@@ -1513,7 +1528,7 @@ mod refused_refund {
 crate::house::merge::lands!(PayLink {
     whole: [owner, page],
     data: [ticket, opened, opened_for, key_for, paid, form, company, company_on, co_open, ask, export_why, held, checked, payout_said, import, chain, back, taken, again, held_said, paid_gen, batch, old_held, fuel],
-    page: [resume, tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for, count, count_bad, cap, answer],
+    page: [ship, ship_now, resume, tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for, count, count_bad, cap, answer],
     keyed(|_: &PayLink| ()): [],
     nested: [],
     said: [],

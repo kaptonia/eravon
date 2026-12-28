@@ -80,12 +80,12 @@ pub fn posted(w: &Wire<'_>, tx: &str, case_id: &[u8; 32], bytes: &[u8]) -> Resul
         eravon_scan::floor::landed_here(w.chain_id, p.block, w.table);
         Ok(())
     } else {
-        Err(why("E_DISPUTE_POST_UNSEEN", format!("交易 {tx} 的回执里读不到这份和解要约(公告板码、hash 与 caseId 三样)")))
+        Err(why("E_DISPUTE_POST_UNSEEN", format!("交易 {tx} 的回执里读不到这份和解要约(公告板地址、hash 与 caseId 三样)")))
     }
 }
 
 pub fn full_is_refund(w: &Wire<'_>, o: &Order, buyer_bps: u64) -> Result<(), Why> {
-    if buyer_bps == 10_000 && crate::refund::card("", "", w, o).is_ok() {
+    if buyer_bps == 10_000 && matches!(crate::refund::refunds(w, o)?, crate::refund::Refunds::Yes(_)) {
         return Err(why("E_DISPUTE_FULL_REFUND", "买家全额的和解走退款(refund):判官费照退卖家"));
     }
     Ok(())
@@ -247,7 +247,7 @@ fn word_u64(n: u64) -> [u8; 32] {
 
 pub fn check_pasted(w: &Wire<'_>, instance: &str, what: Paste, sig: &str, others: &[String]) -> Result<(), Why> {
     let s = a1::chain::stage(w.t, w.table, instance).map_err(a1w)?.value;
-    let now = a1::chain::acting_key(w.t, w.table, &s.buyer_key, s.past).map_err(a1w)?;
+    let now = a1::chain::acting_key(w.t, w.table, &s.buyer_key, s.trial()).map_err(a1w)?;
     check_under(w.chain_id, instance, &now, &s.buyer_key, what, sig, others)
 }
 
@@ -283,7 +283,7 @@ pub fn opened(w: &Wire<'_>, instance: &str) -> Result<(String, String, String, u
     let t0 = a1::sol::OPENED.topic0();
     for row in &rows {
         let l = eravon_scan::log::Log::read(row).map_err(|e| why(&e.name(), e.detail()))?;
-        if l.topics.first() == Some(&t0) && l.topics.len() == 4 {
+        if l.topics.first() == Some(&t0) && l.topics.len() == 4 && a1::chain::placed(w.table.on, w.logic, instance, &l.topics[1]) {
             let a = |i: usize| l.topic_address(i).map_err(|e| why(&e.name(), e.detail()));
             let case = l.topic_hex(1).map_err(|e| why(&e.name(), e.detail()))?;
             return Ok((case, a(2)?, a(3)?, l.block));
@@ -317,12 +317,14 @@ pub fn send_settle(
         sig_buyer,
         &others(data, me)?,
     )?;
-    send_settle_raw(w, &o.instance, bps, expiry, sig_buyer, &sig_seller, post)
+    send_settle_raw(w, &o.instance, &o.case_id, bps, expiry, sig_buyer, &sig_seller, post)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn send_settle_raw(
     w: &Wire<'_>,
     instance: &str,
+    case_id: &str,
     bps: u64,
     expiry: u64,
     sig_buyer: &str,
@@ -334,7 +336,7 @@ pub fn send_settle_raw(
         u16::try_from(bps).map_err(|_| why("E_DISPUTE_BPS", format!("比例超出范围:{bps}")))?;
     let (sb, ss) = (bytes("买家签名", sig_buyer)?, bytes("卖家签名", sig_seller)?);
     a1::call::Action::Settle { buyer_bps, expiry: word_u64(expiry), sig_buyer: sb.clone(), sig_seller: ss.clone() }.call(instance).map_err(a1w)?;
-    a1::chain::code_matches(w.t, w.table, instance, w.logic).map_err(a1w)?;
+    a1::chain::code_matches(w.t, w.table, instance, w.logic, a1::chain::CaseOf::Text(case_id)).map_err(a1w)?;
     let digest = k2::derive::digest(w.chain_id, instance, &k2::derive::Action::Settle { buyer_bps: bps, expiry: k2::u256::U256::from_u64(expiry) }.struct_hash());
     let from = post.from().ok_or_else(|| why("E_DISPUTE_LOCKED", "未解锁,不知发送钥"))?;
     let (sig_buyer, sig_seller) = a1::precheck::settle_slots(w.t, w.table, w.logic, instance, &digest, &sb, &ss, &from).map_err(a1w)?;
@@ -352,12 +354,13 @@ pub fn send_confirm(
 ) -> Result<String, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     check_pasted(w, &o.instance, Paste::Confirm, sig, &others(data, me)?)?;
-    confirm_raw(w, &o.instance, sig, post)
+    confirm_raw(w, &o.instance, &o.case_id, sig, post)
 }
 
 pub fn confirm_raw(
     w: &Wire<'_>,
     instance: &str,
+    case_id: &str,
     sig: &str,
     post: &mut dyn Post,
 ) -> Result<String, Why> {
@@ -366,7 +369,7 @@ pub fn confirm_raw(
     }
     .call(instance)
     .map_err(a1w)?;
-    a1::chain::code_matches(w.t, w.table, instance, w.logic).map_err(a1w)?;
+    a1::chain::code_matches(w.t, w.table, instance, w.logic, a1::chain::CaseOf::Text(case_id)).map_err(a1w)?;
     post.post(&call)
 }
 

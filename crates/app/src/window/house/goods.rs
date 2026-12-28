@@ -1044,7 +1044,7 @@ impl Win {
                     .iter()
                     .map(|s| {
                         let amount = crate::house::coin::amount(s.chain, lang, &s.deposit, s.decimals, &s.token, crate::house::coin::Form::Full);
-                        let line = crate::house::i18n::filln(K::GoodsDepositSay, &[&amount]);
+                        let line = crate::house::i18n::filln(K::GoodsDepositSay, &[&amount, &crate::house::seller::goods::lacks_said(lang, s.chain, &s.token, s.decimals, &s.lacks)]);
                         if per.len() > 1 { format!("{} · {line}", name_on(s.chain)) } else { line }
                     })
                     .collect();
@@ -1608,7 +1608,7 @@ fn fee_cells(note: String, said: &crate::house::seller::fees::Said) -> (String, 
 fn cand_cell(b: &eravon_cands::view::Brief, kind: Option<String>, lapse: Option<String>, lang: crate::lang::Lang) -> String {
     let said = match crate::house::seller::pill_of(b) {
         crate::house::seller::Pill::Choosable => lapse.unwrap_or_default(),
-        _ => super::cands::cand_pill(b, lang).0,
+        _ => super::cands::cand_unmoved(b, lang).unwrap_or_else(|| super::cands::cand_pill(b, lang).0),
     };
     match kind {
         Some(k) if said.is_empty() => k,
@@ -1627,7 +1627,7 @@ mod cand_cell_tests {
     }
 
     fn summary(accepting: bool, selectable: bool) -> Summary {
-        Summary { version: Some(1), unread: None, accepting, selectable, unpaced: false, unlaned: false, needs_resign: false, resign_items: Vec::new(), members: 0, pool: false, lapses: Vec::new(), current: String::new() }
+        Summary { version: Some(1), unread: None, accepting, selectable, unpaced: false, unlaned: false, needs_resign: false, resign_items: Vec::new(), members: 0, pool: false, lapses: Vec::new(), current: String::new(), unmoved: false }
     }
 
     #[test]
@@ -1642,5 +1642,7 @@ mod cand_cell_tests {
         assert_ne!(super::cand_cell(&absent, None, None, lang), t(crate::house::i18n::Key::CandsNoQuote));
         assert_eq!(super::cand_cell(&brief(Ok(summary(false, true))), Some("池".into()), None, lang), format!("池 · {}", t(crate::house::i18n::Key::CandsClosedPill)));
         assert_eq!(super::cand_cell(&brief(Ok(summary(true, true))), Some("池".into()), None, lang), "池");
+        let unmoved = Summary { unmoved: true, ..summary(true, false) };
+        assert_eq!(super::cand_cell(&brief(Ok(unmoved)), None, None, lang), t(crate::house::i18n::Key::CandsNotDeclared), "victim: a seller whose judge has not moved to the new contract, told only that there is no quote");
     }
 }

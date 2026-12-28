@@ -36,7 +36,7 @@ fn all(h: &super::ops::Home<'_>, me: &str) -> Result<Vec<Outgoing>, String> {
     let Some(b) = h.part(me, Shelf::Post, RECORD, PART).map_err(super::ops::said)? else { return Ok(Vec::new()) };
     let row = |v: &Value| {
         let s = |k: &str| v.member(k).and_then(Value::as_str).map(str::to_string);
-        Some(Outgoing { instance: s("instance")?, line: s("line")?, text: s("text")? })
+        Some(Outgoing { instance: s("instance")?, line: s("line")?, text: s("text")?, hidden: match v.member("hidden") { Some(Value::Bool(b)) => Some(*b), Some(Value::Null) => None, _ => Some(false) } })
     };
     Ok(parse(&b).ok().and_then(|v| v.as_arr().map(|a| a.iter().filter_map(row).collect())).unwrap_or_default())
 }
@@ -54,7 +54,7 @@ fn change(data: &str, me: &str, now: u64, f: impl FnOnce(&mut Vec<Outgoing>)) ->
         return h.delete(me, Shelf::Post, RECORD).map_err(super::ops::said);
     }
     let s = |v: &str| Value::Str(v.to_string());
-    let rows = words.iter().map(|o| Value::Obj(vec![("instance".into(), s(&o.instance)), ("line".into(), s(&o.line)), ("text".into(), s(&o.text))])).collect();
+    let rows = words.iter().map(|o| Value::Obj(vec![("instance".into(), s(&o.instance)), ("line".into(), s(&o.line)), ("text".into(), s(&o.text)), ("hidden".into(), o.hidden.map_or(Value::Null, Value::Bool))])).collect();
     h.put(me, Shelf::Post, RECORD, &[], &[(PART.to_string(), canon_bytes(&Value::Arr(rows)))]).map_err(super::ops::said)
 }
 
@@ -76,9 +76,17 @@ pub fn let_go(data: &str, me: &str, now: u64, o: &Outgoing) -> Result<(), String
     })
 }
 
-pub fn taken(data: &str, me: &str, now: u64, instance: &str, still: &[Outgoing]) -> Result<(), String> {
+pub fn settle(data: &str, me: &str, now: u64, o: &Outgoing, hidden: bool) -> Result<(), String> {
     change(data, me, now, |all| {
-        all.retain(|x| !x.instance.eq_ignore_ascii_case(instance) || still.contains(x) || going(me, x));
+        if let Some(x) = all.iter_mut().find(|x| *x == o) {
+            x.hidden = Some(hidden);
+        }
+    })
+}
+
+pub fn taken(data: &str, me: &str, now: u64, back: &Outgoing, still: &[Outgoing]) -> Result<(), String> {
+    change(data, me, now, |all| {
+        all.retain(|x| !x.beside(back) || still.contains(x) || going(me, x));
     })
 }
 

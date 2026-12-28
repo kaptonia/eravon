@@ -1,4 +1,4 @@
-use super::bench::{INSTANCE, NOW, PIN};
+use super::bench::{case_at, NOW, PIN};
 use super::bench_live::FLAG;
 use super::evidence_live::Desk;
 use crate::house::act::Act;
@@ -140,7 +140,7 @@ impl Door {
     }
 
     pub(super) fn sent(&mut self, words: &str) -> Value {
-        self.ask("message-send", &[("instance", INSTANCE), ("line", "all"), ("text", words)])
+        self.ask("message-send", &[("instance", case_at()), ("line", "all"), ("text", words)])
     }
 
     pub(super) fn hold(&mut self, kind: Kind, landing: Landed) -> Sender<()> {
@@ -182,6 +182,10 @@ fn name(test: &str) -> String {
 }
 
 pub(super) fn alone(name: &str, flag: &str) -> bool {
+    alone_with(name, flag, &[])
+}
+
+pub(super) fn alone_with(name: &str, flag: &str, more: &[(&str, std::path::PathBuf)]) -> bool {
     if std::env::var(flag).is_ok() {
         return true;
     }
@@ -189,7 +193,7 @@ pub(super) fn alone(name: &str, flag: &str) -> bool {
     let nth = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let me = std::env::current_exe().expect("this test binary");
     let short = if cfg!(windows) || std::env::temp_dir().as_os_str().len() <= 20 { std::env::temp_dir() } else { std::path::PathBuf::from("/tmp") };
-    let out = std::process::Command::new(me).args([name.to_string(), format!("--{}", "exact"), "--test-threads=1".to_string()]).env(flag, "1").env(eravon_os::DATA_VAR, short.join(format!("eravon-door-{}-{nth}", std::process::id()))).env("TMPDIR", &short).output().expect("the child runs");
+    let out = std::process::Command::new(me).args([name.to_string(), format!("--{}", "exact"), "--test-threads=1".to_string()]).env(flag, "1").env(eravon_os::DATA_VAR, short.join(format!("eravon-door-{}-{nth}", std::process::id()))).env("TMPDIR", &short).envs(more.iter().cloned()).output().expect("the child runs");
     assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     false
 }
@@ -229,11 +233,11 @@ fn a_letter_sent_while_the_window_reads_the_same_conversation_is_answered_with_t
         return;
     }
     let mut s = Door::open("door-page", Seat::Buyer);
-    let list = Act::with(Step::MsgList, &[("instance", INSTANCE), ("line", "all")]);
+    let list = Act::with(Step::MsgList, &[("instance", case_at()), ("line", "all")]);
     let _ = crate::house::exec::run(&mut s.sh, &list);
     s.quiet();
     for w in ["开着消息页发的第一封", "第二封"] {
-        let told = s.put("message-send", &[("instance", INSTANCE), ("line", "all"), ("text", w)]);
+        let told = s.put("message-send", &[("instance", case_at()), ("line", "all"), ("text", w)]);
         s.taken(w, &told);
         let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let mut waited = false;
@@ -259,7 +263,7 @@ fn evidence_submitted_through_the_door_is_answered_with_the_submission() {
     let mut s = Door::open("door-evidence", Seat::Buyer);
     let id = s.d.say("交付包缺授权书");
     s.ready_to_send();
-    let v = s.ask("message-evidence", &[("instance", INSTANCE), ("messages", &id), ("send", "true"), ("wait", "1")]);
+    let v = s.ask("message-evidence", &[("instance", case_at()), ("messages", &id), ("send", "true"), ("wait", "1")]);
     assert_eq!(s.d.chain.sent(), 1, "one transaction: {v:?}");
     assert_eq!((flag(&v, "ok"), v.member("messages").and_then(|m| m.as_arr()).is_some()), (Some(true), false), "victim: a party told a list of messages for evidence just paid for: {v:?}");
     assert!(!word(&v, "txHash").is_empty() && !word(&v, "manifest").is_empty(), "{v:?}");
@@ -272,7 +276,7 @@ fn a_mute_through_the_door_while_the_window_sends_a_letter_is_answered_as_a_mute
     }
     let mut s = Door::open("door-other", Seat::Buyer);
     let go = s.holding_the_relay(Ok(earlier()));
-    let told = s.put("message-mute", &[("instance", INSTANCE), ("on", "true")]);
+    let told = s.put("message-mute", &[("instance", case_at()), ("on", "true")]);
     s.until("the request waits its turn", |sh| sh.desk.door_local.is_some());
     let _ = go.send(());
     let muted = |s: &Door| matches!(&s.sh.desk.post.said, Some(Ok(o)) if super::rows::flag(o, "muted"));
@@ -281,7 +285,7 @@ fn a_mute_through_the_door_while_the_window_sends_a_letter_is_answered_as_a_mute
     while !told.done() && std::time::Instant::now() < end {
         if muted(&s) && !sent {
             sent = true;
-            let _ = crate::house::exec::run(&mut s.sh, &Act::with(Step::MsgSend, &[("instance", INSTANCE), ("line", "all"), ("text", "窗里同时发的一封")]));
+            let _ = crate::house::exec::run(&mut s.sh, &Act::with(Step::MsgSend, &[("instance", case_at()), ("line", "all"), ("text", "窗里同时发的一封")]));
         }
         s.frame();
     }
@@ -296,7 +300,7 @@ fn a_refused_message_command_stays_refused_when_the_inbox_is_read_after_it() {
     }
     let mut s = Door::open("door-refused", Seat::Buyer);
     let go = s.holding_the_relay(Ok(earlier()));
-    let told = s.put("message-fetch", &[("instance", INSTANCE), ("message", "no-such-letter"), ("out", &s.d.b.root.display().to_string())]);
+    let told = s.put("message-fetch", &[("instance", case_at()), ("message", "no-such-letter"), ("out", &s.d.b.root.display().to_string())]);
     s.until("the request waits its turn", |sh| sh.desk.door_local.is_some());
     let _ = crate::house::exec::run(&mut s.sh, &Act::of(Step::MsgInbox));
     let _ = go.send(());
@@ -311,7 +315,7 @@ fn a_letter_that_went_out_is_not_refused_because_a_read_after_it_failed() {
     }
     let mut s = Door::open("door-readfail", Seat::Buyer);
     let go = s.holding_the_relay(Err("E_UNREADABLE: the inbox does not read".into()));
-    let told = s.put("message-send", &[("instance", INSTANCE), ("line", "all"), ("text", "发成了的一封")]);
+    let told = s.put("message-send", &[("instance", case_at()), ("line", "all"), ("text", "发成了的一封")]);
     s.taken("message-send", &told);
     for _ in 0..20 {
         s.frame();
@@ -541,13 +545,13 @@ fn a_command_through_the_door_with_nothing_else_going_on_is_answered_as_it_alway
     s.ready_to_send();
     let usdc = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
     let asks: [(&str, &[(&str, &str)], &str); 20] = [
-        ("message-lines", &[("instance", INSTANCE)], "company instance lines live members muted ok on pulledAt receiving setUp unread"),
-        ("message-list", &[("instance", INSTANCE), ("line", "all")], "cursor instance line live messages more ok pulledAt"),
+        ("message-lines", &[("instance", case_at())], "awaitsDelivery company instance judgeAccepted lines live members muted ok on pulledAt receiving setUp unread"),
+        ("message-list", &[("instance", case_at()), ("line", "all")], "cursor instance line live messages more ok pulledAt"),
         ("message-inbox", &[], "conversations count live ok pulledAt setUp"),
         ("message-status", &[], "address currentKey files inbox key live ok on pulledAt setUp setUpAt"),
-        ("message-read", &[("instance", INSTANCE), ("line", "all")], "instance line ok through unread"),
-        ("message-send", &[("instance", INSTANCE), ("line", "all"), ("text", "又一封")], "id ok seq to"),
-        ("message-mute", &[("instance", INSTANCE), ("on", "true")], "instance muted ok"),
+        ("message-read", &[("instance", case_at()), ("line", "all")], "instance line ok through unread"),
+        ("message-send", &[("instance", case_at()), ("line", "all"), ("text", "又一封")], "id judgeReads ok seq to"),
+        ("message-mute", &[("instance", case_at()), ("on", "true")], "instance muted ok"),
         ("settings-inbox-add", &[("url", "wss://relay.example")], "files inbox ok published"),
         ("settings-inbox-remove", &[("url", "wss://relay.example")], "files inbox ok published"),
         ("settings-files-add", &[("url", "not a station")], "E_MSG_STATION_URL"),
@@ -558,7 +562,7 @@ fn a_command_through_the_door_with_nothing_else_going_on_is_answered_as_it_alway
         ("wallet-quote", &[("chain", "1"), ("from-token", eravon_literals::constants::FLOW_COIN_NATIVE), ("to-token", usdc), ("amount", "5")], "E_SWAP_NO_POOL"),
         ("note-list", &[], "messages notes ok"),
         ("book-add", &[("to", TO), ("label", "林")], "address label ok"),
-        ("order-label", &[("instance", INSTANCE), ("label", "老主顾")], "address label ok"),
+        ("order-label", &[("instance", case_at()), ("label", "老主顾")], "address label ok"),
         ("book-list", &[("q", "林")], "entries ok"),
         ("wallet-swap-cancel", &[("flow", "f-1")], "E_FLOW_NO_FLOW"),
     ];
@@ -734,7 +738,7 @@ fn evidence_in_flight_when_the_window_is_locked_is_answered_as_maybe_sent() {
     let id = s.d.say("交付包缺授权书");
     s.ready_to_send();
     s.d.chain.hold();
-    let told = s.put("message-evidence", &[("instance", INSTANCE), ("messages", &id), ("send", "true")]);
+    let told = s.put("message-evidence", &[("instance", case_at()), ("messages", &id), ("send", "true")]);
     s.sent_out(1, &told);
     s.lock();
     let v = s.answered(told);
@@ -749,7 +753,7 @@ fn a_command_still_waiting_its_turn_when_the_window_is_locked_is_answered_as_not
     }
     let mut s = Door::open("door-lock-turn", Seat::Buyer);
     let go = s.holding_the_relay(Ok(earlier()));
-    let told = s.put("message-mute", &[("instance", INSTANCE), ("on", "true")]);
+    let told = s.put("message-mute", &[("instance", case_at()), ("on", "true")]);
     s.held(&told);
     s.lock();
     let _ = go.send(());
@@ -769,7 +773,7 @@ fn a_person_approving_one_request_leaves_the_one_waiting_at_the_door_its_answer(
     s.ready_to_send();
     s.queued("wallet-send", &PAY);
     let go = s.holding_the_relay(Ok(earlier()));
-    let told = s.put("message-mute", &[("instance", INSTANCE), ("on", "true")]);
+    let told = s.put("message-mute", &[("instance", case_at()), ("on", "true")]);
     s.held(&told);
     crate::house::approve::approve(&mut s.sh);
     s.frame();
@@ -796,7 +800,7 @@ fn two_requests_approved_one_after_the_other_each_end_in_their_own_result() {
     s.queue_only();
     s.ready_to_send();
     s.queued("wallet-send", &PAY);
-    s.queued("message-evidence", &[("instance", INSTANCE), ("messages", &id), ("send", "true")]);
+    s.queued("message-evidence", &[("instance", case_at()), ("messages", &id), ("send", "true")]);
     s.ready_to_send();
     crate::house::approve::approve(&mut s.sh);
     crate::house::approve::approve(&mut s.sh);

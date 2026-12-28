@@ -11,10 +11,11 @@ const ORDERS: usize = 12;
 const ENDED: usize = 4;
 const CHAINS: [u64; 2] = [1, 31_338];
 const OPEN_BY: u64 = 1_700_086_400;
-const PROXY: &str = "0x363d3d373d3d3d363d7363c2c2a4b21ad15d68f2a42e746fedb1d84708755af43d82803e903d91602b57fd5bf3";
 
 fn instance(n: usize) -> String {
-    format!("0x{:040x}", 0xabcd_0000 + n)
+    let mut case = [0u8; 32];
+    case[24..].copy_from_slice(&(n as u64 + 1).to_be_bytes());
+    eravon_standard::chain::instance_at(eravon_literals::constants::STANDARD_TABLE.logic, &case).to_ascii_lowercase()
 }
 
 fn put_orders(h: &Home, me: &str) {
@@ -71,6 +72,7 @@ struct Desk<'a> {
     nodes: &'a [(u64, Node)],
     shell: Shell,
     turn: u64,
+    dear: bool,
 }
 
 impl Desk<'_> {
@@ -84,7 +86,8 @@ impl Desk<'_> {
                 head: common::ok(&format!("\"0x{:x}\"", 0x40 + self.turn)),
                 codes: (0..ENDED).map(instance).collect(),
                 time: Some(time),
-                code: Some(PROXY.to_string()),
+                code: Some(eravon_standard::order::hex_of(&eravon_terms::derive::runtime(eravon_literals::constants::STANDARD_TABLE.logic))),
+                base: (!self.dear).then_some("0x1"),
                 ..Scene::default()
             });
             n.questions.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -129,6 +132,12 @@ impl Desk<'_> {
         rows.iter().map(|r| (r.row.status.as_ref().map(|s| s.word).map_err(|(n, _)| n.clone()), r.budget.as_ref().and_then(|b| b.as_ref().ok()).map(|b| b.lapsed || b.emptied.is_some()))).collect()
     }
 
+    fn told_of_gas(&self, me: &str) -> usize {
+        let kept = self.shell.book_on(1).expect("read").kept.clone();
+        let h = eravon_chain::recall::within(&eravon_chain::recall::Recall::over(kept), || app::house::home::Home::open_on(self.h.data_s(), me, 1));
+        h.notes.expect("the notices").iter().filter(|n| n.kind == eravon_home::notes::Kind::Gas).count()
+    }
+
     fn logs_asked_of(&self, at: &str) -> usize {
         let at = at.trim_start_matches("0x").to_ascii_lowercase();
         self.nodes.iter().map(|(_, n)| n.questions.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(m, p)| m == "eth_getLogs" && p.to_ascii_lowercase().contains(&at)).count()).sum()
@@ -167,7 +176,7 @@ fn a_still_round_unpacks_nothing_and_an_order_past_its_day_still_turns() {
     s.unlock(PIN).expect("the vault opens");
     eravon_vault::kept::let_go();
 
-    let mut d = Desk { h: &h, s: &s, nodes: &nodes, shell: Shell::default(), turn: 0 };
+    let mut d = Desk { h: &h, s: &s, nodes: &nodes, shell: Shell::default(), turn: 0, dear: false };
     let cold = work();
     d.leg(&buyer, Seat::Buyer, OPEN_BY - 100);
     let read = since(cold);
@@ -209,6 +218,10 @@ fn a_still_round_unpacks_nothing_and_an_order_past_its_day_still_turns() {
     d.leg(&seller, Seat::Seller, OPEN_BY + 160);
     d.page(&seller, Seat::Seller);
     assert_eq!(since(still), NONE, "the same for a seller");
+    assert_eq!(d.told_of_gas(&seller), 0, "a seller whose ETH pays for the next opening is told nothing");
+    d.dear = true;
+    d.leg(&seller, Seat::Seller, OPEN_BY + 220);
+    assert_eq!(d.told_of_gas(&seller), 1, "victim: a seller whose products open by themselves and whose ETH no longer pays for one, who learns of it only when a paid order does not open");
 
     let boxes = || eravon_vault::round::reads().boxes;
     let f = |k: &str, v: &str| (k.to_string(), v.to_string());

@@ -46,6 +46,14 @@ impl Reading {
         }
         m
     }
+
+    pub fn to_act_on(&self, table: &Table, what: &str) -> R<()> {
+        if enough_to_act(table, self.endpoints) {
+            return Ok(());
+        }
+        let left: Vec<String> = self.left.iter().map(|(n, why)| format!("{} {why}", n.said())).collect();
+        Err(Fault::Unread(format!("{what}:只有一处这样答,没有两处同答;{}", left.join(";"))))
+    }
 }
 
 fn reading(value: In, n: usize) -> Reading {
@@ -58,6 +66,14 @@ pub fn places<'a>(nodes: impl IntoIterator<Item = &'a NodeAt>) -> usize {
 
 fn table_places(table: &Table) -> usize {
     crate::endpoints::distinct_places(table.list.iter().map(String::as_str))
+}
+
+pub fn places_here(table: &Table) -> usize {
+    table_places(narrowed(table).as_ref().unwrap_or(table))
+}
+
+pub fn enough_to_act(table: &Table, places: usize) -> bool {
+    places >= 2 || places_here(table) <= 1
 }
 
 fn agreement_of(n: usize) -> Agreement {
@@ -316,7 +332,7 @@ fn agreed_rows<T: Transport>(t: &T, table: &Table, method: &str, params: &Value)
                     let (_, f) = missing_of(&node, m, &faults);
                     (node, f)
                 });
-                return Err(crate::ask::none_answered(failed.collect()));
+                return Err(crate::ask::none_answered(failed.collect(), places_here(table)));
             }
             Err(NoReading::NotYet { has, not_yet }) => match pauses.get(round) {
                 Some(p) => {
@@ -392,21 +408,29 @@ pub fn read_agreed<T: Transport>(
     }
     let cut = pinned(t, table, method)?;
     let r = read_value(t, cut.as_ref().unwrap_or(table), method, &crate::ask::params_of(&params))?;
-    said_unchecked(table, cut.as_ref(), r)
+    said_unchecked(t, table, cut.as_ref(), r)
 }
 
-fn said_unchecked(table: &Table, cut: Option<&Table>, r: Reading) -> R<Reading> {
+pub(crate) fn said_unchecked<T: Transport>(t: &T, table: &Table, cut: Option<&Table>, r: Reading) -> R<Reading> {
     if r.agreement != Agreement::Single || table.chain.get().is_some() || crate::recall::current().is_some() {
         return Ok(r);
     }
     let read = cut.unwrap_or(table);
     let id = table_chain(table);
-    let on = rows_on(read, id);
     let from: Vec<&String> = read.list.iter().filter(|e| !r.left.iter().any(|(n, _)| n.written() == e.as_str())).collect();
     match from.as_slice() {
-        [one] if !on.contains(one) => Err(Fault::Unread(format!("{UNANSWERED}{} 还没答过链号,它独自答的读不当成链 {id} 的", crate::seam::NodeAt::new(one.as_str()).said()))),
+        [one] if !stands_on(t, read, one, id) => Err(Fault::Unread(format!("{UNANSWERED}{} 还没答过链号,它独自答的读不当成链 {id} 的", crate::seam::NodeAt::new(one.as_str()).said()))),
         _ => Ok(r),
     }
+}
+
+fn stands_on<T: Transport>(t: &T, read: &Table, one: &String, id: u64) -> bool {
+    if unheard(read).contains(one)
+        && let Ok(w) = crate::patience::ask(&mut Node::new(t, NodeAt::new(one.as_str())), seam::M_CHAIN_ID, &Value::Arr(Vec::new()))
+    {
+        heard(one, &w);
+    }
+    rows_on(read, id).contains(one)
 }
 
 fn read_value<T: Transport>(t: &T, table: &Table, method: &str, params: &Value) -> R<Reading> {
@@ -431,7 +455,7 @@ pub fn read_agreed_raw<T: Transport>(
     }
     let cut = pinned(t, table, method)?;
     let r = read_value(t, cut.as_ref().unwrap_or(table), method, &crate::ask::params_text(params_json)?)?;
-    said_unchecked(table, cut.as_ref(), r)
+    said_unchecked(t, table, cut.as_ref(), r)
 }
 
 pub fn read_agreed_value<T: Transport>(t: &T, table: &Table, method: &'static str, params: &Value) -> R<Reading> {
@@ -584,7 +608,7 @@ fn agreed_on<T: Transport>(t: &T, table: &Table, method: &str, params: &Value, c
             }
         }
         if got.is_empty() {
-            return Err(crate::ask::none_answered(failed));
+            return Err(crate::ask::none_answered(failed, places_here(table)));
         }
         let judged_as = if method == seam::M_GET_BLOCK { seam::M_GET_BLOCK_BY_HASH } else { method };
         let answers: Vec<(String, Result<W, Missing>)> = got.iter().map(|(n, pt, _)| (n.written().to_string(), Ok(crate::wire::from_core(&crate::ask::core_of(pt).unwrap_or(Value::Null))))).collect();
@@ -619,7 +643,7 @@ fn agreed_on<T: Transport>(t: &T, table: &Table, method: &str, params: &Value, c
                 let off: Vec<String> = d.sources.iter().skip(1).filter_map(|s| part_of(s)).filter_map(|(n, pt)| where_differ(&first, &pt, "").map(|at| format!("{} 在 {at}", n.said()))).collect();
                 Err(Fault::Disagree(format!("{method} {what} 的{}各家说法不一:以 {} 为准,{}", c.noun, lead.said(), off.join(";"))))
             }
-            Err(_) => Err(crate::ask::none_answered(failed)),
+            Err(_) => Err(crate::ask::none_answered(failed, places_here(table))),
         };
     }
 }
@@ -638,11 +662,6 @@ pub fn held_alike(table: &Table, method: &str, params: &[Out], member: &str) -> 
     out
 }
 
-pub fn block_by_hash<T: Transport>(t: &T, table: &Table, hash: &str) -> R<(In, Reading)> {
-    let r = read_agreed_raw(t, table, seam::M_GET_BLOCK_BY_HASH, &format!("[\"{}\",false]", hash.to_ascii_lowercase()))?;
-    Ok((r.value.clone(), r))
-}
-
 pub fn block_by_number<T: Transport>(t: &T, table: &Table, n: u64) -> R<(In, Reading)> {
     let params = format!("[\"{}\",false]", seam::quantity(n));
     if let Some(kept) = crate::recall::answer(table.on, seam::M_GET_BLOCK, &params) {
@@ -659,24 +678,6 @@ pub fn block_by_number<T: Transport>(t: &T, table: &Table, n: u64) -> R<(In, Rea
     Ok((r.value.clone(), r))
 }
 
-pub fn raw_transaction<T: Transport>(t: &T, table: &Table, hash: &str) -> R<(String, Reading)> {
-    let r = read_agreed_raw(t, table, seam::M_GET_RAW_TX, &format!("[\"{}\"]", hash.to_ascii_lowercase()))?;
-    Ok((as_str(&r)?, r))
-}
-
-pub fn block_receipts<T: Transport>(t: &T, table: &Table, block_hash: &str) -> R<(Vec<In>, Reading)> {
-    let r = read_agreed_raw(t, table, seam::M_GET_BLOCK_RECEIPTS, &format!("[\"{}\"]", block_hash.to_ascii_lowercase()))?;
-    let list = r.value.as_arr().map(<[In]>::to_vec).ok_or_else(|| Fault::Endpoint(format!("块 {block_hash} 的回执不是一列")))?;
-    Ok((list, r))
-}
-
-pub fn account_proof<T: Transport>(t: &T, table: &Table, addr: &str, block: u64) -> R<(In, Reading)> {
-    seam::need_address(addr)?;
-    let r = read_agreed_raw(t, table, seam::M_GET_PROOF, &format!("[\"{}\",[],\"{}\"]", addr.to_ascii_lowercase(), seam::quantity(block)))?;
-    let p = r.value.get("accountProof").cloned().ok_or_else(|| Fault::Endpoint(format!("{addr} 在块 {block} 的证明答里没有 accountProof")))?;
-    Ok((p, r))
-}
-
 pub fn storage_proof<T: Transport>(t: &T, table: &Table, addr: &str, slot: &str, block: u64) -> R<(In, Reading)> {
     seam::need_address(addr)?;
     if table.is_empty() {
@@ -685,7 +686,7 @@ pub fn storage_proof<T: Transport>(t: &T, table: &Table, addr: &str, slot: &str,
     let params = crate::ask::params_text(&format!("[\"{}\",[\"{}\"],\"{}\"]", addr.to_ascii_lowercase(), slot.to_ascii_lowercase(), seam::quantity(block)))?;
     let cut = pinned(t, table, seam::M_GET_PROOF)?;
     let r = agreed(t, cut.as_ref().unwrap_or(table), seam::M_GET_PROOF, &params)?;
-    let r = said_unchecked(table, cut.as_ref(), r)?;
+    let r = said_unchecked(t, table, cut.as_ref(), r)?;
     Ok((r.value.clone(), r))
 }
 
@@ -719,7 +720,7 @@ fn chain_id_read<T: Transport>(t: &T, table: &Table) -> R<(Reading, Vec<String>)
     agreed_rows(t, table, seam::M_CHAIN_ID, &Value::Arr(Vec::new()))
 }
 
-fn pinned<T: Transport>(t: &T, table: &Table, method: &str) -> R<Option<Table>> {
+pub(crate) fn pinned<T: Transport>(t: &T, table: &Table, method: &str) -> R<Option<Table>> {
     if method == seam::M_CHAIN_ID || table.chain.get().is_some() {
         return Ok(None);
     }
@@ -788,7 +789,7 @@ fn checked_whole(table: &Table) -> Option<Option<Table>> {
     })
 }
 
-fn narrowed(table: &Table) -> Option<Table> {
+pub(crate) fn narrowed(table: &Table) -> Option<Table> {
     let (id, n) = checked(table)?;
     if n == table.list.len() {
         let _ = table.chain.set(id);
@@ -886,6 +887,7 @@ pub fn forget_checked() {
     SILENT.lock().unwrap_or_else(|e| e.into_inner()).clear();
     INDEX_CHAINS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     crate::trace::forget();
+    crate::node::forget();
 }
 
 fn ahead_chain_and_head<T: Transport>(t: &T, table: &Table) {
@@ -1019,7 +1021,7 @@ fn proven_alone<T: Transport, X>(
         }
     }
     if wrong.is_empty() {
-        return Err(crate::ask::none_answered(failed));
+        return Err(crate::ask::none_answered(failed, places_here(table)));
     }
     let silent: Vec<String> = failed.iter().map(|(n, f)| format!("{n} {}:{}", f.name(), f.detail())).collect();
     Err(Fault::Endpoint(format!("{what}没有一家给得对:{}", wrong.into_iter().chain(silent).collect::<Vec<_>>().join(";"))))
@@ -1232,10 +1234,6 @@ pub fn both<A: Send + 'static, B: Send + 'static>(a: impl FnOnce() -> A + Send +
     (ra.expect("一项的读没做完就停了"), rb.expect("一项的读没做完就停了"))
 }
 
-pub fn block_transactions_proven<T: Transport>(t: &T, table: &Table, hashes: &[String], proof: impl Fn(&[Vec<u8>]) -> Result<(), String>) -> R<Vec<Vec<u8>>> {
-    proven_alone(t, table, seam::M_GET_RAW_TX, "交易原文", |n| raws_of(t, n, hashes), |x: &Vec<Vec<u8>>| proof(x))
-}
-
 pub fn block_transactions_whole<T: Transport>(
     t: &T,
     table: &Table,
@@ -1292,22 +1290,6 @@ fn raws_of<T: Transport>(t: &T, n: &NodeAt, hashes: &[String]) -> R<Vec<Vec<u8>>
             one(h, s)
         })
         .collect()
-}
-
-pub fn block_receipts_proven<T: Transport>(t: &T, table: &Table, block_hash: &str, proof: impl Fn(&[In]) -> Result<(), String>) -> R<Vec<In>> {
-    let params = format!("[\"{}\"]", block_hash.to_ascii_lowercase());
-    let list = |v: In| match receipts_covered(&v) {
-        In::Arr(a) => Ok(a),
-        _ => Err(Fault::Endpoint(format!("块 {block_hash} 的回执不是一列"))),
-    };
-    proven_alone(
-        t,
-        table,
-        seam::M_GET_BLOCK_RECEIPTS,
-        "回执",
-        |n| list(crate::ask::call_one_raw(t, n, seam::M_GET_BLOCK_RECEIPTS, &params)?),
-        |x: &Vec<In>| proof(x),
-    )
 }
 
 pub fn instance_from(table: &Table, opened: u64) -> u64 {
@@ -1679,7 +1661,7 @@ fn agreed_logs<T: Transport>(t: &T, nodes: &[NodeAt], filter: &crate::scan::LogF
         0 => {
             let failed: Vec<(NodeAt, Fault)> = left.iter().filter_map(|(n, _, f)| f.clone().map(|f| (n.clone(), f))).collect();
             if failed.len() == left.len() {
-                return Err(crate::ask::none_answered(failed.into_iter().chain(missed.into_iter().map(|(n, w)| (n, Fault::Endpoint(w)))).collect()));
+                return Err(crate::ask::none_answered(failed.into_iter().chain(missed.into_iter().map(|(n, w)| (n, Fault::Endpoint(w)))).collect(), places(nodes)));
             }
             let why: Vec<String> = left.iter().map(|(e, w, _)| format!("{e}:{w}")).chain(missed.iter().map(|(e, w)| format!("{e}:{w}"))).collect();
             Err(Fault::Endpoint(format!("left 取日志每一家都出列了:{}", why.join(";"))))
@@ -1768,7 +1750,7 @@ fn apart<T: Transport>(t: &T, nodes: &[NodeAt], filter: &crate::scan::LogFilter,
         Err(_) => {
             let missed = index_left(chain);
             if none_heard(left.len(), unwaited, failed.len()) {
-                return Err(crate::ask::none_answered(failed.into_iter().chain(missed.into_iter().map(|(n, w)| (n, Fault::Endpoint(w)))).collect()));
+                return Err(crate::ask::none_answered(failed.into_iter().chain(missed.into_iter().map(|(n, w)| (n, Fault::Endpoint(w)))).collect(), places(nodes)));
             }
             let why: Vec<String> = left.iter().chain(missed.iter()).map(|(e, w)| format!("{e}:{w}")).collect();
             Err(Fault::Endpoint(format!("left 取日志每一家都出列了:{}", why.join(";"))))
@@ -2064,7 +2046,7 @@ fn head_at<T: Transport>(t: &T, table: &Table, tag: &str) -> R<u64> {
             }
         }
         if heights.is_empty() {
-            return Err(crate::ask::none_answered(failed));
+            return Err(crate::ask::none_answered(failed, places_here(table)));
         }
         Ok(heights)
     };
@@ -2117,6 +2099,13 @@ struct Passed {
 }
 
 static PASSED: std::sync::Mutex<std::collections::BTreeMap<String, Passed>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+pub(crate) fn rows_on_chain<T: Transport>(t: &T, table: &Table, method: &str) -> R<Vec<String>> {
+    let cut = pinned(t, table, method)?;
+    let read = cut.as_ref().unwrap_or(table);
+    let on = rows_on(read, table_chain(read));
+    Ok(if on.is_empty() { read.list.clone() } else { on })
+}
 
 pub(crate) fn passed_over(written: &str) -> Option<Trouble> {
     let (table_of, was, at) = PASSED.lock().unwrap_or_else(|e| e.into_inner()).get(written).map(|p| (p.table_of.clone(), p.head, p.floor))?;
@@ -2467,6 +2456,57 @@ mod tests {
     }
 
     #[derive(Clone)]
+    struct LateChain {
+        chain: u64,
+        asks_here: std::thread::ThreadId,
+        read: std::sync::Arc<(std::sync::Mutex<(usize, bool)>, std::sync::Condvar)>,
+    }
+
+    impl Transport for LateChain {
+        fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+            let b = String::from_utf8_lossy(body).to_string();
+            let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
+            let say = |r: String| Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0",{r}}}"#).into_bytes() });
+            let first = url.port % 3 == 0;
+            let (seen, over) = &*self.read;
+            if b.contains("eth_chainId") {
+                if !first {
+                    return say(r#""result":"0x1""#.into());
+                }
+                let mut g = seen.lock().unwrap();
+                if std::thread::current().id() == self.asks_here {
+                    g.0 += 1;
+                } else {
+                    let _over = over.wait_timeout_while(g, std::time::Duration::from_secs(20), |g| !g.1).unwrap();
+                }
+                return say(format!(r#""result":"0x{:x}""#, self.chain));
+            }
+            if first { say(r#""result":"0x64""#.into()) } else { say(r#""error":{"code":-32603,"message":"internal error"}"#.into()) }
+        }
+    }
+
+    #[test]
+    fn the_one_node_that_answers_a_read_before_its_chain_is_asked_for_its_chain_there_and_then() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        for (base, chain, taken) in [(33_600, 1, true), (33_603, 10, false)] {
+            let table = Table::new(1, (0..3).map(|k| format!("http://127.0.0.1:{}", base + k)).collect()).expect("table");
+            let t = LateChain { chain, asks_here: std::thread::current().id(), read: Default::default() };
+            let _action = crate::action::open(None);
+            let got = read_agreed(&t, &table, seam::M_GET_CODE, vec![Out::S("0x00000000000000000000000000000000000000b0".into()), Out::S("0x40".into())]);
+            let mut g = t.read.0.lock().unwrap();
+            let asked = g.0;
+            g.1 = true;
+            t.read.1.notify_all();
+            drop(g);
+            assert_eq!(asked, 1, "asked there and then, the first answer still on its way");
+            match got {
+                Ok(r) => assert!(taken && r.endpoints == 1, "victim: one told chain 1 is read by a node of chain {chain}"),
+                Err(f) => assert!(!taken && f.name() == "E_CHAIN_UNREAD", "victim: a window whose first page says nothing was read while one node had answered it: {}", f.detail()),
+            }
+        }
+    }
+
+    #[derive(Clone)]
     struct Lagging {
         form: u8,
         asked: std::sync::Arc<std::sync::Mutex<Vec<(usize, String)>>>,
@@ -2716,7 +2756,7 @@ mod tests {
         let f = call(&all, &table(&[31005, 31006]), "0x0000000000000000000000000000000000000001", "0x", "latest").unwrap_err();
         assert!(f.name() == "E_CHAIN_TRANSPORT" && f.detail().contains("31005") && f.detail().contains("31006"), "{f:?}");
         let names = s.threads.lock().unwrap().clone();
-        assert!(names.iter().any(|n| n.starts_with("eravon-ask-")), "each node on a thread of the family's asking: {names:?}");
+        assert!(names.iter().any(|n| n.starts_with("zikaron-ask-")), "each node on a thread of the family's asking: {names:?}");
     }
 
     #[test]
@@ -2957,7 +2997,7 @@ mod tests {
                 Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
             }
         }
-        let (n, r) = crate::sending::pending_nonce(&Pool, &table(&[31821, 31822, 31823]), "0x0000000000000000000000000000000000000001").expect("read");
+        let (n, r) = crate::sending::settled_nonce(&Pool, &table(&[31821, 31822, 31823]), "0x0000000000000000000000000000000000000001", seam::TAG_LATEST).expect("read");
         assert_eq!(n, 6, "the largest of every row's answer");
         assert_eq!(r.endpoints, 3);
     }
@@ -3121,7 +3161,8 @@ mod tests {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let s = Scene { down: vec![], rule: |p, _| if p == 31061 { RECEIPTS_EXTRA.into() } else { RECEIPTS_PLAIN.into() }, threads: Default::default() };
         let t = table(&[31061, 31062]);
-        let (list, r) = block_receipts(&s, &t, "0xB1").expect("同一块的回执");
+        let r = read_agreed_raw(&s, &t, seam::M_GET_BLOCK_RECEIPTS, "[\"0xb1\"]").expect("读数册重取一块的回执");
+        let list = r.value.as_arr().expect("一列").to_vec();
         assert_eq!((r.agreement, r.endpoints, r.left.len()), (Agreement::Agreed, 2, 0));
         assert_eq!(list.len(), 2);
         for rc in &list {
@@ -3130,11 +3171,9 @@ mod tests {
         assert_eq!(keys(&list[0]), ["cumulativeGasUsed", "logs", "logsBloom", "status", "transactionHash", "type"]);
         let log = &list[0].get("logs").and_then(In::as_arr).expect("logs")[0];
         assert_eq!(keys(log), ["address", "data", "topics"]);
-        let raw = read_agreed_raw(&s, &t, seam::M_GET_BLOCK_RECEIPTS, "[\"0xb1\"]").expect("读数册重取走同一判法");
-        assert_eq!(crate::ask::fingerprint(&raw.value), crate::ask::fingerprint(&In::Arr(list)));
         let swapped = Scene { down: vec![], rule: |p, _| if p == 31071 { RECEIPTS_PLAIN.into() } else { RECEIPTS_EXTRA.into() }, threads: Default::default() };
-        let (other, _) = block_receipts(&swapped, &table(&[31071, 31072]), "0xb1").expect("哪家在前都同答");
-        assert_eq!(crate::ask::fingerprint(&In::Arr(other)), crate::ask::fingerprint(&raw.value));
+        let other = read_agreed_raw(&swapped, &table(&[31071, 31072]), seam::M_GET_BLOCK_RECEIPTS, "[\"0xb1\"]").expect("哪家在前都同答");
+        assert_eq!(crate::ask::fingerprint(&other.value), crate::ask::fingerprint(&r.value));
     }
 
     #[test]
@@ -3147,7 +3186,7 @@ mod tests {
         ];
         for (a, b, rule, said) in cases {
             let s = Scene { down: vec![], rule, threads: Default::default() };
-            let f = block_receipts(&s, &table(&[a, b]), "0xb1").unwrap_err();
+            let f = read_agreed_raw(&s, &table(&[a, b]), seam::M_GET_BLOCK_RECEIPTS, "[\"0xb1\"]").unwrap_err();
             assert!(f.name() == "E_CHAIN_DISAGREE" && f.detail().starts_with("eth_getBlockReceipts 0xb1 的回执各家说法不一") && f.detail().contains(said), "{f:?}");
         }
     }
@@ -3156,11 +3195,11 @@ mod tests {
     fn receipts_from_one_endpoint_are_single_source() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let s = Scene { down: vec![31079], rule: |_, _| RECEIPTS_EXTRA.into(), threads: Default::default() };
-        let (list, r) = block_receipts(&s, &table(&[31079, 31080]), "0xb1").expect("一家答");
+        let r = read_agreed_raw(&s, &table(&[31079, 31080]), seam::M_GET_BLOCK_RECEIPTS, "[\"0xb1\"]").expect("一家答");
         assert_eq!((r.agreement, r.endpoints), (Agreement::Single, 1));
         assert!(r.left.len() == 1 && r.left[0].0.said().ends_with(":31079") && r.left[0].1.starts_with("unanswered E_CHAIN_TRANSPORT"), "{:?}", r.left);
-        assert!(list[0].get("blobGasUsed").is_none(), "单源也只答所盖的员");
-        let (_, one) = block_receipts(&s, &table(&[31081]), "0xb1").expect("表上一家");
+        assert!(r.value.as_arr().expect("一列")[0].get("blobGasUsed").is_none(), "单源也只答所盖的员");
+        let one = read_agreed_raw(&s, &table(&[31081]), seam::M_GET_BLOCK_RECEIPTS, "[\"0xb1\"]").expect("表上一家");
         assert_eq!((one.agreement, one.endpoints), (Agreement::Single, 1));
     }
 
@@ -3178,12 +3217,12 @@ mod tests {
             },
             threads: Default::default(),
         };
-        let addr = "0x000000000000000000000000000000000000abcd";
-        let (p, r) = account_proof(&s, &table(&[31082, 31083]), addr, 9).expect("同一份证明");
+        let asked = "[\"0x000000000000000000000000000000000000abcd\",[],\"0x9\"]";
+        let r = read_agreed_raw(&s, &table(&[31082, 31083]), seam::M_GET_PROOF, asked).expect("同一份证明");
         assert_eq!((r.agreement, keys(&r.value)), (Agreement::Agreed, vec!["accountProof".to_string()]));
-        assert_eq!(p.as_arr().map(<[In]>::len), Some(2));
+        assert_eq!(r.value.get("accountProof").and_then(In::as_arr).map(<[In]>::len), Some(2));
         let off = Scene { down: vec![], rule: |p, _| if p == 31084 { r#"{"accountProof":["0xf1","0xf3"]}"#.into() } else { r#"{"accountProof":["0xf1","0xf2"]}"#.into() }, threads: Default::default() };
-        let f = account_proof(&off, &table(&[31084, 31085]), addr, 9).unwrap_err();
+        let f = read_agreed_raw(&off, &table(&[31084, 31085]), seam::M_GET_PROOF, asked).unwrap_err();
         assert!(f.name() == "E_CHAIN_DISAGREE" && f.detail().contains("的账户证明各家说法不一") && f.detail().contains(":31085 在 accountProof[1]"), "{f:?}");
     }
 
@@ -3208,7 +3247,7 @@ mod tests {
         assert_eq!(r.agreement, Agreement::Agreed);
         assert!(r.value.get("totalDifficulty").is_some(), "整块照第一家答");
         let off = Scene { down: vec![], rule: |p, _| if p == 31089 { r#"{"hash":"0xb1","stateRoot":"0x6"}"#.into() } else { r#"{"hash":"0xb1","stateRoot":"0x5"}"#.into() }, threads: Default::default() };
-        let f = block_by_hash(&off, &table(&[31088, 31089]), "0xb1").unwrap_err();
+        let f = read_agreed_raw(&off, &table(&[31088, 31089]), seam::M_GET_BLOCK_BY_HASH, "[\"0xb1\",false]").unwrap_err();
         assert!(f.name() == "E_CHAIN_DISAGREE" && f.detail().contains("的区块头各家说法不一") && f.detail().contains(":31089 在 stateRoot"), "{f:?}");
     }
 
@@ -3216,7 +3255,7 @@ mod tests {
     fn a_block_differing_on_the_newest_header_member_is_refused_at_the_read() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let s = Scene { down: vec![], rule: |p, _| if p == 31091 { r#"{"hash":"0xb1","slotNumber":"0x2"}"#.into() } else { r#"{"hash":"0xb1","slotNumber":"0x1"}"#.into() }, threads: Default::default() };
-        let f = block_by_hash(&s, &table(&[31090, 31091]), "0xb1").unwrap_err();
+        let f = block_by_number(&s, &table(&[31090, 31091]), 1).unwrap_err();
         assert!(f.name() == "E_CHAIN_DISAGREE" && f.detail().contains("的区块头各家说法不一") && f.detail().contains(":31091 在 slotNumber"), "{f:?}");
         assert!(HEADER_MEMBERS.iter().any(|(k, _)| *k == "blockAccessListHash") && HEADER_MEMBERS.last().map(|(k, _)| *k) == Some("slotNumber"));
     }
@@ -3443,8 +3482,8 @@ mod batched {
         for (port, n, requests) in [(31201u16, 3usize, 1usize), (31202, 250, 13)] {
             let t = raws(true, None);
             let hs = hashes(n);
-            let w = want(&hs);
-            let got = block_transactions_proven(&t, &table(port), &hs, |x| if x == w.as_slice() { Ok(()) } else { Err("不同".into()) }).expect("批取");
+            let (w, whole) = (want(&hs), format!("0x{}", "b1".repeat(32)));
+            let got = block_transactions_whole(&t, &table(port), &whole, &hs, |_| None, |x| if x == w.as_slice() { Ok(()) } else { Err("不同".into()) }).expect("批取");
             assert_eq!(got, w);
             assert_eq!(raw_asks(&t), (requests, n), "{n} 笔 {requests} 问");
         }
@@ -3455,18 +3494,18 @@ mod batched {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let _a = crate::action::open(None);
         let hs = hashes(4);
-        let w = want(&hs);
+        let (w, whole) = (want(&hs), format!("0x{}", "b1".repeat(32)));
         let proof = |x: &[Vec<u8>]| if x == w.as_slice() { Ok(()) } else { Err("不同".into()) };
         let short = raws(true, Some(hs[2].clone()));
-        assert_eq!(block_transactions_proven(&short, &table(31203), &hs, proof).expect("补问"), w);
+        assert_eq!(block_transactions_whole(&short, &table(31203), &whole, &hs, |_| None, proof).expect("补问"), w);
         assert_eq!(raw_asks(&short), (2, 5), "批量一问四笔,缺的那一笔单问一回");
         let no = raws(false, None);
-        assert_eq!(block_transactions_proven(&no, &table(31204), &hs, proof).expect("退逐笔"), w);
+        assert_eq!(block_transactions_whole(&no, &table(31204), &whole, &hs, |_| None, proof).expect("退逐笔"), w);
         let batches = |t: &Raws| t.asked.lock().unwrap().iter().filter(|(n, _)| *n > 1).count();
         assert_eq!(batches(&no), 1, "只试过一回批量");
         assert_eq!(raw_asks(&no), (4, 4), "一批被拒,四笔逐笔");
         assert!(unbatched().iter().any(|(e, m)| e.contains("31204") && m == crate::ahead::WHOLE), "具名记下:{:?}", unbatched());
-        assert_eq!(block_transactions_proven(&no, &table(31204), &hs, proof).expect("再取"), w);
+        assert_eq!(block_transactions_whole(&no, &table(31204), &whole, &hs, |_| None, proof).expect("再取"), w);
         assert_eq!(raw_asks(&no), (8, 8), "同一进程不再试批量");
         assert_eq!(batches(&no), 1, "同一进程不再试批量");
     }

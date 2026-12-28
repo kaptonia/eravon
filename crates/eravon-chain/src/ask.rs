@@ -118,19 +118,24 @@ pub struct Node<T: Transport> {
 }
 
 impl<T: Transport> Node<T> {
-    pub fn new(t: &T, node: NodeAt) -> Node<T> {
+    fn opened(t: &T, node: &NodeAt, open: fn(&str) -> Option<Box<dyn Endpoint + Send>>) -> (std::sync::Arc<Said>, Box<dyn Endpoint + Send>) {
         scene();
         let said = std::sync::Arc::new(Said::default());
-        let channel = Channel::open(t.clone(), node.clone(), said.clone());
-        let ep = crate::endpoints::remembering(node.written(), Box::new(channel));
+        let (tt, slot) = (t.clone(), said.clone());
+        let by = std::sync::Arc::new(move |url: &str| Some(Box::new(Channel::open(tt.clone(), NodeAt::new(url), slot.clone())) as Box<dyn Endpoint + Send>));
+        let ep = crate::node::opening(by, || open(node.written()));
+        let ep = ep.unwrap_or_else(|| Box::new(Channel { t: t.clone(), node: node.clone(), said: said.clone(), way: Way::Broken(Fault::Usage(format!("{node} 不是一个日志索引节点"))) }));
+        (said, ep)
+    }
+
+    pub fn new(t: &T, node: NodeAt) -> Node<T> {
+        let (said, ep) = Node::opened(t, &node, crate::node::endpoint_at);
         let lane = if node.place().starts_with(crate::rest::PLACE_SCHEME) { rpc::Lane::Rest } else { rpc::Lane::Node };
         Node { t: t.clone(), node, said, ep, lane }
     }
 
     pub fn index(t: &T, node: NodeAt) -> Node<T> {
-        scene();
-        let said = std::sync::Arc::new(Said::default());
-        let ep = Box::new(Channel::open(t.clone(), node.clone(), said.clone()));
+        let (said, ep) = Node::opened(t, &node, crate::node::index_at);
         Node { t: t.clone(), node, said, ep, lane: rpc::Lane::Index }
     }
 
@@ -457,6 +462,10 @@ impl<T: Transport> Endpoint for Channel<T> {
     }
 }
 
+pub(crate) fn way<T: Transport>(t: &T, url: &str) -> Box<dyn Endpoint + Send> {
+    Box::new(Channel::open(t.clone(), NodeAt::new(url), std::sync::Arc::new(Said::default())))
+}
+
 fn asking_here() -> Option<rpc::Asking> {
     rpc::asking()
 }
@@ -620,9 +629,18 @@ pub(crate) fn ask_batch_said<T: Transport>(t: &T, node: &NodeAt, method: &'stati
 
 pub(crate) const NONE_ANSWERED: &str = " · 每一家都没答:";
 
-pub fn none_answered(failed: Vec<(NodeAt, Fault)>) -> Fault {
-    let lead = failed.iter().find(|(_, f)| matches!(f, Fault::Execution(_))).or_else(|| failed.iter().find(|(_, f)| matches!(f, Fault::OverAsks(_)))).or_else(|| failed.iter().find(|(_, f)| matches!(f, Fault::LogIndex(_)))).or(failed.first()).map(|(_, f)| f.clone());
-    let Some(lead) = lead else { return Fault::Usage("端点表是空的".into()) };
+pub fn none_answered(failed: Vec<(NodeAt, Fault)>, places: usize) -> Fault {
+    if failed.is_empty() {
+        return Fault::Usage("端点表是空的".into());
+    }
+    let says_no = |f: &Fault| matches!(f, Fault::Execution(_));
+    let one_alone = places > 1 && crate::read::places(failed.iter().filter(|(_, f)| says_no(f)).map(|(n, _)| n)) == 1;
+    let first = |which: &dyn Fn(&Fault) -> bool| failed.iter().map(|(_, f)| f).find(|f| which(f)).cloned();
+    let lead = first(&|f| says_no(f) && !one_alone)
+        .or_else(|| first(&|f| matches!(f, Fault::OverAsks(_))))
+        .or_else(|| first(&|f| matches!(f, Fault::LogIndex(_))))
+        .or_else(|| first(&|f| !says_no(f)))
+        .unwrap_or_else(|| Fault::Transport("late 别处没有答".into()));
     let each: Vec<String> = failed.iter().map(|(n, f)| format!("{n} {}:{}", f.name(), f.detail())).collect();
     let detail = format!("{}{NONE_ANSWERED}{}", lead.detail(), each.join(";"));
     match lead {
@@ -636,6 +654,7 @@ pub fn none_answered(failed: Vec<(NodeAt, Fault)>) -> Fault {
         Fault::Echo(_) => Fault::Echo(detail),
         Fault::OverAsks(_) => Fault::OverAsks(detail),
         Fault::LogIndex(_) => Fault::LogIndex(detail),
+        Fault::Unconfirmed(_) => Fault::Unconfirmed(detail),
     }
 }
 
@@ -925,13 +944,20 @@ mod tests {
     }
 
     #[test]
-    fn no_endpoint_answering_names_each_and_the_chains_word_leads() {
+    fn no_endpoint_answering_names_each_and_the_chains_word_leads_only_from_two_places_or_a_table_of_one() {
         let down = Fault::Transport("connect http://127.0.0.1:1: refused".into());
-        let f = none_answered(vec![("http://a".into(), down.clone()), ("http://b".into(), down.clone())]);
+        let f = none_answered(vec![("http://a".into(), down.clone()), ("http://b".into(), down.clone())], 2);
         assert!(f.name() == "E_CHAIN_TRANSPORT" && f.detail().starts_with("connect ") && f.detail().contains("每一家都没答") && f.detail().contains("http://b"), "{f:?}");
         let rev = crate::fault::node_refusal(r#"{"code":3,"message":"execution reverted"}"#);
-        let f = none_answered(vec![("http://a".into(), Fault::Transport("late x".into())), ("http://b".into(), rev)]);
-        assert!(crate::fault::reverted(&f), "链上说不的那一家领头:{f:?}");
+        let late = Fault::Transport("late x".into());
+        let f = none_answered(vec![("http://a".into(), late.clone()), ("http://b".into(), rev.clone())], 2);
+        assert!(f.name() == "E_CHAIN_TRANSPORT" && f.detail().starts_with("late x") && !crate::fault::reverted(&f) && f.detail().contains(&rev.detail()), "victim: one who opens a case and is told the chain said no, when one node was behind and the other did not answer: {f:?}");
+        let limited = Fault::Endpoint("rate-limited 码 -32005:x".into());
+        assert_eq!(none_answered(vec![("http://a".into(), rev.clone()), ("http://b".into(), limited)], 2).name(), "E_CHAIN_ENDPOINT", "whichever stands first");
+        assert_eq!(none_answered(vec![("http://a".into(), rev.clone())], 2).name(), "E_CHAIN_TRANSPORT", "the other place left unasked");
+        for (each, places) in [(vec![("http://a".into(), rev.clone())], 1), (vec![("http://a".into(), late), ("http://b".into(), rev.clone()), ("http://c".into(), rev)], 3)] {
+            assert!(crate::fault::reverted(&none_answered(each, places)), "one node alone in the table, or two that say it: the chain's word leads");
+        }
     }
 
     #[test]
@@ -1080,6 +1106,24 @@ mod tests {
             };
             Ok(crate::transport::Answer { status: 200, location: None, body: body.into_bytes() })
         }
+    }
+
+    #[test]
+    fn a_node_opened_by_the_registered_opener_goes_by_the_transport_it_was_asked_with_and_dials_nothing_else() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        l.set_nonblocking(true).expect("no wait");
+        let at = NodeAt::new(format!("http://{}", l.local_addr().expect("addr")));
+        let (one, two) = (by_method(|_| Ok("\"0x1\"")), by_method(|_| Ok("\"0x2\"")));
+        let none = Value::Arr(Vec::new());
+        let said = |n: &mut dyn Endpoint| n.call(seam::M_GET_BALANCE, &none).ok().and_then(|w| w.as_str().map(str::to_string));
+        let _a = crate::action::open(None);
+        let (mut a, mut b, mut i) = (Node::new(one, at.clone()), Node::new(two, at.clone()), Node::index(two, at.clone()));
+        assert_eq!((said(&mut a).as_deref(), said(&mut i).as_deref()), (Some("0x1"), Some("0x2")), "each by its own transport, whichever was opened last");
+        crate::action::within(None, || assert_eq!(said(&mut b).as_deref(), Some("0x2")));
+        let far = std::thread::spawn(move || Node::new(one, at).call(seam::M_GET_CODE, &Value::Arr(Vec::new())).is_ok());
+        assert!(far.join().expect("joins"), "and on a thread of its own");
+        assert!(l.accept().is_err(), "victim: one who gave a certificate of their own or a proxy for this one run, and whose question went out by the plain road; and a test whose stand-in is passed by for a real port");
+        assert_eq!((one.asked.lock().unwrap().len(), two.asked.lock().unwrap().len()), (2, 2));
     }
 
     static LACKS: std::sync::Mutex<()> = std::sync::Mutex::new(());

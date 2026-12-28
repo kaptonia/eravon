@@ -110,7 +110,7 @@ pub(crate) fn go(sh: &mut Shell, l: ConsentLink, h: Held) -> Result<(), String> 
     let link = l.clone();
     let started = spawn(sh, Step::WebAnswer, Site::Sheet(SHEET), Ask::Act, move || {
         let mut s = session;
-        let got = wire(&data, &l, &h).and_then(|x| post(&s, &data, &x, &l, &h, Some(0)).map(|d| d.tx_hash));
+        let got = wire(&data, &l, &h).and_then(|x| post(&s, &data, &x, &l, &h).map(|d| d.tx_hash));
         s.lock();
         Got::Sent(l, h, got)
     });
@@ -121,25 +121,36 @@ pub(crate) fn go(sh: &mut Shell, l: ConsentLink, h: Held) -> Result<(), String> 
     Ok(())
 }
 
-fn post(s: &eravon_vault::session::Session, data: &str, x: &eravon_cli::shared::Wire, l: &ConsentLink, h: &Held, wait: Option<u64>) -> Result<eravon_cli::send::Delivered, Said> {
+fn post(s: &eravon_vault::session::Session, data: &str, x: &eravon_cli::shared::Wire, l: &ConsentLink, h: &Held) -> Result<eravon_cli::send::Delivered, Said> {
     let key = || s.key_for(&h.address).map_err(eravon_cli::home::down);
-    c::send(data, &key, x, l, h, &eravon_cli::send::Opts { wait, ..Default::default() }).map_err(bad)
+    c::send(data, &key, x, l, h, &eravon_cli::send::Opts { wait: Some(0), ..Default::default() }).map_err(bad)
 }
 
-fn settle(sh: &mut Shell, l: ConsentLink, h: Held) {
-    let Ok(session) = sh.desk.session.fork() else { return };
+fn settle(sh: &mut Shell, l: ConsentLink, h: Held, tx: String) {
+    let session = sh.desk.session.fork().ok();
     let data = sh.desk.data.clone();
     spawn(sh, Step::QueueDirectCheck, Site::Page, Ask::Act, move || {
-        let mut s = session;
-        let end = wire(&data, &l, &h).ok().and_then(|x| {
-            let d = post(&s, &data, &x, &l, &h, None).ok()?;
-            let k = eravon_wallet::tx::Keep { data: &data, writer: crate::house::seam::WRITER, owner: &h.owner };
-            let _ = eravon_wallet::tx::keep(&k, &x, &h.address, &c::call(&l).ok()?, &d.tx_hash, &eravon_wallet::tx::Tag::of(eravon_wallet::tx::Kind::Consent, ""));
-            matches!(d.verdict(), eravon_cli::send::Verdict::Reverted).then(|| Said::bad("E_V_REVERTED", d.tx_hash))
-        });
-        s.lock();
+        let end = wire(&data, &l, &h).ok().and_then(|x| settled(&data, &x, &l, &h, &tx, session.as_ref()));
+        if let Some(mut s) = session {
+            s.lock();
+        }
         Got::Settled(end)
     });
+}
+
+fn settled(data: &str, x: &eravon_cli::shared::Wire, l: &ConsentLink, h: &Held, tx: &str, s: Option<&eravon_vault::session::Session>) -> Option<Said> {
+    let call = c::call(l).ok()?;
+    let k = eravon_wallet::tx::Keep { data, writer: crate::house::seam::WRITER, owner: &h.owner };
+    let keep = || eravon_wallet::tx::keep(&k, x, &h.address, &call, tx, &eravon_wallet::tx::Tag::of(eravon_wallet::tx::Kind::Consent, ""));
+    let _ = keep();
+    let r = eravon_cli::send::looked_for(x, tx).ok()?;
+    let _ = keep();
+    if let Some(key) = s.and_then(|s| s.key_for(&h.address).ok()) {
+        if let Ok(d) = eravon_cli::deskops::direct::find(&h.address, &key, tx) {
+            let _ = eravon_cli::deskops::direct::check(x, &d, &key, false);
+        }
+    }
+    (r.status != 1).then(|| Said::bad("E_V_REVERTED", tx.to_string()))
 }
 
 pub(crate) fn land(sh: &mut Shell, got: Got, stale: bool) {
@@ -164,7 +175,7 @@ pub(crate) fn land(sh: &mut Shell, got: Got, stale: bool) {
                         crate::house::web::finish(sh, w::consent_back(&l, &tx));
                     }
                     if !stale {
-                        settle(sh, l, h);
+                        settle(sh, l, h, tx);
                     }
                 }
                 Err(s) if s.name == eravon_cli::stop::E_SEND_STOPPED => {

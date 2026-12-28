@@ -50,6 +50,7 @@ pub struct Open {
     pub chain: Option<u64>,
     pub tab: Tab,
     pub detail: Option<Out>,
+    pub seller_now: Option<String>,
     pub card: Option<Result<act::ConfirmCard, Said>>,
     pub refund: Option<Result<act::Refund, Said>>,
     pub owed: Option<Result<act::Owed, Said>>,
@@ -95,6 +96,7 @@ pub struct BOrders {
     pub export_why: Option<Said>,
     pub queued: Option<usize>,
     pub pop_receipt: Option<String>,
+    pub ship_due: bool,
 }
 
 pub(crate) use eravon_cli::deskops::buyerpage::key_set;
@@ -193,6 +195,7 @@ impl BOrders {
     }
 
     pub(crate) fn draw_due(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str) {
+        self.ship_due = crate::house::post::autoship::due(data, me);
         let Some(Ok(rows)) = self.rows.as_ref() else { return };
         let due: Vec<BRow> = rows.iter().filter(|r| r.row.status.as_ref().is_ok_and(|x| x.word == eravon_orders::status::Word::AwaitRedraw)).cloned().collect();
         if due.is_empty() {
@@ -298,10 +301,11 @@ impl BOrders {
         let wire = crate::house::orders::wire_on(data, me, r.row.chain_id);
         let w = wire.as_ref().ok();
         let detail = w.map(|w| detail_rows(data, &r, w, &self.owners));
+        let seller_now = w.and_then(|w| crate::house::orders::moved_to(w, &r.seller));
         let opened = r.row.chain.as_ref().is_some_and(|v| v.phase != 0);
         let advance = w.filter(|_| opened).map(|w| act::advance_card(w, &r.case()).map_err(bad));
         let sweepable = (sweep && eravon_orders::table::done(&r.row)).then(|| wire.as_ref().map_err(Clone::clone).map(|w| sweepable(w, &r)));
-        let mut open = Open { instance: r.row.instance.clone(), chain: Some(r.row.chain_id), tab, detail, advance, sweepable, ..Open::default() };
+        let mut open = Open { instance: r.row.instance.clone(), chain: Some(r.row.chain_id), tab, detail, seller_now, advance, sweepable, ..Open::default() };
         if let Some(k) = keep {
             (open.offer, open.judge, open.judge_open, open.sealable, open.sealed) = (k.offer, k.judge, k.judge_open, k.sealable, k.sealed);
             (open.inner, open.bench, open.papers) = (k.inner, k.bench, k.papers);
@@ -379,7 +383,7 @@ mod rung_numbers {
 
 crate::house::merge::lands!(BOrders {
     whole: [me],
-    data: [co_other, ticket, rows, unscanned, follow, drew, owners, export_dir, exported, ask, export_why, queued, pop_receipt],
+    data: [co_other, ticket, rows, unscanned, follow, drew, ship_due, owners, export_dir, exported, ask, export_why, queued, pop_receipt],
     page: [done_tab, q, from, to],
     keyed(|_: &BOrders| ()): [],
     nested: [open],
@@ -390,7 +394,7 @@ crate::house::merge::lands!(Open {
     whole: [],
     data: [],
     page: [instance, chain, tab, card, refund, judge_open, inner],
-    keyed(|m: &Open| m.instance.clone()): [detail, owed, sweepable, offer, kits, first_kits, handed, judge, history, sealable, seal_next, sealed, bench, papers, advance, complaint, gas],
+    keyed(|m: &Open| m.instance.clone()): [detail, seller_now, owed, sweepable, offer, kits, first_kits, handed, judge, history, sealable, seal_next, sealed, bench, papers, advance, complaint, gas],
     nested: [],
     said: [],
 });

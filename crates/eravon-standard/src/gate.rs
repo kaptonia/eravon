@@ -114,8 +114,7 @@ pub fn has_party_door(call: &Call) -> R<bool> {
     Ok(!deployment && [sol::TRIAL_INIT, sol::TRIAL_CANCEL, sol::TRIAL_REVOKE, sol::TRIAL_CONSENT].iter().any(|f| is(&call.data, f)))
 }
 
-fn case_keys<T: Transport>(t: &T, table: &Table, at: &str, roles: Roles) -> R<(Vec<String>, bool)> {
-    let s = chain::stage(t, table, at)?.value;
+fn case_keys<T: Transport>(t: &T, table: &Table, at: &str, roles: Roles, s: &chain::Stage) -> R<(Vec<String>, bool)> {
     let mut keys = Vec::new();
     if roles.seller {
         keys.push(s.seller_key.clone());
@@ -132,7 +131,7 @@ fn case_keys<T: Transport>(t: &T, table: &Table, at: &str, roles: Roles) -> R<(V
             keys.push(order::hex_of(&v.get(chain::seat_col::JUDGE).ok_or_else(|| Fault::Abi("seatOf 的答缺判官".into()))?.addr()?));
         }
     }
-    Ok((keys, s.past))
+    Ok((keys, s.trial()))
 }
 
 
@@ -142,10 +141,11 @@ pub fn sender_current<T: Transport>(t: &T, table: &Table, sender: &str, call: &C
         Gate::Keys(k) => (k, false),
         Gate::Raw(k) => (k, true),
         Gate::Case(roles) => {
-            if past_open(&call.data) && chain::code_generation(t, table, &call.to, k7::STANDARD_TABLE.logic)?.value.is_past() {
+            let s = chain::stage(t, table, &call.to)?.value;
+            if s.trial() && past_open(&call.data) {
                 return Ok(());
             }
-            case_keys(t, table, &call.to, roles)?
+            case_keys(t, table, &call.to, roles, &s)?
         }
     };
     if !raw {

@@ -30,9 +30,7 @@ pub fn export<T: Transport>(t: &T, table: &Table, a: &Assembled, dest: &str, nam
         let _ = std::fs::remove_dir_all(&stage);
         e
     };
-    for (n, b) in &a.files {
-        std::fs::write(seam::join(&stage, n), b).map_err(|e| fail(why(E_UNWRITABLE, format!("写不进 {dest}:{e}"))))?;
-    }
+    laid(&stage, &a.files).map_err(|e| fail(why(E_UNWRITABLE, format!("写不进 {dest}:{e}"))))?;
     std::fs::write(seam::join(&stage, eravon_literals::literals::DOSSIER_INDEX_FILE), &a.index)
         .map_err(|e| fail(why(E_UNWRITABLE, format!("写不进 {dest}:{e}"))))?;
 
@@ -47,6 +45,23 @@ pub fn export<T: Transport>(t: &T, table: &Table, a: &Assembled, dest: &str, nam
     }
     eravon_os::replace(Path::new(&stage), Path::new(&target)).map_err(|e| fail(why(E_UNWRITABLE, format!("改不了名 {target}:{e}"))))?;
     Ok(Done { dir: target, report, selfcheck })
+}
+
+fn laid(stage: &str, files: &[(String, Vec<u8>)]) -> std::io::Result<()> {
+    files.iter().try_for_each(|(n, b)| eravon_os::write_received(Path::new(&seam::join(stage, n)), b))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_document_of_the_other_party_in_an_exported_folder_is_marked_as_from_outside() {
+        let d = std::env::temp_dir().join(format!("eravon-export-received-{}", std::process::id()));
+        std::fs::create_dir_all(&d).expect("a folder");
+        super::laid(&d.display().to_string(), &[("listing.json".into(), b"{}".to_vec())]).expect("laid");
+        let mark = eravon_os::mark_of(&d.join("listing.json"));
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(mark.is_some(), "victim: a buyer who opens what a seller wrote with no word that it came from outside");
+    }
 }
 
 fn writable(dest: &str, stage: &str) -> Result<(), Why> {

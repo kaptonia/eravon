@@ -207,7 +207,7 @@ fn posted_of<T: Transport>(t: &T, table: &Table, listing: &k3::listing::Listing,
     let key = a1::order::b32_of("termsHash", &listing.terms_hash).map_err(|e| why(&e.name(), e.detail()))?;
     let hash = k1::hash::sha256(bytes);
     let posts = match given {
-        Some((tx, _)) => a3::board::by_tx(t, table, tx, &hash).map_err(|e| why(&e.name(), e.detail()))?,
+        Some((tx, _)) => a3::board::carried_by_tx(t, table, tx, &hash).map_err(|e| why(&e.name(), e.detail()))?,
         None => {
             let (head, _) = eravon_chain::read::height(t, table).map_err(|e| why(&e.name(), e.detail()))?;
             let floor = eravon_recheck::check::deploy_floor(listing.chain_id);

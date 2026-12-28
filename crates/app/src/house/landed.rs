@@ -32,6 +32,7 @@ pub enum Landed {
     Post(Box<crate::house::post::page::Done>),
     Consent(Box<crate::house::consent::Got>),
     Receipt(Box<crate::house::receipt_link::Got>),
+    StepFuel(Box<(eravon_cli::topup::Short, crate::house::ahead::Fuel)>),
     For(crate::house::slip::Slip, Box<Landed>),
 }
 
@@ -59,6 +60,7 @@ impl std::fmt::Debug for Landed {
             Landed::Direct(..) => "direct",
             Landed::Consent(_) => "consent",
             Landed::Receipt(_) => "receipt",
+            Landed::StepFuel(_) => "step-fuel",
             Landed::ChainChecked(_) => "chain-checked",
             Landed::SyncOn(..) => "sync-on",
             Landed::For(_, own) => return own.fmt(f),
@@ -98,6 +100,7 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         }
         Landed::Consent(g) => crate::house::consent::land(sh, *g, stale),
         Landed::Receipt(g) => crate::house::receipt_link::land(sh, *g),
+        Landed::StepFuel(g) => crate::house::topup::land_read(sh, &g.0, g.1.clone()),
         Landed::SyncOn(..) if stale => {}
         Landed::SyncOn(chain, name, tick, fault, late) => land_sync_on(sh, chain, &name, tick, fault, late),
         Landed::FirstSeat(seat, got) => crate::house::exec::first::land_seat(sh, seat, got),
@@ -289,6 +292,9 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
             let read = b.read;
             let acted = Some(&b.got).filter(|_| act).and_then(|b| b.open.as_ref()).map(|o| o.instance.clone());
             let drew = b.got.drew.take();
+            if std::mem::take(&mut b.got.ship_due) {
+                crate::house::exec::post::ship_turn(sh);
+            }
             if let Some(i) = b.got.pop_receipt.take() {
                 sh.desk.bo_receipt_owed = Some(i);
             }
@@ -303,6 +309,11 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                 if let Some(s) = origin_keeps(&mut b.got.said) {
                     sh.desk.slot_toast("bo", read, toast_of(&s));
                 }
+            }
+            if let Some(i) = sh.desk.bo_let_go.take_if(|_| kind != Kind::BoRead)
+                && b.got.open.as_ref().is_some_and(|o| o.instance.eq_ignore_ascii_case(&i))
+            {
+                b.got.open = None;
             }
             let wished = sh.desk.bo_opening.as_deref().filter(|_| kind != Kind::BoRead).and_then(|i| b.got.open.clone().filter(|o| o.instance.eq_ignore_ascii_case(i)));
             merge_in(&mut sh.desk.sh.buyer_orders, b);

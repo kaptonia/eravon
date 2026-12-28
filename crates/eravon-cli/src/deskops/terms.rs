@@ -55,11 +55,11 @@ fn scan_down(e: a3::fault::Fault) -> Fault {
     Fault::Down { layer: "A3", token: e.name(), why: e.detail() }
 }
 
-pub fn export(t: &Auto, table: &Table, asked: &Asked, place: &Place) -> R<Exported> {
+pub fn export(t: &Auto, table: &Table, logics: &[String], asked: &Asked, place: &Place) -> R<Exported> {
     let from = a3::terms::floor(table.on);
     let (order, terms_hash, seller) = match asked {
         Asked::Order(instance) => {
-            let o = a3::terms::opened(t, table, instance, from).map_err(scan_down)?.ok_or_else(|| Fault::Named { name: E_TERMS_EXPORT_NOT_OPENED, why: format!("{instance} 在链 {} 上没有开案记录(Opened)", table.on) })?;
+            let o = a3::terms::opened(t, table, logics, instance, from).map_err(scan_down)?.ok_or_else(|| Fault::Named { name: E_TERMS_EXPORT_NOT_OPENED, why: format!("{instance} 在链 {} 上没有开案记录(Opened)", table.on) })?;
             (Some((instance.to_ascii_lowercase(), o.case_id)), o.terms_hash, o.seller)
         }
         Asked::Hash { terms_hash, seller } => (None, *terms_hash, seller.to_ascii_lowercase()),
@@ -71,7 +71,7 @@ pub fn export(t: &Auto, table: &Table, asked: &Asked, place: &Place) -> R<Export
         a3::terms::Found::Mismatch(got) => return Err(Fault::Named { name: E_TERMS_EXPORT_MISMATCH, why: format!("取到的条款 sha256 是 {},链上 termsHash 是 {hex};没有写入文件", eravon_standard::order::hex_of(&got)) }),
     };
     let out = place.path(&terms_hash);
-    crate::write::land(&out, &d.bytes)?;
+    crate::write::land_received(&out, &d.bytes)?;
     Ok(Exported { terms_hash, seller, order, bytes: d.bytes.len(), tx: d.post.tx.clone(), block: d.post.block, poster: d.post.poster.clone(), out, hashed: a3::terms::hashed_only(&d.bytes) })
 }
 
@@ -105,7 +105,8 @@ fn answered(f: &Flags) -> R<Out> {
     let asked = asked(f)?;
     let out = f.opt("--out").filter(|o| !o.trim().is_empty()).ok_or_else(|| Fault::Arg("要 --out".into()))?;
     let (t, table, source) = wire(f, chain)?;
-    let x = crate::deskops::terms::export(&t, &table, &asked, &Place::File(out))?;
+    let logics = f.opt("--logic").map_or_else(|| a3::terms::declared(chain), |l| vec![l]);
+    let x = crate::deskops::terms::export(&t, &table, &logics, &asked, &Place::File(out))?;
     let mut rows = rows(&x);
     rows.push(("chainId", Out::N(chain)));
     rows.push(("endpointCount", Out::N(table.list.len() as u64)));

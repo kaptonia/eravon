@@ -16,7 +16,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub(crate) const NOW: u64 = 1_765_000_000;
-pub(crate) const INSTANCE: &str = "0x00000000000000000000000000000000000000aa";
+pub(crate) fn case_at() -> &'static str {
+    static AT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    AT.get_or_init(|| {
+        let mut case = [0u8; 32];
+        case[31] = 7;
+        eravon_standard::chain::instance_at(eravon_literals::constants::STANDARD_TABLE.logic, &case).to_ascii_lowercase()
+    })
+}
 pub(crate) const CASE_ID: &str = "0x7";
 pub(crate) const PIN: &str = "27618394";
 const BUYER: [u8; 32] = [0x51; 32];
@@ -46,7 +53,7 @@ pub(crate) struct Chain {
 
 impl Chain {
     pub fn reading(&self) -> Reading {
-        Reading { case: case(), roles: "buyer,seller".into(), parties: self.parties.borrow().clone(), seats: vec![SeatRead { judge: self.judge.clone(), state: member::SEATED }], current: vec![] }
+        Reading { case: case(), roles: "buyer,seller".into(), parties: self.parties.borrow().clone(), seats: vec![SeatRead { judge: self.judge.clone(), state: member::SEATED, accepted: 1 }], current: vec![] }
     }
 
     pub fn members(&self) -> Members {
@@ -59,7 +66,7 @@ impl Chain {
 }
 
 pub(crate) fn case() -> Case {
-    Case::new(1, INSTANCE, CASE_ID).expect("a case")
+    Case::new(1, case_at(), CASE_ID).expect("a case")
 }
 
 pub(crate) struct Peer {
@@ -152,7 +159,7 @@ impl Host for Peer {
 
 impl Peer {
     pub fn case(&self) -> post::CaseRef {
-        post::CaseRef { case: case(), title: INSTANCE.into(), seat: "seller".into() }
+        post::CaseRef { case: case(), title: case_at().into(), seat: "seller".into() }
     }
 
     pub fn book(&self) -> post::Book {
@@ -361,14 +368,14 @@ impl Bench {
         let book = self.book_here();
         let outbox = eravon_dispute::outbox::list(&self.data, &self.me).unwrap_or_default();
         let members = self.chain.members();
-        let shown = super::rows::Shown { me: &self.me, book: &book, members: Some(&members), labels: &Default::default(), live: false, pulled_at: None, outbox: &outbox, judges: &[] };
+        let shown = super::rows::Shown { me: &self.me, book: &book, members: Some(&members), labels: &Default::default(), live: false, pulled_at: None, outbox: &outbox, judges: &[], pairs: &Default::default() };
         let line = line_of("judge", &members, &self.me);
         let list = shown.list(&line, 0, 200, false, None);
         super::rows::list(&list, "messages").iter().filter(|m| super::rows::text(m, "kind") == "evidence").map(|m| (super::rows::text(m, "id"), super::rows::text(super::rows::get(m, "evidence").unwrap_or(&eravon_literals::json::Out::Null), "state"))).collect()
     }
 
     pub fn case(&self) -> CaseRef {
-        CaseRef { case: case(), title: INSTANCE.into(), seat: eravon_store::vault::Seat::Buyer }
+        CaseRef { case: case(), title: case_at().into(), seat: eravon_store::vault::Seat::Buyer }
     }
 
     pub fn judge(&self) -> stand::judge::Desk {

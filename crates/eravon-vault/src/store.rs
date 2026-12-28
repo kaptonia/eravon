@@ -559,13 +559,17 @@ pub fn read_identity(data: &str, addr: &str) -> R<Identity> {
 }
 
 pub fn endpoints(data: &str, addr: &str, chain: u64) -> R<Vec<String>> {
+    if let Some(given) = crate::given::nodes_on(chain) {
+        return Ok(given);
+    }
     let Some(s) = home_settings(data, addr)? else { return Ok(Vec::new()) };
     Ok(nodes_on(&s, chain))
 }
 
 pub fn reach(data: &str, addr: &str, chain: u64) -> R<(Vec<String>, eravon_literals::constants::Facts)> {
-    let Some(s) = home_settings(data, addr)? else { return Ok((Vec::new(), eravon_literals::constants::Facts::known(chain))) };
-    Ok((nodes_on(&s, chain), facts_on(&s, chain)))
+    let given = crate::given::nodes_on(chain);
+    let Some(s) = home_settings(data, addr)? else { return Ok((given.unwrap_or_default(), eravon_literals::constants::Facts::known(chain))) };
+    Ok((given.unwrap_or_else(|| nodes_on(&s, chain)), facts_on(&s, chain)))
 }
 
 pub fn indexes_of(s: &crate::settings::Settings) -> eravon_chain::table::Indexes {
@@ -586,7 +590,7 @@ pub fn kin(data: &str, addr: &str) -> eravon_chain::table::Kin {
     eravon_chain::table::Kin::of(move |chain| {
         let s = home_settings(&data, &addr).ok().flatten()?;
         s.chain(chain)?;
-        let nodes = nodes_on(&s, chain);
+        let nodes = crate::given::nodes_on(chain).unwrap_or_else(|| nodes_on(&s, chain));
         if nodes.is_empty() {
             return None;
         }
@@ -599,7 +603,7 @@ pub fn facts_on(s: &crate::settings::Settings, chain: u64) -> eravon_literals::c
 }
 
 pub fn nodes_in(s: &crate::settings::Settings, chain: u64) -> Vec<String> {
-    nodes_on(s, chain)
+    crate::given::nodes_on(chain).unwrap_or_else(|| nodes_on(s, chain))
 }
 
 pub fn rpc_endpoints(data: &str, addr: &str, chain: u64) -> R<Vec<String>> {

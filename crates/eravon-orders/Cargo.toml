@@ -20,6 +20,7 @@ eravon-dispute = { path = "../eravon-dispute" }
 eravon-standard = { path = "../eravon-standard" }
 eravon-literals = { path = "../eravon-literals" }
 eravon-addrbook = { path = "../eravon-addrbook" }
+eravon-shipto = { path = "../eravon-shipto" }
 eravon-os = { path = "../eravon-os" }
 eravon-galeed = { path = "../eravon-galeed" }
 

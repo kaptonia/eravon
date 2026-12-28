@@ -1,6 +1,6 @@
 use eravon_literals::json::Out;
 
-use super::face::{amount, key_row, obj, opt, pairs, refusal_box, s, said, said_opt};
+use super::face::{amount, key_row, obj, opt, pairs, refusal_box, s, said, said_opt, said_with_way};
 use super::order::{pick, pre_state, state_say, state_shade, state_why};
 use super::Shade;
 use crate::house::buyer_orders::{BOrders, BRow, Open};
@@ -132,10 +132,13 @@ pub fn open_by(lang: Lang, until: u64) -> String {
     crate::house::i18n::filln_in(lang, Key::BoOpenByLapse, &[&super::figure::short_at(until)])
 }
 
-pub fn detail_rows(r: &BRow, judge: &str, lang: Lang) -> Vec<(String, String)> {
+pub fn detail_rows(r: &BRow, seller_now: Option<&str>, judge: &str, lang: Lang) -> Vec<(String, String)> {
     let mut rows = vec![(w(lang, if r.budget.is_some() { Key::BoPayAddr } else { Key::SetContractAddr }), r.row.instance.clone()), (w(lang, Key::IdAddress), r.owner.clone())];
     if !r.seller.is_empty() {
         rows.push((w(lang, Key::BoSellerAddr), r.seller.clone()));
+    }
+    if let Some(now) = seller_now {
+        rows.push((w(lang, Key::OrdersKvAddrNow), now.to_string()));
     }
     if !judge.is_empty() {
         rows.push((w(lang, Key::OrdersKvJudgeAddr), judge.to_string()));
@@ -169,6 +172,9 @@ pub fn budget_of(r: &BRow, b: &eravon_cli::deskops::buyerpage::Budget, lang: Lan
     if let Some(bps) = b.stage_off {
         return Budget::StageOff { sub: super::order::stage_off_why(&r.row, u64::from(bps), lang) };
     }
+    if !b.paid() && !b.payable {
+        return Budget::Short { sub: w(lang, if b.have.trim_start_matches('0').is_empty() { Key::BoPastShut } else { Key::BoPastShutPart }) };
+    }
     if !b.paid() && b.deposit_short {
         return Budget::Short { sub: filln(Key::BhNoteDepositShort, &[&r.product]) };
     }
@@ -200,9 +206,16 @@ pub fn delivery_rows(d: &Out, lang: Lang) -> (bool, Vec<(String, String)>) {
             rows.push((w(lang, Key::OrdersFileSheet), filln(Key::BoFilesN, &[&files])));
         }
         let note = pick(d, &["delivery", "note"]);
-        rows.push((w(lang, Key::BoNote), if note.is_empty() { "·".to_string() } else { note }));
+        if !note.is_empty() {
+            rows.push((w(lang, Key::BoNote), note));
+        }
     }
     (done, rows)
+}
+
+pub fn in_messages(sh: &crate::shell::Shell, r: Option<&BRow>, done: bool, lang: Lang) -> Option<String> {
+    let r = r.filter(|_| done)?;
+    crate::house::post::seller_wrote(&sh.desk.data, &sh.desk.addr, &r.row.instance, &r.seller).then(|| w(lang, Key::BoInMessages))
 }
 
 pub fn dispute_rows(r: Option<&BRow>, d: &Out, lang: Lang) -> Option<Vec<(String, String)>> {
@@ -438,7 +451,7 @@ fn rows_out(v: &[(String, String)]) -> Out {
 }
 
 fn list_row(r: &BRow, lang: Lang) -> Out {
-    let (say, shade) = super::order::row_pill(r, lang, super::order::Past::Said);
+    let (say, shade) = super::order::row_pill(r, lang);
     obj(vec![
         ("amount", amount(&pair(r, lang, &r.row.amount))),
         ("deadline", s(if r.row.deadline == 0 { String::new() } else { super::figure::day_or(r.row.deadline) })),
@@ -446,6 +459,7 @@ fn list_row(r: &BRow, lang: Lang) -> Out {
         ("number", s(r.row.number.clone())),
         ("lfGap", lf_gap_line(r, lang).map_or(Out::Null, |(x, _)| s(x))),
         ("name", s(list_name(r, lang))),
+        ("past", opt(super::order::past_pill(&r.row, lang))),
         ("say", s(say)),
         ("seller", s(if r.row.label.is_empty() { eravon_orders::table::short(&r.seller) } else { r.row.label.clone() })),
         ("shade", s(shade.word())),
@@ -460,7 +474,7 @@ fn keys(lang: Lang, tags: &[&'static str], can: bool, why: &str, lacks: &dyn Fn(
 }
 
 fn budget_out(r: &BRow, lang: Lang, can: bool, why: &str) -> Out {
-    let lacks = |a: &str| r.row.past && eravon_after::act::PAST_LACKS_ACTS.contains(&a);
+    let lacks = |a: &str| r.row.trial() && eravon_after::act::PAST_LACKS_ACTS.contains(&a);
     let lacks_why = super::order::lacks_why(true, lang);
     let b = match r.budget.as_ref() {
         None => return Out::Null,
@@ -509,9 +523,9 @@ fn budget_out(r: &BRow, lang: Lang, can: bool, why: &str) -> Out {
             m.push(("waiting", s(waiting)));
             let mut ks = Vec::new();
             if r.access == eravon_after::act::Access::Key {
-                ks.push(key_row("pay", w(lang, Key::BoPayLocal), can && !r.row.past, if r.row.past { &lacks_why } else { why }));
+                ks.push(key_row("pay", w(lang, Key::BoPayLocal), can, why));
             }
-            ks.push(key_row("wallet", w(lang, Key::BoOpenInWallet), !r.row.past, &if r.row.past { get_named(lang, "err.E_A1_PAST_LISTING").0 } else { why.to_string() }));
+            ks.push(key_row("wallet", w(lang, Key::BoOpenInWallet), true, why));
             ks.push(key_row("copy", w(lang, Key::IdDoCopy), true, ""));
             ks.push(cancel);
             m.push(("keys", Out::A(ks)));
@@ -553,8 +567,8 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
     if let Some(r) = r {
         let (title, _, say, shade) = head(r, lang);
         let c = head_cells(r, lang);
-        m.push(("head", obj(vec![("amount", s(c.amount)), ("number", s(c.number)), ("placed", s(c.placed)), ("say", s(say)), ("shade", s(shade.word())), ("title", s(title))])));
-        let locked = super::order::past_locked(r.row.past);
+        m.push(("head", obj(vec![("amount", s(c.amount)), ("number", s(c.number)), ("placed", s(c.placed)), ("past", opt(super::order::past_pill(&r.row, lang))), ("say", s(say)), ("shade", s(shade.word())), ("title", s(title))])));
+        let locked = super::order::past_locked(&r.row);
         let cause = if locked { None } else { sh.write_cause(crate::house::shell::Write::order(co, r.row.chain_id)) };
         let can = !locked && cause.is_none();
         let why = match cause {
@@ -572,7 +586,6 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
                 ("facts", pairs(&[(w(lang, Key::OrdersAmount), pair(r, lang, &r.row.amount).0), (w(lang, Key::PlCands), jsay.clone()), (w(lang, Key::BoKvPlaced), eravon_orders::when::day(r.row.placed))])),
                 ("lead", opt(lead.map(str::to_string))),
                 ("main", keys(lang, &main, can, &why, &|_| false, "")),
-                ("past", opt(super::order::past_pill(&r.row, lang))),
                 ("say", s(say)),
                 ("shade", s(shade.word())),
                 ("done", Out::B(eravon_orders::table::done(&r.row))),
@@ -606,7 +619,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
             ("sellerLabel", s(r.row.label.clone())),
             ("sellerShort", s(if r.seller.is_empty() { "·".to_string() } else { eravon_orders::table::short(&r.seller) })),
         ])));
-        m.push(("details", rows_out(&detail_rows(r, &judge, lang))));
+        m.push(("details", rows_out(&detail_rows(r, o.seller_now.as_deref(), &judge, lang))));
         if let Some(a @ ("advance" | "expire" | "cancel" | "openCase" | "confirmHand")) = sh.desk.bo_sheet {
             let (rows, _) = timeout_rows(r, o, a, lang);
             let (line, short) = if a == "cancel" { let (l, sh) = cancel_line(r, o, lang); (Out::S(l), sh) } else if a == "confirmHand" { (s(w(lang, Key::BoHandNote)), false) } else { (Out::Null, false) };
@@ -620,7 +633,10 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
         }
     }
     let (done, drows) = delivery_rows(&d, lang);
-    m.push(("delivery", obj(vec![("done", Out::B(done)), ("rows", rows_out(&drows)), ("state", s(w(lang, if done { Key::BoDelivered } else { Key::BoNotDelivered })))])));
+    let in_messages = in_messages(sh, r, done, lang);
+    m.push(("delivery", obj(vec![("done", Out::B(done)), ("inMessages", opt(in_messages)), ("rows", rows_out(&drows)), ("state", s(w(lang, if done { Key::BoDelivered } else { Key::BoNotDelivered })))])));
+    m.push(("ship", r.and_then(|r| crate::house::post::ship::stand(&sh.desk.data, &sh.desk.addr, r)).map_or(Out::Null, |x| obj(vec![("asked", Out::B(x.asked)), ("go", s(x.go.word())), ("id", s(x.id.clone())), ("state", s(x.state.word())), ("words", s(crate::house::shipto::stand_words(&x)))]))));
+    m.push(("noShip", Out::B(r.is_some_and(|r| crate::house::post::ship::no_ship(&sh.desk.data, &sh.desk.addr, r)))));
     m.push(("dispute", match dispute_rows(r, &d, lang) {
         None if o.sealable.is_none() && o.sealed.is_none() => Out::Null,
         None => obj(vec![("seal", seal_face(lang, o.judge.as_ref(), o.sealable.is_some()))]),
@@ -648,7 +664,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
             let (rows, raw) = confirm_rows(r, c, lang);
             obj(vec![("raw", rows_out(&raw)), ("rows", rows_out(&rows)), ("send", s(w(lang, if co { Key::OrdersCompanyExportKey } else { Key::BoConfirmSend })))])
         }
-        Some(Err(e)) => obj(vec![("said", said(lang, e))]),
+        Some(Err(e)) => obj(vec![("said", said_with_way(lang, e))]),
         None => Out::Null,
     }));
     m.push(("refund", match &o.refund {
@@ -656,7 +672,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
             let (rows, raw) = refund_rows(&sh.desk.cand_names.2, r, o, &d, rf, lang);
             obj(vec![("raw", rows_out(&raw)), ("rows", rows_out(&rows)), ("send", s(w(lang, Key::BoPrepayApply)))])
         }
-        Some(Err(e)) => obj(vec![("said", said(lang, e))]),
+        Some(Err(e)) => obj(vec![("said", said_with_way(lang, e))]),
         None => Out::Null,
     }));
     m.push(("kits", match &o.kits {
@@ -775,7 +791,7 @@ pub(crate) mod tests {
     fn a_step_that_opens_the_case_says_what_arrived_and_not_what_was_asked() {
         let mut r = row(Word::PaidAwaitOpen, 1);
         r.row.amount = "5000000".into();
-        r.budget = Some(Ok(eravon_cli::deskops::buyerpage::Budget { have: "7000000".into(), need: "5000000".into(), owe: "0".into(), until: 0, lapsed: false, revoked: false, emptied: None, stage_off: None, buyer_may_open: true, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false }));
+        r.budget = Some(Ok(eravon_cli::deskops::buyerpage::Budget { have: "7000000".into(), need: "5000000".into(), owe: "0".into(), until: 0, lapsed: false, revoked: false, emptied: None, stage_off: None, buyer_may_open: true, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false, payable: true }));
         let lang = crate::lang::Lang::Zh;
         let figure = |a: &str| {
             let (rows, _) = super::timeout_rows(&r, &super::Open::default(), a, lang);
@@ -785,6 +801,24 @@ pub(crate) mod tests {
         let (asked, arrived) = figure("openCase");
         assert!(asked.is_none() && arrived.is_some_and(|x| x.starts_with('7')), "victim: a buyer who paid more than the price and opens the case reading the price as what goes in");
         assert!(figure("advance").0.is_some_and(|x| x.starts_with('5')), "a step that moves nothing of the buyer's still names the order's amount");
+    }
+
+    #[test]
+    fn an_order_whose_contract_takes_no_payment_shows_no_code_or_address_to_pay_and_says_what_to_do() {
+        use crate::house::i18n::{get, Key, Lang};
+        let mut r = row(Word::AwaitPay, 1);
+        r.access = eravon_after::act::Access::Key;
+        let mut told = |have: &str, payable: bool| {
+            r.budget = Some(Ok(eravon_cli::deskops::buyerpage::Budget { have: have.into(), need: "5000000".into(), owe: "5000000".into(), until: 0, lapsed: false, revoked: false, emptied: None, stage_off: None, buyer_may_open: true, payout: String::new(), receipt: String::new(), pay_uri: if payable { "ethereum:pay".into() } else { String::new() }, deposit_short: false, payable }));
+            String::from_utf8(eravon_literals::json::write(&super::budget_out(&r, Lang::Zh, true, ""))).expect("utf-8")
+        };
+        let open = told("0", true);
+        assert!(open.contains("ethereum:pay") && open.contains(r#""form":"pay""#), "{open}");
+        for (have, says) in [("0", Key::BoPastShut), ("400", Key::BoPastShutPart)] {
+            let shut = told(have, false);
+            assert!(!shut.contains("uri") && !shut.contains(r#""act":"copy""#) && !shut.contains(r#""form":"pay""#), "victim: a buyer paying by the code of an order nobody can open: {shut}");
+            assert!(shut.contains(&get(Lang::Zh, says).0) && shut.contains(r#""cancel":{"#), "what is wrong, and the way to take back what was paid: {shut}");
+        }
     }
 
     pub(crate) fn row(word: Word, chain_id: u64) -> super::BRow {

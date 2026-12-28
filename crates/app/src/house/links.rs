@@ -95,8 +95,13 @@ impl Shell {
         let target = found.unwrap_or(order[0]);
         match crate::house::exec::core::switch_seat(self, target) {
             Ok(true) => {}
-            refused => {
-                self.desk.sh.toast(switch_refused(found.is_some(), refused));
+            Ok(false) => {
+                self.desk.pending_url.push_front(u.to_string());
+                self.desk.url_after_draft = true;
+                return said(self, Tone::Note, Key::ToastLinkOrderDraft, None, crate::house::seam::LINK_ORDER);
+            }
+            Err(why) => {
+                self.desk.sh.toast(switch_refused(found.is_some(), why));
                 return;
             }
         }
@@ -172,14 +177,9 @@ fn order_held(data: &str, me: &str, seat: Seat, link: &eravon_cli::deskops::laun
     !me.is_empty() && eravon_orders::table::table_unread(data, me, side, link.chain, (String::new(), String::new())).is_ok_and(|t| t.rows.iter().any(|r| crate::house::link::same_order(&link.instance, link.chain, &r.instance, r.chain_id)))
 }
 
-fn switch_refused(found: bool, refused: Result<bool, String>) -> Toast {
+fn switch_refused(found: bool, why: String) -> Toast {
     use crate::house::i18n::{t, Key};
-    match (found, refused) {
-        (false, Err(why)) => Toast { tone: Tone::Bad, head: t(Key::ToastLinkOrderNone), next: why, detail: Some("E_ORDERS_NONE".into()) },
-        (false, _) => Toast { tone: Tone::Bad, head: t(Key::ToastLinkOrderNone), next: t(Key::GoodsAskSave), detail: Some("E_ORDERS_NONE".into()) },
-        (true, Err(why)) => Toast { tone: Tone::Bad, head: why, next: String::new(), detail: None },
-        (true, _) => Toast { tone: Tone::Bad, head: t(Key::GoodsAskSave), next: String::new(), detail: None },
-    }
+    if found { Toast { tone: Tone::Bad, head: why, next: String::new(), detail: None } } else { Toast { tone: Tone::Bad, head: t(Key::ToastLinkOrderNone), next: why, detail: Some("E_ORDERS_NONE".into()) } }
 }
 
 #[cfg(test)]
@@ -200,11 +200,9 @@ mod order_link_tests {
     fn a_refused_seat_switch_for_an_order_found_in_the_other_seat_says_the_switch_was_refused() {
         use crate::house::i18n::{t, Key};
         let none = t(Key::ToastLinkOrderNone);
-        let unsaved = super::switch_refused(true, Ok(false));
-        assert!(unsaved.head == t(Key::GoodsAskSave) && unsaved.next.is_empty() && unsaved.detail.is_none(), "victim: a user with an unsaved draft told the order is not found, when the seat could not be left: {unsaved:?}");
-        let held = super::switch_refused(true, Err("那一席在别处打开 · 请先关掉那一处".into()));
-        assert!(held.head == "那一席在别处打开 · 请先关掉那一处" && held.head != none && held.detail.is_none(), "the refusal's own words: {held:?}");
-        let lost = super::switch_refused(false, Ok(false));
+        let held = super::switch_refused(true, "那一席在别处打开 · 请先关掉那一处".into());
+        assert!(held.head == "那一席在别处打开 · 请先关掉那一处" && held.head != none && held.detail.is_none(), "victim: a user told the order is not found, when the seat could not be left: {held:?}");
+        let lost = super::switch_refused(false, "那一席在别处打开 · 请先关掉那一处".into());
         assert!(lost.head == none && lost.detail.as_deref() == Some("E_ORDERS_NONE"), "an order found nowhere is said as before: {lost:?}");
     }
 }

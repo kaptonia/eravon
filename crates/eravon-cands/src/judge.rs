@@ -204,6 +204,7 @@ pub struct JudgeView {
     pub records: Option<Result<Vec<Record>, String>>,
     pub needs_resign: bool,
     pub resign_items: Vec<String>,
+    pub undeclared: bool,
 }
 
 impl JudgeView {
@@ -377,6 +378,7 @@ fn open_read(w: &Wire, logs: &Logs, addr: &str, seen: &str, extra: Option<Wants<
     });
     let text = body.and_then(|b| b.get("text_md")).and_then(Value::as_str).map(str::to_string);
     let quotes = if amanah.is_some() { quote::rows(body.and_then(|b| b.get("quotes")), chain, w.table.facts.pace_ms) } else { Vec::new() };
+    let undeclared = quotes.is_empty() && amanah.is_some() && quote::former(body.and_then(|b| b.get("quotes")), chain);
     let decimals = decimals_list(w, &quotes);
     let ledger = read.as_ref().map(|f| LedgerState::of(f, &doc.judge, &want)).map_err(|e| e.clone());
     let records = Some(read.as_ref().map(|f| records_of(w, f.ledger())).map_err(|e| e.clone()));
@@ -405,6 +407,7 @@ fn open_read(w: &Wire, logs: &Logs, addr: &str, seen: &str, extra: Option<Wants<
         records,
         needs_resign: false,
         resign_items: Vec::new(),
+        undeclared,
     };
     Ok((view, read))
 }
@@ -633,6 +636,7 @@ mod law_tests {
             records: None,
             needs_resign: false,
             resign_items: vec![],
+            undeclared: false,
         }
     }
 

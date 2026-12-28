@@ -20,7 +20,7 @@ fn a_vault_that_never_registered_and_holds_nothing_says_so_and_gives_the_one_cal
     w.read_vault(&data, &me);
     let v = w.vaults.first().expect("one chain").1.clone().expect("read");
     assert!(v.rows.is_empty() && v.bound == Some(false), "victim: a seller whose buyers cannot pay and whose wallet neither says why nor has a key for it: {:?}", v.bound);
-    w.vault_setup(&open, &data, &me, "", 1_758_500_000, 1, "", "", &|| true);
+    w.vault_setup(&open, &data, &me, "", 1_758_500_000, 1, "", "", "", &|| true);
     let set = w.vault_set.clone().expect("worked out");
     let app::house::wallet::Setup::Calls(calls) = set.calls.expect("calls") else { panic!("calls to sign elsewhere") };
     assert_eq!(calls.len(), 1, "the registration and nothing else: no allowance is asked for");

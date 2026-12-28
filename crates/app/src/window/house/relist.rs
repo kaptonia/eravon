@@ -76,7 +76,7 @@ impl Win {
                         Some(Ok(_)) => (mark::Mark::Busy, t(K::RelistStateFinish)),
                         Some(Err((n, d))) => (mark::Mark::Bad, crate::house::i18n::filln(K::BundleFailedN, &[&crate::house::refusal::line(lang, n, d)])),
                         None if i.state == rl::State::Done => (mark::Mark::Ok, t(K::GoodsLinkLive)),
-                        None if i.state == rl::State::Fees || i.state == rl::State::Company => (mark::Mark::Warn, crate::house::seller::relist::state_said(lang, i)),
+                        None if i.take_down_failed || i.state == rl::State::Fees || i.state == rl::State::Company => (mark::Mark::Warn, crate::house::seller::relist::state_said(lang, i)),
                         None => (mark::Mark::Todo, crate::house::seller::relist::state_said(lang, i)),
                     };
                     f.key(("relist-item", i.chain, &i.id));

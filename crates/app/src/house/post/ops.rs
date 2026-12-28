@@ -1,6 +1,8 @@
 use super::keep::Book;
 use eravon_casepost::hexs;
+use super::hidden::Hiding;
 use super::listen;
+use eravon_casepost::hidden::Of;
 use eravon_casepost::host::{Fact, Fan, Host, Job, Keys, Known, Said, Set, Shelf, Store, Want};
 use eravon_casepost::letter::{Case, Line};
 use eravon_casepost::member::Members;
@@ -115,7 +117,7 @@ pub fn company(data: &str, me: &str) -> bool {
 
 pub fn laid<'a>(s: Option<&'a eravon_vault::session::Session>, data: &'a str, now: u64, inline: bool) -> Home<'a> {
     let _ = stations();
-    Home { s, data, now, inline, begun: None }
+    Home { s, data, now, inline, begun: None, read: None }
 }
 
 pub struct Home<'a> {
@@ -124,6 +126,7 @@ pub struct Home<'a> {
     pub now: u64,
     pub inline: bool,
     pub begun: Option<u64>,
+    pub read: Option<super::facts::CaseFacts>,
 }
 
 impl Home<'_> {
@@ -132,7 +135,7 @@ impl Home<'_> {
     }
 
     pub fn of(data: &str) -> Home<'_> {
-        Home { s: None, data, now: 0, inline: false, begun: None }
+        Home { s: None, data, now: 0, inline: false, begun: None, read: None }
     }
 }
 
@@ -178,6 +181,9 @@ impl Host for Home<'_> {
     }
 
     fn facts(&self, owner: &str, case: &Case, since: u64) -> Known<Fact<Members>> {
+        if let Some(f) = &self.read {
+            return super::facts::fact(f);
+        }
         match self.begun {
             Some(t) => super::facts::fact_of(self.data, owner, case, since.max(t), true),
             None => super::facts::fact_of(self.data, owner, case, since, self.inline),
@@ -261,7 +267,7 @@ impl Sending<'_> {
     }
 }
 
-fn may_send(x: &Sending, c: &CaseRef) -> Done<()> {
+pub fn may(x: &Sending, c: &CaseRef) -> Done<()> {
     let h = x.home();
     post::need_on(&h).map_err(said)?;
     if company(x.data, x.me) {
@@ -270,6 +276,12 @@ fn may_send(x: &Sending, c: &CaseRef) -> Done<()> {
     if crate::house::shell::current_key(x.data, house_seat(c.seat)).is_ok_and(|k| !k.eq_ignore_ascii_case(x.me)) {
         return Err(no(E_NOT_CURRENT, format!("{} is no longer this seat's key here", x.me)));
     }
+    Ok(())
+}
+
+fn may_send(x: &Sending, c: &CaseRef) -> Done<()> {
+    may(x, c)?;
+    let h = x.home();
     if x.inline || !post::need_on(&h).is_ok_and(|set| post::told_anywhere(&h, x.me, &set)) {
         card_out(&h, x.me);
     }
@@ -281,15 +293,63 @@ pub fn card_out(h: &Home<'_>, me: &str) {
     let _ = post::publish(h, me, &set, false);
 }
 
+
 fn handed_over(x: &Sending, c: &CaseRef, e: &Said) -> bool {
-    e.0 == post::E_ARGS && matches!(super::facts::key_of(x.data, x.me, c.case.chain, super::facts::stamp(), true), Known::Is(k) if !k.value.eq_ignore_ascii_case(x.me))
+    matches!(e.0.as_str(), post::E_ARGS | eravon_casepost::refuse::NOT_MEMBER) && matches!(super::facts::key_of(x.data, x.me, c.case.chain, super::facts::stamp(), true), Known::Is(k) if !k.value.eq_ignore_ascii_case(x.me))
 }
 
-pub fn enter(x: &Sending, c: &CaseRef, line_word: &str, text: &str, file: Option<(String, Vec<u8>)>) -> Done<Out> {
+pub struct Settled<'a> {
+    home: Home<'a>,
+    hide: Option<Of>,
+}
+
+impl Settled<'_> {
+    pub fn hidden(&self) -> bool {
+        self.hide.is_some()
+    }
+}
+
+pub fn settled<'a>(x: &'a Sending<'a>, c: &CaseRef, line: &str, file: bool, hiding: Hiding) -> Done<Settled<'a>> {
     may_send(x, c)?;
-    let out = post::enter(&x.sealing(), x.me, &c.kept(), post::Entry::note(line_word, text, file)).map_err(|e| if handed_over(x, c, &e) { no(E_NOT_CURRENT, format!("{} is no longer this seat's key on chain {}; the message was not sent", x.me, c.case.chain)) } else { said(e) })?;
+    let mut home = x.sealing();
+    let hide = match (hiding, hiding.settled(file, c.seat, &super::hidden::line_named(line, x.me))) {
+        (Hiding::As(of), _) => Some(of),
+        (_, Some(_)) => None,
+        (_, None) => {
+            let f = match super::facts::case_since(x.data, x.me, &c.case, home.begun.unwrap_or_default(), true) {
+                Known::Is(f) => f,
+                Known::No(s) => return Err(said(s)),
+                Known::NotYet => return Err(no(E_CHAIN_UNREAD, format!("order {} is not read yet on this machine", c.case.venue))),
+            };
+            let hide = f.awaits_delivery().then_some(Of::File);
+            home.read = Some(f);
+            hide
+        }
+    };
+    Ok(Settled { home, hide })
+}
+
+pub fn enter_as(x: &Sending, c: &CaseRef, line: &str, text: &str, file: Option<(String, Vec<u8>)>, s: Settled<'_>) -> Done<Out> {
+    let out = post::enter(&s.home, x.me, &c.kept(), post::Entry::note(line, text, file).hidden(s.hide.map(super::hidden::hide))).map_err(|e| kept_out(x, c, e))?;
     listen::bump();
     Ok(out)
+}
+
+fn kept_out(x: &Sending, c: &CaseRef, e: Said) -> String {
+    if handed_over(x, c, &e) { no(E_NOT_CURRENT, format!("{} is no longer this seat's key on chain {}; the message was not sent", x.me, c.case.chain)) } else { said(e) }
+}
+
+pub fn may_enter(x: &Sending, c: &CaseRef, line: &str, text: &str, of: Of, f: super::facts::CaseFacts) -> Done<()> {
+    may(x, c)?;
+    let home = Home { read: Some(f), ..x.sealing() };
+    let e = post::Entry::note(line, text, None).hidden(Some(super::hidden::hide(of)));
+    post::may(&home, x.me, &c.kept(), &e).map_err(|e| kept_out(x, c, e))?;
+    post::open(&book_of(x.data, x.me, c)?, eravon_casepost::letter::Type::Note).map_err(said)
+}
+
+pub fn enter(x: &Sending, c: &CaseRef, line: &str, text: &str, file: Option<(String, Vec<u8>)>, hiding: Hiding) -> Done<Out> {
+    let s = settled(x, c, line, file.is_some(), hiding)?;
+    enter_as(x, c, line, text, file, s)
 }
 
 pub fn deliver(x: &Sending, c: &CaseRef, id: &str) -> Done<post::Sent> {
@@ -322,7 +382,7 @@ fn unsent_among(o: &Out, aimed: &dyn Fn(&post::Delivery) -> bool) -> Option<Stri
 }
 
 pub fn send(x: &Sending, c: &CaseRef, line_word: &str, text: &str, file: Option<(String, Vec<u8>)>) -> Done<Out> {
-    let entered = enter(x, c, line_word, text, file)?;
+    let entered = enter(x, c, line_word, text, file, Hiding::Shown)?;
     let o = deliver(x, c, &entered.id)?.out();
     match unsent(&o, None) {
         Some(e) => Err(e),
@@ -406,7 +466,7 @@ pub fn land_dir(dir: &str, name: &str) -> Done<String> {
 pub fn land(dir: &str, name: &str, x: &[u8; 32], plain: &[u8]) -> Done<String> {
     let base = std::path::Path::new(dir);
     let tmp = base.join(format!(".{}.part", hexs::lower(&x[..8])));
-    std::fs::write(&tmp, plain).map_err(|e| no("E_APP_IO", e))?;
+    eravon_os::write_received(&tmp, plain).map_err(|e| no("E_APP_IO", e))?;
     let (stem, ext) = match name.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
         _ => (name.to_string(), String::new()),
@@ -451,7 +511,7 @@ pub fn resend(x: &Sending, c: &CaseRef, id: &str, only: Option<&str>) -> Done<Re
         return Err(said(e));
     }
     let picked = |d: &post::Delivery| only.is_none_or(|t| named_by(d, t));
-    let open: Vec<post::Delivery> = book_of(x.data, x.me, c).map(|b| b.deliveries(id).into_iter().filter(|d| !d.done() && picked(d)).collect()).unwrap_or_default();
+    let open: Vec<post::Delivery> = book_of(x.data, x.me, c).map(|b| b.told(id).into_iter().filter(|d| !d.done() && picked(d)).collect()).unwrap_or_default();
     let s = post::resend(&x.home(), x.me, &c.kept(), id, only, &Threads).map_err(said)?;
     let aimed = |d: &post::Delivery| if open.is_empty() { picked(d) } else { open.iter().any(|o| o.same_seat(d) || (!o.seat.is_empty() && o.seat != "judge" && o.seat == d.seat)) };
     let undone = match &s {
@@ -565,7 +625,7 @@ impl eravon_casepost::outbox::Outbox for Evidence<'_> {
                 Known::NotYet
             }
             Known::Is(f) => {
-                let judge = f.seats.last().map(|(j, _)| j.to_ascii_lowercase()).unwrap_or_default();
+                let judge = f.seats.last().map(|s| s.judge.to_ascii_lowercase()).unwrap_or_default();
                 match f.members() {
                     Ok(m) => Known::Is((m, judge)),
                     Err(e) => Known::No(e),
@@ -577,7 +637,7 @@ impl eravon_casepost::outbox::Outbox for Evidence<'_> {
     }
 
     fn originals(&self, s: &eravon_dispute::outbox::Staged) -> Option<Vec<eravon_dispute::outbox::File>> {
-        eravon_dispute::seal::originals(&eravon_dispute::outbox::origins_of(&s.origins), &s.manifest_bytes).ok()
+        eravon_dispute::outbox::originals(self.data, s)
     }
 
     fn seal(&self, owner: &str, s: &eravon_dispute::outbox::Staged, files: &[eravon_dispute::outbox::File], judge: &str) -> eravon_dispute::outbox::Sealed {

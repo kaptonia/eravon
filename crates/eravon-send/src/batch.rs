@@ -14,18 +14,6 @@ pub fn data_fee(eps: &[Endpoint], tx: &eravon_chain::send::Unsigned) -> Result<u
     eravon_chain::send::data_fee(tx, &mut |method, params| node::ask(eps, method, params).map(|r| r.value), &shape)
 }
 
-pub(crate) fn with_left(t: Trouble, left: &[Why]) -> Trouble {
-    if left.is_empty() {
-        return t;
-    }
-    let mut all = match t.why.clone() {
-        Why::Each(xs) => xs,
-        other => vec![other],
-    };
-    all.extend(left.iter().cloned());
-    t.retold(Why::Each(all))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

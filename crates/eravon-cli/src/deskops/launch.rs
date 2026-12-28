@@ -10,12 +10,13 @@ pub struct Split {
     pub back: Option<Result<String, &'static str>>,
     pub count: Option<Result<u64, &'static str>>,
     pub max: Option<Result<u64, &'static str>>,
+    pub ship: Option<bool>,
 }
 
 pub const E_COUNT_FORM: &str = "E_COUNT_FORM";
 
 pub fn split(text: &str) -> Split {
-    let plain = Split { link: text.to_string(), back: None, count: None, max: None };
+    let plain = Split { link: text.to_string(), back: None, count: None, max: None, ship: None };
     let Some(rest) = text.strip_prefix(lit::PREFIX_LAUNCH) else { return plain };
     let mut parts = rest.split('&');
     let e = parts.next().unwrap_or_default();
@@ -40,7 +41,12 @@ pub fn split(text: &str) -> Split {
         (Some(Ok(n)), Some(Ok(m))) if n > m => Some(Err(E_COUNT_FORM)),
         (n, _) => n,
     };
-    Split { link: format!("{}{e}", lit::PREFIX_LINK_SCHEME), back, count, max }
+    let ship = match rest.iter().filter_map(|p| p.strip_prefix(lit::LAUNCH_SHIP.trim_start_matches('&'))).collect::<Vec<_>>().as_slice() {
+        ["1"] => Some(true),
+        ["0"] => Some(false),
+        _ => None,
+    };
+    Split { link: format!("{}{e}", lit::PREFIX_LINK_SCHEME), back, count, max, ship }
 }
 
 
@@ -174,10 +180,10 @@ fn launch_of(link: &str, back: Option<&str>) -> Option<String> {
     #[test]
     fn a_text_not_in_the_call_form_is_left_as_it_is() {
         for (name, text) in texts() {
-            assert_eq!(split(&text), Split { link: text.clone(), back: None, count: None, max: None }, "{name}");
+            assert_eq!(split(&text), Split { link: text.clone(), back: None, count: None, max: None, ship: None }, "{name}");
         }
         for other in ["", "eravon://open?e=", "ERAVON://launch?e=AAAA&back=aHR0cHM6Ly9h", "eravon://launchx?e=AAAA", " eravon://launch?e=AAAA&back=aHR0cHM6Ly9h", "eravon://nope?x=1 "] {
-            assert_eq!(split(other), Split { link: other.to_string(), back: None, count: None, max: None }, "{other:?}");
+            assert_eq!(split(other), Split { link: other.to_string(), back: None, count: None, max: None, ship: None }, "{other:?}");
         }
     }
 
@@ -185,14 +191,14 @@ fn launch_of(link: &str, back: Option<&str>) -> Option<String> {
     fn a_bad_return_address_is_named_and_the_link_still_comes_out() {
         let call = |b: &str| format!("{}AAAA{}{b}", lit::PREFIX_LAUNCH, lit::LAUNCH_BACK);
         let link = format!("{}AAAA", lit::PREFIX_LINK_SCHEME);
-        assert_eq!(split(&call("")), Split { link: link.clone(), back: Some(Err(E_BACK_EMPTY)), count: None, max: None });
-        assert_eq!(split(&call("a+b/")), Split { link: link.clone(), back: Some(Err(E_BACK_B64)), count: None, max: None });
-        assert_eq!(split(&call("A")), Split { link: link.clone(), back: Some(Err(E_BACK_B64)), count: None, max: None });
-        assert_eq!(split(&call(&eravon_terms::form::b64url_encode(&[0xff, 0xfe]))), Split { link: link.clone(), back: Some(Err(E_BACK_UTF8)), count: None, max: None });
+        assert_eq!(split(&call("")), Split { link: link.clone(), back: Some(Err(E_BACK_EMPTY)), count: None, max: None, ship: None });
+        assert_eq!(split(&call("a+b/")), Split { link: link.clone(), back: Some(Err(E_BACK_B64)), count: None, max: None, ship: None });
+        assert_eq!(split(&call("A")), Split { link: link.clone(), back: Some(Err(E_BACK_B64)), count: None, max: None, ship: None });
+        assert_eq!(split(&call(&eravon_terms::form::b64url_encode(&[0xff, 0xfe]))), Split { link: link.clone(), back: Some(Err(E_BACK_UTF8)), count: None, max: None, ship: None });
         let other = format!("{}AAAA&x=1{}{}&y=2", lit::PREFIX_LAUNCH, lit::LAUNCH_BACK, eravon_terms::form::b64url_encode(b"com.example.shop://paid"));
-        assert_eq!(split(&other), Split { link: link.clone(), back: Some(Ok("com.example.shop://paid".into())), count: None, max: None }, "unknown parameters are passed over");
+        assert_eq!(split(&other), Split { link: link.clone(), back: Some(Ok("com.example.shop://paid".into())), count: None, max: None, ship: None }, "unknown parameters are passed over");
         let none = lit::PREFIX_LAUNCH.to_string();
-        assert_eq!(split(&none), Split { link: lit::PREFIX_LINK_SCHEME.to_string(), back: None, count: None, max: None }, "an empty e reads as a link that is no link");
+        assert_eq!(split(&none), Split { link: lit::PREFIX_LINK_SCHEME.to_string(), back: None, count: None, max: None, ship: None }, "an empty e reads as a link that is no link");
     }
 
     #[test]
@@ -203,10 +209,10 @@ fn launch_of(link: &str, back: Option<&str>) -> Option<String> {
         assert_eq!(call("&n=3").count, Some(Ok(3)));
         assert_eq!(call("&n=10").count, Some(Ok(10)));
         let b = eravon_terms::form::b64url_encode(b"https://shop.example/");
-        assert_eq!(call(&format!("{}{b}&n=2", lit::LAUNCH_BACK)), Split { link: link.clone(), back: Some(Ok("https://shop.example/".into())), count: Some(Ok(2)), max: None }, "n after back");
+        assert_eq!(call(&format!("{}{b}&n=2", lit::LAUNCH_BACK)), Split { link: link.clone(), back: Some(Ok("https://shop.example/".into())), count: Some(Ok(2)), max: None, ship: None }, "n after back");
         assert_eq!(call(&format!("&n=2{}{b}", lit::LAUNCH_BACK)).count, Some(Ok(2)), "n before back");
         for bad in ["&n=", "&n=0", "&n=11", "&n=03", "&n=-1", "&n=+3", "&n=abc", "&n=2&n=2"] {
-            assert_eq!(call(bad), Split { link: link.clone(), back: None, count: Some(Err(E_COUNT_FORM)), max: None }, "victim: a buyer whose page refuses a whole link for a bad quantity: {bad:?}");
+            assert_eq!(call(bad), Split { link: link.clone(), back: None, count: Some(Err(E_COUNT_FORM)), max: None, ship: None }, "victim: a buyer whose page refuses a whole link for a bad quantity: {bad:?}");
         }
         assert_eq!(split(&format!("{}AAAA&n=3", lit::PREFIX_LINK_SCHEME)).count, None, "a plain payment link carries no quantity");
     }
@@ -216,17 +222,32 @@ fn launch_of(link: &str, back: Option<&str>) -> Option<String> {
         let link = format!("{}AAAA", lit::PREFIX_LINK_SCHEME);
         let call = |tail: &str| split(&format!("{}AAAA{tail}", lit::PREFIX_LAUNCH));
         assert_eq!(call("&n=3").max, None);
-        assert_eq!(call("&max=1"), Split { link: link.clone(), back: None, count: None, max: Some(Ok(1)) });
+        assert_eq!(call("&max=1"), Split { link: link.clone(), back: None, count: None, max: Some(Ok(1)), ship: None });
         assert_eq!((call("&max=10&n=10").count, call("&n=2&max=2").count), (Some(Ok(10)), Some(Ok(2))));
         assert_eq!((call("&n=3&max=2").count, call("&n=3&max=2").max), (Some(Err(E_COUNT_FORM)), Some(Ok(2))), "victim: a buyer whose page starts past what the seller takes");
         for bad in ["&max=", "&max=0", "&max=11", "&max=01", "&max=x", "&max=1&max=1"] {
-            assert_eq!(call(bad), Split { link: link.clone(), back: None, count: None, max: Some(Err(E_COUNT_FORM)) }, "{bad:?}");
+            assert_eq!(call(bad), Split { link: link.clone(), back: None, count: None, max: Some(Err(E_COUNT_FORM)), ship: None }, "{bad:?}");
         }
         assert_eq!(split(&format!("{}AAAA&max=1", lit::PREFIX_LINK_SCHEME)).max, None, "a plain payment link carries none");
         for (max, want) in [(None, link.clone()), (Some(10), link.clone()), (Some(1), format!("{}AAAA&max=1", lit::PREFIX_LAUNCH))] {
             let given = eravon_goods::link::given(&link, max);
             assert_eq!(given, want, "victim: a seller who set nothing and whose link reads otherwise than before");
             assert_eq!((split(&given).link, split(&given).max), (link.clone(), max.filter(|n| *n < 10).map(Ok)));
+        }
+    }
+
+    #[test]
+    fn whether_the_goods_ship_rides_beside_and_anything_else_says_nothing() {
+        let (_, link) = texts().into_iter().find(|(_, t)| t.starts_with(lit::PREFIX_LINK_SCHEME)).expect("a link");
+        let e = link.strip_prefix(lit::PREFIX_LINK_SCHEME).expect("the plain form");
+        let ship = |more: &str| {
+            let s = split(&format!("{}{e}{more}", lit::PREFIX_LAUNCH));
+            assert_eq!(s.link, link, "{more:?}");
+            s.ship
+        };
+        assert_eq!((ship("&ship=1"), ship("&ship=0"), ship("&n=2&ship=1")), (Some(true), Some(false), Some(true)));
+        for other in ["", "&ship=", "&ship=2", "&ship=true", "&ship=1&ship=0", "&ship=1&ship=1", "&shipping=1"] {
+            assert_eq!(ship(other), None, "victim: a buyer of digital goods asked for a home address over a word nobody can read: {other:?}");
         }
     }
 
@@ -273,6 +294,6 @@ fn launch_of(link: &str, back: Option<&str>) -> Option<String> {
     fn a_return_address_given_twice_makes_the_text_no_call_form() {
         let b = eravon_terms::form::b64url_encode(b"https://shop.example/");
         let twice = format!("{}AAAA{}{b}{}{b}", lit::PREFIX_LAUNCH, lit::LAUNCH_BACK, lit::LAUNCH_BACK);
-        assert_eq!(split(&twice), Split { link: twice.clone(), back: None, count: None, max: None });
+        assert_eq!(split(&twice), Split { link: twice.clone(), back: None, count: None, max: None, ship: None });
     }
 }

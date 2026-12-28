@@ -88,7 +88,7 @@ Writes no files, sends nothing; reads are chain-id guarded; `--chain` and `--log
 - `proposal-read`: reads a proposal file; needs `--file`; `calls`, `contribution`, `digest`, `documents`, `structural`.
 - `proposal-pay`: a proposal call for the company wallet's `pay`; needs `--wallet`, `--token`, `--to`; `call`, `documents`.
 - `proposal-consent`: a proposal call for `consent(party, digest)`; needs `--logic`, `--party`, `--digest`, `--original`, `--kind`; `call`, `documents`.
-- Refusals (may add `gate`): `E_A1_FORM` 1 (an input does not read as its form); `E_A1_ABI` 1 (ABI encoding or decoding failed); `E_A1_PRECHECK` 1 (`expire`, `merged`, `action`, `precheck`: a gate says the chain would reject it); `E_A1_CODEHASH` 1 (`read`: the code read is not the code the standard expects).
+- Refusals (may add `gate`): `E_A1_FORM` 1 (an input does not read as its form); `E_A1_ABI` 1 (ABI encoding or decoding failed); `E_A1_PRECHECK` 1 (`expire`, `merged`, `action`, `precheck`: a gate says the chain would reject it); `E_A1_CODEHASH` 1 (`read`: the code read is not the code the standard expects; `read --what code` answers for the code alone and does not say the address is a case's).
 
 ## 5 · `ert`
 
@@ -167,8 +167,8 @@ Reads the chain only; every verb needs `--endpoint` (`rebuild`: `--endpoint` or 
 - `rebuild`: an order rebuilt from its opening transaction; needs `--tx`, `--case-id`; `amount`, `buyer`, `caseId`, `logic`, `members`, `past`, `path`, `receipt`, `seller`, `state`, `termsHash`, `token`, `why`.
 - `history`: an instance's events in chain order; needs `--instance`; `count`, `moments` (each `block`, `event`, `logIndex`, `tx`).
 - `ledger`: a judge ledger read and audited whole, the command line's one audit (the releasing verbs decide on the entries that decide them); needs `--root`, `--basis-file`; `discarded`, `entries`, `head`, `label`, `lineage`, `narrow`, `notAnchors`, `records`, `root`, `unchecked`.
-- `board-key`: board posts under a key; needs `--key`; `count`, `posts` (each `block`, `document`, `hash`, `key`, `logIndex`, `poster`, `tx`).
-- `board-tx`: one transaction's board posts matching `--hash`; needs `--tx`, `--hash`; `count`, `posts`.
+- `board-key`: posts under a key on the standard's board (its one address; a board elsewhere is not read); needs `--key`; `count`, `posts` (each `block`, `document`, `hash`, `key`, `logIndex`, `poster`, `tx`).
+- `board-tx`: one transaction's posts on the standard's board matching `--hash`; needs `--tx`, `--hash`; `count`, `posts`.
 - Refusals: `E_A3_FORM` 1 (an input does not read as its form); `E_A3_REBUILD` 1 (`rebuild`: the rebuilt terms give another case id than the chain's).
 
 ## 13 · `erc`
@@ -179,7 +179,7 @@ Endpoints from `--endpoint` or `--table`; reads go to every endpoint, `send` and
 - `chain-id`: the chain id, refused when not `--chain`; `agreement`, `chainId`, `endpoints`.
 - `balance`: native balance; needs `--address`; `agreement`, `balance`, `endpoints`.
 - `call`: an `eth_call`; needs `--to`, `--data`; `agreement`, `data`, `endpoints`.
-- `trace`: the non-reverted call to `--to` with `--selector` in a transaction; needs `--tx`, `--to`, `--selector`; `agreement`, `endpoints`, `from`, `input`, `state`, `support`, `why`.
+- `trace`: the non-reverted call to `--to` with `--selector` in a transaction; needs `--tx`, `--to`, `--selector`; `agreement`, `endpoints`, `from`, `input`, `state`, `support` (the endpoints on this chain; one on another chain is not asked), `why`.
 - `logs`: an address's logs over a range; needs `--address`; `agreement`, `count`, `endpoints`.
 - `clock`: latest block number and time; `agreement`, `block`, `endpoints`, `timestamp`.
 - `poll`: watches a balance (and `--logs`) over `--blocks`; `--once` with `--state` takes one tick and writes the baseline; needs `--address`; `blocks`, `changed`, `changedAtBlock`, `changedFrom`, `changedTo`, `idleTicks`, `logs`, `outcomes`, `state`, `stateBlock`.

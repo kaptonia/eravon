@@ -60,7 +60,7 @@ pub fn piece_state(r: &Row, published_beside: bool, live_beside: bool) -> PieceS
     if r.revoked {
         return PieceState::Unlisted;
     }
-    if r.revoking || r.fault.as_ref().is_some_and(|f| f.kind == Sent::Revoke) {
+    if r.revoking || r.take_down_failed() {
         return PieceState::Unrevoked;
     }
     if !r.listed {

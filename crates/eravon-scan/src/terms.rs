@@ -63,14 +63,18 @@ pub fn hashed_only(bytes: &[u8]) -> Vec<(&'static str, String)> {
     HASHED_SEGMENTS.iter().filter_map(|k| t.block.get(k).and_then(eravon_galeed::Value::as_str).map(|h| (*k, h.to_string()))).collect()
 }
 
-pub fn opened<T: Transport>(t: &T, table: &Table, instance: &str, from: u64) -> R<Option<Opened>> {
+pub fn declared(chain: u64) -> Vec<String> {
+    std::iter::once(k7::STANDARD_TABLE.logic).chain(k7::past_rows(chain).iter().map(|r| r.logic)).map(str::to_string).collect()
+}
+
+pub fn opened<T: Transport>(t: &T, table: &Table, logics: &[String], instance: &str, from: u64) -> R<Option<Opened>> {
     crate::mark::mark(crate::mark::FEATURE);
     let topic = a1::order::hex_of(&a1::sol::OPENED.topic0());
     let ask = a2::read::LogAsk { topics: vec![vec![topic]], ..a2::read::LogAsk::instance(instance, a2::read::Deployed::Look, from, a2::seam::Upto::Latest) };
     let (rows, _) = a2::read::logs_asked(t, table, &ask).map_err(Fault::from)?;
     for v in &rows {
         let l = Log::read(v)?;
-        if !l.address.eq_ignore_ascii_case(instance) || l.topics.len() != 4 {
+        if !l.address.eq_ignore_ascii_case(instance) || l.topics.len() != 4 || !logics.iter().any(|logic| a1::chain::placed(table.on, logic, instance, &l.topics[1])) {
             continue;
         }
         let Ok(d) = a1::event::decode(&l.topics, &l.data) else { continue };

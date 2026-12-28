@@ -17,6 +17,7 @@ pub struct Cards {
     pub active: Result<u64, Why>,
     pub income: Result<Vec<Income>, Why>,
     pub month: String,
+    pub former: u64,
 }
 
 fn this_month(closed_at: u64, month: &str) -> bool {
@@ -36,11 +37,12 @@ pub fn cards(w: &Wire<'_>, data: &str, me: &str, t: &Result<Table, Why>, now: u6
         Ok(t) => &t.rows,
         Err(e) => {
             let (active, income) = unsynced(e);
-            return Cards { active, income, month };
+            return Cards { active, income, month, former: 0 };
         }
     };
     let active = rows.iter().filter(|r| !table::done(r)).count() as u64;
-    Cards { active: Ok(active), income: income(w, data, me, rows, &month), month }
+    let former = rows.iter().filter(|r| r.on_former() && !table::done(r)).count() as u64;
+    Cards { active: Ok(active), income: income(w, data, me, rows, &month), month, former }
 }
 
 fn income(w: &Wire<'_>, data: &str, me: &str, rows: &[Row], month: &str) -> Result<Vec<Income>, Why> {
@@ -102,5 +104,62 @@ fn add(a: &str, b: &str) -> String {
     match (x, y) {
         (Some(x), Some(y)) => x.overflowing_add(&y).0.to_dec(),
         _ => a.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ended_stage(logic: &'static str, buyer_bps: u64) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}", l.local_addr().expect("addr"));
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let (mut raw, mut buf) = (Vec::new(), [0u8; 4096]);
+                let body = loop {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => break String::new(),
+                        Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    }
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    if let Some(i) = text.find("\r\n\r\n") {
+                        let len: usize = text[..i].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                        if raw.len() >= i + 4 + len {
+                            break text[i + 4..].to_string();
+                        }
+                    }
+                };
+                let word = |n: u64| format!("{n:064x}");
+                let one = |q: &eravon_literals::json::In| {
+                    use eravon_literals::json::In;
+                    let id = q.get("id").map(|i| String::from_utf8_lossy(&eravon_literals::json::write_in(i)).into_owned()).unwrap_or_else(|| "1".into());
+                    let result = match q.get("method").and_then(In::as_str).unwrap_or_default() {
+                        "eth_chainId" => "\"0x1\"".to_string(),
+                        "eth_blockNumber" => "\"0x64\"".to_string(),
+                        "eth_getCode" => format!("\"{}\"", eravon_standard::order::hex_of(&eravon_terms::derive::runtime(logic))),
+                        "eth_call" => format!("\"0x{}\"", [word(1), word(2), word(1), word(buyer_bps), word(0), "11".repeat(32)].concat()),
+                        _ => "null".to_string(),
+                    };
+                    format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#)
+                };
+                let Ok(q) = eravon_literals::json::read(body.as_bytes()) else { continue };
+                let out = q.as_arr().map_or_else(|| one(&q), |qs| format!("[{}]", qs.iter().map(one).collect::<Vec<_>>().join(",")));
+                let _ = s.write_all(format!("HTTP/1.1 200 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes());
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_case_settled_on_the_last_contract_counts_this_months_income_by_its_own_share() {
+        let logic = eravon_literals::constants::FIRST_MAINNET.logic;
+        let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
+        let table = eravon_chain::endpoints::Table::new(1, vec![ended_stage(logic, 2_500)]).expect("a table");
+        let w = Wire { t: &t, table: &table, chain_id: 1, logic: eravon_literals::constants::STANDARD_TABLE.logic, registries: &[] };
+        let bps = buyer_bps(&w, &eravon_standard::chain::instance_at(logic, &[0x11; 32]));
+        assert_eq!(bps, Some(2_500), "victim: a seller whose refund of a quarter is counted as income in full");
+        assert_eq!(bps.and_then(|b| seller_share(&eravon_terms::u256::U256::from_u64(1_000), b)).as_deref(), Some("750"));
     }
 }

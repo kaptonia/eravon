@@ -408,6 +408,62 @@ pub fn size_said(lang: String, bytes: u64) -> Result<String, MobileError> {
     Ok(app::lang::speaking(t, || app::house::shown::figure::size_said(t.base(), bytes)))
 }
 
+#[derive(uniffi::Record)]
+pub struct ShipCountry {
+    pub code: String,
+    pub name: String,
+    pub dial: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct ShipField {
+    pub field: String,
+    pub label: String,
+    pub required: bool,
+    pub eg: String,
+    pub regions: Vec<String>,
+}
+
+#[uniffi::export]
+pub fn ship_text_max() -> u32 {
+    handset::ship::TEXT_MAX as u32
+}
+
+#[uniffi::export]
+pub fn ship_countries(lang: String, q: String) -> Result<Vec<ShipCountry>, MobileError> {
+    Ok(app::lang::speaking(tongue_of(&lang)?, || handset::ship::countries(&q)).into_iter().map(|(code, name, dial)| ShipCountry { code, name, dial }).collect())
+}
+
+#[uniffi::export]
+pub fn ship_country(lang: String, code: String) -> Result<String, MobileError> {
+    Ok(app::lang::speaking(tongue_of(&lang)?, || app::house::shipto::country(&code)))
+}
+
+#[uniffi::export]
+pub fn ship_form(lang: String, country: String) -> Result<Vec<ShipField>, MobileError> {
+    Ok(app::lang::speaking(tongue_of(&lang)?, || handset::ship::cells(&country)).into_iter().map(|c| ShipField { field: c.field, label: c.label, required: c.required, eg: c.eg, regions: c.regions }).collect())
+}
+
+#[uniffi::export]
+pub fn ship_moved(fields: std::collections::HashMap<String, String>, country: String) -> std::collections::HashMap<String, String> {
+    handset::ship::moved(&fields, &country)
+}
+
+#[uniffi::export]
+pub fn ship_phone(fields: std::collections::HashMap<String, String>, typed: String) -> std::collections::HashMap<String, String> {
+    handset::ship::phoned(&fields, &typed)
+}
+
+#[uniffi::export]
+pub fn ship_trouble(lang: String, fields: std::collections::HashMap<String, String>) -> Result<std::collections::HashMap<String, String>, MobileError> {
+    Ok(app::lang::speaking(tongue_of(&lang)?, || handset::ship::trouble(&fields)))
+}
+
+#[uniffi::export]
+pub fn ship_args(fields: std::collections::HashMap<String, String>, was: Option<String>, default: bool) -> std::collections::HashMap<String, String> {
+    handset::ship::args(&fields, was, default)
+}
+
 #[uniffi::export]
 pub fn qr_modules(text: String) -> Vec<Vec<bool>> {
     handset::words::qr_modules(&text)

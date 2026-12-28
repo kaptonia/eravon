@@ -163,12 +163,12 @@ impl eravon_casepost::host::Host for Host {
 
 impl Chain {
     fn post(&self) -> PostRead {
-        PostRead { roles: "buyer,seller".into(), parties: vec![address(&BUYER), address(&SELLER), "0x00000000000000000000000000000000000000f1".into()], seats: vec![(address(&JUDGES[*self.judge.borrow()]), member::SEATED)], accepted: 1, current: vec![], phase: 3 }
+        PostRead { roles: "buyer,seller".into(), parties: vec![address(&BUYER), address(&SELLER), "0x00000000000000000000000000000000000000f1".into()], seats: vec![SeatRead { judge: address(&JUDGES[*self.judge.borrow()]), state: member::SEATED, accepted: 1 }], current: vec![], phase: 3 }
     }
 
     fn reading(&self) -> Reading {
         let p = self.post();
-        Reading { case: eravon_casepost::letter::Case::new(1, INSTANCE, CASE).expect("a case"), roles: p.roles, parties: p.parties, seats: p.seats.into_iter().map(|(judge, state)| SeatRead { judge, state }).collect(), current: vec![] }
+        Reading { case: eravon_casepost::letter::Case::new(1, INSTANCE, CASE).expect("a case"), roles: p.roles, parties: p.parties, seats: p.seats, current: vec![] }
     }
 }
 
@@ -271,7 +271,7 @@ fn a_new_judge_gets_evidence_sealed_to_them_and_a_mismatch_is_never_receipted() 
     let host = Host { data: data.clone(), raw: stand::keys::Raw(BUYER) };
     let set = eravon_casepost::host::Set { on: true, inbox: vec![st.relay.clone()], files: vec![st.files.clone()] };
     let mine = [me.clone()];
-    let ob = outbox::Chain { w: &chain, mine: &mine, pick: &pick };
+    let ob = outbox::Chain { data: "", w: &chain, mine: &mine, pick: &pick };
     outbox::received(&data, "test", NOW, &me, &s.manifest, &s.letter).expect("the receipt lands");
     let had = outbox::list(&data, &me).expect("the outbox").into_iter().find(|x| x.id == s.id).expect("the record");
     assert!(had.state == outbox::RECEIVED && had.sealed.is_empty() && had.plain.is_empty(), "a receipted record drops its parts");

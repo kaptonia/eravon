@@ -241,6 +241,13 @@ fn eps(urls: &[&String]) -> Table {
 }
 
 fn quick() {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    thread_local! {
+        static HELD: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
+    }
+    HELD.with(|h| {
+        h.borrow_mut().get_or_insert_with(|| ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()));
+    });
     eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
 }
 

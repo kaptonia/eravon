@@ -71,7 +71,7 @@ fn read(node: &Node, sought: &[Sought]) -> Vec<String> {
     let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
     let regs: Vec<String> = Vec::new();
     let _a = eravon_chain::action::open(None);
-    let w = eravon_watch::Wire { t: &t, table: &table, chain_id: 1, logic: "0x00000000000000000000000000000000000000d1", registries: &regs };
+    let w = eravon_watch::Wire { t: &t, table: &table, chain_id: 1, logic: LOGIC, registries: &regs };
     let got = events_of_many(&w, sought).expect("read");
     assert_eq!(got.len(), sought.len(), "one answer an order, in the order asked");
     let asked = node.asked.lock().unwrap().iter().filter(|(m, _)| m == "eth_getLogs").map(|(_, b)| b.clone()).collect();
@@ -151,6 +151,12 @@ fn opening(instance: &str) -> String {
     format!(r#"{{"address":"{instance}","blockHash":"0x{}","blockNumber":"0x{:x}","data":"0x{}","logIndex":"0x0","removed":false,"topics":[{}],"transactionHash":"0x{}","transactionIndex":"0x0"}}"#, "bb".repeat(32), HEAD - 5, "0".repeat(64 * 6), topics.map(|t| format!("\"{t}\"")).join(","), "11".repeat(32))
 }
 
+const LOGIC: &str = "0x00000000000000000000000000000000000000d1";
+
+fn placed() -> String {
+    eravon_standard::chain::instance_at(LOGIC, &[0xcc; 32]).to_ascii_lowercase()
+}
+
 type Opened = Result<(String, String, String, u64), (String, String)>;
 
 fn opened(nodes: &[&Node], instance: &str, more: impl FnOnce(&eravon_watch::Wire<'_>)) -> Opened {
@@ -159,7 +165,7 @@ fn opened(nodes: &[&Node], instance: &str, more: impl FnOnce(&eravon_watch::Wire
     let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
     let regs: Vec<String> = Vec::new();
     let _a = eravon_chain::action::open(None);
-    let w = eravon_watch::Wire { t: &t, table: &table, chain_id: 1, logic: "0x00000000000000000000000000000000000000d1", registries: &regs };
+    let w = eravon_watch::Wire { t: &t, table: &table, chain_id: 1, logic: LOGIC, registries: &regs };
     let got = eravon_dispute::settle::opened(&w, instance);
     more(&w);
     got
@@ -179,7 +185,7 @@ fn an_order_whose_contract_is_not_there_reads_as_not_opened_and_no_logs_are_aske
 
 #[test]
 fn an_opened_order_is_read_from_its_logs_as_before_and_its_code_is_asked_once_an_action() {
-    let at = at(0xd5);
+    let at = placed();
     let n = case_node(Some(CODE), Some(opening(&at)));
     let got = opened(&[&n], &at, |w| assert_eq!(eravon_dispute::view::events(w, &at, 0).expect("read").len(), 1));
     let (case, _, _, block) = got.expect("the opening is read");
@@ -188,8 +194,16 @@ fn an_opened_order_is_read_from_its_logs_as_before_and_its_code_is_asked_once_an
 }
 
 #[test]
+fn an_opening_an_account_claims_for_a_case_its_address_is_not_derived_from_is_no_opening() {
+    let copied = at(0xd7);
+    let n = case_node(Some(CODE), Some(opening(&copied)));
+    let got = opened(&[&n], &copied, |_| ());
+    assert_eq!(got.map_err(|e| e.0), Err("E_DISPUTE_NOT_OPEN".to_string()), "victim: a party acting on an account that copied a real case's opening");
+}
+
+#[test]
 fn an_order_one_node_does_not_have_yet_is_never_told_as_not_opened() {
-    let at = at(0xd6);
+    let at = placed();
     let (has, not_yet) = (case_node(Some(CODE), Some(opening(&at))), case_node(Some(NONE), None));
     let got = opened(&[&has, &not_yet], &at, |_| ());
     assert_ne!(got.map_err(|e| e.0), Err("E_DISPUTE_NOT_OPEN".to_string()), "victim: a buyer whose order was opened a moment ago, told it is not open by the node that lags");
@@ -208,7 +222,7 @@ fn an_order_one_node_says_is_not_there_is_asked_apart_and_never_pulls_the_opened
     let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
     let regs: Vec<String> = Vec::new();
     let _a = eravon_chain::action::open(None);
-    let w = eravon_watch::Wire { t: &t, table: &table, chain_id: 1, logic: "0x00000000000000000000000000000000000000d1", registries: &regs };
+    let w = eravon_watch::Wire { t: &t, table: &table, chain_id: 1, logic: LOGIC, registries: &regs };
     events_of_many(&w, &[Sought::of(&unopened, None), Sought::of(&young, Some(80_000)), Sought::of(&old, Some(70_000))]).expect("read");
     let asked: Vec<String> = [&says_none, &silent].iter().flat_map(|n| n.asked.lock().unwrap().iter().filter(|(m, _)| m == "eth_getLogs").map(|(_, b)| b.clone()).collect::<Vec<_>>()).collect();
     let from = |q: &String| q.split("\"fromBlock\":\"0x").nth(1).and_then(|x| x.split('"').next()).and_then(|h| u64::from_str_radix(h, 16).ok()).expect("a first block");
@@ -268,7 +282,7 @@ fn read_indexed(publics: &[&Node], index: &Node, sought: &[Sought], more: impl F
     let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
     let regs: Vec<String> = Vec::new();
     let _a = eravon_chain::action::open(None);
-    let w = eravon_watch::Wire { t: &t, table: &table, chain_id: 1, logic: "0x00000000000000000000000000000000000000d1", registries: &regs };
+    let w = eravon_watch::Wire { t: &t, table: &table, chain_id: 1, logic: LOGIC, registries: &regs };
     assert_eq!(events_of_many(&w, sought).expect("read").len(), sought.len());
     more(&w);
 }
@@ -312,14 +326,14 @@ fn an_order_opened_a_moment_ago_the_index_does_not_know_yet_leaves_the_older_one
 #[test]
 fn one_nodes_word_that_nothing_happened_in_a_contract_settles_nothing_where_two_are_kept() {
     static ORDERS: std::sync::OnceLock<Orders> = std::sync::OnceLock::new();
-    let at_ = at(0x81);
-    let orders: &'static Orders = ORDERS.get_or_init(|| Orders { untouched: vec![at(0x81)], ended: Vec::new() });
+    let at_ = placed();
+    let orders: &'static Orders = ORDERS.get_or_init(|| Orders { untouched: vec![placed()], ended: Vec::new() });
     let (lags, silent) = (orders_node(orders, None), case_node(None, Some(opening(&at_))));
     let table = eravon_chain::endpoints::Table::new(1, vec![lags.url.clone(), silent.url.clone()]).expect("a table");
     let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
     let regs: Vec<String> = Vec::new();
     let _a = eravon_chain::action::open(None);
-    let w = eravon_watch::Wire { t: &t, table: &table, chain_id: 1, logic: "0x00000000000000000000000000000000000000d1", registries: &regs };
+    let w = eravon_watch::Wire { t: &t, table: &table, chain_id: 1, logic: LOGIC, registries: &regs };
     let got = eravon_dispute::settle::opened(&w, &at_);
     assert_ne!(got.map_err(|e| e.0), Err("E_DISPUTE_NOT_OPEN".to_string()), "victim: a buyer whose order opened a moment ago, told it is not open by the one node that lags");
 }

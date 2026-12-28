@@ -1,7 +1,7 @@
 mod common;
 
-use common::board::{ENDS, FIRST_ENDS, JUDGE, THIEF, hex, led_to, opened, shop};
-use common::Home;
+use common::board::{ENDS, FIRST_ENDS, JUDGE, LATER, THIEF, hex, led_to, opened, shop};
+use common::{Home, PIN};
 use eravon_goods::goods::relist;
 use eravon_goods::next;
 
@@ -46,8 +46,18 @@ fn a_link_to_a_version_that_ended_leads_to_the_one_the_seller_published_after_it
         let (_, doc) = relist::next_call(1, &me, &[row], |d| eravon_goods::sign::sign_next(&signer, d)).expect("the seller's own record");
         b.put(&me, next::key(&me), doc);
     }
+    let sign = |who: &Home| {
+        let r = who.run(&["buyer-order-sign", "--data", who.data_s(), "--writer", "t", "--now", LATER, "--passcode", PIN, "--chain", "1", "--endpoint", &s.url, "--log-index", &s.url, "--link", &old, "--candidate", "0"], |_| {});
+        (r.get("downToken").replace("null", "") + &r.get("reason"), r.text)
+    };
+    let (why, text) = sign(&buyer);
+    assert!(why.contains("E_ORDER_REVISED") && text.contains(&v3.terms_hash) && text.contains(&v2.terms_hash), "victim: a buyer who opened the second version and signs a third they never saw, its judge or its price another: {text}");
+    let (why, text) = sign(&Home::new("successor-unopened"));
+    assert!(why.contains("E_ORDER_REVISED"), "victim: one who signs from an old link never opened here, bound to a version nobody showed them: {text}");
     let r = opened(&buyer, &s, &old);
     assert_eq!(led_to(&r), v3.terms_hash, "the seller's later record leads on: {}", r.text);
+    let (why, text) = sign(&buyer);
+    assert!(!why.contains("E_ORDER_REVISED"), "opened again, the version seen is the one signed: {text}");
     s.board.lock().unwrap().put(JUDGE, next::key(&me), sent[0].doc.clone());
     let r = opened(&buyer, &s, &old);
     assert_eq!(led_to(&r), v3.terms_hash, "victim: a buyer led back to an older version by someone posting the seller's older record again: {}", r.text);

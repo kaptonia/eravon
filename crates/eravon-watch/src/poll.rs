@@ -28,12 +28,12 @@ pub struct Deal {
 }
 
 pub fn past_held(data: &str, me: &str, o: &Order) -> bool {
-    a1::chain::past_gate(made_past(data, me, o)).is_err()
+    made_logic(data, me, o).is_some_and(|l| a1::chain::past_gate(&l).is_err())
 }
 
-pub fn generation_at(w: &Wire<'_>, data: &str, me: &str, instance: &str, o: Option<&Order>) -> Result<eravon_literals::constants::Generation, Why> {
+pub fn generation_at(w: &Wire<'_>, data: &str, me: &str, instance: &str, case_id: &str, o: Option<&Order>) -> Result<eravon_literals::constants::Generation, Why> {
     let listing = o.and_then(|o| listed_logic(data, me, o));
-    a1::chain::case_generation(w.t, w.table, instance, w.logic, listing.as_deref()).map_err(a1w)
+    a1::chain::case_generation(w.t, w.table, instance, w.logic, a1::chain::CaseOf::Text(case_id), listing.as_deref()).map_err(a1w)
 }
 
 pub fn listed_logic(data: &str, me: &str, o: &Order) -> Option<String> {
@@ -52,12 +52,16 @@ pub fn known_chain(data: &str, me: &str, o: &Order) -> Option<u64> {
     o.chain().or_else(|| listed_chain(data, me, o))
 }
 
-pub fn made_past(data: &str, me: &str, o: &Order) -> bool {
+pub fn made_logic(data: &str, me: &str, o: &Order) -> Option<String> {
     let chain = order_chain(data, me, o);
     if eravon_literals::constants::past_rows(chain).is_empty() {
-        return false;
+        return None;
     }
-    listed_logic(data, me, o).is_some_and(|l| made_under(chain, &l, "").1)
+    past_logic(chain, &listed_logic(data, me, o)?)
+}
+
+pub fn past_logic(chain: u64, listing_logic: &str) -> Option<String> {
+    Some(made_under(chain, listing_logic, "")).filter(|(_, past)| *past).map(|(l, _)| l)
 }
 
 fn hex_bytes(what: &str, s: &str) -> Result<Vec<u8>, Why> {
@@ -123,6 +127,10 @@ pub fn made_under(chain: u64, listing_logic: &str, current: &str) -> (String, bo
 
 pub fn open_until(o: &a1::order::Order) -> u64 {
     o.offer.expiry.min(o.open_by)
+}
+
+pub fn open_passed(o: &a1::order::Order, now: u64) -> Option<u64> {
+    Some(open_until(o)).filter(|until| now >= *until)
 }
 
 pub struct Reading {
@@ -194,19 +202,45 @@ impl Facts {
     }
 }
 
-pub fn phase(w: &Wire<'_>, instance: &str) -> Result<(u64, u64), Why> {
-    let (code, _) = eravon_chain::read::code(w.t, w.table, instance, eravon_chain::seam::TAG_LATEST).map_err(|e| why(e.name(), e.detail()))?;
-    if code.is_empty() {
-        return Ok((0, 0));
-    }
-    a1::chain::code_generation(w.t, w.table, instance, w.logic).map_err(a1w)?;
-    let s = a1::chain::status(w.t, w.table, instance).map_err(a1w)?.value;
-    let col = |i: usize, what: &str| -> Result<u64, Why> { s.get(i).ok_or_else(|| why("E_WATCH_STATUS", format!("status() 没有答 {what}")))?.small().map_err(a1w) };
-    Ok((col(a1::chain::status_col::PHASE, "phase")?, col(a1::chain::status_col::SEATS, "seats")?))
+pub fn phase(w: &Wire<'_>, instance: &str, case: a1::chain::CaseOf<'_>) -> Result<(u64, u64), Why> {
+    phase_said(w, instance, case).map(|(phase, seats, _)| (phase, seats))
 }
 
-pub fn opened(w: &Wire<'_>, instance: &str) -> Result<bool, Why> {
-    Ok(phase(w, instance)?.0 != 0)
+fn phase_said(w: &Wire<'_>, instance: &str, case: a1::chain::CaseOf<'_>) -> Result<(u64, u64, a1::chain::Read<bool>), Why> {
+    let (code, r) = eravon_chain::read::code(w.t, w.table, instance, eravon_chain::seam::TAG_LATEST).map_err(|e| why(e.name(), e.detail()))?;
+    if code.is_empty() {
+        return Ok((0, 0, a1::chain::wrap(false, &r)));
+    }
+    a1::chain::deployed_generation(w.t, w.table, instance, w.logic, case).map_err(a1w)?;
+    let s = a1::chain::status(w.t, w.table, instance).map_err(a1w)?;
+    let col = |i: usize, what: &str| -> Result<u64, Why> { s.value.get(i).ok_or_else(|| why("E_WATCH_STATUS", format!("status() 没有答 {what}")))?.small().map_err(a1w) };
+    Ok((col(a1::chain::status_col::PHASE, "phase")?, col(a1::chain::status_col::SEATS, "seats")?, s.of(true)))
+}
+
+fn unopened(w: &Wire<'_>, instance: &str, made: &a1::chain::Read<bool>) -> Result<(), Why> {
+    made.to_act_on(w.table, &format!("预算地址 {instance} 还没有开案")).map_err(a1w)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Budget {
+    Opened(u64),
+    Holds(U256),
+    Lacks { have: U256, made: bool },
+}
+
+pub fn budget_at(w: &Wire<'_>, instance: &str, token: &str, case: a1::chain::CaseOf<'_>, need: &U256) -> Result<Budget, Why> {
+    let (phase, _, made) = phase_said(w, instance, case)?;
+    if phase != 0 {
+        return Ok(Budget::Opened(phase));
+    }
+    let bal = a1::chain::erc20_balance(w.t, w.table, token, instance).map_err(a1w)?;
+    let have = U256::from_be(&bal.value);
+    if have.cmp_u(need) != core::cmp::Ordering::Less {
+        return Ok(Budget::Holds(have));
+    }
+    unopened(w, instance, &made)?;
+    bal.to_act_on(w.table, &format!("预算地址 {instance} 上只有 {},要 {}", have.to_dec(), need.to_dec())).map_err(a1w)?;
+    Ok(Budget::Lacks { have, made: made.value })
 }
 
 pub fn expired(until: u64, now: u64) -> bool {
@@ -269,7 +303,7 @@ pub fn ahead_rounds(w: &Wire<'_>, orders: &[(&Order, &Deal)]) {
 
 pub fn read(w: &Wire<'_>, o: &Order, d: &Deal, now: u64) -> Result<Reading, Why> {
     let bal = U256::from_be(&a1::chain::erc20_balance(w.t, w.table, &o.token, &o.instance).map_err(a1w)?.value);
-    let (phase, seats) = phase(w, &o.instance)?;
+    let (phase, seats) = phase(w, &o.instance, a1::chain::CaseOf::Id(&d.derived.salt))?;
     let expired = expired(open_until(&d.o), now);
     let revoked = a1::chain::revoked(w.t, w.table, &d.logic, &d.o.offer.seller_key, &d.o.offer.terms_hash).map_err(a1w)?.value;
     let consent = (o.verdict == "RECEIPT_BY_CALL").then(|| a1::consent::registered(w.t, w.table, &d.logic, &o.buyer_key, &d.derived.order_digest)).map(read_consent).transpose()?;
@@ -281,7 +315,7 @@ pub fn read(w: &Wire<'_>, o: &Order, d: &Deal, now: u64) -> Result<Reading, Why>
     };
     let prev_lapsed = prev.is_some() && d.prev_until.is_some_and(|u| self::expired(u, now));
     let act = match open {
-        true => Some(read_act(crate::act::judged(w, &d.o)?.1)?),
+        true => Some(read_act(crate::act::judged(&w.under(&d.logic), &d.o)?.1)?),
         false => None,
     };
     Ok(Reading { balance: bal, phase, seats, expired, revoked, consent, act, prev, prev_lapsed })
@@ -324,11 +358,15 @@ fn standing(phase: u64, seats: u64, revoked: bool, expired: bool) -> Option<Stat
     expired.then_some(State::Expired)
 }
 
-pub fn lapsed(w: &Wire<'_>, instance: &str, logic: &str, seller_key: &str, terms_hash: &str, until: u64, now: u64) -> Result<bool, Why> {
-    let (phase, seats) = phase(w, instance)?;
+pub fn lapsed(w: &Wire<'_>, instance: &str, case_id: &str, logic: &str, seller_key: &str, terms_hash: &str, until: u64, now: u64) -> Result<bool, Why> {
+    let (phase, seats, made) = phase_said(w, instance, a1::chain::CaseOf::Text(case_id))?;
     let expired = expired(until, now);
     let revoked = phase == 0 && !expired && a1::chain::revoked(w.t, w.table, logic, seller_key, &a1::order::b32_of("termsHash", terms_hash).map_err(a1w)?).map_err(a1w)?.value;
-    Ok(matches!(standing(phase, seats, revoked, expired), Some(State::Cancelled | State::Revoked | State::Expired)))
+    let gone = matches!(standing(phase, seats, revoked, expired), Some(State::Cancelled | State::Revoked | State::Expired));
+    if gone && phase == 0 {
+        unopened(w, instance, &made)?;
+    }
+    Ok(gone)
 }
 
 pub fn decide(o: &Order, r: &Reading) -> Result<(State, String, String), Why> {
@@ -366,12 +404,25 @@ pub fn decide(o: &Order, r: &Reading) -> Result<(State, String, String), Why> {
     }
     match &r.act {
         Some(Err(f)) if [a1::precheck::GATE_BOND, a1::precheck::GATE_FUNDS, a1::precheck::GATE_ALLOWANCE].contains(&f.gate) => {
-            Ok((State::DepositShort, String::new(), format!("卖家押金不足,开不了案:{}:{}", f.name, f.why)))
+            Ok((State::DepositShort, String::new(), deposit_note(&f.name, f.gate, &f.why)))
         }
         Some(Err(f)) if f.gate == a1::precheck::GATE_PRICE => Ok((State::PriceStale, String::new(), format!("{};恢复后再发", f.why))),
         Some(Err(f)) => Ok((State::Blocked, String::new(), format!("开案前核不过:{}:{}:{}", f.gate, f.name, f.why))),
         _ => Ok((State::Ready, String::new(), String::new())),
     }
+}
+
+const DEPOSIT_NOTE: &str = "卖家押金不足,开不了案:";
+
+fn deposit_note(name: &str, gate: &str, why: &str) -> String {
+    let why = if why.starts_with(&format!("{gate}:")) { why.to_string() } else { format!("{gate}:{why}") };
+    format!("{DEPOSIT_NOTE}{name}:{why}")
+}
+
+pub fn deposit_gate(note: &str) -> Option<&'static str> {
+    let (_, rest) = note.strip_prefix(DEPOSIT_NOTE)?.split_once(':')?;
+    let gate = rest.split(':').next()?;
+    [a1::precheck::GATE_BOND, a1::precheck::GATE_FUNDS, a1::precheck::GATE_ALLOWANCE].into_iter().find(|g| *g == gate)
 }
 
 fn short(need: &U256, have: &U256) -> (State, String, String) {

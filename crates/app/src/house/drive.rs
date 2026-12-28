@@ -175,6 +175,7 @@ pub(crate) fn booted_one_on(r: &Run<'_>, chain: Option<u64>) -> Result<Shell, St
 
 fn boot(r: &Run<'_>, one_act: bool, reads_only: Option<u64>) -> Result<Shell, String> {
     let mut sh = boot_bare();
+    crate::cli_port::take_way();
     sh.desk.one_act = one_act;
     sh.desk.reads_all = true;
     sh.desk.reads_only = reads_only;
@@ -498,6 +499,9 @@ pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
     m.extend(settings_rows(sh));
     m.push(("update", Out::O(crate::cli_local::update_rows(sh))));
     m.push(("cliPasses", cli::rows(sh, &d.shown)));
+    if sh.desk.topup.is_some() {
+        m.push(("stepGas", crate::house::topup::out(sh)));
+    }
     m.push(("ethWays", Out::A(crate::house::flows::home_of(sh).into_iter().filter_map(|c| crate::house::flows::eth_way_view(sh, crate::lang::lang(), c).map(|v| crate::house::flows::eth_way_out(c, &v))).collect())));
     m.push((
         "door",

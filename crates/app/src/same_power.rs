@@ -5,6 +5,11 @@ pub const MEASURED: &[(&str, &str)] = &[
     ("book-rename", "a fresh buyer-book-list has that address under the new name"),
     ("book-readdress", "a fresh buyer-book-list has the new address and not the old one"),
     ("book-remove", "a fresh buyer-book-list no longer has that address"),
+    ("shipto-add", "a fresh buyer-shipto-show has every field as given"),
+    ("shipto-edit", "a fresh buyer-shipto-show has the changed field and the rest as they were"),
+    ("shipto-remove", "a fresh buyer-shipto-list no longer has that address"),
+    ("shipto-auto", "a fresh buyer-shipto-auto reads the switch on"),
+    ("shipto-send", "a fresh seller message-list has shipTo with every field as saved, and the judge only the mark"),
     ("chain-add", "a fresh buyer-chain-list has that chain"),
     ("settings-endpoints", "a fresh buyer-chain-list has the given node on that chain"),
     ("settings-rest-add", "a fresh buyer-chain-list has the REST row on that chain"),
@@ -29,6 +34,8 @@ pub const MEASURED: &[(&str, &str)] = &[
 ];
 
 pub const NAMED: &[(&str, &str)] = &[
+    ("shipto-list", "a read, it writes nothing; the rows of shipto-remove read with it"),
+    ("shipto-show", "a read, it writes nothing; the rows of shipto-add and shipto-edit read with it"),
     ("settings-rest-mode", "no reader: the switch lands in the machine's sealed chain file and no cold read verb answers it"),
     ("update-check", "no stage: only an open desktop does it (a cold shell answers E_V_ON_DESKTOP); it needs an open desktop and a stand-in release page"),
     ("update-fetch", "no stage: only an open desktop does it; it needs an open desktop, a stand-in release page and package"),

@@ -2,7 +2,7 @@ mod common;
 
 use common::PIN;
 use common::board::{ENDS, shop};
-use common::bundle::{acts, asks_to_be_signed, changed, cup, import, pack, rows, up};
+use common::bundle::{acts, asks_to_be_signed, changed, cup, import, pack, publish, rows, sign_by_hand, up};
 use eravon_goods::goods;
 
 const NOW: u64 = 1_758_412_800;
@@ -33,9 +33,12 @@ fn a_product_ended_or_about_to_is_renewed_by_the_same_bundle() {
     let soon = import(&s, &pack(&s, "c", "shop.example", true, &[cup("red", "12")]), &[]);
     assert_eq!((acts(&soon), changed(&soon)), (vec!["update".to_string()], vec!["expiry".to_string()]), "victim: a seller whose product ends in days and whose website cannot renew it: {}", soon.text);
     asks_to_be_signed(&s, &soon, &id);
-
     let file = pack(&s, "d", "shop.example", true, &[cup("red", "12")]);
     let late = (NOW + 40 * DAY).to_string();
     let over = s.h.run(&["seller-product-import", "--data", s.h.data_s(), "--now", &late, "--writer", "t", "--passcode", PIN, "--address", &s.h.address, "--endpoint", &s.url, "--log-index", &s.url, "--file", &file, "--dry-run", "true"], |_| {});
     assert_eq!((acts(&over), changed(&over)), (vec!["update".to_string()], vec!["expiry".to_string()]), "one already ended is renewed too: {} {}", over.text, over.err);
+    let renewed = sign_by_hand(&s, &id, 3, 30);
+    let went = publish(&s, &soon.get("fingerprint"));
+    let told: Vec<String> = s.next_posts().iter().map(|p| String::from_utf8_lossy(&p.doc).into_owned()).collect();
+    assert!(went.code == 0 && told.len() == 1 && told[0].contains(&renewed.terms_hash), "victim: a buyer holding the link of a product its website renewed, left at a dead page: {} {} {told:?}", went.text, went.err);
 }

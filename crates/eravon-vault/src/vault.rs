@@ -163,7 +163,10 @@ pub fn passcode(data: &str, current: &str, next: &str, again: &str) -> R<()> {
 }
 
 pub fn lock_now() {
-    keybox::lock();
+    match keybox::lock_waits() {
+        true => crate::kept::let_go(),
+        false => keybox::lock(),
+    }
 }
 
 pub fn open_key(data: &str, address: &str) -> R<[u8; 32]> {

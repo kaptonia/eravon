@@ -17,6 +17,7 @@ pub enum Money<'a> {
 
 pub fn standing(w: &eravon_watch::Wire<'_>, listing: &[u8], p: &k3::listing::Listing, buyer: &str, money: &Money<'_>) -> Standing {
     let a1w = |f: a1::fault::Fault| (f.name().to_string(), f.detail());
+    let w = &w.listed(&p.logic);
     let office = office(w, &p.order.seller_key, money);
     let book = eravon_scan::records::book(w.t, w.table, std::slice::from_ref(&p.order.seller_key))
         .map_err(|f| (f.name().to_string(), f.detail()))
@@ -83,11 +84,12 @@ fn office(w: &eravon_watch::Wire<'_>, seller_key: &str, money: &Money<'_>) -> Re
 
 fn holds_money(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> Result<bool, Why> {
     let bad = |f: a1::fault::Fault| (f.name().to_string(), f.detail());
-    let at = o.derive(w.chain_id, w.logic).map_err(bad)?.instance;
+    let d = o.derive(w.chain_id, w.logic).map_err(bad)?;
+    let at = d.instance;
     if a1::chain::erc20_balance(w.t, w.table, &o.offer.token, &at).map_err(bad)?.value != [0u8; 32] {
         return Ok(true);
     }
-    case_at(w, &at).map(|c| c != Case::Unopened).map_err(|f| match f {
+    case_at(w, &at, a1::chain::CaseOf::Id(&d.salt)).map(|c| c != Case::Unopened).map_err(|f| match f {
         Fault::Down { token, why, .. } => (token, why),
         f => (f.name().to_string(), f.detail()),
     })
@@ -189,17 +191,54 @@ pub fn must_pay(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> R<()> {
         _ => {}
     }
     let d = o.derive(w.chain_id, w.logic)?;
-    match paid_already(&case_at(w, &d.instance)?) {
+    match paid_already(&case_at(w, &d.instance, a1::chain::CaseOf::Id(&d.salt))?) {
         Some(f) => Err(f),
         None => Ok(()),
     }
 }
 
+pub fn signed_here(data: &str, me: &str, instance: &str) -> bool {
+    use eravon_store::seam::Box_;
+    let Ok(s) = eravon_vault::store::open_read(data) else { return false };
+    let owners = eravon_vault::store::archive_of(data, me).unwrap_or_else(|_| vec![me.to_string()]);
+    owners.iter().any(|o| {
+        let rows = s.list(o, Box_::Packs).unwrap_or_default();
+        rows.iter().any(|r| r.kind == eravon_store::record::Kind::OrderFile && r.field("instance").is_some_and(|i| i.eq_ignore_ascii_case(instance)) && s.part(o, Box_::Packs, &r.id, "receipt.json").is_ok())
+    })
+}
+
+pub fn may_have_paid(data: &str, me: &str, chain: u64, instance: &str) -> bool {
+    use crate::deskops::{receipts, underway};
+    if !signed_here(data, me, instance) {
+        return true;
+    }
+    let Ok(kept) = receipts::list_on(data, me, Some(chain)) else { return true };
+    let keys = eravon_vault::store::keys_of(data, me).unwrap_or_else(|_| vec![me.to_string()]);
+    let sent = underway::of(&keys);
+    let new = |r: &&underway::Row| r.chain == chain && !kept.iter().any(|t| t.hash.eq_ignore_ascii_case(&r.hash));
+    kept.iter().any(|t| t.went_to(instance)) || sent.iter().filter(new).any(|r| r.went_to(instance))
+}
+
+pub fn not_yet_paid(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> R<()> {
+    use eravon_watch::poll::Budget;
+    let d = o.derive(w.chain_id, w.logic)?;
+    match budget_at(w, &d.instance, &o.offer.token, a1::chain::CaseOf::Id(&d.salt), &o.offer.amount)? {
+        Budget::Opened(phase) => paid_already(&case_of(phase)).map_or(Ok(()), Err),
+        Budget::Holds(have) => Err(Fault::State(format!("预算地址 {} 已有 {},够这张单的价款,不再付款", d.instance, have.to_dec()))),
+        Budget::Lacks { .. } => Ok(()),
+    }
+}
+
 pub use a1::precheck::{case_stage as case_of, CaseStage as Case};
 
-pub fn case_at(w: &eravon_watch::Wire<'_>, instance: &str) -> R<Case> {
-    let (phase, _) = eravon_watch::poll::phase(w, instance).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?;
+pub fn case_at(w: &eravon_watch::Wire<'_>, instance: &str, case: a1::chain::CaseOf<'_>) -> R<Case> {
+    let (phase, _) = eravon_watch::poll::phase(w, instance, case).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?;
     Ok(case_of(phase))
+}
+
+
+pub fn budget_at(w: &eravon_watch::Wire<'_>, instance: &str, token: &str, case: a1::chain::CaseOf<'_>, need: &k2::u256::U256) -> R<eravon_watch::poll::Budget> {
+    eravon_watch::poll::budget_at(w, instance, token, case, need).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })
 }
 
 

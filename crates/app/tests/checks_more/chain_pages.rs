@@ -13,10 +13,10 @@ fn the_chain_pages_files_carry_no_content_of_this_product() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let registry = std::fs::read_to_string(root.join("family-components.json")).expect("the component registry");
     let files = home_of(&registry, "chain-pages");
-    for f in ["crates/app/src/chainpages.rs", "crates/app/src/window/chainpages.rs", "crates/eravon-send/src/fingerprint.rs", "crates/eravon-literals/src/factory.rs"] {
+    for f in ["crates/app/src/chainpages.rs", "crates/app/src/window/chainpages.rs", "crates/eravon-send/src/fingerprint.rs"] {
         assert!(files.iter().any(|x| x == f), "{f} is in the piece's home: {files:?}");
     }
-    const NAMES: [&str; 13] = ["ground::Chain", "Standing", "own::Contract", "Contract::", "Known::", "Action::", "deploy::", "readnets::", "eravon/2", "Sepolia", "sepolia", "Optimism", "Ethereum"];
+    const NAMES: [&str; 14] = ["ground::Chain", "Standing", "own::Contract", "Contract::", "Known::", "Action::", "deploy::", "readnets::", "eravon/2", "Sepolia", "sepolia", "Optimism", "op-mainnet", "Ethereum"];
     for f in &files {
         let code = super::code_only(&std::fs::read_to_string(root.join(f)).unwrap_or_else(|_| panic!("{f} reads")));
         for name in NAMES {

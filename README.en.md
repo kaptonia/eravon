@@ -50,16 +50,16 @@ Every push to `main` and every pull request builds and runs `cargo test --worksp
 One build knows six preset trading chains, Ethereum mainnet, OP Mainnet and Base, and the test networks Ethereum
 Sepolia, OP Sepolia and Base Sepolia, and treats every chain alike. The logic contract of the Eravon standard, `Eravon`, is deployed through the public keyless CREATE2 deployer and has the same
 address on each; every order is one EIP-1167 minimal proxy instance of it (runtime codeHash
-`0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f`).
+`0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519`).
 
 | Chain | Chain id | Standard contract (logic) | From block | Judge registry |
 |---|---|---|---|---|
-| Ethereum mainnet (home chain) | 1 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 26496124 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
-| OP Mainnet | 10 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 160086565 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
-| Base | 8453 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 70877549 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
-| Ethereum Sepolia testnet | 11155111 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 12010682 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
-| OP Sepolia testnet | 11155420 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 52436783 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
-| Base Sepolia testnet | 84532 | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` | 74004600 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Ethereum mainnet (home chain) | 1 | `0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80` | 26717660 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| OP Mainnet | 10 | `0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80` | 161363659 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Base | 8453 | `0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80` | 75678669 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Ethereum Sepolia testnet | 11155111 | `0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80` | 12419355 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| OP Sepolia testnet | 11155420 | `0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80` | 53261611 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
+| Base Sepolia testnet | 84532 | `0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80` | 77019497 | `0x5da2894fc5260832330305f50f948401b3c904d8` |
 
 Each home keeps its set of chains. The chains a home is made on are chosen when the home is made (the first-run wizard's
 Network step, Ethereum mainnet / OP Mainnet / Base or Custom, or the Test mode switch that makes it on the three test

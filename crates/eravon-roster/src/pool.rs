@@ -218,11 +218,19 @@ pub fn pool_candidate(
     now: u64,
     block: u64,
 ) -> Result<PoolCandidate, PoolRefusal> {
-    mark::mark(mark::FEATURE);
-    let code_hash = standard_code_hash();
-    let Some((c, addr)) = adapter::pointer(pointer) else {
-        return Err(PoolRefusal::Pointer);
+    let (g, addr) = seated(logs, chain, pointer)?;
+    let cov = match g.current_covenant() {
+        Some(c) => &c.covenant,
+        None => return Err(PoolRefusal::NoGuildTerms),
     };
+    if !terms_digest_ok(cov.sha256.as_str(), guild_terms_text) {
+        return Err(PoolRefusal::TermsDigest);
+    }
+    under(book, chain, addr, cov, standard_code_hash(), token, parties, now, block)
+}
+
+fn seated<'a>(logs: &Logs, chain: u64, pointer: &'a str) -> Result<(Guild, &'a str), PoolRefusal> {
+    let (c, addr) = adapter::pointer(pointer).ok_or(PoolRefusal::Pointer)?;
     if c != chain {
         return Err(PoolRefusal::Pointer);
     }
@@ -230,15 +238,47 @@ pub fn pool_candidate(
     if g.roster.judges.is_empty() {
         return Err(PoolRefusal::RosterEmpty);
     }
+    Ok((g, addr))
+}
 
-    let cov = match g.current_covenant() {
-        Some(c) => &c.covenant,
-        None => return Err(PoolRefusal::NoGuildTerms),
-    };
-    let declared = cov.sha256.as_str();
-    if !terms_digest_ok(declared, guild_terms_text) {
+pub struct Signed<'a> {
+    pub code_hash: &'a str,
+    pub covenant: &'a str,
+    pub quote_hash: &'a [u8; 32],
+}
+
+fn covenant_signed(logs: &Logs, g: &Guild, chain: u64, token: &str, s: &Signed<'_>) -> Result<adapter::Covenant, PoolRefusal> {
+    let mut held: Vec<(u64, u64, adapter::Covenant)> = Vec::new();
+    for at in g.trail.iter().chain([&g.guild]) {
+        for p in adapter::pubs(logs, at) {
+            if let Ok(adapter::Doc::Covenant(c)) = adapter::decode(p)
+                && c.guild.eq_ignore_ascii_case(at)
+                && c.chain_id == chain
+                && c.sha256.eq_ignore_ascii_case(s.covenant)
+            {
+                held.push((p.block_number, p.log_index, c));
+            }
+        }
+    }
+    if held.is_empty() {
         return Err(PoolRefusal::TermsDigest);
     }
+    held.sort_by_key(|(block, index, _)| (*block, *index));
+    let quoted = |c: &adapter::Covenant| c.quotes.as_ref().and_then(|q| quote_of(q, chain, s.code_hash, token)).and_then(|q| q.as_str()).and_then(|q| k1::hexform::decode_digits(q.strip_prefix("0x")?.as_bytes()));
+    held.into_iter().rev().map(|(_, _, c)| c).find(|c| quoted(c).is_some_and(|q| k1::hash::keccak256(&q) == *s.quote_hash)).ok_or(PoolRefusal::NoQuote)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pool_signed(logs: &Logs, book: &dyn PanelBook, chain: u64, pointer: &str, s: &Signed<'_>, token: &str, parties: &[String], now: u64, block: u64) -> Result<PoolCandidate, PoolRefusal> {
+    mark::mark(mark::FEATURE);
+    let (g, addr) = seated(logs, chain, pointer)?;
+    let cov = covenant_signed(logs, &g, chain, token, s)?;
+    under(book, chain, addr, &cov, s.code_hash, token, parties, now, block)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn under(book: &dyn PanelBook, chain: u64, addr: &str, cov: &adapter::Covenant, code_hash: &str, token: &str, parties: &[String], now: u64, block: u64) -> Result<PoolCandidate, PoolRefusal> {
+    let declared = cov.sha256.as_str();
 
     let quotes = cov.quotes.as_ref().ok_or(PoolRefusal::NoQuote)?;
     let quote = match quote_of(quotes, chain, code_hash, token).ok_or(PoolRefusal::NoQuote)?.as_str() {
@@ -278,6 +318,42 @@ mod tests {
     }
     fn w(n: u8) -> String {
         format!("0x{}", format!("{n:02x}").repeat(32))
+    }
+
+    #[test]
+    fn an_order_signed_before_the_standard_moved_finds_the_covenant_it_named() {
+        use eravon_literals::constants as k7;
+        let guild = a(0xa1);
+        let token = a(0x07);
+        let (was, now) = (k7::FIRST_MAINNET.proxy_code_hash.to_ascii_lowercase(), standard_code_hash().to_ascii_lowercase());
+        let published = |block: u64, doc: String| {
+            let document = doc.into_bytes();
+            adapter::Publication { emitter: guild.clone(), block_number: block, log_index: 0, word: k1::hash::hex_encode(&k1::hash::keccak256(&document)), document }
+        };
+        let covenant = |v: u64, hash: &str, quote: &str| {
+            let key = &adapter::quote_keys_standard(1, hash, &token)[0];
+            format!(r#"{{"chainId":1,"guild":"{guild}","issued":179000000{v},"kind":"galeed.guildamanah/1","quotes":{{"{key}":"{quote}"}},"text_md":"covenant {}","version":{v}}}"#, if hash == was { "old" } else { "new" })
+        };
+        let logs = Logs {
+            publications: vec![
+                published(8, format!(r#"{{"chainId":1,"guild":"{guild}","issued":1790000000,"judges":[{{"addr":"{}"}}],"kind":"galeed.roster/1"}}"#, a(0xb1))),
+                published(9, covenant(1, &was, "0x0a")),
+                published(10, covenant(2, &was, "0x0b")),
+                published(11, covenant(3, &now, "0x0c")),
+            ],
+            ..Logs::default()
+        };
+        let g = adapter::guild_of(&logs, 1, &guild).expect("a guild");
+        let sha = |t: &str| k1::hash::hex_encode(&k1::hash::sha256(t.as_bytes()));
+        let find = |hash: &str, text: &str, quote: &[u8]| {
+            let (covenant, quote_hash) = (sha(text), k1::hash::keccak256(quote));
+            covenant_signed(&logs, &g, 1, &token, &Signed { code_hash: hash, covenant: &covenant, quote_hash: &quote_hash }).map(|c| c.version)
+        };
+        assert_eq!(g.current_covenant().map(|c| c.covenant.version), Some(3), "the guild has engaged under the new contract since");
+        assert_eq!(find(&was, "covenant old", &[0x0b]), Ok(2), "victim: a buyer who paid before the guild moved, whose order can never be opened");
+        assert_eq!(find(&was, "covenant old", &[0x0a]), Ok(1), "an earlier price under the same text is found by its own quote");
+        assert_eq!(find(&was, "covenant old", &[0x0d]), Err(PoolRefusal::NoQuote), "a price the guild never quoted");
+        assert_eq!(find(&was, "another", &[0x0b]), Err(PoolRefusal::TermsDigest), "a covenant the guild never published");
     }
 
     #[test]

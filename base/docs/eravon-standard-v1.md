@@ -41,8 +41,11 @@ the caller with the same bytes. A fifth, `EravonBoard`, is the broadcast
 board on which sellers post their listings and settlement offers (§7b): no
 storage, no constructor argument, no owner, no pause, one per chain,
 deployed by whoever first needs it through the same deployer under the salt
-`keccak256("eravon/1/board")`, and designated by code, a client reading only
-a board whose `extcodehash` is `boardCodeHash`; it is independent of the
+`keccak256("eravon/1/board")`, and designated by its address, a client
+reading only the board at the address that salt gives the board's initcode
+(`board` in CODEHASH.md), whose `extcodehash` is `boardCodeHash`, an account
+elsewhere that carries the board's code having emitted from its constructor
+whatever logs its deployer chose (§7b); it is independent of the
 GALEED registry, which carries judges' and guilds' documents and nothing of
 ERAVON's. The logic itself holds no money: a seller's deposit is an ERC-20
 allowance the order's `sellerFund` grants the logic on the settlement token,
@@ -102,12 +105,58 @@ behind the initcode's prefix proves its own address, never the order's; it
 is no instance for any reader, the deposit pull refusing it (`NotInstance`,
 §7a), the stage read refusing it (§4a), no venue declaration carrying its
 code hash and no client computing its address, and it holds only what was
-sent to it. A reader therefore reads an instance's events from the
-instance's address, the one its order derives here and whose code hash is
-`proxyCodeHash`, never by `caseId` alone: any contract emits events of the
-same form. One instance holds one case; `seatOf` reverts `UnknownSeat` for
-every other `caseId` and for a seat ordinal the case never opened, a guild
-case's seat 0 before its draw (§7) included.
+sent to it. An account can also carry the proxy's own code over storage no
+order wrote: a constructor writes any storage and emits any log and then
+returns the proxy's runtime, and the account's code hash is `proxyCodeHash`.
+Such an account proves no address: `init` and `cancel` refuse it
+(`WrongAddress`, or `AlreadyInitialized` where its words hold a phase, or
+`Reentered` or a panic where they hold the lock or a phase the code does not
+know), so the deposit pull is never reached from it; the stage read refuses
+it (§4a); and every seat face refuses it, each proving before it answers
+that `address(this)` is the address this section derives from the `caseId`
+the call names (`UnknownSeat` otherwise on `seatOf`, `outcomeOf`,
+`advanceOf`, `accept`, `rule` and `resign` alike, or a panic where its words
+hold a phase the code does not know, and on the last three `Reentered` where
+they hold the lock), so that a desk that recognises a deployment by
+`proxyCodeHash` alone (`galeed.venue/1` §1) is answered a seat only by an
+instance. What remains to such an account is its own storage and the money
+sent to it: `commit`, `advance`, `redraw`, the parties' doors, `sweep`,
+`withdraw` and `setPayout` run over its words, move its balance and, at a
+dispute its `buyerKey` sends or signs, the allowance that key granted the
+account, and emit their logs, and `stage()`, `status()`, `feeQuoted()`,
+`accountOf` and
+`owed` answer whatever its words hold, the seat faces and the stage read
+alone proving the address. A reader therefore reads an instance's events and
+views from the instance's address, the one its order derives here and whose
+code hash is `proxyCodeHash`, never by `caseId` alone and never by the code
+hash alone: any contract emits events of the same form, and an account of
+the proxy's code emits them from its constructor and, over its own words,
+from any later call. A reader that holds no order derives the address from
+the event: the `caseId` an `Opened` carries is the salt, so such a reader
+takes an account's logs, and reads its views, only where the account's code
+hash is `proxyCodeHash` and its address is the one this section derives from
+the `caseId` of an `Opened` it emitted (`eravon.link/1` §10), and a desk
+reads `accountOf` and every other view of an account only where the account
+proved its address: it answered `seatOf` for a `caseId`, or its address is
+the one this section derives from the `caseId` of its `Opened` (a guild case
+answers no seat before its first draw, §7). Every proof of this section
+rests on the 160-bit address: one collision between an order's address and
+an address a party can place other code at, or holds the key of, gives that
+party an account no proof here tells from the order's instance, or that
+instance itself under a token allowance the party gave from its address
+beforehand, and with it the money that enters that one instance, the
+seller's deposit included; the contracts set no mechanism against it. Such
+an address serves one order as its instance, once on each chain where both
+parties consent, and, where the party wrote its words, as the stage at
+`prev` of any number of orders of the pair of keys those words name, whose
+series judge it then chooses. One collision is about 2^81 steps of search,
+and n collisions about √n times that; the audit seats' estimate, unmeasured
+and good to about one order of magnitude, puts one collision between 10^7
+and 10^8 US dollars on purpose-built chips, their development included
+(`docs/eravon-standard-v1-audit.md`, 2026-12-25). One instance holds
+one case; `seatOf` reverts `UnknownSeat` for every other `caseId`, for a
+seat ordinal the case never opened, a guild case's seat 0 before its draw
+(§7) included, and on an account that is not the address `caseId` derives.
 
 A judgment or resignation on a seat names it as `galeed/1` §6.3 has it:
 `subjectRef = {kind: "evm", chainId, contract: instance, codeHash:
@@ -700,7 +749,17 @@ names no router, the seat opens for the `judge` the instance at the order's
 `prev` answers through `stage()` (the series judge, §4a) where `prev` is
 nonzero and an instance, that judge is nonzero, is in the pool and no seat
 of this case has held or offered it, so that the stages of one sale come
-before the judge who last heard one while the guild keeps it on the panel;
+before the judge who last heard one while the guild keeps it on the panel
+(`prev` is the order's word, written by the buyer, and no part of the
+seller's offer: under `buyerMayOpen` a buyer that names as `prev` any
+earlier case of the same two keys that ended leaving it no share, §4a, seats
+first the series judge that case's `stage()` answers (none where it lapsed,
+or where its last seat was never accepted or its judge resigned, and no
+stage before handed one on), where the pool still holds it; a seller's
+client
+takes an order whose nonzero `prev` no series of its listing accounts for as
+no stage of a series, `eravon.link/1` §10, and such a case returns the money
+to the buyer by T1's end at the latest, `eravon.terms/1` §8);
 otherwise for
 
     i = uint256(keccak256(caseId ‖ blockhash(drawBlock) ‖ be64(seat))) mod n
@@ -921,8 +980,15 @@ no storage, no owner, no check on the bytes. A seller posts its listing
 (`eravon.link/1` §2) under the key `termsHash` and its settlement offer
 (`eravon.link/1` §8) under the key `caseId`, the listing from `sellerKey`
 (`eravon.link/1` §2.7) and the settlement offer from `sellerKey` or any
-address it likes; a reader takes `Posted` only from an account whose code
-hash is `boardCodeHash` (CODEHASH.md), finds a document by the `key` or the
+address it likes; a reader takes `Posted` as a record of who posted and
+where (`eravon.link/1` §6) only from the board, the account at the `board`
+address CODEHASH.md lists (the public deployer's CREATE2 address of the
+board's initcode under the salt `keccak256("eravon/1/board")`, whose code
+hash is `boardCodeHash`): an account elsewhere that carries the board's code
+emitted from its constructor whatever logs its deployer chose, any `poster`
+among them, and a `Posted` of its own shows no more than that the bytes were
+on the chain at that transaction (`eravon.dossier/1` §5.1). The reader finds
+a document by the `key` or the
 `hash` topic, and authenticates it by its content and the signatures it
 carries (`eravon.link/1` §2.5, §8.3) whoever posted it, a listing's place
 and whether a buyer pays under it coming from its seller's own posting alone
@@ -1113,7 +1179,8 @@ a disputed seat past T3 `lapsed`, the share `lapseDefault` names and the
 rest; and, where nothing is due on the seat or the seat is out of flight,
 the seat's present state with every amount zero. Both views revert
 `UnknownSeat` for every pair `seatOf` refuses (another `caseId`, an ordinal
-never opened, a guild case's seat 0 before its draw), as `galeed.venue/1`
+never opened, a guild case's seat 0 before its draw, an account that is not
+the address `caseId` derives, §1), as `galeed.venue/1`
 §2.12 asks. What else a ruling or an advance moves lies outside the
 `Outcome` (`galeed.venue/1` §2.12): the deposit's return, the buyer's fee
 returned and the strays, each going back to whoever put it in or being a
@@ -1284,10 +1351,13 @@ on the logic, and never on an instance:
 
 on the board, `Posted` (§7b), and on the panel book, `Engaged` (§7). A
 reader checks the emitter of the logic's four against the logic's address
-and of `Posted` against the board's code hash, not against `proxyCodeHash`;
-it reads an instance's events from the instance's address alone, the one its
-order derives under §1 and whose code hash is `proxyCodeHash`, never by
-`caseId` across emitters (§1).
+and of `Posted` against the board's address (§7b), not against
+`proxyCodeHash`; it reads an instance's events and views from the
+instance's address alone, the one its order derives under §1, or, holding no
+order, the one §1
+derives from the `caseId` of the `Opened` the account emitted, and whose
+code hash is `proxyCodeHash`, never by `caseId` across emitters and never by
+the code hash alone (§1).
 
 The desk reads none of them. `Closed` reports the four sums §8 names.
 `Swept(who, token, amount)` is emitted by every push that delivered
@@ -1335,7 +1405,8 @@ no party's current key, nor, for `sweep`, from a seated judge's),
 accepted, or no seat), `WindowClosed`, `ZeroManifest`, `Underfunded` and
 `TransferFailed` on a dispute whose fee pull falls short or fails, `BpsOver`
 and `SettleExpired` on `settle`. On the judge's calls, decided in this
-order: `UnknownSeat` (another `caseId`, or an ordinal never opened),
+order: `UnknownSeat` (another `caseId`, an ordinal never opened, or an
+account that is not the address `caseId` derives, §1),
 `NotDirect`, `NotOpen` (the seat's state admits no such act),
 `WindowClosed`, `RungOutOfRange`, `ExtraNotEmpty`, `EntryMismatch`. On
 `commit`, `NotOpen` (another `caseId`, or a case not Funded, Claimed or
@@ -1534,7 +1605,7 @@ same book where the table's panel values are unchanged, a new one where they
 are not), a new allowance by every seller's `sellerFund` and a new bond by
 every funder that is not the seller's own key. Every deployable contract's
 runtime code stays under EIP-170's 24576 bytes; `forge build --sizes` is the
-measure (this generation's runtime sizes: the logic 24,308 bytes, the
+measure (this generation's runtime sizes: the logic 24,443 bytes, the
 verifier 12,906, the panel book 1,801, the board 241), and forge 1.8.3 is
 the toolchain every measure is taken under. Old instances run out under the
 old code. The seller's domain names the logic as `verifyingContract`, so its

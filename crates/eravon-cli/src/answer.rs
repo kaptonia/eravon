@@ -22,6 +22,12 @@ pub fn refuse_with(e: &Fault, members: Vec<(&'static str, Out)>) -> Out {
 
 pub const E_SOME_UNDONE: &str = "E_SOME_UNDONE";
 
+pub fn one_name<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let mut names = names.into_iter();
+    let first = names.next().unwrap_or(E_SOME_UNDONE);
+    if names.all(|n| n == first) { first } else { E_SOME_UNDONE }.to_string()
+}
+
 pub fn undone(layer: &'static str, undone: &[(String, String, String)], members: Vec<(&'static str, Out)>) -> Out {
     let one = undone.first().map(|(_, token, _)| token.clone()).filter(|t| undone.iter().all(|(_, x, _)| x == t));
     let stop = match (undone, one) {

@@ -41,7 +41,7 @@ pub fn delivery(state: &str, why: &str, seat: &str) -> Option<Said> {
     let role = seat_word(seat);
     let failed = |cause: String, settings: bool| said(crate::fill!(Key::MsgFailed; cause), true, true, settings);
     match state {
-        "delivered" | "received" | "sending" | "" => None,
+        "delivered" | "received" | "sending" | "waiting" | "" => None,
         "none" => said(format!("{role}{}", t(Key::MsgDNoneResend)), false, true, false),
         "off" | "closed" => said(format!("{role}{}", t(Key::MsgStateClosed)), false, false, false),
         "stopped" => said(t(Key::MsgJudgeSwap), false, false, false),
@@ -138,6 +138,9 @@ pub fn agent_rows(args: &[(String, String)], about: &[(String, String)], judge: 
         }
     };
     rows.push((t(Key::MsgAgentTo), to, false));
+    if arg("hidden").as_deref() == Some("true") {
+        rows.push((t(Key::PlCands), t(Key::HideMark), false));
+    }
     let body = [arg("text"), arg("file")].into_iter().flatten().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n");
     if !body.is_empty() {
         rows.push((t(Key::DataContent), body, false));

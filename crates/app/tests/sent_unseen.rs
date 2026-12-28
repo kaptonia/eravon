@@ -49,7 +49,7 @@ fn a_payment_no_node_took_is_listed_as_not_sent_and_never_as_waiting() {
     assert_eq!((first.hash.as_str(), eravon_vault::kept::of(&kept)), (hash.as_str(), known), "reading it writes nothing");
     a.set(Scene { chain: Some(31_337), pending: Some(1), holds: true, ..Scene::default() });
     b.set(Scene { chain: Some(31_337), pending: Some(0), ..Scene::default() });
-    let next = |ours: &[(u64, String)]| eravon_chain::sending::next_nonce(&w.t, &w.table, &h.address, ours).expect("a nonce").0;
+    let next = |ours: &[(u64, String)]| eravon_chain::sending::next_nonce(&w.t, &w.table, &h.address, ours).expect("a nonce");
     let flying = underway::flying(31_337, &h.address);
     assert_eq!((flying.clone(), next(&flying), next(&[])), (vec![(0, hash.clone())], 1, 0), "victim: a person whose payment, cut off on its way and held by one node only, is replaced by the next one they make");
     on(|| Scene { refuse: true, ..Scene::default() });
@@ -95,7 +95,7 @@ fn a_payment_no_node_took_is_listed_as_not_sent_and_never_as_waiting() {
     assert!(asked.is_err_and(|e| e.detail().contains("E_VAULT_LOCKED")), "victim: a party whose evidence is on its way, sent a second time because the first could not be read");
     let call = eravon_standard::call::Call { to: TO.into(), data: Vec::new() };
     let o = eravon_cli::send::Opts { wait: Some(0), ..Default::default() };
-    assert!(eravon_cli::send::direct(&|| Ok(secret), &o, &w, &h.address, &call, "8").is_err(), "locked: refused");
+    assert!(eravon_cli::send::direct(&|| Ok(secret), &o, &w, eravon_cli::send::Sender { data: h.data_s(), who: &h.address }, &call, "8").is_err(), "locked: refused");
     assert_eq!((on_disk().len(), a.broadcasts() + b.broadcasts()), (was.len() + 1, sent), "nothing handed over; only the chain of the refused one is written");
     assert!(was.iter().all(|f| on_disk().contains(f)), "nothing that was there is changed or taken away");
     app::keybox::unlock(PIN).expect("open again");
@@ -111,7 +111,7 @@ fn every_road_that_moves_money_from_the_wallet_names_what_it_sends() {
         let at = f.expect("a file").path();
         let text = std::fs::read_to_string(&at).unwrap_or_default();
         for l in text.split("\n#[cfg(test)]\nmod tests").next().unwrap_or_default().lines() {
-            if ["deliver_key(", "direct_ours(", "direct_noted("].iter().any(|c| l.contains(&format!("eravon_cli::send::{c}"))) && !l.contains("self.o") {
+            if ["deliver_key(", "direct(", "direct_noted("].iter().any(|c| l.contains(&format!("eravon_cli::send::{c}"))) && !l.contains("self.o") {
                 roads += 1;
                 assert!(l.contains("named(k, "), "victim: a payment cut off that wallet-tx never lists: {}: {l}", at.display());
             }

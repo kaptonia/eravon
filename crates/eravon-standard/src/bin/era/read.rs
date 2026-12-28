@@ -47,7 +47,7 @@ pub(super) fn read(f: &Flags) -> Result<Out, Misuse> {
         let inst = f.one("--instance").unwrap_or(&logic).to_string();
         let out = match what.as_str() {
             "code" => {
-                let r = a1::chain::code_matches(&w, &t, &inst, &logic)?;
+                let r = a1::chain::code_declared(&w, &t, &inst, &logic)?;
                 vec![
                     ("agreement", Out::S(r.agreement.to_string())),
                     ("matches", Out::B(r.value)),
@@ -97,7 +97,7 @@ pub(super) fn read(f: &Flags) -> Result<Out, Misuse> {
             "check" => {
                 let o = read_order(&flag(f, "--order")?)?;
                 let quote = order::bytes_of("报价", &flag(f, "--quote")?)?;
-                let r = a1::chain::verifier_check(&w, &t, &o, &quote)?;
+                let r = a1::chain::verifier_check(&w, &t, &logic, &o, &quote)?;
                 let c = &r.value;
                 vec![
                     ("agreement", Out::S(r.agreement.to_string())),

@@ -224,6 +224,8 @@ fn an_order_send_in_flight_is_judged_held_lost_or_void_and_a_send_over_a_nonce_g
     assert_eq!((a.broadcasts(), b.broadcasts()), (0, 0));
     assert_eq!(pending(&h, "passed"), None);
 
+    a_road_that_only_names_the_home_knows_the_orders_send_in_flight(&h);
+
     let (a, b, c) = (node(), node(), node());
     a.set(Scene { chain: Some(1), latest: 5, pending: Some(6), holds: true, ..Scene::default() });
     for n in [&b, &c] {
@@ -233,6 +235,41 @@ fn an_order_send_in_flight_is_judged_held_lost_or_void_and_a_send_over_a_nonce_g
     let nonce = r.text.split("\"nonce\":").nth(1).and_then(|x| x.split([',', '}']).next()).and_then(|x| x.trim().parse::<u64>().ok());
     assert_eq!(nonce, Some(6), "victim: a seller whose own order send at 5 sits in one node's pool and whose next send takes 5 and pushes it out: {} {}", r.text, r.err);
     an_order_another_program_is_working_on(&h);
+    an_order_one_node_alone_refuses_ahead_is_not_held_as_refused(&h);
+    a_send_one_node_alone_says_was_reverted_stays_the_orders_own_and_the_home_says_its_result_is_unknown(&h);
+}
+
+fn slots(n: &Node) -> Vec<u64> {
+    n.raws.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|raw| eravon_chain::nonce::Own::of_raw(raw).expect("signed").nonce).collect()
+}
+
+fn a_road_that_only_names_the_home_knows_the_orders_send_in_flight(h: &Home) {
+    laid(h, "flying", &buyer(0xcb));
+    let (a, b) = (node(), node());
+    let set = || {
+        for (n, counted) in [(&a, 6), (&b, 5)] {
+            n.set(Scene { chain: Some(1), latest: 5, pending: Some(counted), refuse: true, refused_with: Some("server busy".into()), ..Scene::default() });
+        }
+    };
+    set();
+    let r = with(h, "seller-wallet-wrap", &a, &b, &["--amount", "1000", "--wait", "0"]);
+    assert_eq!(slots(&a), [6], "victim: a seller whose case, sent at 5 and in one node's pool, is pushed out by ETH they wrap next: {} {}", r.text, r.err);
+
+    set();
+    let r = run(h, "seller-direct-resend", &["--chain", "1", "--endpoint", &a.url, "--endpoint", &b.url, "--tx", &a.hash(0), "--wait", "0"]);
+    assert_eq!((r.get("downToken") == "E_NONCE_GAP", slots(&a)), (false, vec![6, 6]), "victim: a seller told that 5 is empty, and to send anything to fill it, while their own case is in it: {} {}", r.text, r.err);
+
+    let nodes = format!("{} {}", a.url, b.url);
+    let r = run(h, "seller-settings-endpoints", &["--chain", "1", "--nodes", &nodes]);
+    assert_eq!(r.code, 0, "{} {}", r.text, r.err);
+    eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+    let s = eravon_vault::session::Session::borrowed(h.data_s()).expect("open");
+    let key = s.key_for(&h.address).expect("the key");
+    let last = a.hash(1);
+    let d = eravon_cli::deskops::direct::find(&h.address, &key, &last).expect("the wrap on its way");
+    set();
+    let said = app::house::queue::direct_resend(h.data_s(), &h.address, &key, &d);
+    assert_eq!(slots(&a), [6, 6, 6], "the same from the window's list of sends: {said:?}");
 }
 
 fn an_order_another_program_is_working_on(h: &Home) {
@@ -252,7 +289,7 @@ fn an_order_another_program_is_working_on(h: &Home) {
     let r = deploy(h, "busy", &a, &b);
     assert!(a.broadcasts() + b.broadcasts() > 0, "victim: a seller whose program was cut off and who then waits ten minutes: {} {}", r.text, r.err);
 
-    let items = |chain: u64| eravon_cli::deskops::relist::Item { id: "p".into(), chain, group: "p".into(), name: "p".into(), version: 1, reasons: vec!["payout".into()], state: eravon_cli::deskops::relist::State::Ready, fees_old: Vec::new(), fees_new: Vec::new(), auto: true, stage: None, done_at: None, fault: None };
+    let items = |chain: u64| eravon_cli::deskops::relist::Item { id: "p".into(), chain, group: "p".into(), name: "p".into(), version: 1, reasons: vec!["payout".into()], state: eravon_cli::deskops::relist::State::Ready, fees_old: Vec::new(), fees_new: Vec::new(), auto: true, stage: None, done_at: None, fault: None, take_down_failed: false };
     let (here, there) = (items(1), items(10));
     let clear: Vec<u64> = eravon_cli::deskops::relist::clear_of_orders(h.data_s(), &h.address, vec![&here, &there]).iter().map(|i| i.chain).collect();
     assert_eq!(clear, vec![10], "victim: a seller whose case being opened is pushed out by a product posted at its nonce");
@@ -264,4 +301,87 @@ fn an_order_another_program_is_working_on(h: &Home) {
     }
     let r = deploy(h, "claimed", &a, &b);
     assert!(r.text.contains("\"landed\":{") && r.text.contains(H0), "victim: a seller whose program was cut off after sending and who is never told what became of it: {} {}", r.text, r.err);
+}
+
+fn an_order_one_node_alone_refuses_ahead_is_not_held_as_refused(h: &Home) {
+    let logic = eravon_literals::constants::STANDARD_TABLE.logic.to_ascii_lowercase();
+    let word = |n: u64| common::ok(&format!("\"0x{n:064x}\""));
+    let behind = || {
+        let n = node();
+        n.set(Scene {
+            chain: Some(1),
+            call: Some("0".repeat(64)),
+            logs: Some("[]".into()),
+            said: vec![("\"0x70a08231".into(), word(1_000)), (format!("eth_getCode\",\"params\":[\"{logic}"), common::error(200, "{\"code\":-32000,\"message\":\"missing trie node\"}"))],
+            ..Scene::default()
+        });
+        n
+    };
+    let (a, b) = (behind(), behind());
+    for (id, who, urls, held) in [("one-no", 0xd3, vec![a.url.as_str(), "http://127.0.0.1:9"], "awaiting"), ("two-no", 0xd4, vec![a.url.as_str(), b.url.as_str()], "blocked"), ("only-no", 0xd5, vec![a.url.as_str()], "blocked")] {
+        paste(h, id, &buyer(who));
+        kept(h, id, |o| o.verdict = "RECEIPT_BOUND".into());
+        let mut args = vec!["--chain", "1", "--id", id];
+        for u in &urls {
+            args.extend(["--endpoint", u]);
+        }
+        let r = run(h, "seller-watch", &args);
+        let now = eravon_watch::order::load(h.data_s(), &h.address, id).expect("the order").state.word();
+        assert_eq!(now, held, "{id}; victim: a seller whose paid order is marked as failing its check, when one node was behind and the other did not answer: {} {}", r.text, r.err);
+        assert_eq!(r.text.contains("\"downToken\":\"E_CHAIN_TRANSPORT\""), id == "one-no", "{id}: {}", r.text);
+    }
+}
+
+fn a_send_one_node_alone_says_was_reverted_stays_the_orders_own_and_the_home_says_its_result_is_unknown(h: &Home) {
+    let rolled = || {
+        let n = node();
+        n.set(Scene {
+            chain: Some(1),
+            call: Some("0".repeat(64)),
+            logs: Some("[]".into()),
+            latest: 6,
+            pending: Some(6),
+            receipt: Some(format!("{{\"blockNumber\":\"0x9\",\"gasUsed\":\"0x5208\",\"status\":\"0x0\",\"transactionHash\":\"{H0}\",\"logs\":[]}}")),
+            ..Scene::default()
+        });
+        n
+    };
+    let (a, b) = (rolled(), rolled());
+    let down = "http://127.0.0.1:9";
+    for (id, who, urls, stays) in [("one-back", 0xe1, vec![a.url.as_str(), down], true), ("two-back", 0xe2, vec![a.url.as_str(), b.url.as_str()], false), ("only-back", 0xe3, vec![a.url.as_str()], false)] {
+        laid(h, id, &buyer(who));
+        let before = a.broadcasts() + b.broadcasts();
+        let mut args = vec!["--chain", "1", "--id", id, "--send", "true", "--wait", "0"];
+        for u in &urls {
+            args.extend(["--endpoint", u]);
+        }
+        let r = run(h, "seller-watch", &args);
+        let now = pending(h, id);
+        assert_eq!(now == Some((H0.to_string(), 5)), stays, "{id}; victim: a seller whose case on its way is taken for a failed one on the word of one node, and pays to open it again: {now:?} {} {}", r.text, r.err);
+        if stays {
+            assert_eq!((r.code, r.get("downToken"), a.broadcasts() + b.broadcasts()), (3, "E_V_UNCONFIRMED".to_string(), before), "{id}: {} {}", r.text, r.err);
+        }
+    }
+
+    kept(h, "one-back", |o| {
+        o.clear_pending();
+        o.deploy_tx = H0.into();
+    });
+    eravon_vault::store::change_home(h.data_s(), &h.address, |s| {
+        if let Some(c) = s.chain_mut(1) {
+            c.log_indexes.clear();
+            c.log_indexes_seeded.clear();
+        }
+    })
+    .expect("no log index here");
+    let shown = |nodes: &[&str]| {
+        let nodes: Vec<String> = nodes.iter().map(|n| n.to_string()).collect();
+        eravon_vault::store::write_endpoints(h.data_s(), &h.address, &nodes).expect("the nodes");
+        let home = app::house::home::Home::open_on(h.data_s(), &h.address, 1);
+        let all = home.activity.expect("the activity is read");
+        all.iter().filter(|x| x.tx == H0).map(|x| (x.unread.as_ref().map(|u| u.0.clone()), app::house::shown::home::act_phone_line(app::house::i18n::Lang::Zh, x), app::house::shown::home::act_line(app::house::i18n::Lang::En, x))).collect::<Vec<_>>()
+    };
+    let unknown = shown(&[&a.url, down]);
+    assert!(matches!(unknown.as_slice(), [(Some(n), zh, en)] if n == "E_V_UNCONFIRMED" && zh.contains("交易已发送,结果未知") && en.contains("the result is unknown")), "victim: a seller whose list says the contract went up, or could not be read, when one node alone says it failed: {unknown:?}");
+    assert!(matches!(shown(&[&a.url, &b.url]).as_slice(), [(None, ..)]), "two nodes that say it: listed as before");
 }

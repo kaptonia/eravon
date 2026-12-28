@@ -2,7 +2,7 @@ use crate::fault::{Fault, Known};
 use eravon_seal::keybox as vault;
 
 pub use vault::{
-    begin_lock, below_floor, floor, member, params, pin_digits_only, pin_trouble, set_light_kdf, Held, LocalKey, NewBook, PinFor, PinTrouble, Plain, PrimaryKind, State, BIND_DOMAIN, IV_LEN, LOCAL_INFO, MEMBER_INFO, NAMES_INFO, NEXT, PIN_LEN, PROBE_KDF, SHAPE, SHAPE_V1, SHAPE_V2,
+    begin_lock, below_floor, floor, lock_waits, member, params, pin_digits_only, pin_trouble, set_light_kdf, Held, LocalKey, NewBook, PinFor, PinTrouble, Plain, PrimaryKind, State, BIND_DOMAIN, IV_LEN, LOCAL_INFO, MEMBER_INFO, NAMES_INFO, NEXT, PIN_LEN, PROBE_KDF, SHAPE, SHAPE_V1, SHAPE_V2,
     WRONG_LIMIT,
 };
 
@@ -52,6 +52,14 @@ pub fn set_pin(pin: &str) -> Result<(), Fault> {
 pub fn lock() {
     vault::lock();
     crate::kept::let_go();
+}
+
+pub fn finish_lock() -> bool {
+    let done = vault::finish_lock();
+    if done {
+        crate::kept::let_go();
+    }
+    done
 }
 
 pub fn unlock(pin: &str) -> Result<(), Fault> {

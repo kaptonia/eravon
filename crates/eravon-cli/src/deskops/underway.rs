@@ -1,4 +1,5 @@
 use crate::fault::{Fault, R};
+use eravon_standard as a1;
 use eravon::json::Value;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,12 @@ pub struct Row {
 impl Row {
     fn same_send(&self, o: &Row) -> bool {
         (self.chain, self.nonce, &self.data, &self.value) == (o.chain, o.nonce, &o.data, &o.value) && self.from == o.from && self.to == o.to
+    }
+
+    pub fn went_to(&self, instance: &str) -> bool {
+        let named = [&self.about.order, &self.about.payee].iter().any(|x| x.eq_ignore_ascii_case(instance));
+        let paid = || self.to.eq_ignore_ascii_case(instance) || a1::call::erc20_transfer(&self.to, instance, &[0; 32]).is_ok_and(|c| self.data.get(..36) == c.data.get(..36));
+        !self.never && (named || self.about.kind.is_empty() && paid())
     }
 
     fn bytes(&self) -> Vec<u8> {

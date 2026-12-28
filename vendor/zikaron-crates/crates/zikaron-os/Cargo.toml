@@ -1,0 +1,7 @@
+[package]
+name = "zikaron-os"
+version = "0.2.5"
+edition = "2024"
+license = "MIT"
+
+[dependencies]

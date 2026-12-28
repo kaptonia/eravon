@@ -27,21 +27,54 @@ impl State {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cover {
-    Short { deposit: U256, token: String, decimals: Option<u64>, fund: String, allowance: U256, balance: U256 },
+    Short { deposit: U256, token: String, decimals: Option<u64>, fund: String, allowance: U256, balance: U256, lacks: Lacks },
     Unread(Why),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lacks {
+    pub vault: bool,
+    pub registration: bool,
+    pub balance: Option<U256>,
+    pub allowance: Option<U256>,
+    pub moved: bool,
+}
+
+impl Lacks {
+    pub fn of(need: &U256, s: &State) -> Lacks {
+        let gap = |have: &U256| (have.cmp_u(need) == std::cmp::Ordering::Less).then(|| need.overflowing_sub(have).0);
+        Lacks { vault: false, registration: !s.bound, balance: gap(&s.balance), allowance: gap(&s.allowance), moved: false }
+    }
+
+    pub fn nothing(&self) -> bool {
+        *self == Lacks::default()
+    }
+
+    pub fn money(&self) -> bool {
+        self.vault || self.balance.is_some() || self.allowance.is_some()
+    }
+
+    pub fn words(&self) -> Vec<&'static str> {
+        [(self.vault, "vault"), (self.registration, "registration"), (self.balance.is_some(), "balance"), (self.allowance.is_some(), "allowance"), (self.moved, "standard")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect()
+    }
 }
 
 pub fn least(fees: &[crate::resolve::Fee]) -> Option<(U256, String, Option<u64>)> {
     fees.iter().filter_map(|f| f.priced.as_ref().ok().map(|q| (q.deposit, f.token.clone(), f.decimals))).min_by(|a, b| a.0.cmp_u(&b.0))
 }
 
-pub fn judged(need: U256, token: String, decimals: Option<u64>, read: Result<Option<State>, Why>) -> Option<Cover> {
-    let short = |fund: String, allowance: U256, balance: U256, available: U256| (available.cmp_u(&need) == std::cmp::Ordering::Less).then(|| Cover::Short { deposit: need, token: token.clone(), decimals, fund, allowance, balance });
-    match read {
-        Err(w) => Some(Cover::Unread(w)),
-        Ok(None) => short(String::new(), U256::ZERO, U256::ZERO, U256::ZERO),
-        Ok(Some(s)) => short(s.fund, s.allowance, s.balance, s.available),
-    }
+pub fn judged(need: U256, token: String, decimals: Option<u64>, read: Result<Option<State>, Why>, former: impl FnOnce(&State) -> bool) -> Option<Cover> {
+    let (lacks, fund, allowance, balance) = match read {
+        Err(w) => return Some(Cover::Unread(w)),
+        Ok(_) if need.is_zero() => return None,
+        Ok(None) => (Lacks { vault: true, ..Lacks::default() }, String::new(), U256::ZERO, U256::ZERO),
+        Ok(Some(s)) => {
+            let lacks = Lacks::of(&need, &s);
+            let moved = (lacks.registration || lacks.allowance.is_some()) && former(&s);
+            (Lacks { moved, ..lacks }, s.fund, s.allowance, s.balance)
+        }
+    };
+    (!lacks.nothing()).then_some(Cover::Short { deposit: need, token, decimals, fund, allowance, balance, lacks })
 }
 
 pub fn cover(c: &crate::goods::Ctx<'_>, sv: &crate::goods::Saved) -> Option<Cover> {
@@ -55,7 +88,7 @@ pub fn cover(c: &crate::goods::Ctx<'_>, sv: &crate::goods::Saved) -> Option<Cove
     } else {
         c.route.as_ref().map_err(Clone::clone).and_then(|(t, table)| state(t, table, eravon_literals::constants::STANDARD_TABLE.logic, c.me, &fund, &token).map(Some))
     };
-    judged(need, token, decimals, read)
+    judged(need, token.clone(), decimals, read, |s| c.route.as_ref().is_ok_and(|(t, table)| on_former(s, &formers(t, table, c.me, &s.fund, &token))))
 }
 
 pub fn need_all(svs: &[&crate::goods::Saved]) -> Option<(U256, String, Option<u64>)> {
@@ -80,7 +113,7 @@ pub fn cover_all(c: &crate::goods::Ctx<'_>, svs: &[&crate::goods::Saved]) -> Opt
     } else {
         c.route.as_ref().map_err(Clone::clone).and_then(|(t, table)| state(t, table, eravon_literals::constants::STANDARD_TABLE.logic, c.me, &fund, &token).map(Some))
     };
-    judged(need, token, decimals, read)
+    judged(need, token.clone(), decimals, read, |s| c.route.as_ref().is_ok_and(|(t, table)| on_former(s, &formers(t, table, c.me, &s.fund, &token))))
 }
 
 pub fn stands(available: &U256, ds: &[U256]) -> usize {
@@ -130,6 +163,27 @@ pub fn state<T: Transport>(t: &T, table: &Table, logic: &str, seller: &str, fund
     Ok(State { fund, bound, balance, allowance, available, agreement })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Former {
+    pub logic: String,
+    pub bound: bool,
+    pub allowance: U256,
+}
+
+pub fn formers<T: Transport>(t: &T, table: &Table, seller: &str, fund: &str, token: &str) -> Vec<Former> {
+    let rows = eravon_literals::constants::past_rows(table.on).iter().filter(|r| r.shape.reads_as_current());
+    rows.filter_map(|r| {
+        let bound = !fund.eq_ignore_ascii_case(seller) && registered(t, table, r.logic, seller, fund)?;
+        let allowance = U256::from_be(&a1::chain::erc20_allowance(t, table, token, fund, r.logic).ok()?.value);
+        (bound || !allowance.is_zero()).then(|| Former { logic: r.logic.to_ascii_lowercase(), bound, allowance })
+    })
+    .collect()
+}
+
+pub fn on_former(s: &State, formers: &[Former]) -> bool {
+    formers.iter().any(|f| f.bound && !s.bound || s.allowance.is_zero() && !f.allowance.is_zero())
+}
+
 pub fn elsewhere(data: &str, seller: &str) -> Option<String> {
     let ways = eravon_payways::ways::read(data, seller).ok()?;
     let fund = ways.fund.to_ascii_lowercase();
@@ -140,6 +194,7 @@ pub fn registered<T: Transport>(t: &T, table: &Table, logic: &str, seller: &str,
     a1::chain::funds(t, table, logic, seller, fund).ok().map(|r| r.value)
 }
 
+pub const E_FORMER_OWED: &str = "E_P7_FORMER_OWED";
 pub const E_GOODS_FUND_SELLER: &str = "E_GOODS_FUND_SELLER";
 
 pub fn setup(logic: &str, token: &str, seller: &str, fund: &str, amount: &U256, allowance: &U256, bound: bool, from: &str) -> Result<Vec<a1::call::Call>, Why> {
@@ -192,8 +247,11 @@ pub fn large_deposit(deposit: &U256, amount: &U256, buyer_may_open: bool) -> Opt
 }
 
 pub fn new_standard(doc_logic: &str) -> Option<Hint> {
-    let now = eravon_literals::constants::STANDARD_TABLE.logic.to_ascii_lowercase();
-    (!doc_logic.eq_ignore_ascii_case(&now)).then_some(Hint::NewStandard { logic: now })
+    (!doc_logic.eq_ignore_ascii_case(eravon_literals::constants::STANDARD_TABLE.logic)).then(moved)
+}
+
+pub fn moved() -> Hint {
+    Hint::NewStandard { logic: eravon_literals::constants::STANDARD_TABLE.logic.to_ascii_lowercase() }
 }
 
 #[cfg(test)]
@@ -211,27 +269,57 @@ mod tests {
     }
 
     fn short(deposit: u64, balance: u64, allowance: u64, fund: &str) -> Option<Cover> {
-        Some(Cover::Short { deposit: U256::from_u64(deposit), token: TOKEN.into(), decimals: Some(6), fund: fund.into(), allowance: U256::from_u64(allowance), balance: U256::from_u64(balance) })
+        let gap = |have: u64| (have < deposit && !fund.is_empty()).then(|| U256::from_u64(deposit - have));
+        let lacks = Lacks { vault: fund.is_empty(), registration: false, balance: gap(balance), allowance: gap(allowance), moved: false };
+        Some(Cover::Short { deposit: U256::from_u64(deposit), token: TOKEN.into(), decimals: Some(6), fund: fund.into(), allowance: U256::from_u64(allowance), balance: U256::from_u64(balance), lacks })
     }
 
     #[test]
     fn the_deposit_read_names_what_is_short_and_never_answers_enough_when_it_could_not_read() {
         let need = U256::from_u64(300);
-        let judge = |read| judged(need, TOKEN.into(), Some(6), read);
+        let judge = |read| judged(need, TOKEN.into(), Some(6), read, |_| false);
         assert_eq!(judge(Ok(Some(held(500, 500)))), None, "enough: nothing is said");
         assert_eq!(judge(Ok(Some(held(300, 300)))), None, "exactly the least deposit is enough");
         assert_eq!(judge(Ok(Some(held(500, 299)))), short(300, 500, 299, FUND), "victim: a seller whose vault approved too little, told only when a buyer's link is refused");
         assert_eq!(judge(Ok(Some(held(299, 500)))), short(300, 299, 500, FUND), "the balance short is named the same way");
         assert_eq!(judge(Ok(None)), short(300, 0, 0, ""), "no deposit vault set: nothing is there");
-        assert_eq!(judged(U256::ZERO, TOKEN.into(), Some(6), Ok(None)), None, "no deposit needed");
+        assert_eq!(judged(U256::ZERO, TOKEN.into(), Some(6), Ok(None), |_| false), None, "no deposit needed");
         assert_eq!(judge(Err(("E_CHAIN_TRANSPORT".into(), "节点不答".into()))), Some(Cover::Unread(("E_CHAIN_TRANSPORT".into(), "节点不答".into()))), "victim: a seller told nothing when the vault could not be read, as if it were enough");
+    }
+
+    #[test]
+    fn what_is_missing_is_named_and_counted_from_what_is_there() {
+        let need = U256::from_u64(300);
+        let lacks = |s: State| match judged(need, TOKEN.into(), Some(6), Ok(Some(s)), |_| false) {
+            Some(Cover::Short { lacks, .. }) => lacks,
+            _ => Lacks::default(),
+        };
+        let only_allowance = lacks(held(2_500, 0));
+        assert_eq!((only_allowance.words(), only_allowance.allowance), (vec!["allowance"], Some(need)), "victim: a seller with USDC and no allowance, who sends in more USDC and still cannot publish");
+        assert_eq!(lacks(held(200, 500)).balance, Some(U256::from_u64(100)), "victim: a seller told the whole deposit is missing when a third of it is");
+        assert_eq!(lacks(held(0, 0)).words(), vec!["balance", "allowance"]);
+        assert_eq!(lacks(State { bound: false, ..held(500, 500) }).words(), vec!["registration"], "victim: a seller whose vault holds enough and whose cases cannot open");
+    }
+
+    #[test]
+    fn a_vault_approved_for_the_last_contract_alone_is_told_the_standard_moved() {
+        let former = |bound: bool, n: u64| Former { logic: LOGIC.into(), bound, allowance: U256::from_u64(n) };
+        let need = U256::from_u64(300);
+        let told = |s: State, f: Vec<Former>| match judged(need, TOKEN.into(), Some(6), Ok(Some(s)), |s| on_former(s, &f)) {
+            Some(Cover::Short { lacks, .. }) => lacks.words(),
+            _ => Vec::new(),
+        };
+        assert_eq!(told(held(500, 0), vec![former(false, 500)]), vec!["allowance", "standard"], "victim: a seller whose vault was approved long ago, told only that an allowance is missing");
+        assert_eq!(told(State { bound: false, ..held(500, 500) }, vec![former(true, 0)]), vec!["registration", "standard"]);
+        assert_eq!(told(held(500, 0), Vec::new()), vec!["allowance"], "a vault never approved is not told of a contract it never used");
+        assert_eq!(told(held(100, 500), vec![former(true, 500)]), vec!["balance"], "approved again already: only the balance is short");
     }
 
     #[test]
     fn each_chain_of_a_product_answers_its_own_deposit() {
         let need = U256::from_u64(300);
-        let on_one = judged(need, TOKEN.into(), Some(6), Ok(Some(held(500, 500))));
-        let on_two = judged(need, TOKEN.into(), Some(6), Ok(Some(held(500, 100))));
+        let on_one = judged(need, TOKEN.into(), Some(6), Ok(Some(held(500, 500))), |_| false);
+        let on_two = judged(need, TOKEN.into(), Some(6), Ok(Some(held(500, 100))), |_| false);
         assert_eq!((on_one, on_two), (None, short(300, 500, 100, FUND)), "victim: a seller of a two-chain product told the other chain's vault is short, or not told this one's");
     }
 

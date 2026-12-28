@@ -1,4 +1,5 @@
 pub mod buyer;
+pub mod ship;
 pub mod fam;
 pub mod speech;
 pub mod words;
@@ -767,13 +768,13 @@ fn vault_out(sh: &Shell) -> Out {
             .iter()
             .map(|row| {
                 Out::O(vec![
-                    ("buyer", addr(row.address(crate::roles::Role::Grantee))),
+                    ("buyer", addr(row.current(crate::roles::Role::Grantee))),
                     ("current", Out::B(now.as_deref() == Some(row.id.as_str()))),
                     ("id", Out::S(row.id.clone())),
                     ("label", Out::S(row.label.clone())),
                     ("name", Out::S(crate::house::notice::applied::id_name(row))),
                     ("primary", Out::B(sh.primary.as_ref().is_some_and(|(p, _)| p.eq_ignore_ascii_case(&row.id)))),
-                    ("seller", addr(row.address(crate::roles::Role::Author))),
+                    ("seller", addr(row.current(crate::roles::Role::Author))),
                 ])
             })
             .collect()
@@ -913,11 +914,15 @@ pub(crate) fn shown_out(sh: &Shell, page: &str) -> Out {
             let open = crate::house::post::page::open_order(sh);
             let case = !open.is_empty() && crate::house::post::case_ref(&sh.desk.data, &sh.desk.addr, sh.desk.seat().store(), &open).is_ok();
             m.push(("chat", Out::O(vec![("case", Out::B(case)), ("muted", Out::B(crate::house::post::page::muted_here(&sh.desk.post, &open))), ("unread", Out::N(crate::house::post::page::unread_here(&sh.desk.post, &open) as u64))])));
+            m.push(("shipSheet", ship::sheet(sh)));
         }
         "paylink" => m.extend(crate::house::shown::pay::shown(sh)),
         "wallet" => m.extend(crate::house::shown::wallet::shown(sh)),
         "queue" => m.extend(crate::house::shown::queue::shown(sh)),
-        "addrbook" => m.extend(crate::house::shown::addrbook::shown(sh)),
+        "addrbook" => {
+            m.extend(crate::house::shown::addrbook::shown(sh));
+            m.push(("ship", ship::book(sh)));
+        }
         "export" => m.extend(crate::house::shown::export::shown(sh)),
         "settings" => {
             m.extend(crate::house::shown::settings::shown(sh));
@@ -951,12 +956,17 @@ pub(crate) fn shown_out(sh: &Shell, page: &str) -> Out {
             m.push(("open", Out::S(crate::house::post::page::open_order(sh))));
             m.push(("line", Out::S(if p.line.is_empty() { "all".into() } else { p.line.clone() })));
             m.push(("lines", ans(&p.lines)));
+            m.push(("shipSheet", ship::sheet(sh)));
+            m.push(("noShip", Out::B(sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.find(&p.instance)).is_some_and(|r| crate::house::post::ship::no_ship(&sh.desk.data, &sh.desk.addr, r)))));
+            m.push(("ended", Out::B(crate::house::post::page::ended_here(sh, &p.instance))));
             m.push(("list", ans(&crate::house::post::page::listed(p))));
             m.push(("status", ans(&p.status)));
             let inbox = p.inbox.clone().map(|r| r.map(|(_, o)| titled(sh, o)));
             m.push(("inbox", ans(&inbox)));
-            m.push(("unsent", p.unsent.as_ref().map_or(Out::Null, |u| Out::S(u.text.clone()))));
-            m.push(("unsentSaid", Out::S(p.unsent_said.clone())));
+            let back = crate::house::post::page::back_on(p, &p.instance, &p.line).map(|(_, u)| u);
+            m.push(("unsent", back.map_or(Out::Null, |u| Out::S(u.text.clone()))));
+            m.push(("unsentHidden", Out::B(back.is_some_and(crate::house::post::page::Outgoing::covered))));
+            m.push(("unsentSaid", Out::S(back.map(|_| p.unsent_said.clone()).unwrap_or_default())));
             m.push(("fetching", p.fetching.as_ref().map_or(Out::Null, |f| Out::S(f.clone()))));
             m.push(("moving", Out::A(eravon_casepost::moving::all().into_iter().map(|(k, v)| Out::O(vec![("done", Out::N(v.done)), ("id", Out::S(k)), ("percent", v.percent().map_or(Out::Null, |n| Out::N(u64::from(n)))), ("total", v.total.map_or(Out::Null, Out::N))])).collect())));
             m.push(("quote", ans(&p.quote)));
@@ -976,6 +986,7 @@ pub(crate) fn shown_out(sh: &Shell, page: &str) -> Out {
             m.push(("badge", Out::N(crate::house::shown::home::fresh(sh).filter(|h| !h.stopped).map_or(0, |h| h.badge))));
             m.push(("doing", Out::S(sh.doing_line(lang))));
             m.push(("web", crate::house::web::out(sh)));
+            m.push(("stepGas", crate::house::topup::out(sh)));
             m.push(("messages", Out::N(crate::house::post::page::new_count(&sh.desk.post))));
         }
         _ => {}
@@ -995,6 +1006,78 @@ mod face_tests {
         assert_eq!(super::face_of(&sh), ("orders", false), "a wish with no read behind it is no wait: the phone does not spin on it");
         sh.desk.bo_open_owed = true;
         assert_eq!(super::face_of(&sh), ("order", true), "victim: a buyer who just paid sees the order list spin before the order they paid");
+    }
+
+    #[test]
+    fn a_person_who_opened_an_order_from_a_link_and_went_back_is_not_told_it_was_not_found() {
+        use crate::house::action::Action as Step;
+        use crate::house::buyer_orders::{BOrders, Open};
+        use crate::house::i18n::{t, Key};
+        use crate::house::landed::Landed;
+        const I: &str = "0x00000000000000000000000000000000000000ab";
+        for back in [true, false] {
+            let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+            assert!(sh.desk.sh.go(crate::house::seller::Leave::Seat(crate::house::shell::Seat::Buyer)) && sh.desk.sh.go(crate::house::seller::Leave::Page(Some(crate::house::seller::Page::Orders))));
+            sh.desk.sh.buyer_orders = Some(BOrders::default());
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            sh.desk.acting = Some(Step::BoOpen);
+            assert!(sh.house_spawn(crate::task::Kind::Bo, crate::house::desk::Site::Page, crate::house::flow::Ask::Asked, move |_| {
+                let _ = wait.recv();
+                let got = BOrders { q: "read".into(), open: Some(Open { instance: I.into(), chain: Some(1), ..Open::default() }), ..BOrders::default() };
+                Landed::Bo(Box::new(crate::house::merge::Pass::new(Some(BOrders::default()), got, false)))
+            }));
+            sh.desk.acting = None;
+            (sh.desk.bo_opening, sh.desk.bo_open_kind) = (Some(I.into()), Some(crate::task::Kind::Bo));
+            sh.desk.order_wish = Some((crate::house::shell::Seat::Buyer, I.to_ascii_uppercase().replace("0X", "0x"), 1));
+            if back {
+                assert!(crate::house::exec::run(&mut sh, &crate::house::act::Act { step: Step::OrderBack, args: vec![] }).is_ok());
+            }
+            let _ = go.send(());
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while sh.page_in_flight(crate::task::Kind::Bo) && std::time::Instant::now() < end {
+                crate::house::drive::settle(&mut sh, 200);
+            }
+            sh.order_wish_turn();
+            let heads: Vec<String> = sh.desk.sh.toasts.iter().map(|x| x.head.clone()).collect();
+            let opened = sh.desk.sh.buyer_orders.as_ref().is_some_and(|b| b.open.is_some());
+            assert!(!heads.contains(&t(Key::ToastLinkOrderNone)), "victim: one who clicked an order link, went back, and is told the order was not found though it was read: {back} {heads:?}");
+            assert_eq!((opened, heads.contains(&t(Key::ToastLinkOrderGot))), (!back, !back), "{heads:?}");
+        }
+    }
+
+    #[test]
+    fn a_person_who_goes_back_while_an_order_opens_is_on_the_list_and_stays_there_when_the_read_lands() {
+        use crate::house::action::Action as Step;
+        use crate::house::buyer_orders::{BOrders, Open};
+        use crate::house::landed::Landed;
+        const I: &str = "0x00000000000000000000000000000000000000ab";
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        assert!(sh.desk.sh.go(crate::house::seller::Leave::Seat(crate::house::shell::Seat::Buyer)) && sh.desk.sh.go(crate::house::seller::Leave::Page(Some(crate::house::seller::Page::Orders))));
+        sh.desk.sh.buyer_orders = Some(BOrders::default());
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        sh.desk.acting = Some(Step::BoOpen);
+        assert!(sh.house_spawn(crate::task::Kind::Bo, crate::house::desk::Site::Page, crate::house::flow::Ask::Asked, move |_| {
+            let _ = wait.recv();
+            let got = BOrders { q: "read".into(), open: Some(Open { instance: I.into(), ..Open::default() }), ..BOrders::default() };
+            Landed::Bo(Box::new(crate::house::merge::Pass::new(Some(BOrders::default()), got, false)))
+        }), "a node that does not answer is being read");
+        sh.desk.acting = None;
+        sh.desk.bo_opening = Some(I.into());
+        sh.desk.bo_open_kind = Some(crate::task::Kind::Bo);
+        assert_eq!(super::face_of(&sh), ("order", true));
+
+        let back = crate::house::exec::run(&mut sh, &crate::house::act::Act { step: Step::OrderBack, args: vec![] });
+        assert!(back.is_ok() && super::face_of(&sh) == ("orders", false), "victim: a person with no network who opened an order and can only kill the app: {:?}", super::face_of(&sh));
+        assert!(sh.desk.sh.go(crate::house::seller::Leave::Page(Some(crate::house::seller::Page::Settings))) && super::face_of(&sh).0 == "settings", "and can go elsewhere");
+        assert!(sh.desk.sh.go(crate::house::seller::Leave::Page(Some(crate::house::seller::Page::Orders))));
+
+        let _ = go.send(());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while sh.page_in_flight(crate::task::Kind::Bo) && std::time::Instant::now() < end {
+            crate::house::drive::settle(&mut sh, 200);
+        }
+        let b = sh.desk.sh.buyer_orders.as_ref().expect("the list");
+        assert!(b.open.is_none() && b.q == "read" && super::face_of(&sh) == ("orders", false), "victim: a person put back into the order they left, minutes later: {:?} {:?}", b.open.as_ref().map(|o| &o.instance), b.q);
     }
 
     #[test]

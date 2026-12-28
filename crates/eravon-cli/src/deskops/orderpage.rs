@@ -46,7 +46,7 @@ pub fn series_out(x: &Option<eravon_terms::doc::Series>) -> Out {
 }
 
 pub fn acts(r: &Row) -> &'static [eravon_orders::status::Act] {
-    if r.past && !eravon_literals::constants::past_switch() {
+    if r.trial() && !eravon_literals::constants::past_switch() {
         return &[];
     }
     shown_acts(r)
@@ -64,7 +64,7 @@ pub fn order_company(data: &str, addr: &str, o: &eravon_watch::order::Order, wir
     match listed_seller(data, addr, o).or_else(|| wire().and_then(|w| chain_seller(&w, o))) {
         None if on.is_none() => Ok(None),
         None => Err(Said::bad("E_ORDERS_SELLER_UNKNOWN", eravon_vault::lang::t(eravon_vault::lang::Key::OrdersSellerUnknown))),
-        Some(s) => route(addr, &s, on.as_deref(), &mut || wire().and_then(|w| crate::deskops::buyerpage::acting_on(&w, &o.instance, &s))),
+        Some(s) => route(addr, &s, on.as_deref(), &mut || wire().and_then(|w| crate::deskops::buyerpage::acting_on(&w, &o.instance, &o.case_id, &s))),
     }
 }
 
@@ -108,6 +108,7 @@ pub struct Detail {
     pub chosen: Option<String>,
     pub advance: Option<Result<eravon_dispute::refund::Settling, Said>>,
     pub auto: Option<eravon_goods::goods::auto::Plan>,
+    pub party_now: Option<String>,
 }
 
 pub fn read_detail(data: &str, addr: &str, w: &eravon_watch::Wire<'_>, r: &Row) -> (Detail, Option<Said>) {
@@ -142,6 +143,7 @@ pub fn read_detail(data: &str, addr: &str, w: &eravon_watch::Wire<'_>, r: &Row) 
         chosen: None,
         advance: None,
         auto: o.as_ref().and_then(|o| eravon_goods::goods::auto::plan(data, addr, &o.id).ok().flatten()),
+        party_now: None,
     };
     (detail, refused)
 }

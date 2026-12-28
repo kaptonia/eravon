@@ -217,6 +217,7 @@ pub fn fault_toast(e: &a2::fault::Fault) -> Toast {
     let head = match e {
         a2::fault::Fault::Execution(_) => execution_head(e),
         a2::fault::Fault::LogIndex(_) => crate::house::i18n::t(crate::house::i18n::Key::TokLogIndexUnread),
+        a2::fault::Fault::Unconfirmed(_) => crate::house::i18n::t(crate::house::i18n::Key::ErrEVUNCONFIRMED),
         _ => crate::house::i18n::t(crate::house::i18n::Key::SyncReadFail),
     };
     Toast { tone: crate::house::seller::Tone::Bad, head, next: next_step(e), detail: Some(format!("{} · {}", e.name(), e.detail())) }
@@ -262,6 +263,7 @@ pub fn chain_class(name: &str) -> Option<a2::fault::Fault> {
         a2::fault::Fault::Echo(String::new()),
         a2::fault::Fault::OverAsks(String::new()),
         a2::fault::Fault::LogIndex(String::new()),
+        a2::fault::Fault::Unconfirmed(String::new()),
     ];
     every.into_iter().find(|f| f.name() == name)
 }
@@ -282,6 +284,7 @@ pub fn unfold(name: &str, detail: &str) -> Option<a2::fault::Fault> {
         a2::fault::Fault::Echo(_) => a2::fault::Fault::Echo(detail.to_string()),
         a2::fault::Fault::OverAsks(_) => a2::fault::Fault::OverAsks(detail.to_string()),
         a2::fault::Fault::LogIndex(_) => a2::fault::Fault::LogIndex(detail.to_string()),
+        a2::fault::Fault::Unconfirmed(_) => a2::fault::Fault::Unconfirmed(detail.to_string()),
     })
 }
 
@@ -335,6 +338,7 @@ fn next_step(e: &a2::fault::Fault) -> String {
         a2::fault::Fault::Echo(_) => crate::house::i18n::Key::SyncNextEcho,
         a2::fault::Fault::OverAsks(_) => crate::house::i18n::Key::FaultNextOverAsks,
         a2::fault::Fault::LogIndex(_) => crate::house::i18n::Key::FaultNextLogIndex,
+        a2::fault::Fault::Unconfirmed(_) => crate::house::i18n::Key::ErrEVUNCONFIRMEDNext,
     })
 }
 
@@ -615,6 +619,7 @@ mod tests {
             a2::fault::Fault::WrongChain("x".into()),
             a2::fault::Fault::Usage("x".into()),
             a2::fault::Fault::Unread("x".into()),
+            a2::fault::Fault::Unconfirmed("x".into()),
         ];
         let mut names = std::collections::BTreeSet::new();
         for f in &every {
@@ -622,6 +627,8 @@ mod tests {
             let back = chain_class(f.name()).expect("链层的名该映得回");
             assert_eq!(std::mem::discriminant(&back), std::mem::discriminant(f));
         }
+        let unknown = said_toast(&crate::house::seller::Said::bad("E_V_UNCONFIRMED", "只有 http://a 说 0xab 回滚了"));
+        assert_eq!((unknown.head, unknown.next), (crate::house::i18n::t(crate::house::i18n::Key::ErrEVUNCONFIRMED), crate::house::i18n::t(crate::house::i18n::Key::ErrEVUNCONFIRMEDNext)), "victim: one who checks a payment on its way and is told a read failed, or is shown a line of addresses");
         let wrong = crate::house::seller::Said::bad("E_CHAIN_WRONG", "节点在链 1,所选的网在链 11155111");
         let net = crate::house::i18n::t_named(eravon_literals::constants::NETWORK_SEPOLIA.word);
         let next = said_toast(&wrong).next;

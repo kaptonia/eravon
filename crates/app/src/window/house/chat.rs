@@ -95,6 +95,14 @@ fn evidence_body(e: &Out, mine: bool) -> chatcard::Body {
     chatcard::Body::Evidence { title, sub, pill, ok }
 }
 
+fn place_of(s: &Out, mine: bool) -> chatcard::Place {
+    let rows: Vec<(String, String)> = list(s, "rows").iter().map(|r| (text(r, "label"), text(r, "value"))).collect();
+    let of = |f: &str| list(s, "rows").iter().find(|r| text(r, "field") == f).map(|r| text(r, "value")).unwrap_or_default();
+    let current = flag(s, "current");
+    let short = [of("name"), of("city"), of("line1")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+    chatcard::Place { title: t(Key::ShipOne), rows, copy_all: (!mine && current).then(|| t(Key::ShipCopyAll)), was: (!current).then(|| (short, t(Key::ShipOld))) }
+}
+
 fn system_item(m: &Out, from: &Out) -> chatcard::Item {
     let s = get(m, "system").cloned().unwrap_or(Out::Null);
     let event = text(&s, "event");
@@ -109,7 +117,9 @@ fn system_item(m: &Out, from: &Out) -> chatcard::Item {
         "memberClosed" => (crate::fill!(Key::MsgMemberClosed; seat_word(&text(from, "seat"))), true, chatcard::SysMark::None),
         _ => (crate::fill!(Key::MsgMemberReopened; seat_word(&text(from, "seat"))), false, chatcard::SysMark::None),
     };
-    chatcard::Item::System { text, warn, mark, seq: num(m, "seq"), unread: flag(m, "unread") && !flag(from, "me") }
+    let d = get(m, "delivery").cloned().unwrap_or(Out::Null);
+    let mine = flag(from, "me");
+    chatcard::Item::System { id: self::text(m, "id"), text, warn, mark, seq: num(m, "seq"), unread: flag(m, "unread") && !mine, said: if mine { said_of(list(&d, "to")).2 } else { Vec::new() } }
 }
 
 pub(crate) struct Extra {
@@ -119,7 +129,7 @@ pub(crate) struct Extra {
 }
 
 fn sys(day: String, text: String, warn: bool, mark: chatcard::SysMark) -> chatcard::Dated {
-    chatcard::Dated { day, item: chatcard::Item::System { text, warn, mark, seq: 0, unread: false } }
+    chatcard::Dated { day, item: chatcard::Item::System { id: String::new(), text, warn, mark, seq: 0, unread: false, said: Vec::new() } }
 }
 
 fn moves_of(m: &crate::house::post::motion::Motion) -> chatcard::Moves {
@@ -154,7 +164,16 @@ pub(crate) fn stream_of(rows: &[Out], picking: bool, picked: &[String], now: u64
                 chatcard::Body::File { name: text(&f, "name"), size, state, caption: text(m, "text") }
             }
             "evidence" => evidence_body(&get(m, "evidence").cloned().unwrap_or(Out::Null), mine),
-            _ => chatcard::Body::Text(text(m, "text")),
+            _ => match get(m, "shipTo") {
+                Some(s) => chatcard::Body::Place(place_of(s, mine)),
+                None => chatcard::Body::Text(text(m, "text")),
+            },
+        };
+        let hidden = get(m, "hidden");
+        let alone = hidden.filter(|h| !flag(h, "content")).and_then(|h| eravon_casepost::hidden::Of::ALL.into_iter().find(|o| o.word() == text(h, "of")));
+        let body = match alone {
+            Some(of) => chatcard::Body::Hidden { says: crate::house::post::hidden::says(of), missing: Some(t(Key::HideNotCome)) },
+            None => body,
         };
         let d = get(m, "delivery").cloned().unwrap_or(Out::Null);
         let (ticks, sending, said) = if mine { said_of(list(&d, "to")) } else { (0, false, Vec::new()) };
@@ -179,8 +198,9 @@ pub(crate) fn stream_of(rows: &[Out], picking: bool, picked: &[String], now: u64
                     ticks,
                     sending,
                     said,
-                    pickable: picking && matches!(kind.as_str(), "text" | "file"),
+                    pickable: picking && alone.is_none() && matches!(kind.as_str(), "text" | "file"),
                     picked: picked.contains(&id),
+                    unseen: hidden.filter(|_| alone.is_none()).map(|_| t(Key::HideMark)),
                 }),
             },
         ));
@@ -202,6 +222,37 @@ pub(crate) fn stream_of(rows: &[Out], picking: bool, picked: &[String], now: u64
         }
     }
     chatcard::arrange(dated, first_new.as_deref(), &t(Key::MsgRemind))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Draft {
+    pub text: String,
+    pub file: Option<(String, String)>,
+    pub hide: Option<bool>,
+}
+
+impl Draft {
+    pub(super) fn id(instance: &str, line: &str) -> egui::Id {
+        egui::Id::new(("chat-draft", instance.to_ascii_lowercase(), line.to_string()))
+    }
+
+    pub(super) fn hiding(&self, line: &str, due: bool) -> bool {
+        line == crate::house::post::hidden::ALL && self.hide.unwrap_or(due && self.file.is_some())
+    }
+
+    fn attach(&mut self, path: String, size: String) {
+        self.file = Some((path, size));
+        self.hide = self.hide.filter(|on| *on);
+    }
+
+    fn said(&self, line: &str, due: bool) -> &'static str {
+        let said = self.hide.or_else(|| self.hiding(line, due).then_some(true)).filter(|_| line == crate::house::post::hidden::ALL);
+        match said {
+            Some(true) => "true",
+            Some(false) => "false",
+            None => "",
+        }
+    }
 }
 
 impl Win {
@@ -295,24 +346,28 @@ impl Win {
         } else {
             None
         };
-        let draft_id = egui::Id::new(("chat-draft", instance.to_string()));
-        let attach_id = egui::Id::new(("chat-attached", instance.to_string()));
-        let mut draft: String = ui.ctx().data_mut(|d| d.get_temp::<String>(draft_id).unwrap_or_default());
-        let mut attached: Option<String> = ui.ctx().data_mut(|d| d.get_temp::<String>(attach_id));
-        if let Some(u) = self.shell.desk.post.unsent.take() {
-            if u.instance.eq_ignore_ascii_case(instance) && draft.is_empty() {
-                draft = u.text.clone();
-                crate::house::post::page::took(&mut self.shell, &u);
-            } else {
-                self.shell.desk.post.unsent = Some(u);
-            }
+        let draft_id = Draft::id(instance, &line);
+        let mut draft: Draft = ui.ctx().data(|d| d.get_temp(draft_id)).unwrap_or_default();
+        if draft.text.is_empty()
+            && let Some(i) = crate::house::post::page::back_on(&self.shell.desk.post, instance, &line).map(|(i, _)| i)
+        {
+            let u = self.shell.desk.post.unsent.remove(i);
+            draft.text = u.text.clone();
+            draft.hide = Some(u.covered());
+            crate::house::post::page::took(&mut self.shell, &u);
         }
-        let attached_size: String = ui.ctx().data_mut(|d| d.get_temp::<String>(attach_id.with("size"))).unwrap_or_default();
-        let shown_attach = attached.as_ref().map(|p| {
+        let accepted = flag(&lines, "judgeAccepted");
+        let due = flag(&lines, "awaitsDelivery") && matches!(self.shell.desk.seat(), crate::house::shell::Seat::Seller);
+        let hiding = draft.hiding(&line, due);
+        let tools = line == crate::house::post::hidden::ALL && (accepted || hiding || !crate::house::post::page::ended_here(&self.shell, instance));
+        let hide = tools.then(|| chatcard::Tool { tip: t(if accepted || hiding { Key::HideOn } else { Key::HideAfterAccept }), on: hiding, ready: accepted || hiding });
+        let ship_off = self.shell.desk.sh.buyer_orders.as_ref().and_then(|b| b.find(instance)).is_some_and(|r| crate::house::post::ship::no_ship(&self.shell.desk.data, &self.shell.desk.addr, r));
+        let locate = (tools && self.ship_here() && !ship_off).then(|| chatcard::Tool { tip: t(if accepted { Key::ShipSend } else { Key::HideAfterAccept }), on: false, ready: accepted });
+        let shown_attach = draft.file.as_ref().map(|(p, size)| {
             let name = std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            (name, attached_size.clone())
+            (name, size.clone())
         });
-        let (hint, attach_tip, send_tip) = (t(Key::MsgHint), t(Key::MsgAttach), t(Key::MsgSend));
+        let (hint, attach_tip, send_tip) = (t(if hiding { Key::HideHint } else { Key::MsgHint }), t(Key::MsgAttach), t(Key::MsgSend));
         let n_picked = picked.len();
         let foot = if !open {
             None
@@ -321,7 +376,7 @@ impl Win {
         } else if picking {
             Some(chatcard::Foot::Bar { says: if n_picked > 0 { crate::fill!(Key::MsgSelN; n_picked.to_string()) } else { t(Key::MsgSelHint) }, warn: false, keys: vec![(t(Key::CfBack), Role::Secondary, true), (t(Key::OrdersEvidenceKey), Role::Primary, n_picked > 0)] })
         } else {
-            Some(chatcard::Foot::Compose { draft: &mut draft, hint: &hint, attach_tip: &attach_tip, send_tip: &send_tip, attached: shown_attach })
+            Some(chatcard::Foot::Compose { draft: &mut draft.text, hint: &hint, attach_tip: &attach_tip, send_tip: &send_tip, attached: shown_attach, locate, hide })
         };
         let shut: Vec<String> = shown_members.iter().filter(|m| open && !flag(m, "me") && matches!(text(m, "state").as_str(), "closed" | "off")).map(|m| seat_word(&text(m, "seat"))).collect();
         if !shut.is_empty() {
@@ -352,6 +407,7 @@ impl Win {
         let del_id = egui::Id::new(("chat-delivery", instance.to_string()));
         let mut more_at: Option<egui::Rect> = ui.ctx().data(|d| d.get_temp::<egui::Rect>(menu_id.with("at")));
         let mut seen: Option<u64> = None;
+        let mut asked_file = false;
         for h in hits {
             match h {
                 chatcard::Hit::Line(i) => {
@@ -391,20 +447,34 @@ impl Win {
                     ui.ctx().data_mut(|d| d.insert_temp(del_id, id));
                 }
                 chatcard::Hit::Attach => {
-                    ui.ctx().data_mut(|d| d.insert_temp(attach_id.with("ask"), true));
+                    asked_file = true;
                 }
-                chatcard::Hit::Unattach => attached = None,
-                chatcard::Hit::Send => {
-                    match &attached {
-                        Some(path) => {
-                            let _ = self.step(Step::MsgSendFile, &[("instance", instance), ("line", &line), ("file", path), ("text", draft.trim())]);
-                        }
-                        None => {
-                            let _ = self.step(Step::MsgSend, &[("instance", instance), ("line", &line), ("text", draft.trim())]);
-                        }
+                chatcard::Hit::Unattach => draft.file = None,
+                chatcard::Hit::CopyAll(id) => {
+                    if let Some(s) = rows.iter().find(|m| text(m, "id") == id).and_then(|m| get(m, "shipTo")) {
+                        ui.ctx().copy_text(text(s, "formatted"));
+                        tell_copied(ui.ctx(), Some(text(s, "formatted")));
                     }
-                    draft.clear();
-                    attached = None;
+                }
+                chatcard::Hit::CopyRow(id, i) => {
+                    if let Some(v) = rows.iter().find(|m| text(m, "id") == id).and_then(|m| get(m, "shipTo")).and_then(|s| list(s, "rows").get(i)).map(|r| text(r, "value")) {
+                        ui.ctx().copy_text(v.clone());
+                        tell_copied(ui.ctx(), Some(v));
+                    }
+                }
+                chatcard::Hit::Locate => {
+                    self.step(Step::ShipOpen, &[("instance", instance)]);
+                }
+                chatcard::Hit::Hide => {
+                    draft.hide = Some(!hiding);
+                }
+                chatcard::Hit::Send => {
+                    let (text, hidden) = (draft.text.trim(), draft.said(&line, due));
+                    let _ = match &draft.file {
+                        Some((path, _)) => self.step(Step::MsgSendFile, &[("instance", instance), ("line", &line), ("file", path), ("text", text), ("hidden", hidden)]),
+                        None => self.step(Step::MsgSend, &[("instance", instance), ("line", &line), ("text", text), ("hidden", hidden)]),
+                    };
+                    draft = Draft { hide: draft.hide, ..Draft::default() };
                 }
                 chatcard::Hit::BarKey(0) if !receiving => {
                     let _ = self.step(Step::MsgReceiving, &[("instance", instance), ("on", "true")]);
@@ -427,23 +497,11 @@ impl Win {
                 chatcard::Hit::Seen(seq) => seen = Some(seen.map_or(seq, |s| s.max(seq))),
             }
         }
-        ui.ctx().data_mut(|d| d.insert_temp(draft_id, draft));
-        match &attached {
-            Some(p) => ui.ctx().data_mut(|d| {
-                d.insert_temp(attach_id, p.clone());
-            }),
-            None => ui.ctx().data_mut(|d| {
-                d.remove_temp::<String>(attach_id);
-            }),
-        }
-        let asked_file = ui.ctx().data_mut(|d| d.remove_temp::<bool>(attach_id.with("ask"))).unwrap_or(false);
-        if let Some(p) = super::super::common::path_answer(ui.ctx(), egui::Id::new(("chat-attach", instance.to_string())), asked_file, crate::platform::Pick::File) {
+        if let Some(p) = super::super::common::path_answer(ui.ctx(), draft_id.with("attach"), asked_file, crate::platform::Pick::File) {
             let size = crate::house::shown::figure::file_size_say(&p);
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(attach_id.with("size"), size);
-                d.insert_temp(attach_id, p);
-            });
+            draft.attach(p, size);
         }
+        ui.ctx().data_mut(|d| d.insert_temp(draft_id, draft));
         if let Some(r) = more_at {
             let (pick_word, close_word) = (t(Key::MsgMoreEvidence), t(Key::MsgMoreClose));
             let items = [eravon_ui::menu::row(&pick_word), eravon_ui::menu::Item::Row(eravon_ui::menu::Row { label: &close_word, disabled: !receiving, ..Default::default() })];
@@ -472,7 +530,8 @@ impl Win {
             }
         }
         if ui.ctx().data(|d| d.get_temp::<bool>(ev_id)).unwrap_or(false) {
-            self.evidence_sheet(ui.ctx(), instance, &picked, ev_id);
+            let seen_first = rows.iter().any(|m| picked.contains(&text(m, "id")) && get(m, "hidden").is_some());
+            self.evidence_sheet(ui.ctx(), instance, &picked, ev_id, seen_first);
         }
         if let Some(id) = ui.ctx().data(|d| d.get_temp::<String>(del_id)) {
             self.delivery_sheet(ui.ctx(), instance, &id, &rows, del_id);
@@ -484,7 +543,7 @@ impl Win {
         }
     }
 
-    fn evidence_sheet(&mut self, ctx: &egui::Context, instance: &str, picked: &[String], ev_id: egui::Id) {
+    fn evidence_sheet(&mut self, ctx: &egui::Context, instance: &str, picked: &[String], ev_id: egui::Id, hidden: bool) {
         if self.shell.desk.post.evidence_sent.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(instance)) {
             self.shell.desk.post.evidence_sent = None;
             ctx.data_mut(|d| d.remove_temp::<bool>(ev_id));
@@ -516,7 +575,7 @@ impl Win {
         let go = t(Key::OrdersEvidenceKey);
         let n = picked.len();
         let (_, hit, back) = Self::sheet_pick(ctx, "chat-evidence", eravon_ui::metrics::MODAL_W, |ui, keys| {
-            Self::sheet_head(ui, &crate::fill!(Key::MsgEvT; n.to_string()), &t(Key::MsgEvS));
+            Self::sheet_head(ui, &crate::fill!(Key::MsgEvT; n.to_string()), &t(if hidden { Key::HideWillShow } else { Key::MsgEvS }));
             card::form(ui, |ui, f| {
                 f.info_words(ui, &t(Key::DataContent), &what.clone().unwrap_or_else(|| t(Key::MsgEvTaking)));
                 f.info_words(ui, &t(Key::MsgEvTo), &t(Key::MsgEvToJudge));
@@ -603,11 +662,7 @@ impl Win {
                     let last = get(c, "last").cloned().unwrap_or(Out::Null);
                     let line = text(c, "line");
                     let line_name = if line == "all" { t(Key::MsgLineAll) } else { t(Key::PlCands) };
-                    let words = match text(&last, "kind").as_str() {
-                        "file" => text(&last, "name"),
-                        "evidence" => t(Key::OrdersEvidence),
-                        _ => text(&last, "text"),
-                    };
+                    let words = text(&last, "say");
                     let from = get(&last, "from").cloned().unwrap_or(Out::Null);
                     let seat = seat_word(&text(&from, "seat"));
                     let sender = if flag(&from, "me") { t(Key::MsgMe) } else if seat.is_empty() { named_or_short(&from).0 } else { seat };
@@ -718,11 +773,26 @@ mod quote_tests {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::window::W, crate::window::H));
         let mut said = Vec::new();
         for i in 0..12 {
-            let out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(f64::from(i) * 0.5), ..Default::default() }, |ui| win.evidence_sheet(ui.ctx(), "0x00000000000000000000000000000000000000aa", &["ab".to_string()], egui::Id::new("quote-test")));
+            let out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(f64::from(i) * 0.5), ..Default::default() }, |ui| win.evidence_sheet(ui.ctx(), "0x00000000000000000000000000000000000000aa", &["ab".to_string()], egui::Id::new("quote-test"), false));
             said.clear();
             out.shapes.iter().for_each(|c| words(&c.shape, &mut said));
         }
         said
+    }
+
+    #[test]
+    fn a_sellers_file_goes_hidden_once_delivery_is_due_whenever_it_was_picked_and_only_an_answer_given_says_otherwise() {
+        let hidden = |d: &Draft, line: &str, due: bool| Some(d.said(line, due)).filter(|v| !v.is_empty());
+        let mut d = Draft { text: "成品".into(), ..Draft::default() };
+        assert_eq!((hidden(&d, "all", true), hidden(&d, "all", false)), (None, None), "words say nothing until the key is touched");
+        d.attach("/a/成品.zip".into(), "1 KB".into());
+        assert_eq!((d.hiding("all", false), hidden(&d, "all", false)), (false, None), "picked before a judge accepts: the send decides");
+        assert_eq!((d.hiding("all", true), hidden(&d, "all", true)), (true, Some("true")), "victim: a seller who picked the goods early and whose judge gets them");
+        assert_eq!((d.hiding("judge", true), hidden(&d, "judge", true)), (false, None));
+        d.hide = Some(false);
+        assert_eq!((d.hiding("all", true), hidden(&d, "all", true)), (false, Some("false")), "turned off by hand, it stays off");
+        d.attach("/a/二稿.zip".into(), "1 KB".into());
+        assert!(d.hiding("all", true), "another file is asked about anew");
     }
 
     #[test]

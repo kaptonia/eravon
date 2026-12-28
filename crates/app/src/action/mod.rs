@@ -109,7 +109,7 @@ pub enum Action {
     PhoneUpdate { what: crate::update_phone::Do },
     SetCliAlone { lasts: crate::machine::Lasts, pin: crate::secret::Secret },
     CliAloneOff,
-    FaceConsent { identity: String, role: String, pin: crate::secret::Secret },
+    FaceConsent { identity: String, seat: crate::roles::Role, pin: crate::secret::Secret },
     CliPassAdd { note: String, pin: crate::secret::Secret },
     CliPassDrop { tag: String },
     SetProxy { choice: String },
@@ -394,7 +394,7 @@ pub enum Applied {
     CliPassDropped { tag: String },
     CliPathRead(eravon_os::cli_path::State),
     Trouble(crate::fault::Fault),
-    Consented { text: String },
+    Consented { text: String, role: &'static str },
     House(crate::house::act::Said),
     SeatKept(crate::roles::Role),
 }
@@ -485,7 +485,7 @@ pub fn vault_landed(shell: &mut Shell, got: Result<crate::task::Vault, crate::fa
         }
         Ok(Vault::Gate(a)) => {
             shell.reread_vault();
-            if shell.lock_pending {
+            if shell.lock_waits() {
                 return shell.trouble(crate::fault::Fault::known(crate::fault::Known::Locked, String::new()));
             }
             if let Some(k) = held_back(shell, &a) {
@@ -1051,8 +1051,8 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(()) => Applied::CliAloneSet(None),
             Err(f) => shell.trouble(f),
         },
-        Action::FaceConsent { identity, role, .. } => match face::face_consent(shell, &identity, &role) {
-            Ok(text) => Applied::Consented { text },
+        Action::FaceConsent { identity, seat, .. } => match face::face_consent(&identity, seat) {
+            Ok((text, role)) => Applied::Consented { text, role },
             Err(f) => shell.trouble(f),
         },
         Action::CliPassAdd { note, .. } => match cli_pass_add(shell, &note) {
@@ -1141,6 +1141,7 @@ mod archive;
 use self::archive::remeasure;
 pub mod chain;
 mod face;
+pub use face::consent_role;
 mod rest;
 mod home;
 mod identity;

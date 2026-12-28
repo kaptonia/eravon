@@ -23,7 +23,7 @@ impl Updates {
     }
 
     pub fn sendable(&self) -> Vec<&rl::Item> {
-        self.owed().into_iter().filter(|i| i.state != rl::State::Company).collect()
+        self.picked().into_iter().filter(|i| i.goes(&[]) && i.state != rl::State::Company).collect()
     }
 
     pub fn links(&self) -> Vec<String> {
@@ -113,8 +113,8 @@ pub fn period(data: &str, addr: &str, now: u64, f: &Field, signer: &eravon_goods
     let live = || signer.live();
     let chains = HouseChains { data, addr, key, live: &live };
     let held = rl::held_by_orders(data, addr);
-    let rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &[], held: &held }, &picked);
-    if rep.all_done() { Some(done_said(crate::house::i18n::Key::RelistAutoDoneN, &rep)) } else { first_bad(&rep) }
+    let rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &[], held: &held, named: &[] }, &picked);
+    if rep.all_done() { Some(done_said(crate::house::i18n::Key::RelistAutoDoneN, &rep, &picked)) } else { first_bad(&rep) }
 }
 
 pub fn sweep_wanted(data: &str, addr: &str) -> bool {
@@ -178,12 +178,12 @@ impl Goods {
         let live = || signer.live();
         let chains = HouseChains { data, addr, key, live: &live };
         let held = rl::held_by_orders(data, addr);
-        let mut rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &shown, held: &held }, &refs);
+        let mut rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &shown, held: &held, named: &[] }, &refs);
         if let Some(r) = u.report.take() {
             rep.done.splice(0..0, r.done);
             rep.gas.splice(0..0, r.gas);
         }
-        u.said = if rep.all_done() { Some(done_said(crate::house::i18n::Key::RelistDoneN, &rep)) } else { first_bad(&rep) };
+        u.said = if rep.all_done() { Some(done_said(crate::house::i18n::Key::RelistDoneN, &rep, &refs)) } else { first_bad(&rep) };
         u.report = Some(rep);
         u.items = rl::items(data, addr).unwrap_or_default();
         self.reload(data, addr);
@@ -198,8 +198,11 @@ impl Goods {
 
 }
 
-fn done_said(k: crate::house::i18n::Key, rep: &rl::Report) -> Said {
+fn done_said(k: crate::house::i18n::Key, rep: &rl::Report, items: &[&rl::Item]) -> Said {
     let mut line = vec![crate::house::i18n::filln(k, &[&rep.done.len().to_string()])];
+    if items.iter().any(|i| i.has(eravon_goods::resign::Reason::Standard.word())) {
+        line.push(crate::house::i18n::t(crate::house::i18n::Key::RelistOldLinks));
+    }
     line.extend(super::goods::vaults_said(crate::lang::lang(), &rep.vaults(), &|c| crate::house::coin::chain_name(c, None)));
     Said::ok(&line.join(" · "))
 }
@@ -221,12 +224,17 @@ pub fn reason_said(lang: crate::lang::Lang, reason: &str, cand: Option<&str>, ca
         }
         "expiry" => t(crate::house::i18n::Key::RelistExpiry),
         "payout" => t(crate::house::i18n::Key::RelistPayout),
-        _ => t(crate::house::i18n::Key::RelistFund),
+        "fund" => t(crate::house::i18n::Key::RelistFund),
+        "standard" => t(crate::house::i18n::Key::RelistStandard),
+        other => other.to_string(),
     }
 }
 
 pub fn state_said(lang: crate::lang::Lang, i: &rl::Item) -> String {
     let t = |k| crate::house::i18n::get(lang, k).0;
+    if i.owes() && i.take_down_failed {
+        return t(crate::house::i18n::Key::GoodsUnrevoked);
+    }
     t(match i.state {
         rl::State::Unsigned | rl::State::Ready => crate::house::i18n::Key::RelistStateReady,
         rl::State::Fees => crate::house::i18n::Key::GoodsFeesNewTitle,
@@ -240,7 +248,7 @@ pub fn state_said(lang: crate::lang::Lang, i: &rl::Item) -> String {
 
 pub fn out(u: &Updates) -> eravon_literals::json::Out {
     use eravon_literals::json::Out;
-    let items = u.picked().iter().map(|i| Out::O(vec![("auto", Out::B(i.auto)), ("chainId", Out::N(i.chain)), ("id", Out::S(i.id.clone())), ("reasons", Out::A(i.reasons.iter().map(|r| Out::S(r.clone())).collect())), ("state", Out::S(i.state.word().into())), ("version", Out::N(i.version))])).collect();
+    let items = u.picked().iter().map(|i| Out::O(vec![("auto", Out::B(i.auto)), ("chainId", Out::N(i.chain)), ("id", Out::S(i.id.clone())), ("reasons", Out::A(i.reasons.iter().map(|r| Out::S(r.clone())).collect())), ("state", Out::S(i.state.word().into())), ("takeDownFailed", Out::B(i.take_down_failed)), ("version", Out::N(i.version))])).collect();
     let mut m = vec![
         ("asking", Out::B(u.asking)),
         ("gas", Out::A(u.gas.iter().map(eravon_cli::seller::relist_gas_out).collect())),
@@ -260,4 +268,19 @@ pub fn out(u: &Updates) -> eravon_literals::json::Out {
     }
     m.sort_by(|a, b| a.0.cmp(b.0));
     Out::O(m)
+}
+
+#[cfg(test)]
+mod left_tests {
+    use super::*;
+
+    #[test]
+    fn a_product_whose_take_down_failed_is_not_in_the_batch_and_says_so() {
+        let item = |id: &str, failed: bool| rl::Item { id: id.into(), chain: 1, group: id.into(), name: id.into(), version: 2, reasons: vec!["expiry".into()], state: rl::State::Ready, fees_old: Vec::new(), fees_new: Vec::new(), auto: true, stage: None, done_at: None, fault: None, take_down_failed: failed };
+        let u = Updates { items: vec![item("a", false), item("b", true)], ..Updates::default() };
+        assert_eq!(u.sendable().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["a"], "victim: a seller who presses Update and publish and pays to have the product they took down on sale again");
+        let lang = crate::lang::Lang::Zh;
+        assert_eq!(state_said(lang, &u.items[1]), crate::house::i18n::get(lang, crate::house::i18n::Key::GoodsUnrevoked).0, "it stays on the page and says why");
+        assert_ne!(state_said(lang, &u.items[0]), state_said(lang, &u.items[1]));
+    }
 }

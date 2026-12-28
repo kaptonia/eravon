@@ -573,10 +573,15 @@ pub fn gas(data: &str, me: &str, legs: &[Leg], now: u64, ch: &dyn Chains) -> Vec
                 Move::Off => g1::revoke_calls(data, me, &l.id, now).map_or(1, |c| c.len() as u64),
             }).sum::<u64>()).sum();
             let ids: Vec<&str> = on.iter().map(|l| l.id.as_str()).collect();
-            super::relist::gas_of(data, me, chain, (posts, revokes, false), &ids, ch)
+            let next = on.iter().any(|l| leads(data, me, l)) || relist::owed(data, me, chain).is_ok_and(|o| !o.is_empty());
+            super::relist::gas_of(data, me, chain, (posts, revokes, next), &ids, ch)
         })
         .filter(|g| g.sends() > 0)
         .collect()
+}
+
+fn leads(data: &str, me: &str, l: &Leg) -> bool {
+    l.moves.contains(&Move::Post) && relist::versions(data, me, &l.id).is_ok_and(|all| all.iter().any(|v| v.posted.is_some() && !v.revoked))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -618,35 +623,74 @@ pub fn open_legs(legs: Vec<Leg>, shut: &[u64]) -> Vec<Leg> {
 
 pub fn run(r: &Run<'_, '_>, legs: &[Leg]) -> Vec<Went> {
     let mut out: Vec<Went> = legs.iter().map(Went::of).collect();
-    let mut wire: Option<(u64, crate::shared::Wire)> = None;
-    let mut shut: Vec<u64> = Vec::new();
-    for w in out.iter_mut() {
-        if shut.contains(&w.leg.chain) {
-            continue;
-        }
-        let stop = |w: &mut Went, m: &Move, (n, d): (String, String)| w.stopped = Some((m.clone(), n, d));
-        let first = w.leg.moves.first().cloned().unwrap_or(Move::Post);
-        if wire.as_ref().is_none_or(|(c, _)| *c != w.leg.chain) {
-            match r.chains.ready().and_then(|()| r.chains.wire(w.leg.chain)) {
-                Ok(x) => wire = Some((w.leg.chain, x)),
-                Err(e) => {
-                    shut.push(w.leg.chain);
-                    stop(w, &first, e);
-                    continue;
-                }
-            }
-        }
-        let Some((_, on)) = &wire else { break };
-        if let Err((m, e)) = go(r, on, w) {
-            shut.push(w.leg.chain);
-            stop(w, &m, e);
-        }
+    let mut chains: Vec<u64> = legs.iter().map(|l| l.chain).collect();
+    chains.sort_unstable();
+    chains.dedup();
+    for chain in chains {
+        let mut on: Vec<&mut Went> = out.iter_mut().filter(|w| w.leg.chain == chain).collect();
+        on_chain(r, chain, &mut on);
     }
     out
 }
 
-fn go(r: &Run<'_, '_>, on: &crate::shared::Wire, w: &mut Went) -> Result<(), (Move, (String, String))> {
-    let c = (r.make)(w.leg.chain);
+type Stop = (Move, (String, String));
+
+fn stop(w: &mut Went, (m, (n, d)): Stop) {
+    w.stopped = Some((m, n, d));
+}
+
+fn on_chain(r: &Run<'_, '_>, chain: u64, on: &mut [&mut Went]) {
+    let first = |w: &Went| w.leg.moves.first().cloned().unwrap_or(Move::Post);
+    let wire = match r.chains.ready().and_then(|()| r.chains.wire(chain)) {
+        Ok(x) => x,
+        Err(e) => {
+            if let Some(w) = on.first_mut() {
+                let m = first(w);
+                stop(w, (m, e));
+            }
+            return;
+        }
+    };
+    let c = (r.make)(chain);
+    let mut begun = 0;
+    for w in on.iter_mut() {
+        begun += 1;
+        if let Err(e) = put_up(r, &c, &wire, w) {
+            stop(w, e);
+            break;
+        }
+    }
+    let linked = relist::post_next(&c, &mut Through { chains: r.chains, chain, w: &wire, last: None });
+    if let Err(e) = linked {
+        let owed = relist::owed(r.data, r.me, chain);
+        for w in on.iter_mut().take(begun).filter(|w| w.stopped.is_none() && super::relist::owes(&owed, &w.leg.id)) {
+            let m = w.leg.moves.iter().find(|m| **m != Move::Post).cloned().unwrap_or(Move::Post);
+            stop(w, (m, e.said()));
+        }
+    }
+    for w in on.iter_mut().take(begun).filter(|w| w.stopped.is_none()) {
+        if let Err(e) = take_down(r, &c, &wire, w) {
+            stop(w, e);
+            break;
+        }
+    }
+}
+
+fn put_up(r: &Run<'_, '_>, c: &Ctx<'_>, on: &crate::shared::Wire, w: &mut Went) -> Result<(), Stop> {
+    if !w.leg.moves.contains(&Move::Post) {
+        return Ok(());
+    }
+    let id = w.leg.id.clone();
+    let bad = |e: g1::Fault| (Move::Post, e.said());
+    let p = g1::post(c, &id, &mut Through { chains: r.chains, chain: w.leg.chain, w: on, last: None }).map_err(bad)?;
+    w.posted = Some(p.tx);
+    w.link = Some(p.link);
+    w.max = g1::load(r.data, r.me, &id).ok().and_then(|d| d.max_count);
+    relist::after_post(c, &id).map_err(bad)?;
+    Ok(())
+}
+
+fn take_down(r: &Run<'_, '_>, c: &Ctx<'_>, on: &crate::shared::Wire, w: &mut Went) -> Result<(), Stop> {
     let id = w.leg.id.clone();
     let watching = eravon_watch::Wire { t: &on.t, table: &on.table, chain_id: on.chain_id, logic: &on.logic, registries: &on.registries };
     let waits = |h: &str| (r.held)(h) || eravon_watch::limit::paid_on(&watching, r.data, r.me, h);
@@ -654,18 +698,13 @@ fn go(r: &Run<'_, '_>, on: &crate::shared::Wire, w: &mut Went) -> Result<(), (Mo
         let mut send = Through { chains: r.chains, chain: w.leg.chain, w: on, last: None };
         let bad = |e: g1::Fault| (m.clone(), e.said());
         match &m {
-            Move::Post => {
-                let p = g1::post(&c, &id, &mut send).map_err(bad)?;
-                w.posted = Some(p.tx);
-                w.link = Some(p.link);
-                w.max = g1::load(r.data, r.me, &id).ok().and_then(|d| d.max_count);
-            }
+            Move::Post => {}
             Move::Old { tid, terms_hash } => {
                 if waits(terms_hash) {
                     w.held.push(terms_hash.clone());
                     continue;
                 }
-                w.revoked.extend(g1::revoke_version(&c, &id, tid, &mut send).map_err(bad)?);
+                w.revoked.extend(g1::revoke_version(c, &id, tid, &mut send).map_err(bad)?);
             }
             Move::Off => {
                 let versions = relist::versions(r.data, r.me, &id).map_err(bad)?;
@@ -673,7 +712,7 @@ fn go(r: &Run<'_, '_>, on: &crate::shared::Wire, w: &mut Went) -> Result<(), (Mo
                 if w.held.is_empty() {
                     let sent = std::cell::RefCell::new(Vec::new());
                     let mut each = Each { inner: &mut send, sent: &sent };
-                    let got = g1::revoke(&c, &id, &mut each).map_err(bad);
+                    let got = g1::revoke(c, &id, &mut each).map_err(bad);
                     w.revoked.extend(sent.into_inner());
                     got?;
                 }
@@ -682,7 +721,7 @@ fn go(r: &Run<'_, '_>, on: &crate::shared::Wire, w: &mut Went) -> Result<(), (Mo
     }
     w.done = w.held.is_empty();
     if w.done {
-        let kept = if w.leg.draft.is_some() { origin::swapped(&c, &id) } else { origin::dropped(&c, &id) };
+        let kept = if w.leg.draft.is_some() { origin::swapped(c, &id) } else { origin::dropped(c, &id) };
         kept.map_err(|e| (w.leg.moves.last().cloned().unwrap_or(Move::Post), e.said()))?;
     }
     Ok(())

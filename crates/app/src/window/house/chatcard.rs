@@ -107,6 +107,23 @@ pub enum Body {
     Text(String),
     File { name: String, size: String, state: FileState, caption: String },
     Evidence { title: String, sub: String, pill: String, ok: bool },
+    Place(Place),
+    Hidden { says: String, missing: Option<String> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub title: String,
+    pub rows: Vec<(String, String)>,
+    pub copy_all: Option<String>,
+    pub was: Option<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tool {
+    pub tip: String,
+    pub on: bool,
+    pub ready: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,18 +151,19 @@ pub struct Msg {
     pub said: Vec<Said>,
     pub pickable: bool,
     pub picked: bool,
+    pub unseen: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Day(String),
     NewMark(String),
-    System { text: String, warn: bool, mark: SysMark, seq: u64, unread: bool },
+    System { id: String, text: String, warn: bool, mark: SysMark, seq: u64, unread: bool, said: Vec<Said> },
     Msg(Msg),
 }
 
 pub enum Foot<'a> {
-    Compose { draft: &'a mut String, hint: &'a str, attach_tip: &'a str, send_tip: &'a str, attached: Option<(String, String)> },
+    Compose { draft: &'a mut String, hint: &'a str, attach_tip: &'a str, send_tip: &'a str, attached: Option<(String, String)>, locate: Option<Tool>, hide: Option<Tool> },
     Bar { says: String, warn: bool, keys: Vec<(String, eravon_ui::button::Role, bool)> },
 }
 
@@ -191,7 +209,11 @@ pub enum Hit {
     Open(String),
     Pick(String),
     Said(String),
+    CopyAll(String),
+    CopyRow(String, usize),
     Attach,
+    Locate,
+    Hide,
     Unattach,
     Send,
     BarKey(usize),
@@ -472,7 +494,8 @@ fn new_mark(ui: &mut egui::Ui, s: &str, shown: Option<f32>) {
     ui.add_space(2.0);
 }
 
-fn system(ui: &mut egui::Ui, s: &str, warn: bool, mark: SysMark) {
+fn system(ui: &mut egui::Ui, id: egui::Id, item: (&str, &str), warn: bool, mark: SysMark, said: &[Said], hits: &mut Vec<Hit>) {
+    let (of, s) = item;
     ui.add_space(10.0);
     let max = ui.available_width() * 0.8;
     let f = font(Type::Small);
@@ -493,7 +516,40 @@ fn system(ui: &mut egui::Ui, s: &str, warn: bool, mark: SysMark) {
         x += 19.0;
     }
     p.galley(pos2(x, r.top() + 4.0), g, Color32::PLACEHOLDER);
+    if !said.is_empty() {
+        ui.add_space(4.0);
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
+        said_words(ui, id, of, said, row.center().x - (said_width(ui, said) + 5.0) / 2.0, row.center().y, hits);
+    }
     ui.add_space(4.0);
+}
+
+fn said_width(ui: &egui::Ui, said: &[Said]) -> f32 {
+    let f = font(Type::Tiny);
+    said.iter().enumerate().map(|(i, s)| 5.0 + text_w(ui, &s.words, f.clone()) + if i > 0 { text_w(ui, "·", f.clone()) + 5.0 } else { 0.0 }).sum()
+}
+
+fn said_words(ui: &egui::Ui, id: egui::Id, of: &str, said: &[Said], left: f32, cy: f32, hits: &mut Vec<Hit>) {
+    let (p, f, mut x) = (ui.painter().clone(), font(Type::Tiny), left);
+    for (i, s) in said.iter().enumerate() {
+        if i > 0 {
+            x += 5.0;
+            x = p.text(pos2(x, cy), Align2::LEFT_CENTER, "·", f.clone(), c(C::Ink3)).right();
+        }
+        x += 5.0;
+        let ink = if s.bad { c(C::BadInk) } else { c(C::WarnInk) };
+        let r = p.text(pos2(x, cy), Align2::LEFT_CENTER, &s.words, f.clone(), ink);
+        if s.opens {
+            let resp = ui.interact(r, id.with(("said", i)), Sense::click());
+            if resp.hovered() {
+                p.line_segment([pos2(r.left(), r.bottom()), pos2(r.right(), r.bottom())], stroke(1.0, ink));
+            }
+            if resp.clicked() {
+                hits.push(Hit::Said(of.to_string()));
+            }
+        }
+        x = r.right();
+    }
 }
 
 fn ticks(p: &egui::Painter, left: f32, cy: f32, n: u8) -> f32 {
@@ -522,23 +578,19 @@ fn meta_row(ui: &mut egui::Ui, id: egui::Id, m: &Msg, tick: Option<f32>, hits: &
     let words: Vec<(egui::Galley, bool)> = Vec::new();
     let _ = words;
     let at_w = text_w(ui, &m.at, f.clone());
-    let said_f = font(Type::Tiny);
-    let mut w = at_w;
+    let mut w = at_w + m.unseen.as_ref().map_or(0.0, |s| unseen_w(ui, s) + 8.0);
     let mark_w = if m.sending { TICK_W } else if m.ticks > 0 { if m.ticks >= 2 { TICKS_W } else { TICK_W } } else { 0.0 };
     if mark_w > 0.0 {
         w += 5.0 + mark_w;
     }
-    let said_ws: Vec<f32> = m.said.iter().map(|s| text_w(ui, &s.words, said_f.clone())).collect();
-    for (i, sw) in said_ws.iter().enumerate() {
-        w += 5.0 + sw;
-        if i > 0 {
-            w += text_w(ui, "·", said_f.clone()) + 5.0;
-        }
-    }
+    w += said_width(ui, &m.said);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
     let p = ui.painter().clone();
     let mut x = if m.mine { row.right() - 2.0 - w } else { row.left() + 2.0 };
     let cy = row.center().y;
+    if let Some(s) = &m.unseen {
+        x = unseen(&p, x, cy, s) + 8.0;
+    }
     p.text(pos2(x, cy), Align2::LEFT_CENTER, &m.at, f, c(C::Ink3));
     x += at_w;
     if m.sending {
@@ -555,26 +607,7 @@ fn meta_row(ui: &mut egui::Ui, id: egui::Id, m: &Msg, tick: Option<f32>, hits: &
         popped(ui, start, pos2(x + w / 2.0, cy), tick, 0.6);
         x += w;
     }
-    for (i, s) in m.said.iter().enumerate() {
-        if i > 0 {
-            x += 5.0;
-            let dot = p.text(pos2(x, cy), Align2::LEFT_CENTER, "·", said_f.clone(), c(C::Ink3));
-            x = dot.right();
-        }
-        x += 5.0;
-        let ink = if s.bad { c(C::BadInk) } else { c(C::WarnInk) };
-        let r = p.text(pos2(x, cy), Align2::LEFT_CENTER, &s.words, said_f.clone(), ink);
-        if s.opens {
-            let resp = ui.interact(r, id.with(("said", i)), Sense::click());
-            if resp.hovered() {
-                p.line_segment([pos2(r.left(), r.bottom()), pos2(r.right(), r.bottom())], stroke(1.0, ink));
-            }
-            if resp.clicked() {
-                hits.push(Hit::Said(m.id.clone()));
-            }
-        }
-        x = r.right();
-    }
+    said_words(ui, id, &m.id, &m.said, x, cy, hits);
 }
 
 fn bubble(ui: &mut egui::Ui, text: &str, mine: bool, max_w: f32, picked: bool) -> egui::Response {
@@ -739,6 +772,107 @@ fn evidence_card(ui: &mut egui::Ui, m: &Msg, title: &str, sub: &str, pill: &str,
     }
 }
 
+fn unseen_w(ui: &egui::Ui, s: &str) -> f32 {
+    17.0 + text_w(ui, s, font(Type::Tiny))
+}
+
+fn unseen(p: &egui::Painter, left: f32, cy: f32, s: &str) -> f32 {
+    paint_eye_off(p, pos2(left + 6.5, cy), 13.0, c(C::Ink3));
+    p.text(pos2(left + 17.0, cy), Align2::LEFT_CENTER, s, font(Type::Tiny), c(C::Ink3)).right()
+}
+
+fn stand_in(ui: &mut egui::Ui, says: &str, missing: Option<&str>, width: f32) {
+    let said = eravon_ui::paint::wrapped(ui, says, font(Type::Body), c(C::Ink2), Type::Body.line(), width - 28.0 - 25.0);
+    let gone = missing.map(|w| ui.painter().layout_no_wrap(w.to_string(), font(Type::Small), c(C::WarnInk)));
+    let beside = gone.as_ref().map_or(0.0, |g| 9.0 + g.size().x);
+    let one_row = 25.0 + said.size().x + beside <= width - 28.0;
+    let extra = if one_row { 0.0 } else { gone.as_ref().map_or(0.0, |g| g.size().y + 2.0) };
+    let w = 28.0 + 25.0 + if one_row { said.size().x + beside } else { said.size().x.max(beside - 9.0) };
+    let (r, _) = ui.allocate_exact_size(vec2(w, said.size().y + 18.0 + extra), Sense::hover());
+    let p = ui.painter();
+    p.rect_stroke(r, CornerRadius::same(14), stroke(1.0, c(C::Dash)), egui::StrokeKind::Inside);
+    let line = r.top() + 9.0 + Type::Body.line() / 2.0;
+    paint_eye_off(p, pos2(r.left() + 14.0 + 8.0, line), 16.0, c(C::Ink3));
+    let at = pos2(r.left() + 14.0 + 25.0, r.top() + 9.0);
+    let (sw, sh) = (said.size().x, said.size().y);
+    p.galley(at, said, Color32::PLACEHOLDER);
+    if let Some(g) = gone {
+        let to = if one_row { pos2(at.x + sw + 9.0, line - g.size().y / 2.0) } else { pos2(at.x, at.y + sh + 2.0) };
+        p.galley(to, g, Color32::PLACEHOLDER);
+    }
+}
+
+pub const PLACE_W: f32 = 400.0;
+pub const PLACE_WAS_W: f32 = 320.0;
+const PLACE_TILE: f32 = 30.0;
+const PLACE_NAME_W: f32 = 120.0;
+
+fn place_card(ui: &mut egui::Ui, id: egui::Id, m: &Msg, x: &Place, width: f32, hits: &mut Vec<Hit>) {
+    let w = width.min(if x.was.is_some() { PLACE_WAS_W } else { PLACE_W });
+    let f = FontId::new(14.0, FontFamily::Proportional);
+    let line_h = 20.0;
+    let name_w = x.rows.iter().map(|(k, _)| text_w(ui, k, f.clone())).fold(0.0, f32::max).min(PLACE_NAME_W).ceil();
+    let value_w = w - 28.0 - name_w - 16.0 - if x.copy_all.is_some() { 24.0 } else { 0.0 };
+    let laid: Vec<_> = x.rows.iter().filter(|_| x.was.is_none()).map(|(k, v)| (eravon_ui::paint::wrapped(ui, k, f.clone(), c(C::Ink2), line_h, name_w), eravon_ui::paint::wrapped(ui, v, f.clone(), c(C::Ink), line_h, value_w))).collect();
+    let line = x.was.as_ref().map(|(line, _)| eravon_ui::paint::wrapped(ui, line, font(Type::Small), c(C::Ink2), Type::Small.line(), w - 14.0 - 54.0));
+    let body: f32 = laid.iter().map(|(k, v)| k.size().y.max(v.size().y) + 5.0).sum::<f32>() - if laid.is_empty() { 0.0 } else { 5.0 };
+    let h = 12.0 + PLACE_TILE + line.as_ref().map_or(10.0 + body + 14.0, |g| 4.0 + g.size().y + 12.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), if m.pickable { Sense::click() } else { Sense::hover() });
+    let p = ui.painter().clone();
+    let cr = CornerRadius::same(14);
+    p.add(eravon_ui::material::drop(rect, cr, 4.0, 12.0, c(C::KeyDrop2)));
+    p.add(eravon_ui::material::drop(rect, cr, 1.0, 2.0, c(C::KeyDrop2)));
+    p.rect_filled(rect, cr, c(C::Surface));
+    p.add(eravon_ui::material::rim(rect, cr, c(C::Ring)));
+    if m.picked {
+        p.rect_stroke(rect.expand(2.0), cr, stroke(2.0, c(C::Focus)), egui::StrokeKind::Inside);
+    }
+    let was = x.was.is_some();
+    let tile = Rect::from_min_size(pos2(rect.left() + 14.0, rect.top() + 12.0), vec2(PLACE_TILE, PLACE_TILE));
+    p.rect_filled(tile, CornerRadius::same(9), if was { c(C::Tone) } else { c(C::AccentWash) });
+    paint_pin(&p, tile.center(), 17.0, if was { c(C::Ink3) } else { c(C::Accent) });
+    let (fam, ink) = if was { (eravon_ui::fonts::medium(), c(C::Ink2)) } else { (eravon_ui::fonts::strong(), c(C::Ink)) };
+    let title = p.text(pos2(tile.right() + 10.0, tile.center().y), Align2::LEFT_CENTER, &x.title, weighted(Type::Body.size(), fam), ink);
+    if let (Some((_, replaced)), Some(g)) = (&x.was, line) {
+        let pr = Rect::from_min_size(pos2(title.right() + 10.0, tile.center().y - 10.0), vec2(eravon_ui::mark::pill_w(ui, replaced, false), 20.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(pr));
+        let _ = eravon_ui::mark::pill(&mut child, replaced, eravon_ui::palette::Tone::Grey);
+        p.galley(pos2(tile.right() + 10.0, tile.bottom() + 4.0), g, Color32::PLACEHOLDER);
+    }
+    let copies = x.copy_all.is_some() && !m.pickable;
+    if let Some(k) = x.copy_all.as_ref().filter(|_| copies && !was) {
+        let kf = weighted(Type::Small.size(), eravon_ui::fonts::medium());
+        let kr = Rect::from_min_size(pos2(rect.right() - 14.0 - text_w(ui, k, kf.clone()) - 24.0, tile.center().y - 14.0), vec2(text_w(ui, k, kf.clone()) + 24.0, 28.0));
+        let resp = ui.interact(kr, id.with("all"), Sense::click());
+        p.rect_filled(kr, CornerRadius::same(14), if resp.hovered() { c(C::ToneHover) } else { c(C::Tone) });
+        p.text(kr.center(), Align2::CENTER_CENTER, k, kf, c(C::Ink));
+        if resp.clicked() {
+            hits.push(Hit::CopyAll(m.id.clone()));
+        }
+    }
+    let mut y = tile.bottom() + 10.0;
+    for (i, (k, v)) in laid.into_iter().enumerate() {
+        let row_h = k.size().y.max(v.size().y);
+        p.galley(pos2(rect.left() + 14.0, y), k, Color32::PLACEHOLDER);
+        p.galley(pos2(rect.left() + 14.0 + name_w + 16.0, y), v, Color32::PLACEHOLDER);
+        if copies {
+            let kr = Rect::from_center_size(pos2(rect.right() - 14.0 - 9.0, y + line_h / 2.0), vec2(20.0, 20.0));
+            let resp = ui.interact(kr, id.with(("copy", i)), Sense::click());
+            if resp.hovered() {
+                p.circle_filled(kr.center(), 11.0, c(C::Tone));
+            }
+            icons::glyph_at(&p, Glyph::Copy, kr.center(), 14.0, c(C::Ink3));
+            if resp.clicked() {
+                hits.push(Hit::CopyRow(m.id.clone(), i));
+            }
+        }
+        y += row_h + 5.0;
+    }
+    if m.pickable && resp.clicked() {
+        hits.push(Hit::Pick(m.id.clone()));
+    }
+}
+
 fn message(ui: &mut egui::Ui, id: egui::Id, m: &Msg, picking: bool, fxs: (Option<f32>, Option<f32>), hits: &mut Vec<Hit>) {
     let (tick, step) = fxs;
     ui.add_space(10.0);
@@ -791,7 +925,10 @@ fn message(ui: &mut egui::Ui, id: egui::Id, m: &Msg, picking: bool, fxs: (Option
                     p.galley(pos2(fr.left() + 6.0, fr.center().y - g.size().y / 2.0), g, Color32::PLACEHOLDER);
                     x = fr.right() + 8.0;
                 }
-                p.text(pos2(x, r.center().y), Align2::LEFT_CENTER, &m.at, FontId::new(12.0, FontFamily::Monospace), c(C::Ink3));
+                let at = p.text(pos2(x, r.center().y), Align2::LEFT_CENTER, &m.at, FontId::new(12.0, FontFamily::Monospace), c(C::Ink3));
+                if let Some(s) = &m.unseen {
+                    unseen(p, at.right() + 8.0, r.center().y, s);
+                }
             }
             match &m.body {
                 Body::Text(s) => {
@@ -804,6 +941,8 @@ fn message(ui: &mut egui::Ui, id: egui::Id, m: &Msg, picking: bool, fxs: (Option
                     }
                 }
                 Body::Evidence { title, sub, pill, ok } => evidence_card(ui, m, title, sub, pill, *ok, step),
+                Body::Place(x) => place_card(ui, id.with(("place", &m.id)), m, x, width, hits),
+                Body::Hidden { says, missing } => stand_in(ui, says, missing.as_deref(), width),
             }
             if m.mine {
                 meta_row(ui, id.with(("meta", &m.id)), m, tick, hits);
@@ -833,7 +972,31 @@ fn seen_after(ui: &egui::Ui, key: egui::Id, row: Rect, seq: u64, hits: &mut Vec<
     }
 }
 
-fn compose(ui: &mut egui::Ui, id: egui::Id, draft: &mut String, hint: &str, attach_tip: &str, send_tip: &str, attached: &Option<(String, String)>, hits: &mut Vec<Hit>) {
+type Painted = fn(&egui::Painter, egui::Pos2, f32, Color32);
+
+fn round_tool(ui: &mut egui::Ui, id: egui::Id, h: f32, t: &Tool, paint: Painted) -> bool {
+    let (r, _) = ui.allocate_exact_size(vec2(KEY_ROUND, h), Sense::hover());
+    let resp = ui.interact(r, id, if t.ready { Sense::click() } else { Sense::hover() });
+    let at = pos2(r.center().x, r.bottom() - 2.0 - KEY_ROUND / 2.0);
+    if t.ready && t.on {
+        ui.painter().circle_filled(at, KEY_ROUND / 2.0, c(C::AccentWash));
+    } else if t.ready && resp.hovered() {
+        ui.painter().circle_filled(at, KEY_ROUND / 2.0, c(C::Tone));
+    }
+    let ink = if t.ready && t.on { c(C::Accent) } else { c(C::Ink2) };
+    paint(ui.painter(), at, 17.0, if t.ready { ink } else { ink.gamma_multiply(0.35) });
+    eravon_ui::layer::tip(resp, &t.tip).clicked() && t.ready
+}
+
+struct Tools<'a> {
+    attach_tip: &'a str,
+    send_tip: &'a str,
+    locate: Option<Tool>,
+    hide: Option<Tool>,
+}
+
+fn compose(ui: &mut egui::Ui, id: egui::Id, draft: &mut String, hint: &str, tools: Tools<'_>, attached: &Option<(String, String)>, hits: &mut Vec<Hit>) {
+    let Tools { attach_tip, send_tip, locate, hide } = tools;
     let (top, _) = ui.allocate_exact_size(vec2(ui.available_width(), 0.0), Sense::hover());
     ui.painter().line_segment([pos2(top.left(), top.top() + 0.5), pos2(top.right(), top.top() + 0.5)], stroke(1.0, c(C::Line2)));
     egui::Frame::NONE.inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 12 }).show(ui, |ui| {
@@ -866,7 +1029,8 @@ fn compose(ui: &mut egui::Ui, id: egui::Id, draft: &mut String, hint: &str, atta
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let line_h = Type::Body.line();
-            let field_w = ui.available_width() - 2.0 * (KEY_ROUND + 8.0);
+            let keys = 2 + usize::from(locate.is_some()) + usize::from(hide.is_some());
+            let field_w = ui.available_width() - keys as f32 * (KEY_ROUND + 8.0);
             let text_h = {
                 let g = eravon_ui::paint::wrapped(ui, if draft.is_empty() { " " } else { draft.as_str() }, font(Type::Body), c(C::Ink), line_h, field_w - 28.0);
                 g.size().y.clamp(line_h, line_h * 4.0)
@@ -880,6 +1044,12 @@ fn compose(ui: &mut egui::Ui, id: egui::Id, draft: &mut String, hint: &str, atta
             paint_clip(ui.painter(), ac, c(C::Ink2));
             if eravon_ui::layer::tip(ah, attach_tip).clicked() {
                 hits.push(Hit::Attach);
+            }
+            if locate.as_ref().is_some_and(|t| round_tool(ui, id.with("locate"), field_h, t, paint_pin)) {
+                hits.push(Hit::Locate);
+            }
+            if hide.as_ref().is_some_and(|t| round_tool(ui, id.with("hide"), field_h, t, paint_eye_off)) {
+                hits.push(Hit::Hide);
             }
             let (fr, _) = ui.allocate_exact_size(vec2(field_w, field_h), Sense::hover());
             let edit_id = id.with("draft");
@@ -899,7 +1069,8 @@ fn compose(ui: &mut egui::Ui, id: egui::Id, draft: &mut String, hint: &str, atta
             let out = child.add(edit);
             let enter = out.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
             let ready = !draft.trim().is_empty() || attached.is_some();
-            let (sr, sh) = ui.allocate_exact_size(vec2(KEY_ROUND, field_h), if ready { Sense::click() } else { Sense::hover() });
+            let (sr, _) = ui.allocate_exact_size(vec2(KEY_ROUND, field_h), Sense::hover());
+            let sh = ui.interact(sr, id.with("send"), if ready { Sense::click() } else { Sense::hover() });
             let sc = pos2(sr.center().x, sr.bottom() - 2.0 - KEY_ROUND / 2.0);
             let k = if ready { 1.0 } else { 0.84 };
             let fill = if ready { if sh.hovered() { c(C::AccentPress) } else { c(C::Accent) } } else { c(C::Accent).gamma_multiply(0.32) };
@@ -936,6 +1107,41 @@ fn paint_clip(p: &egui::Painter, at: egui::Pos2, ink: Color32) {
     }
     pts.push(pt(13.5, 16.0));
     p.add(egui::Shape::line(pts, s));
+}
+
+type At = (f32, f32);
+
+fn bent(from: At, a: At, b: At, to: At) -> impl Iterator<Item = At> {
+    (0..=10u8).map(move |i| {
+        let t = f32::from(i) / 10.0;
+        let u = 1.0 - t;
+        let one = |f: f32, a: f32, b: f32, z: f32| u * u * u * f + 3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t * z;
+        (one(from.0, a.0, b.0, to.0), one(from.1, a.1, b.1, to.1))
+    })
+}
+
+fn turn(at: At, r: f32, from: f32, sweep: f32) -> impl Iterator<Item = At> {
+    (0..=16u8).map(move |i| {
+        let a = (from + sweep * f32::from(i) / 16.0).to_radians();
+        (at.0 + r * a.cos(), at.1 + r * a.sin())
+    })
+}
+
+fn drawn(p: &egui::Painter, at: egui::Pos2, size: f32, ink: Color32, pts: impl Iterator<Item = At>) {
+    let k = size / 24.0;
+    p.add(egui::Shape::line(pts.map(|(x, y)| pos2(at.x + (x - 12.0) * k, at.y + (y - 12.0) * k)).collect(), icons::pen(size, ink)));
+}
+
+pub fn paint_pin(p: &egui::Painter, at: egui::Pos2, size: f32, ink: Color32) {
+    drawn(p, at, size, ink, bent((12.0, 21.0), (12.0, 21.0), (5.5, 15.4), (5.5, 10.0)).chain(turn((12.0, 10.0), 6.5, 180.0, 180.0)).chain(bent((18.5, 10.0), (18.5, 15.4), (12.0, 21.0), (12.0, 21.0))));
+    drawn(p, at, size, ink, turn((12.0, 10.0), 2.4, 0.0, 360.0));
+}
+
+pub fn paint_eye_off(p: &egui::Painter, at: egui::Pos2, size: f32, ink: Color32) {
+    drawn(p, at, size, ink, [(4.0, 4.0), (20.0, 20.0)].into_iter());
+    drawn(p, at, size, ink, std::iter::once((9.9, 5.6)).chain(bent((12.0, 5.4), (17.0, 5.4), (20.4, 9.6), (21.5, 12.0))).chain(bent((21.5, 12.0), (20.9, 13.4), (19.9, 14.8), (18.5, 16.0))));
+    drawn(p, at, size, ink, bent((6.4, 7.5), (4.7, 8.7), (3.3, 10.3), (2.5, 12.0)).chain(bent((2.5, 12.0), (3.6, 14.4), (7.0, 18.6), (12.0, 18.6))).chain(bent((12.0, 18.6), (13.7, 18.6), (15.3, 18.2), (16.6, 17.4))));
+    drawn(p, at, size, ink, bent((10.0, 10.0), (8.4, 11.6), (8.8, 13.6), (10.0, 14.2)).chain(bent((10.0, 14.2), (11.2, 15.3), (12.9, 15.2), (14.0, 14.0))));
 }
 
 fn bar(ui: &mut egui::Ui, id: egui::Id, says: &str, warn: bool, keys: &[(String, eravon_ui::button::Role, bool)], hits: &mut Vec<Hit>) {
@@ -1100,9 +1306,9 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
                             let stamp = after.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
                             new_mark(ui, s, fx(ui, v.id.with("fx-new"), stamp, eravon_ui::tokens::FAST));
                         }
-                        Item::System { text, warn, mark, seq, unread } => {
+                        Item::System { id, text, warn, mark, seq, unread, said } => {
                             let top = ui.cursor().top();
-                            system(ui, text, *warn, *mark);
+                            system(ui, v.id.with(("sys", id)), (id, text), *warn, *mark, said, &mut hits);
                             let row = Rect::from_min_max(pos2(ui.max_rect().left(), top), pos2(ui.max_rect().right(), ui.cursor().top()));
                             if *unread && !picking {
                                 seen_after(ui, v.id.with(("seen-sys", *seq)), row, *seq, &mut hits);
@@ -1172,7 +1378,7 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
         }
     }
     match v.foot {
-        Some(Foot::Compose { draft, hint, attach_tip, send_tip, attached }) => compose(&mut ui, v.id, draft, hint, attach_tip, send_tip, &attached, &mut hits),
+        Some(Foot::Compose { draft, hint, attach_tip, send_tip, attached, locate, hide }) => compose(&mut ui, v.id, draft, hint, Tools { attach_tip, send_tip, locate, hide }, &attached, &mut hits),
         Some(Foot::Bar { says, warn, keys }) => bar(&mut ui, v.id, &says, warn, &keys, &mut hits),
         None => {}
     }
@@ -1286,7 +1492,7 @@ mod tests {
     use super::*;
 
     fn msg(id: &str, mine: bool) -> Item {
-        Item::Msg(Msg { id: id.into(), seq: 0, unread: false, mine, seat: if mine { Seat::Buyer } else { Seat::Seller }, role: String::new(), who: String::new(), named: false, flag: None, at: "10:00".into(), body: Body::Text(id.into()), ticks: 1, sending: false, said: Vec::new(), pickable: true, picked: false })
+        Item::Msg(Msg { id: id.into(), seq: 0, unread: false, mine, seat: if mine { Seat::Buyer } else { Seat::Seller }, role: String::new(), who: String::new(), named: false, flag: None, at: "10:00".into(), body: Body::Text(id.into()), ticks: 1, sending: false, said: Vec::new(), pickable: true, picked: false, unseen: None })
     }
 
     fn flat(s: &egui::Shape, out: &mut Vec<egui::epaint::RectShape>) {
@@ -1370,7 +1576,7 @@ mod tests {
                     items: arrange(rows, None, "新消息"),
                     picking: false,
                     block: None,
-                    foot: Some(Foot::Compose { draft: &mut draft, hint: "发消息", attach_tip: "添加文件", send_tip: "发送", attached: None }),
+                    foot: Some(Foot::Compose { draft: &mut draft, hint: "发消息", attach_tip: "添加文件", send_tip: "发送", attached: None, locate: None, hide: None }),
                     empty: String::new(),
                     below: "{0} 条新消息".into(),
                     height: frame.height(),
@@ -1402,7 +1608,7 @@ mod tests {
         let rows = vec![
             Dated { day: "12 月 7 日".into(), item: msg("a", false) },
             Dated { day: "12 月 7 日".into(), item: msg("b", true) },
-            Dated { day: "今天".into(), item: Item::System { text: "判官已加入".into(), warn: false, mark: SysMark::Judge, seq: 0, unread: false } },
+            Dated { day: "今天".into(), item: Item::System { text: "判官已加入".into(), warn: false, mark: SysMark::Judge, seq: 0, unread: false, id: String::new(), said: Vec::new() } },
             Dated { day: "今天".into(), item: msg("c", false) },
             Dated { day: "今天".into(), item: msg("d", true) },
             Dated { day: "今天".into(), item: msg("e", false) },
@@ -1430,7 +1636,7 @@ mod tests {
                 items: arrange(rows, None, "新消息"),
                 picking: false,
                 block: None,
-                foot: Some(Foot::Compose { draft: &mut draft, hint: "", attach_tip: "", send_tip: "", attached: None }),
+                foot: Some(Foot::Compose { draft: &mut draft, hint: "", attach_tip: "", send_tip: "", attached: None, locate: None, hide: None }),
                 empty: String::new(),
                 below: "{0}".into(),
                 height: 600.0,
@@ -1484,5 +1690,62 @@ mod tests {
         let (host, kit) = seen.expect("a frame ran");
         let kit = kit.expect("the kit laid the last tab");
         assert!((host - kit).abs() < 0.5, "victim: a member whose unread count is drawn over the last tab's word: host {host}, kit {kit}");
+    }
+
+    #[test]
+    fn the_two_keys_by_the_clip_answer_only_when_ready_and_a_card_names_the_row_copied() {
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let size = vec2(820.0, 640.0);
+        let tool = |ready: bool| Some(Tool { tip: String::new(), on: false, ready });
+        let mut at = 0.0;
+        let mut press = |spot: egui::Pos2, keys: [Option<Tool>; 2], body: Body| {
+            let mut draft = String::new();
+            let mut hits = Vec::new();
+            for down in [None, None, Some(true), Some(false)] {
+                at += 0.1;
+                let mut events = vec![egui::Event::PointerMoved(spot)];
+                events.extend(down.map(|pressed| egui::Event::PointerButton { pos: spot, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }));
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(at), events, ..Default::default() };
+                let [locate, hide] = keys.clone();
+                let Item::Msg(m) = msg("a", false) else { unreachable!() };
+                let _ = ctx.run_ui(input, |ui| {
+                    let view = View {
+                        id: egui::Id::new("chat-tools"),
+                        lines: Vec::new(),
+                        line: 0,
+                        members: Vec::new(),
+                        muted: None,
+                        more_tip: None,
+                        items: vec![Item::Msg(Msg { pickable: false, body: body.clone(), ..m.clone() })],
+                        picking: false,
+                        block: None,
+                        foot: Some(Foot::Compose { draft: &mut draft, hint: "", attach_tip: "", send_tip: "", attached: None, locate: locate.clone(), hide: hide.clone() }),
+                        empty: String::new(),
+                        below: "{0}".into(),
+                        height: size.y,
+                        moves: Moves::default(),
+                    };
+                    hits.extend(card(ui, view).into_iter().filter(|h| !matches!(h, Hit::Seen(_))));
+                });
+            }
+            hits
+        };
+        let words = || Body::Text("a".into());
+        let key = |n: f32| pos2(8.0 + 12.0 + n * (KEY_ROUND + 8.0) + KEY_ROUND / 2.0, size.y - 8.0 - 12.0 - 2.0 - KEY_ROUND / 2.0);
+        assert_eq!(press(key(1.0), [tool(true), tool(true)], words()), [Hit::Locate]);
+        assert_eq!(press(key(2.0), [tool(true), tool(true)], words()), [Hit::Hide]);
+        assert_eq!(press(key(1.0), [None, tool(true)], words()), [Hit::Hide], "a seat with no address key has the hide key next to the clip");
+        assert!(press(key(1.0), [tool(false), tool(false)], words()).is_empty() && press(key(2.0), [tool(false), tool(false)], words()).is_empty(), "victim: a buyer who presses a grey key before any judge has accepted");
+        let place = |copy: bool| Body::Place(Place { title: "收货地址".into(), rows: vec![("收货人".into(), "林小满".into()), ("手机号".into(), "+86 138 0013 8000".into())], copy_all: copy.then(|| "复制全部".into()), was: None });
+        let mut found = Vec::new();
+        for y in 0..70 {
+            let spot = pos2(8.0 + 20.0 + AV_L + 10.0 + PLACE_W - 14.0 - 9.0, size.y - 60.0 - f32::from(y as u8) * 6.0);
+            found.extend(press(spot, [None, None], place(true)));
+            assert!(press(spot, [None, None], place(false)).iter().all(|h| !matches!(h, Hit::CopyRow(..) | Hit::CopyAll(_))), "the buyer's own card has nothing to copy");
+        }
+        for want in [Hit::CopyAll("a".into()), Hit::CopyRow("a".into(), 0), Hit::CopyRow("a".into(), 1)] {
+            assert!(found.contains(&want), "victim: a seller who cannot copy one line of the address into a courier form: {want:?} not among {found:?}");
+        }
     }
 }

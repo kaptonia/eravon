@@ -44,6 +44,7 @@ class ChatLayoutTest {
         assertEquals(Ticks.NONE, ChatLayout.ticks(listOf("failed")))
         assertTrue(ChatLayout.failed(listOf("delivered", "failed")))
         assertFalse(ChatLayout.failed(listOf("delivered", "received", "sending")))
+        assertFalse("a judge who is told later is no failure", ChatLayout.failed(listOf("delivered", "waiting")))
     }
 
     @Test

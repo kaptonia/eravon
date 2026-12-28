@@ -62,7 +62,7 @@ pub fn opened(r: &eravon_orders::table::Row) -> bool {
 }
 
 pub fn state_busy(r: &eravon_orders::table::Row) -> bool {
-    !r.past && r.status.as_ref().is_ok_and(|s| s.word.busy())
+    r.status.as_ref().is_ok_and(|s| s.word.busy())
 }
 
 pub fn state_head(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> String {
@@ -114,7 +114,7 @@ pub fn local_why(local: eravon_watch::order::State, note: &str, stage: Option<u6
     let before = stage.filter(|n| *n > 1).map(|n| (n - 1).to_string());
     Some(match local {
         L::PriceStale => t(K::OrdersWhyPrice),
-        L::DepositShort => t(K::OrdersWhyDeposit),
+        L::DepositShort => t(eravon_orders::status::deposit_says(note).1),
         L::PendingConsent => t(K::OrdersWhyConsent),
         L::AwaitPrev => before.map_or_else(|| t(K::OrdersWhyPrevAny), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyPrev, &[&n])),
         L::Blocked if note.contains(eravon_watch::poll::STAGE_LAPSED) => before.map_or_else(|| t(K::OrdersStateBlocked), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyStageLapsed, &[&n])),
@@ -220,8 +220,15 @@ pub fn past_pill(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> Opti
     r.past.then(|| crate::house::i18n::get(lang, crate::house::i18n::Key::OrdersPastPill).0)
 }
 
-pub fn past_locked(past: bool) -> bool {
-    past && !eravon_literals::constants::past_switch()
+pub fn past_name(r: &eravon_orders::table::Row, name: String, lang: crate::lang::Lang) -> String {
+    match past_pill(r, lang) {
+        Some(p) => format!("{name} \u{b7} {p}"),
+        None => name,
+    }
+}
+
+pub fn past_locked(r: &eravon_orders::table::Row) -> bool {
+    r.trial() && !eravon_literals::constants::past_switch()
 }
 
 pub fn lacks_why(past: bool, lang: crate::lang::Lang) -> String {
@@ -233,10 +240,7 @@ pub fn past_why(past: bool, lang: crate::lang::Lang) -> String {
 }
 
 pub fn state_pill(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> (String, Shade) {
-    match past_pill(r, lang) {
-        Some(p) => (p, Shade::Grey),
-        None => (state_say(r, lang), state_shade(r)),
-    }
+    (state_say(r, lang), state_shade(r))
 }
 
 pub fn pick(o: &eravon_literals::json::Out, path: &[&str]) -> String {
@@ -341,15 +345,8 @@ pub fn turn_word(w: eravon_orders::status::Word, lang: crate::lang::Lang) -> Str
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Past {
-    Said,
-    Unsaid,
-}
-
-pub fn row_pill(r: &crate::house::buyer_orders::BRow, lang: crate::lang::Lang, past: Past) -> (String, Shade) {
+pub fn row_pill(r: &crate::house::buyer_orders::BRow, lang: crate::lang::Lang) -> (String, Shade) {
     match (pre_state(r, lang), r.row.status.as_ref()) {
-        _ if past == Past::Said && r.row.past => (past_pill(&r.row, lang).unwrap_or_default(), Shade::Grey),
         (Some(x), _) => x,
         (None, Ok(st)) => (crate::house::i18n::order_word(lang, st.word), word_shade(st.word)),
         (None, Err(e)) => unread_say(lang, e),
@@ -590,22 +587,24 @@ mod past_tests {
     }
 
     #[test]
-    fn a_case_on_an_older_contract_is_marked_read_only_and_its_keys_say_why() {
+    fn a_case_on_an_older_contract_keeps_its_state_beside_the_mark_and_only_the_trial_one_waits_on_the_switch() {
+        use eravon_literals::constants as k7;
+        let on = |logic: &str| eravon_orders::table::Row { logic: logic.to_string(), ..row(true) };
         for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
             let pill = crate::house::i18n::get(lang, crate::house::i18n::Key::OrdersPastPill).0;
-            assert_eq!(past_pill(&row(true), lang).as_deref(), Some(pill.as_str()));
-            assert!(past_pill(&row(false), lang).is_none());
-            assert_eq!(state_pill(&row(true), lang), (pill.clone(), Shade::Grey));
-            assert_eq!(state_pill(&row(false), lang).0, state_say(&row(false), lang));
+            let first = on(k7::FIRST_MAINNET.logic);
+            assert_eq!(past_name(&first, "Poster".into(), lang), format!("Poster \u{b7} {pill}"));
+            assert_eq!(past_name(&row(false), "Poster".into(), lang), "Poster");
+            assert_eq!(state_pill(&first, lang), (state_say(&first, lang), state_shade(&first)), "victim: one whose order shows no state, only that its contract is old");
             assert!(past_why(false, lang).is_empty());
-        }
-        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
             let switch = crate::house::i18n::get(lang, crate::house::i18n::Key::SetPastCases).0;
             assert!(past_why(true, lang).contains(switch.as_str()), "{lang:?}: {} names {switch}", past_why(true, lang));
         }
-        assert!(crate::house::orders::acts(&row(true)).is_empty());
-        assert_eq!(crate::house::orders::shown_acts(&row(true)), crate::house::orders::acts(&row(false)));
-        assert_eq!(crate::house::i18n::get(crate::lang::Lang::Zh, crate::house::i18n::Key::OrdersPastPill).0, "往代合约");
+        let (first, trial) = (on(k7::FIRST_MAINNET.logic), on(k7::TRIAL_SEPOLIA.logic));
+        assert!(!past_locked(&first) && past_locked(&trial));
+        assert_eq!(crate::house::orders::acts(&first), crate::house::orders::acts(&row(false)), "victim: a party on the last formal contract with no key to press");
+        assert!(crate::house::orders::acts(&trial).is_empty());
+        assert_eq!(crate::house::orders::shown_acts(&trial), crate::house::orders::acts(&row(false)));
     }
 }
 

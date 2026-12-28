@@ -151,6 +151,10 @@ pub fn id_name(r: &crate::identity::Row) -> String {
     id_name_of(&r.label, name_order(crate::house::i18n::is_phone(), seat).iter().find_map(|s| r.current(*s)))
 }
 
+pub fn address_now(r: &crate::identity::Row, seat: crate::roles::Role) -> Option<crate::key::Address> {
+    r.current(seat).or_else(|| r.current(seat.other()))
+}
+
 pub fn name_order(phone: bool, seat: crate::roles::Role) -> [crate::roles::Role; 2] {
     if phone { name_seats(true) } else { [seat, seat.other()] }
 }

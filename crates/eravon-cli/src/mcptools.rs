@@ -85,7 +85,7 @@ const READS: [(&str, &[&str]); 12] = [
     ("buyer-choose", &HELD),
 ];
 
-const DOOR_READS: [&str; 52] = [
+const DOOR_READS: [&str; 53] = [
     "seller-product-updates",
     "seller-wallet-quote",
     "buyer-wallet-quote",
@@ -126,6 +126,7 @@ const DOOR_READS: [&str; 52] = [
     "buyer-note-list",
     "seller-book-list",
     "buyer-book-list",
+    "buyer-shipto-list",
     "seller-message-lines",
     "seller-message-list",
     "seller-message-inbox",
@@ -165,7 +166,9 @@ const PATHS: [(&str, &str); 22] = [
     ("", "text-file"),
 ];
 
-const SENDS: [&str; 51] = [
+const SENDS: [&str; 53] = [
+    "buyer-shipto-auto",
+    "buyer-shipto-send",
     "seller-product-refresh",
     "seller-watch",
     "seller-pending-bump",
@@ -290,7 +293,7 @@ fn told(tool: &str) -> &'static str {
         "seller-settings-token-decimals" | "buyer-settings-token-decimals" => ("设置代币小数位", "Set a token's decimals"),
         "seller-settings-company" | "buyer-settings-company" => ("设置公司模式", "Set company mode"),
         "seller-settings-time-check" | "buyer-settings-time-check" => ("开关时限检查", "Turn the time check on or off"),
-        "seller-settings-past-cases" | "buyer-settings-past-cases" => ("开关往代案", "Turn past contracts on or off"),
+        "seller-settings-past-cases" | "buyer-settings-past-cases" => ("开关显示旧版", "Turn showing older versions on or off"),
         "seller-note-handle" | "buyer-note-handle" => ("把提醒标为已处理", "Mark a reminder handled"),
         "seller-export" | "buyer-export" => ("导出一单的案卷或对账单", "Export an order's dossier or statement"),
         "seller-seal" | "buyer-seal" => ("把已提交的证据封给在席判官并导出", "Seal committed evidence to the seated judge and export it"),
@@ -347,7 +350,7 @@ fn told(tool: &str) -> &'static str {
         "seller-candidate-show" => ("读一位候选的详情", "Read one candidate's details"),
         "seller-complaint-open" | "buyer-complaint-open" => ("读投诉一单判官该去往哪家行会", "Read where a complaint about an order's judge goes"),
         "seller-address-prove" | "buyer-address-prove" => ("照网站给的地址证明链接签一段固定文字,证明一个地址归自己;每次都要人在桌面的卡上批准", "Sign the fixed text of a website's address proof link, proving an address is yours; a person approves it on the desktop each time"),
-        "seller-login-sign" | "buyer-login-sign" => ("照网站给的登录链接签一段固定文字,用本席的地址登录;每次都要人在桌面的卡上批准", "Sign the fixed text of a website's sign-in link with this seat's address; a person approves it on the desktop each time"),
+        "seller-login-sign" | "buyer-login-sign" => ("照网站给的登录链接签一段固定文字,用本席的地址登录;程序钥开着时直接签,否则每次都要人在桌面的卡上批准", "Sign the fixed text of a website's sign-in link with this seat's address: at once while a program key is on, else a person approves it on the desktop each time"),
         "seller-consent-send" | "buyer-consent-send" => ("照网站给的同意链接,从原声明所写的地址发一笔交易,同意更换分成声明;发出后不能撤回", "Consent to a new declaration from a website's consent link: one transaction from the address the current declaration names; it cannot be withdrawn"),
         "seller-complaint-write" | "buyer-complaint-write" => ("签一份投诉判官的档,写进所给的夹", "Sign a complaint file about an order's judge into the folder given"),
         "seller-order-list" | "buyer-list" => ("列出订单", "List the orders"),
@@ -391,6 +394,13 @@ fn told(tool: &str) -> &'static str {
         "seller-book-rename" | "buyer-book-rename" => ("改地址簿里一条的备注名", "Rename an address book entry"),
         "seller-book-readdress" | "buyer-book-readdress" => ("把地址簿里一条改成新地址,备注名不变", "Change an address book entry to a new address, keeping its name"),
         "seller-book-remove" | "buyer-book-remove" => ("把一条移出地址簿", "Remove an entry from the address book"),
+        "buyer-shipto-list" => ("列出收货地址;手机号只留末四位,不出详细地址", "List the shipping addresses; the phone keeps its last four digits and the street lines are left out"),
+        "buyer-shipto-show" => ("看一条收货地址的全文", "Show one shipping address in full"),
+        "buyer-shipto-add" => ("存一条收货地址,各项照国家核", "Save a shipping address; each field is checked by country"),
+        "buyer-shipto-edit" => ("改一条收货地址,只改给出的各项", "Change a shipping address, only the fields given"),
+        "buyer-shipto-remove" => ("删除一条收货地址", "Delete a shipping address"),
+        "buyer-shipto-auto" => ("看或改自动发送收货地址的开关;--send true 走一趟", "Show or set the switch that sends the shipping address automatically; --send true makes one round"),
+        "buyer-shipto-send" => ("把一条收货地址发给卖家,判官看不到内容;不带 --send 只答全文与收件人", "Send a shipping address to the seller, hidden from the judge; without --send only the text and the recipients are answered"),
         "seller-pending-bump" => ("加价重发一单的待定交易", "Resend an order's pending transaction at higher fees"),
         "buyer-import" => ("导入一份案件包", "Import a case pack"),
         "seller-direct-check" | "buyer-direct-check" => ("核一笔结局不明的直发交易", "Check a direct send whose end is not known"),

@@ -52,7 +52,10 @@ pub fn action_of(a: &Asked) -> R<Action> {
             x => return Err(Cf::Arg(format!("--on 只收 true 或 false,给的是 {x:?}"))),
         } },
         "settings-log-asks" => Action::SetLogAsks { n: whole(a, "asks")?.ok_or_else(|| Cf::Arg("要 --asks".into()))? },
-        "face-consent" => Action::FaceConsent { identity: need(a, "identity")?.to_string(), role: role_of(need(a, "role")?)?, pin: crate::secret::Secret::default() },
+        "face-consent" => {
+            role_fits(a)?;
+            Action::FaceConsent { identity: need(a, "identity")?.to_string(), seat: eravon_vault::vault::role_of(a.seat), pin: crate::secret::Secret::default() }
+        }
         "home-measure" => Action::Measure,
         "home-change" => Action::ChangeHome { root: need(a, "new-home")?.to_string() },
         "home-move" => Action::MigrateHome { to: need(a, "new-home")?.to_string() },
@@ -140,6 +143,11 @@ pub fn action_of(a: &Asked) -> R<Action> {
             let pairs: Vec<(&str, &str)> = names.iter().filter_map(|k| a.args.iter().find(|(n, _)| n == k).map(|(_, x)| (*k, x.as_str()))).collect();
             Action::House(Act::with(step, &pairs))
         }
+        v if v.starts_with("shipto-") => {
+            let step = Step::of(v).ok_or_else(|| Cf::Arg(format!("不是本机动词:{v}")))?;
+            let pairs: Vec<(&str, &str)> = SHIP_FLAGS.iter().filter_map(|k| a.args.iter().find(|(n, _)| n == k).map(|(_, x)| (*k, x.as_str()))).collect();
+            Action::House(Act::with(step, &pairs))
+        }
         v if v.starts_with("message-") || v.starts_with("settings-messages") || v.starts_with("settings-inbox-") || v.starts_with("settings-files-") => {
             let step = match v {
                 "message-lines" => Step::MsgLines,
@@ -161,13 +169,15 @@ pub fn action_of(a: &Asked) -> R<Action> {
                 "settings-files-remove" => Step::SetFilesRemove,
                 other => return Err(Cf::Arg(format!("不是本机动词:{other}"))),
             };
-            let names = ["instance", "line", "text", "file", "message", "messages", "after", "count", "unread", "through", "out", "on", "url", "check", "to", "send", "gas-limit", "max-fee", "priority-fee", "wait", crate::house::exec::post::ENTER_ONLY];
+            let names = ["instance", "line", "text", "file", "message", "messages", "after", "count", "unread", "through", "out", "on", "url", "check", "to", "send", "hidden", "gas-limit", "max-fee", "priority-fee", "wait", crate::house::exec::post::ENTER_ONLY];
             let pairs: Vec<(&str, &str)> = names.iter().filter_map(|k| a.args.iter().find(|(n, _)| n == k).map(|(_, x)| (*k, x.as_str()))).collect();
             Action::House(Act::with(step, &pairs))
         }
         other => return Err(Cf::Arg(format!("不是本机动词:{other}"))),
     })
 }
+
+const SHIP_FLAGS: [&str; 20] = ["q", "label", "new-label", "name", "country", "phone", "region", "city", "district", "line1", "line2", "postcode", "customs-id", "note", "default", "on", "instance", "send", "wait", crate::house::exec::post::ENTER_ONLY];
 
 pub(crate) fn partly_sent(o: Out, only: Option<&str>) -> Out {
     let text = |f: &[(&'static str, Out)], k: &str| f.iter().find(|(x, _)| *x == k).and_then(|(_, v)| match v {
@@ -204,7 +214,7 @@ pub(crate) fn partly_sent(o: Out, only: Option<&str>) -> Out {
 
 pub(crate) fn post_out(said: Option<&Result<Out, String>>, a: &Asked) -> R<Out> {
     match said {
-        Some(Ok(o)) if matches!(bare(&a.verb), "message-send" | "message-send-file" | "message-resend") => Ok(partly_sent(o.clone(), a.args.iter().find(|(k, _)| k == "to").map(|(_, v)| v.as_str()))),
+        Some(Ok(o)) if matches!(bare(&a.verb), "message-send" | "message-send-file" | "message-resend" | "shipto-send") => Ok(partly_sent(o.clone(), a.args.iter().find(|(k, _)| k == "to").map(|(_, v)| v.as_str()))),
         Some(Ok(o)) => Ok(o.clone()),
         Some(Err(e)) => {
             let (name, detail) = e.split_once(": ").unwrap_or((e.as_str(), ""));
@@ -245,7 +255,7 @@ fn pay_act(a: &Asked) -> R<Act> {
     if let Some((k, _)) = a.args.iter().find(|(k, _)| FEE_FLAGS.contains(&k.as_str())) {
         return Err(uncarried(a, k));
     }
-    pairs.extend(a.args.iter().filter(|(k, _)| matches!(k.as_str(), "candidate" | "payout" | "registry")).cloned());
+    pairs.extend(a.args.iter().filter(|(k, _)| matches!(k.as_str(), "candidate" | "gasless" | "payout" | "registry")).cloned());
     Ok(Act { step: Step::PlPay, args: pairs })
 }
 
@@ -371,9 +381,15 @@ pub fn pen(act: &Action) -> bool {
     !matches!(act, Action::ListChains | Action::CheckChain { .. } | Action::FaceConsent { .. } | Action::Measure | Action::SelfCheck)
 }
 
-fn role_of(given: &str) -> R<String> {
-    let roles = eravon_vault::sign::CONSENT_ROLES;
-    roles.iter().find(|r| **r == given.trim()).map(|r| r.to_string()).ok_or_else(|| Cf::Arg(format!("--role 只收 {}:给的是 {given:?}", roles.join("、"))))
+fn role_fits(a: &Asked) -> R<()> {
+    let own = crate::action::consent_role(eravon_vault::vault::role_of(a.seat));
+    match arg(a, "role").map(str::trim) {
+        None => Ok(()),
+        Some(r) if r == own => Ok(()),
+        Some("eravon-seller") => Err(Cf::Arg("--role eravon-seller 用 seller-face-consent:角色跟签名的那一席走".into())),
+        Some("eravon-buyer") => Err(Cf::Arg("--role eravon-buyer 用 buyer-face-consent:角色跟签名的那一席走".into())),
+        Some(r) => Err(Cf::Arg(format!("--role 只收 {own},给的是 {r:?}"))),
+    }
 }
 
 pub fn update_cancellable(shell: &Shell) -> bool {
@@ -551,32 +567,35 @@ fn wallet_out(w: Option<&crate::house::wallet::Wallet>, a: &Asked) -> R<Out> {
         None => (k, v),
     }).collect();
     let asked = whole(a, "chain")?;
-    let unread: Vec<u64> = unread_chains(&cells).into_iter().filter(|c| asked.is_none_or(|x| x == *c)).collect();
+    let unread: Vec<(u64, String)> = unread_chains(&cells).into_iter().filter(|(c, _)| asked.is_none_or(|x| x == *c)).collect();
     if unread.is_empty() {
         return Ok(ok(cells));
     }
-    Ok(eravon_cli::answer::refused(eravon_cli::shared::E_UNCHECKED, eravon_cli::shared::unread_said(&unread), cells))
+    Ok(eravon_cli::shared::unchecked(&unread, cells))
 }
 
 const NO_COIN_HERE: &str = "E_A1_ABI";
 
-fn unread_chains(cells: &[(&'static str, Out)]) -> Vec<u64> {
+fn unread_chains(cells: &[(&'static str, Out)]) -> Vec<(u64, String)> {
     let Some((_, Out::A(chains))) = cells.iter().find(|(k, _)| *k == "chains") else { return Vec::new() };
-    let bad = |v: Option<&Out>| v.is_some_and(|x| said_fault(x).is_some());
+    let name = |v: Option<&Out>| match v.and_then(said_fault) {
+        Some(Cf::Down { token, .. }) => Some(token),
+        _ => None,
+    };
     chains
         .iter()
-        .filter_map(|c| {
-            let Out::O(x) = c else { return None };
+        .flat_map(|c| {
+            let Out::O(x) = c else { return Vec::new() };
             let get = |k: &str| x.iter().find(|(n, _)| *n == k).map(|(_, v)| v);
             let id = match get("chainId") {
                 Some(Out::N(n)) => *n,
                 _ => 0,
             };
-            let coins = match get("coins") {
-                Some(Out::A(cs)) => cs.iter().any(|c| matches!(c, Out::O(m) if m.iter().find(|(n, _)| *n == "have").and_then(|(_, v)| said_fault(v)).is_some_and(|f| !matches!(&f, Cf::Down { token, .. } if token == NO_COIN_HERE)))),
-                _ => false,
+            let coins: Vec<String> = match get("coins") {
+                Some(Out::A(cs)) => cs.iter().filter_map(|c| if let Out::O(m) = c { name(m.iter().find(|(n, _)| *n == "have").map(|(_, v)| v)) } else { None }).filter(|t| t != NO_COIN_HERE).collect(),
+                _ => Vec::new(),
             };
-            (bad(get("native")) || coins).then_some(id)
+            name(get("native")).into_iter().chain(coins).map(|n| (id, n)).collect()
         })
         .collect()
 }
@@ -683,6 +702,7 @@ enum Took {
     Book,
     Pasted,
     Wrote,
+    Ship,
     Homed,
     Post,
     Paid,
@@ -698,6 +718,8 @@ fn took(verb: &str) -> Option<Took> {
         "book-list" => Took::Book,
         "receipt-paste" => Took::Pasted,
         "book-add" | "book-rename" | "book-readdress" | "book-remove" | "order-label" => Took::Wrote,
+        "shipto-send" | "shipto-auto" => Took::Post,
+        "shipto-list" | "shipto-show" | "shipto-add" | "shipto-edit" | "shipto-remove" => Took::Ship,
         "chain-home" => Took::Homed,
         "link-pay" => Took::Paid,
         v if v.starts_with("message-") || v == "settings-messages" || v.starts_with("settings-inbox-") || v.starts_with("settings-files-") => Took::Post,
@@ -708,7 +730,7 @@ fn took(verb: &str) -> Option<Took> {
 fn paid_out(shell: &Shell, a: &Asked) -> R<Out> {
     use crate::house::paylink::by_link::{paid_answer, stopped_of};
     match &shell.desk.link_paid {
-        Some(r) => r.clone(),
+        Some(r) => r.clone().map(|v| crate::house::topup::with_swaps(v, &shell.desk.topup_done)),
         None if shell.house_in_flight(crate::task::Kind::PayLink) => Ok(paid_answer(whole(a, "count")?.unwrap_or(1), Vec::new(), None, stopped_of(true, 0, None, None))),
         None => Err(unbrought(a)),
     }
@@ -726,6 +748,7 @@ fn house_out(shell: &Shell, a: &Asked) -> R<Out> {
         Some(Took::Pasted) => pasted_out(sh.seller.orders.as_ref(), a),
         Some(Took::Homed) => homed_out(shell.desk.chain_homed.as_ref(), a),
         Some(Took::Wrote) => wrote_out(shell.desk.book_wrote.as_ref(), a),
+        Some(Took::Ship) => post_out(shell.desk.ship.said.as_ref(), a),
         Some(Took::Post) => post_out(shell.desk.post.said.as_ref(), a),
         Some(Took::Paid) => paid_out(shell, a),
         None => Err(lost(bare(&a.verb))),
@@ -839,7 +862,7 @@ pub fn answer(shell: &Shell, a: &Asked, got: &Applied) -> R<Out> {
             let on = endpoints_chain(a)?;
             Ok(ok(vec![("address", Out::S(a.who.clone())), ("endpointCount", Out::N(shell.settings.chain(on).map_or(0, |c| c.nodes.len()) as u64))]))
         }
-        Applied::Consented { text } => Ok(ok(vec![("consent", Out::S(text.clone())), ("identity", Out::S(arg(a, "identity").unwrap_or_default().trim().to_string())), ("role", Out::S(arg(a, "role").unwrap_or_default().trim().to_string()))])),
+        Applied::Consented { text, role } => Ok(ok(vec![("consent", Out::S(text.clone())), ("identity", Out::S(arg(a, "identity").unwrap_or_default().trim().to_string())), ("role", Out::S(role.to_string()))])),
         Applied::Homed { root, mode } => Ok(ok(vec![("fresh", Out::B(shell.home_fresh)), ("home", Out::S(root.clone())), ("mode", Out::S(mode.as_str().to_string()))])),
         Applied::Started(crate::task::Kind::Migrate) => moved_out(shell, a),
         Applied::Started(crate::task::Kind::Archive) => measured(shell),
@@ -961,7 +984,7 @@ mod tests {
         let fault = Out::O(vec![("detail", Out::S("down".into())), ("name", Out::S("E_CHAIN_TRANSPORT".into())), ("tone", Out::S("bad".into()))]);
         let chain = |id: u64, native: Out, have: Out| Out::O(vec![("chainId", Out::N(id)), ("coins", Out::A(vec![Out::O(vec![("have", have)])])), ("native", native)]);
         let cells = vec![("chains", Out::A(vec![chain(1, Out::S("0".into()), Out::S("5".into())), chain(10, Out::S("0".into()), fault.clone()), chain(8453, fault, Out::S("0".into()))]))];
-        assert_eq!(super::unread_chains(&cells), vec![10, 8453], "victim: a script told a balance was read, exit 0, while a chain or one coin on it answered nothing");
+        assert_eq!(super::unread_chains(&cells).iter().map(|(c, _)| *c).collect::<Vec<_>>(), vec![10, 8453], "victim: a script told a balance was read, exit 0, while a chain or one coin on it answered nothing");
         assert!(super::unread_chains(&[("chains", Out::A(vec![chain(1, Out::S("0".into()), Out::S("5".into()))]))]).is_empty(), "every chain read: answered as read");
         let no_contract = Out::O(vec![("detail", Out::S("empty".into())), ("name", Out::S(super::NO_COIN_HERE.into())), ("tone", Out::S("bad".into()))]);
         assert!(super::unread_chains(&[("chains", Out::A(vec![chain(1, Out::S("0".into()), no_contract)]))]).is_empty(), "a coin with no contract on this chain was answered by the node: said in its cell, not an unread chain");
@@ -1035,7 +1058,7 @@ mod tests {
         assert_eq!(met, want, "every pair weighs a step that names its verb");
     }
 
-    const UI_ONLY: [(Step, &str, &str); 7] = [
+    const UI_ONLY: [(Step, &str, &str); 11] = [
         (Step::MsgList, crate::house::post::page::QUIET, "says only whether a toast is shown; the answer and what lands are the same"),
         (Step::MsgStatus, crate::house::post::page::QUIET, "says only whether a toast is shown"),
         (Step::MsgRead, crate::house::post::page::QUIET, "says only whether a toast is shown"),
@@ -1043,6 +1066,10 @@ mod tests {
         (Step::MsgPick, "on", "whether the window is in its picking mode"),
         (Step::FlowDeposit, "sheet", "opens or closes the window's bridge sheet; nothing is sent"),
         (Step::FlowDeposit, "entry", "which window page the bridge sheet was opened from"),
+        (Step::MsgSend, crate::house::exec::post::BACK, "the words that came back to the phone's box and are sent again, so the copy kept as unsent is taken away; what is sent is in the text"),
+        (Step::MsgSend, crate::house::exec::post::BACK_HIDDEN, "whether those words were hidden, to find that copy"),
+        (Step::MsgSendFile, crate::house::exec::post::BACK, "the words that came back to the phone's box and are sent again, so the copy kept as unsent is taken away; what is sent is in the text"),
+        (Step::MsgSendFile, crate::house::exec::post::BACK_HIDDEN, "whether those words were hidden, to find that copy"),
     ];
 
     fn window_sends(rust: &str, kotlin: &str) -> Vec<(Step, Vec<String>)> {

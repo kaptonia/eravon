@@ -8,6 +8,7 @@ pub mod file;
 pub mod halt;
 pub mod host;
 pub mod hexs;
+pub mod hidden;
 pub mod http;
 pub mod json;
 pub mod key;

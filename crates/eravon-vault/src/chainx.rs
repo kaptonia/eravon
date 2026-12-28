@@ -6,7 +6,7 @@ pub use eravon_send::Why;
 pub use eravon_send::behind as audit;
 pub use eravon_send::checked::{audit_file, FailSaid, Room};
 
-pub use eravon_send::node::{forget_serving, refusal_of, route_of, said, wei, Endpoint, Got, Https, Kind, Layer, NodeAddr, Refusal, Said, Wire, FEE_FACTS, MAX_HEAD_LAG, SEND_BACKOFF, TIP_FACTS, TX_FACTS};
+pub use eravon_send::node::{forget_serving, refusal_of, route_of, said, wei, Endpoint, Kind, Layer, NodeAddr, Refusal, Said, Wire, FEE_FACTS, MAX_HEAD_LAG, SEND_BACKOFF, TIP_FACTS, TX_FACTS};
 
 pub fn is_checked_logs(rel: &str) -> bool {
     rel.strip_prefix(&format!("{}/", eravon_send::checked::DIR)).is_some_and(eravon_send::checked::is_logs)
@@ -293,6 +293,7 @@ pub fn said_of(w: &Why) -> String {
         Why::BalanceNotText(s) => filln(Key::Tail099, &[s]),
         Why::BalanceNotQty(s) => filln(Key::Tail100, &[s]),
         Why::Funds { need, have } => funds_tail(*need, *have),
+        Why::GasNotText(_) | Why::GasNotQty(_) | Why::NoAddress | Why::OnChain { .. } | Why::TooEarly { .. } | Why::NonceUnread { .. } | Why::NonceGap { .. } => eravon_send::said(w),
         Why::NoNodes => t(Key::Tail084).to_string(),
         Why::Scan { unanswered, .. } => unanswered.iter().map(said_of).collect::<Vec<_>>().join(" · "),
     }
@@ -349,11 +350,6 @@ pub fn fee_source_line(fees: Option<&eravon_chain::send::Fees>) -> Option<crate:
 pub fn endpoint_at(url: &str) -> Option<Box<dyn rpc::Endpoint + Send>> {
     speak();
     eravon_send::node::endpoint_at(url)
-}
-
-pub fn https(url: &str) -> Option<Https> {
-    speak();
-    Https::new(url)
 }
 
 pub use eravon_send::node::OneRead;

@@ -26,12 +26,18 @@ impl Act {
     }
 }
 
+fn once_a_delivery(rows: Vec<detail::Moment>, evs: &[eravon_dispute::view::Ev]) -> Vec<detail::Moment> {
+    let handed = eravon_dispute::view::handed_over(evs);
+    rows.into_iter().filter(|m| !evs.iter().any(|e| e.log_index == m.log_index && e.tx.eq_ignore_ascii_case(&m.tx) && handed(e))).collect()
+}
+
 fn rows_of(w: &Wire<'_>, data: &str, me: &str, r: &table::Row) -> Result<Vec<Act>, Why> {
     let o = detail::order_of(data, me, r);
     if detail::opened_at(r, o.as_ref()).is_none() {
         return local(w, r, o.as_ref());
     }
-    let mut out: Vec<Act> = detail::record(w, r, o.as_ref(), 0)?
+    let evs = r.chain.as_ref().map(|v| v.events.as_slice()).unwrap_or_default();
+    let mut out: Vec<Act> = once_a_delivery(detail::record(w, r, o.as_ref(), 0)?, evs)
         .into_iter()
         .filter(|m| !m.tx.is_empty())
         .map(|m| Act { at: m.at, block: m.block, tx_index: m.tx_index, pos: m.log_index, order: table::name(r), product: r.product.clone(), say: m.say, tx: m.tx, unread: None })
@@ -49,8 +55,13 @@ fn local(w: &Wire<'_>, r: &table::Row, o: Option<&eravon_watch::order::Order>) -
         if tx.is_empty() {
             continue;
         }
-        let Some(rc) = eravon_chain::sending::receipt_kept(w.t, w.table, tx).map_err(|e| crate::why(e.name(), e.detail()))? else { continue };
-        out.push(Act { at: detail::chain_time(w, rc.block)?, block: rc.block, tx_index: rc.index, pos: 0, order: table::name(r), product: r.product.clone(), say: say.to_string(), tx: tx.clone(), unread: None });
+        let act = |at: u64, block: u64, tx_index: Option<u64>, unread: Option<Why>| Act { at, block, tx_index, pos: 0, order: table::name(r), product: r.product.clone(), say: say.to_string(), tx: tx.clone(), unread };
+        match eravon_chain::sending::receipt_kept(w.t, w.table, tx) {
+            Ok(None) => {}
+            Ok(Some(rc)) => out.push(act(detail::chain_time(w, rc.block)?, rc.block, rc.index, None)),
+            Err(e @ eravon_chain::fault::Fault::Unconfirmed(_)) => out.push(act(0, 0, None, Some(crate::why(e.name(), e.detail())))),
+            Err(e) => return Err(crate::why(e.name(), e.detail())),
+        }
     }
     Ok(out)
 }

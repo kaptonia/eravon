@@ -172,23 +172,27 @@ mod budget_acts_tests {
     }
 
     #[test]
-    fn a_case_on_an_older_contract_acts_only_with_the_switch_on() {
+    fn a_case_on_the_trial_contract_acts_only_with_the_switch_on() {
         use eravon_orders::status::Word;
         for (w, a) in [(Word::AwaitConfirm, Access::Key), (Word::AwaitConfirm, Access::Company), (Word::Disputed, Access::Company), (Word::Disputed, Access::Key)] {
             let mut r = row(w, a);
-            assert!(!acts(&r).is_empty(), "对照:不是往代即有动作 {w:?} {a:?}");
+            assert!(!acts(&r).is_empty(), "对照:不是旧版即有动作 {w:?} {a:?}");
             r.row.past = true;
-            assert!(acts_under(&r, false).is_empty(), "开关关:往代之案不给动作:{w:?} {a:?}");
+            r.row.logic = eravon_literals::constants::FIRST_MAINNET.logic.to_string();
+            assert!(!acts_under(&r, false).is_empty(), "victim: a buyer on the last formal contract who can neither confirm nor dispute: {w:?} {a:?}");
+            r.row.logic = eravon_literals::constants::TRIAL_SEPOLIA.logic.to_string();
+            assert!(acts_under(&r, false).is_empty(), "开关关:试作代的案不给动作:{w:?} {a:?}");
             assert_eq!(acts_under(&r, true), shown_acts(&r).iter().copied().filter(|x| !eravon_after::act::PAST_LACKS_ACTS.contains(x)).collect::<Vec<_>>());
         }
         let mut r = row(Word::Disputed, Access::Key);
         r.row.past = true;
+        r.row.logic = eravon_literals::constants::TRIAL_SEPOLIA.logic.to_string();
         r.budget = None;
-        assert!(past_lacks(&r).is_empty(), "争议中各键往代都有");
+        assert!(past_lacks(&r).is_empty(), "争议中各键试作代都有");
     }
 
     fn b(owe: &str, lapsed: bool, may: bool) -> Budget {
-        Budget { have: "0".into(), need: "10".into(), owe: owe.into(), until: 0, lapsed, revoked: false, emptied: None, stage_off: None, buyer_may_open: may, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false }
+        Budget { have: "0".into(), need: "10".into(), owe: owe.into(), until: 0, lapsed, revoked: false, emptied: None, stage_off: None, buyer_may_open: may, payout: String::new(), receipt: String::new(), pay_uri: String::new(), deposit_short: false, payable: true }
     }
 
     #[test]
@@ -264,7 +268,7 @@ impl BOrders {
             if let Some(r) = self.find(&o.instance) {
                 v.push(("acts", Out::A(acts(r).iter().map(|a| Out::S((*a).into())).collect())));
                 v.push(("pastLacks", Out::A(past_lacks(r).iter().map(|a| Out::S((*a).into())).collect())));
-                let locked = r.row.past && !eravon_literals::constants::past_switch();
+                let locked = crate::house::shown::order::past_locked(&r.row);
                 v.push(("readOnly", Out::S(if locked { eravon_standard::fault::PAST_CONTRACT_SAYS.into() } else { r.access.note().into() })));
                 v.push(("exportMissing", Out::A(act::export_gate(&r.case()).into_iter().map(|x| Out::S(x.into())).collect())));
             }

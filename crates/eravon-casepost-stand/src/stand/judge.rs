@@ -2,7 +2,8 @@ use eravon_casepost::book::{self, Me, Unwrapped};
 use eravon_casepost::json::{self, Value};
 use eravon_casepost::letter::{Case, Draft, Letter, Line, Type};
 use eravon_casepost::member::{self, Reading, SeatRead};
-use eravon_casepost::{hexs, Refusal};
+use eravon_casepost::post::Book;
+use eravon_casepost::{hexs, hidden, transcript, Refusal};
 
 pub struct Desk {
     pub identity: [u8; 32],
@@ -16,7 +17,7 @@ pub fn reading_of(text: &str) -> Option<Reading> {
     let v = json::parse(text.as_bytes())?;
     let c = v.member("case")?.arr()?;
     let case = Case::new(c.first()?.u64()?, c.get(1)?.str()?, c.get(2)?.str()?)?;
-    let seats = v.member("seats")?.arr()?.iter().map(|s| Some(SeatRead { judge: s.member("judge")?.str()?.to_ascii_lowercase(), state: u8::try_from(s.member("state")?.u64()?).ok()? })).collect::<Option<Vec<_>>>()?;
+    let seats = v.member("seats")?.arr()?.iter().map(|s| Some(SeatRead { judge: s.member("judge")?.str()?.to_ascii_lowercase(), state: u8::try_from(s.member("state")?.u64()?).ok()?, accepted: s.member("accepted").and_then(Value::u64).unwrap_or(0) })).collect::<Option<Vec<_>>>()?;
     let current = v.member("current").and_then(Value::arr).map(|a| a.iter().filter_map(|p| Some((p.arr()?.first()?.str()?.to_ascii_lowercase(), p.arr()?.get(1)?.str()?.to_ascii_lowercase()))).collect()).unwrap_or_default();
     Some(Reading { case, roles: v.member("roles")?.str()?.to_string(), parties: v.member("parties")?.str_list()?.into_iter().map(|p| p.to_ascii_lowercase()).collect(), seats, current })
 }
@@ -206,6 +207,32 @@ impl Desk {
             }
         }
         Ok(Value::Obj(vec![("id".into(), Value::Str(letter.id_hex())), ("delivered".into(), Value::Arr(delivered))]))
+    }
+}
+
+impl Desk {
+    pub fn check(&self, r: &Reading, html: &str, files: &[Vec<u8>]) -> Result<Value, Refusal> {
+        let members = r.members()?;
+        let all: Vec<String> = members.parties.iter().chain(members.judges.iter()).map(|m| m.address.clone()).collect();
+        let (paper, _) = transcript::verify(html, Some(&all))?;
+        let mut book = Book { case: Some(r.case.clone()), ..Book::default() };
+        for k in self.pull(r)? {
+            book.push(k.letter.line, k.letter.event, k.keys, &k.from, false, self.now, 0);
+        }
+        let party = |a: &str| members.parties.iter().any(|p| p.address.eq_ignore_ascii_case(a));
+        let given: Vec<[u8; 32]> = files.iter().map(|b| eravon_casepost::file::sha256(b)).collect();
+        let rows = transcript::originals(&paper).into_iter().map(|o| {
+            let held = hidden::held(&book, &party, &o.letter, &o.from);
+            Value::Obj(vec![
+                ("id".into(), Value::Str(o.letter.id_hex())),
+                ("from".into(), Value::s(&o.from)),
+                ("fingerprint".into(), Value::Str(hexs::lower(&o.print))),
+                ("standIn".into(), held.map_or(Value::Null, |s| Value::Obj(vec![("id".into(), Value::s(&s.id)), ("of".into(), Value::s(s.mark.of.word())), ("gotAt".into(), Value::n(s.got_at))]))),
+                ("file".into(), hidden::file_among(&o.letter, &given).map_or(Value::Null, Value::Bool)),
+                ("hadIt".into(), Value::Bool(book.has(&o.letter.id))),
+            ])
+        });
+        Ok(Value::Arr(rows.collect()))
     }
 }
 

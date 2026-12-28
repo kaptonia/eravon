@@ -57,6 +57,7 @@ pub struct Summary {
     pub pool: bool,
     pub lapses: Vec<(String, crate::lapse::Clocks)>,
     pub current: String,
+    pub unmoved: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -84,6 +85,7 @@ pub fn summary_of(d: &Detail) -> Summary {
             pool: false,
             lapses: lapses_of(&j.quotes),
             current: j.address.clone(),
+            unmoved: j.undeclared,
         },
         Detail::Guild(g) => Summary {
             version: g.terms.as_ref().and_then(|t| t.version),
@@ -98,6 +100,7 @@ pub fn summary_of(d: &Detail) -> Summary {
             pool: g.pool,
             lapses: lapses_of(&g.quotes),
             current: g.address.clone(),
+            unmoved: g.unengaged,
         },
     }
 }
@@ -362,7 +365,7 @@ mod chain_tests {
     }
 
     fn ok(current: &str) -> Result<Summary, Absent> {
-        Ok(Summary { version: Some(1), unread: None, accepting: true, selectable: true, unpaced: false, unlaned: false, needs_resign: false, resign_items: Vec::new(), members: 0, pool: false, lapses: Vec::new(), current: current.into() })
+        Ok(Summary { version: Some(1), unread: None, accepting: true, selectable: true, unpaced: false, unlaned: false, needs_resign: false, resign_items: Vec::new(), members: 0, pool: false, lapses: Vec::new(), current: current.into(), unmoved: false })
     }
 
     #[test]

@@ -126,6 +126,18 @@ mod tests {
     }
 
     #[test]
+    fn a_payment_gone_on_with_keeps_what_the_link_and_the_switch_said_when_it_was_pressed() {
+        use eravon_cli::deskops::buyerpage::Ship;
+        for said in [None, Some(Ship { wanted: true, auto: true }), Some(Ship { wanted: true, auto: false }), Some(Ship { wanted: false, auto: false })] {
+            let pl = PayLink { ship: said.map(|s| s.wanted), ship_now: said, ..page() };
+            let body = String::from_utf8(eravon_literals::json::write(&pl.errand(0).expect("a record"))).expect("text");
+            let mut later = page();
+            assert!(later.takes_errand(&body, 0));
+            assert_eq!((later.ship, later.ship_now), (said.map(|s| s.wanted), said), "victim: a buyer told at payment that the address goes by itself, whose order after the swap no longer knows it");
+        }
+    }
+
+    #[test]
     fn the_record_goes_on_only_for_the_same_goods_at_the_same_price() {
         let mut pl = page();
         let body = String::from_utf8(eravon_literals::json::write(&pl.errand(0).expect("a record"))).expect("text");

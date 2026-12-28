@@ -6,6 +6,18 @@ pub fn make_executable(path: &Path) -> std::io::Result<()> {
     std::fs::metadata(path).map(|_| ())
 }
 
+pub fn mark_received(path: &Path) -> std::io::Result<()> {
+    const NO_STREAMS_HERE: [i32; 3] = [50, 87, 123];
+    match std::fs::write(super::zone_stream_of(path), super::ZONE_INTERNET) {
+        Err(e) if !e.raw_os_error().is_some_and(|c| NO_STREAMS_HERE.contains(&c)) => Err(e),
+        _ => Ok(()),
+    }
+}
+
+pub fn mark_of(path: &Path) -> Option<String> {
+    std::fs::read_to_string(super::zone_stream_of(path)).ok()
+}
+
 pub fn at_exit(cb: extern "C" fn()) {
     unsafe extern "C" {
         fn atexit(cb: extern "C" fn()) -> std::os::raw::c_int;

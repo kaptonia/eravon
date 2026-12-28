@@ -113,7 +113,7 @@ fn two_members_of_a_case_exchange_a_letter_with_a_file_through_a_host_that_only_
     eravon_casepost::table::set_stations(Some(eravon_casepost::table::Stations { directory: vec![st.relay.clone()], inbox: vec![st.relay.clone()], files: vec![st.files.clone()] }));
     let a = stand::keys::address;
     let case = Case::new(31337, "0x00000000000000000000000000000000000000aa", "0x9").expect("a case");
-    let reading = Reading { case: case.clone(), roles: "buyer,seller".into(), parties: vec![a(&BUYER), a(&SELLER)], seats: vec![SeatRead { judge: a(&JUDGE), state: member::SEATED }], current: vec![] };
+    let reading = Reading { case: case.clone(), roles: "buyer,seller".into(), parties: vec![a(&BUYER), a(&SELLER)], seats: vec![SeatRead { judge: a(&JUDGE), state: member::SEATED, accepted: 1 }], current: vec![] };
     let set = Set { on: true, inbox: vec![st.relay.clone()], files: vec![st.files.clone()] };
     let host = |k: [u8; 32]| Mem { keys: stand::keys::Raw(k), me: a(&k), set: set.clone(), reading: reading.clone(), kept: RefCell::new(BTreeMap::new()) };
     let (buyer, seller) = (host(BUYER), host(SELLER));

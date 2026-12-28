@@ -179,7 +179,7 @@ fn step(at: &str, floor: u64, depth: usize, last: Option<&Row>, chain: u64, post
     }
 }
 
-const MAY_DIFFER: [&str; 7] = ["sellerKey", "sellerPayout", "sellerFund", "nonce", "expiry", "judges", "guilds"];
+const MAY_DIFFER: [&str; 8] = ["sellerKey", "sellerPayout", "sellerFund", "nonce", "expiry", "judges", "guilds", "logic"];
 const CANDIDATE_MAY_DIFFER: [&str; 5] = ["amanahHash", "quoteHash", "seq", "panelHash", "sig"];
 
 fn without(v: &Value, keys: &[&str]) -> Value {
@@ -199,8 +199,14 @@ pub fn same_but_for_time(old: &eravon_terms::doc::Terms, new: &eravon_terms::doc
     without(&old.block, &OF_TIME) == without(&new.block, &OF_TIME)
 }
 
+fn one_standard(old: &eravon_terms::doc::Terms, new: &eravon_terms::doc::Terms) -> bool {
+    let formal = |t: &eravon_terms::doc::Terms| eravon_literals::constants::generation_of_logic(t.chain_id, &t.logic).is_some_and(|g| !g.trial());
+    new.logic.eq_ignore_ascii_case(&old.logic) || formal(old) && formal(new)
+}
+
 pub fn same_content(old: &eravon_terms::doc::Terms, new: &eravon_terms::doc::Terms) -> bool {
-    new.seller_key.eq_ignore_ascii_case(&old.seller_key)
+    one_standard(old, new)
+        && new.seller_key.eq_ignore_ascii_case(&old.seller_key)
         && without(&old.block, &MAY_DIFFER) == without(&new.block, &MAY_DIFFER)
         && candidates(&old.block, "judges") == candidates(&new.block, "judges")
         && candidates(&old.block, "guilds") == candidates(&new.block, "guilds")
@@ -301,6 +307,12 @@ pub(crate) mod tests {
             .replace("0x8be49d3546d52d371a0e73735d0129ece9a002521fe2807b0b412a0376504147", "0x1be49d3546d52d371a0e73735d0129ece9a002521fe2807b0b412a0376504147")
             .replace("0x6151695fba25e8cc29a92726747a5e15b4046017", "0x7151695fba25e8cc29a92726747a5e15b4046017");
         assert!(same_content(&old, &t(&moved)), "victim: a buyer whose old link stops at a covenant the judge replaced");
+        let on = |logic: &str| t(&base.replace(old.logic.as_str(), &logic.to_ascii_lowercase()));
+        use eravon_literals::constants as k7;
+        let chain = old.chain_id;
+        let past = k7::past_rows(chain).iter().find(|r| r.shape == k7::Shape::First).expect("the last formal contract").logic;
+        assert!(same_content(&on(past), &on(k7::STANDARD_TABLE.logic)), "victim: a buyer holding a link from before the standard moved, told it takes no order though the seller published again");
+        assert!(!same_content(&on(past), &on(&format!("0x{}", "77".repeat(20)))), "victim: a buyer led onto a contract that is not the standard");
         for (what, changed) in [
             ("price", base.replace("\"amount\":\"1000000000\"", "\"amount\":\"2000000000\"")),
             ("goods", base.replace("One illustration", "Two illustration")),

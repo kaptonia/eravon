@@ -15,7 +15,7 @@ fn a_version_an_order_was_just_paid_under_is_not_taken_down_before_this_machine_
     let listing = eravon_link::listing::listing(&v1.listing).expect("a listing");
     let key = [0x42; 32];
     let buyer = hex_of_key(&key);
-    let sd = eravon_cli::buyer::sign_order(&eravon_cli::buyer::SignIn { key: &key, buyer: &buyer, payout: &buyer, link: &link, listing: &v1.listing, p: &listing, candidate: 0, seq: None, open_by: FIRST_ENDS - 1, prev: eravon_standard::order::NO_PREV, attachments: &[] }).expect("an order");
+    let sd = eravon_cli::buyer::sign_order(&eravon_cli::buyer::SignIn { key: &key, buyer: &buyer, payout: &buyer, link: &link, listing: &v1.listing, p: &listing, candidate: 0, seq: None, open_by: FIRST_ENDS - 1, prev: eravon_standard::order::NO_PREV, trade: eravon_standard::chain::Trade::New, attachments: &[] }).expect("an order");
     let receipt = s.h.root.join("receipt.json");
     std::fs::write(&receipt, &sd.receipt).expect("the receipt");
     let pasted = s.run("seller-receipt-paste", &["--endpoint", &s.url, "--receipt", &receipt.display().to_string()]);

@@ -96,17 +96,13 @@ pub fn segment_of(d: &eravon_terms::doc::Terms, goods: bool, held: Option<&Strin
 }
 
 pub fn papers(src: Sources<'_>) -> Papers {
-    use eravon_galeed::Value;
     let text = match src.terms {
         eravon_orders::detail::Terms::Ok(t) => Some(t.clone()),
         _ => None,
     };
     let doc = text.as_ref().and_then(|t| eravon_terms::doc::terms(t.as_bytes()).ok());
     let points = doc.as_ref().map(|d| {
-        let names: Vec<String> = match d.block.get("ladder") {
-            Some(Value::Arr(a)) => a.iter().map(|r| r.get("note_md").and_then(Value::as_str).unwrap_or_default().to_string()).collect(),
-            _ => Vec::new(),
-        };
+        let names = eravon_goods::terms::rung_notes(&d.block);
         Points {
             amount: d.amount.to_dec(),
             token: d.token.clone(),
@@ -229,7 +225,7 @@ fn opening_init(w: &eravon_cli::shared::Wire, instance: &str, case_id: &str) -> 
     let opened = rows
         .iter()
         .filter_map(|r| eravon_scan::log::Log::read(r).ok())
-        .find(|l| l.topics.first() == Some(&t0))
+        .find(|l| l.topics.first() == Some(&t0) && l.topics.get(1).is_some_and(|id| eravon_standard::chain::placed(w.table.on, &w.logic, instance, id)))
         .ok_or_else(|| bad("E_CASE_NOT_OPEN", crate::house::i18n::t(crate::house::i18n::Key::CaseNotOpen)))?;
     match eravon_scan::scan::rebuild(&w.t, &w.table, &opened.tx, w.chain_id, &w.logic, case_id).map_err(|e| bad(&e.name(), e.detail()))? {
         eravon_scan::scan::Rebuild::Done(r) => Ok(r.init),

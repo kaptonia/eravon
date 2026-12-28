@@ -26,7 +26,12 @@ pub struct Window {
 
 impl Window {
     pub fn to_head(chain_id: u64, floor: u64, head: u64, registries: Vec<Emitter>, senders: Vec<String>) -> Window {
-        Window { chain_id, from: declared_from(chain_id, floor, head), to: head, registries, senders }
+        let named = registries.iter().filter_map(|e| match e {
+            Emitter::Address(a) => deployed_block(chain_id, a),
+            Emitter::Class(_) => None,
+        });
+        let from = named.fold(declared_from(chain_id, floor, head), u64::min);
+        Window { chain_id, from, to: head, registries, senders }
     }
 }
 
@@ -99,11 +104,26 @@ pub trait Evidence {
     }
 }
 
-pub fn query_from(chain_id: u64, emitter: Option<&str>, from: u64) -> u64 {
-    let declared = eravon_literals::constants::network_of(chain_id).and_then(|n| n.registries.get().copied()).unwrap_or(&[]);
-    let start = declared.iter().map(|r| r.from_block).min().unwrap_or(0);
-    let floor = emitter.and_then(|a| declared.iter().find(|r| r.address.eq_ignore_ascii_case(a))).map_or(start, |r| r.from_block);
-    from.max(floor)
+pub fn deployed_block(chain_id: u64, emitter: &str) -> Option<u64> {
+    let judged = eravon_literals::constants::network_of(chain_id).and_then(|n| n.registry_from(emitter));
+    judged.or_else(|| eravon_standard::present::anchors_from(chain_id, emitter))
+}
+
+fn emitter_from(chain_id: u64, e: &Emitter) -> u64 {
+    use eravon_literals::constants as k7;
+    let own = match e {
+        Emitter::Address(a) => deployed_block(chain_id, a),
+        Emitter::Class(h) => {
+            let past = k7::past_rows(chain_id);
+            let ours = std::iter::once(k7::STANDARD_TABLE.proxy_code_hash).chain(past.iter().map(|r| r.proxy_code_hash)).any(|p| p.eq_ignore_ascii_case(h));
+            past.iter().map(|r| r.first_block).min().filter(|_| ours)
+        }
+    };
+    own.unwrap_or_else(|| k7::network_of(chain_id).map_or(0, |n| n.lowest_block()))
+}
+
+pub fn query_from(chain_id: u64, emitters: &[Emitter], from: u64) -> u64 {
+    from.max(emitters.iter().map(|e| emitter_from(chain_id, e)).min().unwrap_or(0))
 }
 
 pub const UNCHECKED: &str = "未经证据核";
@@ -341,30 +361,26 @@ impl<'a, T: Transport> Reader<'a, T> {
                 continue;
             }
             let class = w.registries.iter().any(|e| matches!(e, Emitter::Class(_)));
-            let mut asks: Vec<Option<String>> = if class {
-                Vec::new()
+            let asks: Vec<(Option<String>, u64)> = if class {
+                vec![(None, query_from(w.chain_id, &w.registries, w.from))]
             } else {
                 w.registries.iter().filter_map(|e| match e {
-                    Emitter::Address(a) => Some(Some(a.clone())),
+                    Emitter::Address(a) => Some((Some(a.clone()), query_from(w.chain_id, std::slice::from_ref(e), w.from))),
                     Emitter::Class(_) => None,
                 }).collect()
             };
-            if class {
-                asks.push(None);
-            }
             let mut found: Vec<(Log, String)> = Vec::new();
             let topics: Vec<Vec<String>> = vec![vec![topic0.clone()], senders.to_vec()];
             let reads: Vec<a2::read::LogAsk> = asks
                 .iter()
-                .map(|addr| a2::read::LogAsk::named(addr.as_deref(), topics.clone(), 1, query_from(w.chain_id, addr.as_deref(), w.from), a2::seam::Upto::Block(w.to)))
+                .map(|(addr, from)| a2::read::LogAsk::named(addr.as_deref(), topics.clone(), 1, *from, a2::seam::Upto::Block(w.to)))
                 .filter(|r| r.from <= w.to)
                 .collect();
             a2::read::logs_asked_ahead(t, table, &reads, true);
             if unread.contains(&w.chain_id) {
                 continue;
             }
-            for addr in asks {
-                let from = query_from(w.chain_id, addr.as_deref(), w.from);
+            for (addr, from) in asks {
                 if from > w.to {
                     continue;
                 }
@@ -987,10 +1003,21 @@ mod tests {
     fn a_ledger_question_starts_at_the_networks_start_not_block_0() {
         let reg = "0x5da2894fc5260832330305f50f948401b3c904d8";
         let venue = "0xd30f401174af8b7149513cf3b20b695f33fd04fe";
-        assert_eq!(query_from(11_155_111, Some(reg), 0), 11_936_067, "the registry's deployment");
-        assert_eq!(query_from(11_155_111, None, 0), 11_936_067, "the class items: the network's start");
-        assert_eq!(query_from(11_155_111, Some(venue), 0), 11_936_067, "a venue by address: the network's start");
-        assert_eq!(query_from(11_155_111, Some(reg), 12_000_000), 12_000_000, "a later window start stands");
-        assert_eq!(query_from(31_337, Some(venue), 0), 0, "a chain of no known network");
+        let one = |chain: u64, a: &str, from: u64| query_from(chain, &[Emitter::Address(a.to_string())], from);
+        let ours = Emitter::Class(eravon_literals::constants::STANDARD_TABLE.proxy_code_hash.to_ascii_lowercase());
+        let other = Emitter::Class(format!("0x{}", "ab".repeat(32)));
+        assert_eq!(one(11_155_111, reg, 0), 11_936_067, "the registry's deployment");
+        assert_eq!(query_from(11_155_111, std::slice::from_ref(&other), 0), 11_936_067, "a class not known here: the network's start");
+        assert_eq!(query_from(11_155_111, std::slice::from_ref(&ours), 0), 12_010_682, "the standard's own cases: no earlier than its first generation there");
+        assert_eq!(one(11_155_111, venue, 0), 11_936_067, "a venue by address: the network's start");
+        assert_eq!(one(11_155_111, reg, 12_000_000), 12_000_000, "a later window start stands");
+        assert_eq!((one(31_337, venue, 0), query_from(31_337, &[ours.clone()], 0)), (0, 0), "a chain of no known network");
+        let anchors = eravon_standard::present::ANCHORS;
+        assert_eq!(one(1, anchors, 0), 26_087_229, "victim: a judge whose mainnet anchors sit on the anchor registry between its own deployment and the judge registry's, four hundred thousand blocks later");
+        assert_eq!(one(1, &anchors.to_ascii_lowercase(), 26_100_000), 26_100_000);
+        assert_eq!(one(1, reg, 0), 26_496_122, "the judge registry still starts at its own");
+        assert_eq!(query_from(1, std::slice::from_ref(&ours), 0), 26_496_124);
+        assert_eq!(query_from(1, &[ours, Emitter::Address(reg.into()), Emitter::Address(anchors.into())], 0), 26_087_229, "one question for every emitter starts at the earliest of them; victim: the same judge, once a case of the standard is among the ledger's emitters");
+        assert_eq!((deployed_block(10, anchors), deployed_block(8453, anchors), deployed_block(1, venue)), (Some(157_735_914), Some(52_140_621), None));
     }
 }

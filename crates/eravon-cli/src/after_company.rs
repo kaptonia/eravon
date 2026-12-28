@@ -156,7 +156,7 @@ fn confirm_to<'a>(instance: &'a str, _logic: &'a str) -> &'a str {
 
 
 pub fn confirm_plan(w: &Wire, at: &At<'_>) -> Result<Plan, Why> {
-    a1::chain::code_matches(&w.t, &w.table, at.instance, &w.logic).map_err(a1w)?;
+    a1::chain::code_matches(&w.t, &w.table, at.instance, &w.logic, a1::chain::CaseOf::Text(at.case_id)).map_err(a1w)?;
     let (pc, abi) = instance_call(&a1::call::Action::Confirm.call(confirm_to(at.instance, &w.logic)).map_err(a1w)?, a1::sol::CONFIRM)?;
     Ok(Plan { verb: "confirm", calls: vec![pc], originals: vec![abi], items: Vec::new(), face: Vec::new(), instance: at.instance.to_string() })
 }
@@ -167,7 +167,7 @@ fn wallet_leg(form: Form, need: &U256) -> bool {
 
 
 pub fn dispute_plan(w: &Wire, at: &At<'_>, form: Form, wallet: &str, first: Option<&Evidence<'_>>) -> Result<Plan, Why> {
-    a1::chain::code_matches(&w.t, &w.table, at.instance, &w.logic).map_err(a1w)?;
+    a1::chain::code_matches(&w.t, &w.table, at.instance, &w.logic, a1::chain::CaseOf::Text(at.case_id)).map_err(a1w)?;
     eravon_dispute::refund::dispute_open(&watch_wire(w), at.instance, at.case_id)?;
     let (_, _, need) = refund_need(w, at.instance, at.case_id)?;
     let owed = (!wallet_leg(form, &need) && !need.is_zero()).then(|| a1::precheck::word(&w.t, &w.table, at.token, &need.to_be()));
@@ -211,7 +211,7 @@ fn evidence_items(w: &Wire, instance: &str, case_id: &[u8; 32]) -> Result<Vec<It
 
 
 pub fn commit_plan(w: &Wire, at: &At<'_>, ev: &Evidence<'_>) -> Result<Plan, Why> {
-    a1::chain::code_matches(&w.t, &w.table, at.instance, &w.logic).map_err(a1w)?;
+    a1::chain::code_matches(&w.t, &w.table, at.instance, &w.logic, a1::chain::CaseOf::Text(at.case_id)).map_err(a1w)?;
     let case_id = a1::order::b32_of("案号", at.case_id).map_err(a1w)?;
     let (pc, abi) = instance_call(&a1::call::Action::Commit { case_id, manifest: ev.manifest }.call(at.instance).map_err(a1w)?, a1::sol::COMMIT)?;
     let mut originals = vec![abi];
@@ -226,8 +226,8 @@ fn settle_extra(_w: &Wire, _company: &str, _digest: &[u8; 32]) -> Result<Vec<(a1
 }
 
 
-pub fn settle_plan(w: &Wire, company: &str, instance: &str, st: &k3::settle::Settle, digest: &[u8; 32]) -> Result<Plan, Why> {
-    a1::chain::code_matches(&w.t, &w.table, instance, &w.logic).map_err(a1w)?;
+pub fn settle_plan(w: &Wire, company: &str, instance: &str, case_id: &str, st: &k3::settle::Settle, digest: &[u8; 32]) -> Result<Plan, Why> {
+    a1::chain::code_matches(&w.t, &w.table, instance, &w.logic, a1::chain::CaseOf::Text(case_id)).map_err(a1w)?;
     let sig_seller = if st.sig.is_empty() { Vec::new() } else { a1::order::bytes_of("卖家签名", &st.sig).map_err(a1w)? };
     let expiry = U256::from_dec(&st.expiry.to_string()).unwrap_or_else(|| U256::from_be(&[0u8; 32])).to_be();
     let buyer_bps = u16::try_from(st.buyer_bps).map_err(|_| ("E_P6_SETTLE_FORM".to_string(), "买家份额超界".to_string()))?;

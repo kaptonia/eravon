@@ -10,7 +10,7 @@ pub const LOCAL: [&str; 56] = ["settings-endpoints", "chain-list", "chain-check"
 
 pub const SELLER_LOCAL: [&str; 5] = ["wallet-balance", "wallet-tx", "order-label", "wallet-send", "receipt-paste"];
 
-pub const BUYER_LOCAL: [&str; 6] = ["wallet-balance", "wallet-tx", "wallet-send", "withdraw-to", "order-label", "link-pay"];
+pub const BUYER_LOCAL: [&str; 13] = ["wallet-balance", "wallet-tx", "wallet-send", "withdraw-to", "order-label", "link-pay", "shipto-list", "shipto-show", "shipto-add", "shipto-edit", "shipto-remove", "shipto-auto", "shipto-send"];
 
 pub const E_PAY_COUNT_MAX: &str = "E_PAY_COUNT_MAX";
 pub const E_PAY_COUNT_STAGED: &str = "E_PAY_COUNT_STAGED";
@@ -68,7 +68,25 @@ pub fn local_seated(verb: &str) -> bool {
     crate::verbwire::split(verb).is_some_and(|(seat, v)| local(v) || (seat == crate::seam::SEAT_SELLER && SELLER_LOCAL.contains(&v)) || (seat == crate::seam::SEAT_BUYER && BUYER_LOCAL.contains(&v)))
 }
 
-pub const FLAGS: [&str; 65] = ["--address", "--after", "--amount", "--amount-text", "--asks", "--base", "--candidate", "--chain", "--chain-kind", "--check", "--coins", "--count", "--deadline-mins", "--endpoint", "--file", "--flow", "--from-block", "--from-chain", "--from-token", "--gas-limit", "--gasless", "--id", "--identity", "--instance", "--label", "--line", "--link", "--listing", "--max-fee", "--message", "--messages", "--new-home", "--nodes", "--on", "--out", "--payout", "--preset", "--priority-fee", "--proxy", "--q", "--queue", "--receipt", "--registry", "--rest-key-file", "--role", "--roots", "--scan", "--send", "--slippage-bps", "--table", "--terms", "--text", "--through", "--to", "--to-again", "--to-chain", "--to-token", "--token", "--tx", "--units-text", "--unread", "--url", "--via", "--wait", "--was"];
+pub const FLAGS: [&str; 79] = ["--address", "--after", "--amount", "--amount-text", "--asks", "--base", "--candidate", "--chain", "--chain-kind", "--check", "--city", "--coins", "--count", "--country", "--customs-id", "--deadline-mins", "--default", "--district", "--endpoint", "--file", "--flow", "--from-block", "--from-chain", "--from-token", "--gas-limit", "--gasless", "--hidden", "--id", "--identity", "--instance", "--label", "--line", "--line1", "--line2", "--link", "--listing", "--max-fee", "--message", "--messages", "--name", "--new-home", "--new-label", "--nodes", "--note", "--on", "--out", "--payout", "--phone", "--postcode", "--preset", "--priority-fee", "--proxy", "--q", "--queue", "--receipt", "--region", "--registry", "--rest-key-file", "--role", "--roots", "--scan", "--send", "--slippage-bps", "--table", "--terms", "--text", "--through", "--to", "--to-again", "--to-chain", "--to-token", "--token", "--tx", "--units-text", "--unread", "--url", "--via", "--wait", "--was"];
+
+pub const NODE_FLAGS: [&str; 4] = ["endpoint", "table", "proxy", "roots"];
+
+pub const QUIET: [&str; 29] = ["book-list", "book-readdress", "book-remove", "book-rename", "chain-home", "chain-list", "face-consent", "home-change", "home-measure", "home-move", "message-mute", "message-read", "message-status", "self-check", "settings-endpoints", "settings-log-asks", "settings-log-index-add", "settings-log-index-remove", "settings-rest-add", "settings-rest-mode", "settings-rest-remove", "settings-update-check", "settings-update-fetch", "settings-update-small", "shipto-add", "shipto-edit", "shipto-list", "shipto-remove", "shipto-show"];
+
+pub const CARRIED: [&str; 7] = ["wallet-allowance-revoke", "wallet-quote", "wallet-send", "wallet-swap", "wallet-unwrap", "wallet-wrap", "withdraw-to"];
+
+pub fn asks_nodes(verb: &str, args: &[(String, String)]) -> bool {
+    let given = |k: &str| args.iter().any(|(x, v)| x == k && !v.trim().is_empty());
+    match verb {
+        "book-add" => given("instance"),
+        v => !QUIET.contains(&v),
+    }
+}
+
+pub fn carries_nodes(verb: &str) -> bool {
+    CARRIED.contains(&verb)
+}
 
 pub fn args_of(f: &Flags) -> Vec<(String, String)> {
     FLAGS.iter().flat_map(|k| f.many(k).into_iter().map(move |v| (k.trim_start_matches("--").to_string(), v))).collect()

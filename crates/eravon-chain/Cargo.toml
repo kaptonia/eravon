@@ -11,7 +11,7 @@ eravon = { path = "../eravon" }
 eravon-literals = { path = "../eravon-literals" }
 eravon-net = { path = "../eravon-net" }
 eravon-os = { path = "../eravon-os" }
-eravon-together = { path = "../eravon-together" }
+zikaron-anchor = { path = "../../vendor/zikaron-crates/crates/zikaron-anchor" }
 zikaron-core = { package = "zikaron", path = "../../vendor/zikaron-crates/crates/zikaron" }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-pki-types = "1.15.1"

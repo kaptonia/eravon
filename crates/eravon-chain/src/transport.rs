@@ -86,7 +86,8 @@ pub fn document(url: &Url, a: Answer) -> R<Vec<u8>> {
 }
 
 fn limits() -> eravon_net::Limits {
-    eravon_net::Limits::from_env()
+    crate::here();
+    eravon_net::limits()
 }
 
 pub const LOG_READS_PER_NODE: usize = 2;
@@ -99,8 +100,12 @@ struct Node {
 static NODES: Node = Node { flying: std::sync::Mutex::new(std::collections::BTreeMap::new()), freed: std::sync::Condvar::new() };
 
 pub fn node_of(url: &Url) -> String {
-    let host = if eravon_net::is_loopback(&url.host) { "loopback".to_string() } else { url.host.to_ascii_lowercase() };
-    format!("{host}:{}", url.port)
+    node_named(&url.host, url.port)
+}
+
+fn node_named(host: &str, port: u16) -> String {
+    let host = if eravon_net::is_loopback(host) { "loopback".to_string() } else { host.to_ascii_lowercase() };
+    format!("{host}:{port}")
 }
 
 pub fn asks_logs(body: &[u8]) -> bool {
@@ -155,6 +160,59 @@ fn carry(url: &Url, body: &[u8], limits: &eravon_net::Limits, how: eravon_net::A
         false => None,
     };
     eravon_net::post_json(&url.target(), body, limits, how).map_err(|f| (transport_fault(url, &f), broke_of(url, &f)))
+}
+
+pub(crate) struct Gated {
+    at: String,
+    node: String,
+    ep: Box<dyn crate::rpc::Endpoint + Send>,
+}
+
+impl Gated {
+    pub(crate) fn over(at: &str, ep: Box<dyn crate::rpc::Endpoint + Send>) -> Option<Gated> {
+        let t = eravon_net::parse(at)?;
+        Some(Gated { at: at.to_string(), node: node_named(&t.host, t.port), ep })
+    }
+
+    fn hold(&self, logs: bool) -> Result<Option<Held>, crate::rpc::Trouble> {
+        if !logs {
+            return Ok(None);
+        }
+        let wait = limits().deadline;
+        hold(self.node.clone(), wait).map(Some).ok_or_else(|| crate::rpc::transport_said(&self.at, &eravon_net::Fail::Late(wait)))
+    }
+}
+
+impl crate::rpc::Endpoint for Gated {
+    fn call(&mut self, method: &str, params: &eravon::json::Value) -> Result<crate::wire::W, crate::rpc::Trouble> {
+        let _held = self.hold(method == crate::seam::M_GET_LOGS)?;
+        self.ep.call(method, params)
+    }
+    fn call_within(&mut self, method: &str, params: &eravon::json::Value, within: std::time::Duration) -> Result<crate::wire::W, crate::rpc::Trouble> {
+        let _held = self.hold(method == crate::seam::M_GET_LOGS)?;
+        self.ep.call_within(method, params, within)
+    }
+    fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<crate::rpc::Batched, crate::rpc::Trouble>> {
+        match self.hold(asks.iter().any(|(m, _)| *m == crate::seam::M_GET_LOGS)) {
+            Ok(_held) => self.ep.call_batch(asks),
+            Err(t) => Some(Err(t)),
+        }
+    }
+    fn waits_out_limits(&self, method: &str) -> bool {
+        self.ep.waits_out_limits(method)
+    }
+    fn asks_a_node(&self) -> bool {
+        self.ep.asks_a_node()
+    }
+    fn another(&self) -> Option<Box<dyn crate::rpc::Endpoint + Send>> {
+        Some(Box::new(Gated { at: self.at.clone(), node: self.node.clone(), ep: self.ep.another()? }))
+    }
+    fn name(&self) -> String {
+        self.ep.name()
+    }
+    fn place(&self) -> String {
+        self.ep.place()
+    }
 }
 
 fn how(once: bool) -> eravon_net::Ask {
@@ -511,9 +569,7 @@ mod kept {
         let heads = heads.lock().unwrap();
         for h in heads.iter() {
             let ua: Vec<&str> = h.lines().filter(|l| l.to_ascii_lowercase().starts_with("user-agent:")).collect();
-            {
-                assert_eq!(ua, vec!["User-Agent: ERAVON"], "恰一行、只写产品名:{h}");
-            }
+            assert_eq!(ua, vec!["User-Agent: ERAVON"], "恰一行、只写产品名:{h}");
         }
     }
 

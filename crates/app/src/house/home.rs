@@ -103,6 +103,7 @@ impl Home {
         let mut base = if parts.is_empty() { return Home::open("", "") } else { parts.remove(0) };
         base.short = short;
         for h in parts {
+            base.cards.former += h.cards.former;
             base.cards.active = match (base.cards.active, h.cards.active) {
                 (Ok(a), Ok(b)) => Ok(a + b),
                 (Ok(a), Err(_)) | (Err(_), Ok(a)) => Ok(a),
@@ -189,7 +190,10 @@ impl Home {
         if let Ok(t) = &tbl {
             let _ = notes::todos(data, seam::WRITER, crate::house::desk::wall_now(), addr, t);
         }
-        let ns = notes::notes(&w, data, addr, &tbl, &goods_notes).map(listed).map_err(said).map(|v| crate::house::refresh::with_unread(v, chain_id));
+        let ns = notes::notes(&w, data, addr, &tbl, &goods_notes).map(listed).map_err(said).map(|mut v| {
+            v.extend(gas_note(&w, data, addr));
+            crate::house::refresh::with_unread(v, chain_id)
+        });
         let mut local_err = None;
         let marks = notes::marks(data, addr).map_err(|e| local_err = Some(e)).ok();
         let (badge, system) = match (&ns, &marks) {
@@ -217,7 +221,7 @@ impl Home {
             me: addr.to_string(),
             chain,
             now: 0,
-            cards: eravon_home::cards::Cards { active: Err(e.clone()), income: Err(e.clone()), month: String::new() },
+            cards: eravon_home::cards::Cards { active: Err(e.clone()), income: Err(e.clone()), month: String::new(), former: 0 },
             goods,
             cands,
             orders: Vec::new(),
@@ -290,6 +294,9 @@ impl Home {
     pub fn rows(&self) -> Out {
         let s = |x: &str| Out::S(x.to_string());
         let mut m: Vec<(&'static str, Out)> = vec![("me", s(&self.me)), ("month", s(&self.cards.month)), ("now", Out::N(self.now))];
+        if self.cards.former > 0 {
+            m.push(("former", Out::N(self.cards.former)));
+        }
         match &self.cards.active {
             Ok(n) => m.push(("active", Out::N(*n))),
             Err(e) => m.push(("active", said(e.clone()).out())),
@@ -376,6 +383,32 @@ fn item_key(k: &str) -> &'static str {
 }
 
 #[allow(clippy::type_complexity)]
+const NEXT_OPEN_GAS: u64 = 1_200_000;
+
+fn opens_by_itself(data: &str, addr: &str, chain: u64) -> bool {
+    let home = eravon_goods::opening::home(data, addr).unwrap_or_else(|_| eravon_goods::opening::factory()).auto_open;
+    let on = |id: &str| eravon_goods::goods::load(data, addr, id).ok().and_then(|d| d.auto_open).unwrap_or(home);
+    eravon_goods::goods::list(data, addr, "").is_ok_and(|v| v.iter().any(|r| r.chain == chain && !r.draft && r.listed && on(&r.id)))
+}
+
+pub fn too_little_to_open(have: &eravon_terms::u256::U256, cap: &eravon_terms::u256::U256) -> bool {
+    let need = cap.mul_wide(&eravon_terms::u256::U256::from_u64(NEXT_OPEN_GAS)).narrow().unwrap_or(eravon_terms::u256::U256::MAX);
+    have.cmp_u(&need) == std::cmp::Ordering::Less
+}
+
+fn gas_note(w: &eravon_watch::Wire<'_>, data: &str, addr: &str) -> Option<Note> {
+    eravon_wallet::gasless::usdc_on(w.chain_id)?;
+    if !opens_by_itself(data, addr, w.chain_id) {
+        return None;
+    }
+    let dec = |s: &str| eravon_terms::u256::U256::from_dec(s);
+    let have = dec(&eravon_chain::read::balance(w.t, w.table, addr, "latest").ok()?.0)?;
+    let base = eravon_chain::clock::base_fee(w.t, w.table)?;
+    let cap = dec(&eravon_chain::gas::Fees::of(Some(base.into()), Some(0)).cap)?;
+    let say = crate::house::i18n::filln(crate::house::i18n::Key::HomeNoteGas, &[&crate::house::coin::chain_name(w.chain_id, None)]);
+    too_little_to_open(&have, &cap).then(|| notes::note_on(w.chain_id, notes::Kind::Gas, addr, "", say, 0))
+}
+
 fn goods_of(data: &str, addr: &str) -> (Result<u64, Said>, Box<dyn Fn(u64) -> Vec<Goods>>) {
     match eravon_goods::goods::list(data, addr, "") {
         Ok(rows) => {

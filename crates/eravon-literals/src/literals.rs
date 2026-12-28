@@ -54,6 +54,7 @@ pub const PREFIX_LAUNCH: &str = "eravon://launch?e=";
 pub const LAUNCH_BACK: &str = "&back=";
 pub const LAUNCH_COUNT: &str = "&n=";
 pub const LAUNCH_MAX: &str = "&max=";
+pub const LAUNCH_SHIP: &str = "&ship=";
 
 pub const PREFIX_ORDER: &str = "eravon://order?";
 pub const PREFIX_PROVE: &str = "eravon://prove?";
@@ -134,7 +135,7 @@ pub const BACKUP_SUFFIX: &str = ".eravon";
 
 pub const BACKUP_MAGIC: &str = "eravon-backup/1\n";
 
-pub const LOCAL_DATA_KINDS: [&str; 17] = [
+pub const LOCAL_DATA_KINDS: [&str; 18] = [
     "eravon/local/global-settings",
     "eravon/local/product",
     "eravon/local/draft",
@@ -152,6 +153,7 @@ pub const LOCAL_DATA_KINDS: [&str; 17] = [
     "eravon/local/send-queue",
     "eravon/local/case-post",
     "eravon/local/evidence-outbox",
+    "eravon/local/ship-to",
 ];
 
 pub const VAULT_FORMAT: &str = "eravon.store.vault/3";

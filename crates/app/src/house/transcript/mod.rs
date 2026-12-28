@@ -74,10 +74,14 @@ fn bad(detail: String) -> Said {
 }
 
 fn put(at: &str, bytes: &[u8]) -> Result<String, Said> {
+    put_by(at, bytes, |p, b| std::fs::write(p, b))
+}
+
+fn put_by(at: &str, bytes: &[u8], write: fn(&std::path::Path, &[u8]) -> std::io::Result<()>) -> Result<String, Said> {
     let p = std::path::Path::new(at);
     let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let stage = p.with_file_name(format!(".{name}.partial"));
-    std::fs::write(&stage, bytes).map_err(|e| {
+    write(&stage, bytes).map_err(|e| {
         let _ = std::fs::remove_file(&stage);
         bad(format!("{at} 写不进:{e}"))
     })?;
@@ -93,7 +97,7 @@ pub fn dossier(dir: &str, f: &Facts) -> Made {
     let zip_at = named(dir, Ext::Zip);
     let zip_file = std::path::Path::new(&zip_at).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let pdf = dossier::render(std::path::Path::new(dir), f, &zip_file).map_err(bad).and_then(|b| put(&pdf_at, &b));
-    let zip = pack_dir(dir, f.now).and_then(|b| put(&zip_at, &b));
+    let zip = pack_dir(dir, f.now).and_then(|b| put_by(&zip_at, &b, eravon_os::write_received));
     Made { pdf: Some(pdf), zip: Some(zip), csv: None }
 }
 

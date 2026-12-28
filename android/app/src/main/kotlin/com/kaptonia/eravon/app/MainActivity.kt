@@ -351,6 +351,7 @@ fun Root(host: Host, act: MainActivity) {
             else -> {
                 MainScreen(host, act)
                 WebCard(host, act)
+                StepGas(host)
             }
         }
         if (fatal != null || !ui.fresh || ui.vault == null) Said(ui, Modifier.align(Alignment.BottomCenter))

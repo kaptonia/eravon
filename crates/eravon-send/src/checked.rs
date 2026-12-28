@@ -169,11 +169,11 @@ pub struct Logs<R: Room>(pub R);
 
 impl<R: Room> eravon_chain::settled::Keep for Logs<R> {
     fn load(&self, part: &str) -> Option<Vec<u8>> {
-        self.0.read(&logs_file(part))
+        self.0.read(&logs_file(part)).map(|kept| eravon_chain::settled::from_kept(&kept))
     }
 
     fn save(&self, part: &str, plain: &[u8]) -> Result<(), eravon_chain::settled::Unkept> {
-        self.0.put(&logs_file(part), plain).map_err(|f| unkept_of(&f))?;
+        self.0.put(&logs_file(part), &eravon_chain::settled::to_keep(plain)).map_err(|f| unkept_of(&f))?;
         self.0.remove(LOGS);
         Ok(())
     }

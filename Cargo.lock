@@ -181,6 +181,7 @@ dependencies = [
  "eravon-scan",
  "eravon-seal",
  "eravon-send",
+ "eravon-shipto",
  "eravon-standard",
  "eravon-statement",
  "eravon-store",
@@ -1155,9 +1156,7 @@ checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
 name = "eravon"
 version = "0.1.6"
 dependencies = [
- "k256",
- "sha2 0.10.9",
- "sha3 0.10.9",
+ "zikaron",
 ]
 
 [[package]]
@@ -1232,11 +1231,11 @@ dependencies = [
  "eravon-literals",
  "eravon-net",
  "eravon-os",
- "eravon-together",
  "rustls",
  "rustls-pki-types",
  "webpki-roots",
  "zikaron",
+ "zikaron-anchor",
 ]
 
 [[package]]
@@ -1475,9 +1474,9 @@ name = "eravon-net"
 version = "0.1.6"
 dependencies = [
  "eravon-os",
- "rquickjs",
  "rustls",
- "webpki-roots",
+ "zikaron-net",
+ "zikaron-os",
 ]
 
 [[package]]
@@ -1494,6 +1493,7 @@ dependencies = [
  "eravon-literals",
  "eravon-os",
  "eravon-scan",
+ "eravon-shipto",
  "eravon-standard",
  "eravon-store",
  "eravon-terms",
@@ -1640,6 +1640,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "eravon-shipto"
+version = "0.1.6"
+
+[[package]]
 name = "eravon-standard"
 version = "0.1.6"
 dependencies = [
@@ -1688,6 +1692,9 @@ dependencies = [
 [[package]]
 name = "eravon-together"
 version = "0.1.6"
+dependencies = [
+ "zikaron-together",
+]
 
 [[package]]
 name = "eravon-ui"
@@ -5573,12 +5580,39 @@ dependencies = [
 
 [[package]]
 name = "zikaron"
-version = "0.2.0"
+version = "0.2.5"
 dependencies = [
  "k256",
  "sha2 0.10.9",
  "sha3 0.10.9",
 ]
+
+[[package]]
+name = "zikaron-anchor"
+version = "0.2.5"
+dependencies = [
+ "zikaron",
+ "zikaron-net",
+ "zikaron-together",
+]
+
+[[package]]
+name = "zikaron-net"
+version = "0.2.5"
+dependencies = [
+ "rquickjs",
+ "rustls",
+ "webpki-roots",
+ "zikaron-os",
+]
+
+[[package]]
+name = "zikaron-os"
+version = "0.2.5"
+
+[[package]]
+name = "zikaron-together"
+version = "0.2.5"
 
 [[package]]
 name = "zlib-rs"

@@ -54,7 +54,7 @@ for ARCH in "${ARCHES[@]}"; do
   # The notices for exactly what this build links: the command line without the window's libraries, with the
   # licence of each font whose bytes are in the program (`eravon-pack fonts-in`).
   FONTS="$("$PACK" fonts-in "$STAGE/eravon")"
-  WITH=(--with packaging/licences/BIP39-english-wordlist.txt)
+  WITH=(--with packaging/licences/BIP39-english-wordlist.txt --with packaging/licences/Unicode-CLDR.txt)
   while IFS= read -r LICENCE; do
     [ -n "$LICENCE" ] && WITH+=(--with "$LICENCE")
   done <<< "$FONTS"

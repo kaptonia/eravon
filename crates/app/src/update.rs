@@ -594,7 +594,7 @@ pub fn on_chain(src: &Source, kit: &[u8], name: &str, digest: &str) -> Chain {
     let eps: Vec<crate::chainx::Endpoint> = src.nodes.iter().map(|u| crate::chainx::Endpoint::at(src.chain, u.clone())).collect();
     let mut blocks: Vec<u64> = Vec::new();
     for tx in &txs {
-        match crate::chainx::ask(&eps, "eth_getTransactionReceipt", &Value::Arr(vec![Value::Str(tx.clone())])) {
+        match crate::chainx::ask_named(&eps, "eth_getTransactionReceipt", &Value::Arr(vec![Value::Str(tx.clone())]), &["blockNumber", "status"]) {
             Ok(r) if agreed(&r) => {
                 if let Some(b) = block_of(&r.value) {
                     blocks.push(b);

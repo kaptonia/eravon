@@ -15,6 +15,7 @@ pub use cands::{pill_of, Cands, Field, Pill};
 pub(crate) mod goods;
 pub mod fees;
 pub mod fuel;
+#[cfg(feature = "desktop")]
 pub(crate) use fees::unread_word;
 pub mod auto;
 pub mod bundle;

@@ -96,16 +96,9 @@ fn by_house(a: &Asked, step: crate::house::act::Act) -> R<Out> {
         (None, Ok(false)) => return Err(Cf::Arg("要 --passcode".into())),
         _ => {}
     }
-    let given = |k: &str| a.args.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
-    if let Some(p) = given("roots") {
-        eravon_chain::transport::Auto::with_pem_roots(&eravon_cli::home::read_bounded(p)?)?;
-    }
+    nodes_here(a, &step)?;
     let run = crate::house::drive::Run { data: &a.data, lang: crate::lang::lang(), budget_ms: HEADLESS_MS, now: a.now, door_tallied: Default::default(), registries: a.args.iter().filter(|(k, _)| k == "registry").map(|(_, v)| v.clone()).collect(), home: String::new(), passcode: a.passcode.clone() };
     let mut sh = crate::house::drive::booted_one_on(&run, only_chain(&step)).map_err(|why| Cf::Down { layer: "desk", token: "E_DESK_BOOT".into(), why })?;
-    if let Some(p) = given("proxy") {
-        eravon_net::follow_the_terminal();
-        eravon_chain::transport::set_way(eravon_chain::transport::choice_of(p)?);
-    }
     if crate::house::shell::Seat::of_store(a.seat) != sh.desk.seat() {
         seat_here(&mut sh, a)?;
         sh.take_addr();
@@ -150,6 +143,66 @@ fn seat_here(sh: &mut Shell, a: &Asked) -> R<()> {
     Ok(())
 }
 
+static WAY: std::sync::Mutex<Option<eravon_net::Choice>> = std::sync::Mutex::new(None);
+
+pub(crate) fn take_way() {
+    if let Some(w) = WAY.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        eravon_net::follow_the_terminal();
+        eravon_chain::transport::set_way(w);
+    }
+}
+
+fn given<'a>(a: &'a Asked, k: &str) -> Option<&'a str> {
+    a.args.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str())
+}
+
+fn way_here(a: &Asked) -> R<()> {
+    if let Some(p) = given(a, "roots") {
+        eravon_chain::transport::Auto::with_pem_roots(&eravon_cli::home::read_bounded(p)?)?;
+    }
+    if let Some(p) = given(a, "proxy") {
+        *WAY.lock().unwrap_or_else(|e| e.into_inner()) = Some(eravon_chain::transport::choice_of(p)?);
+    }
+    Ok(())
+}
+
+fn nodes_here(a: &Asked, step: &crate::house::act::Act) -> R<()> {
+    let whole = |k: &str| given(a, k).and_then(|c| c.trim().parse::<u64>().ok());
+    let of_case = || {
+        let i = given(a, "instance")?.trim().to_ascii_lowercase();
+        match crate::house::post::case_known(&a.data, &a.who, a.seat, &i) {
+            Ok(crate::house::post::Found::Here(c)) => Some(c.case.chain),
+            _ => None,
+        }
+    };
+    let chain = whole("chain").or_else(|| whole("from-chain")).or_else(|| only_chain(step)).or_else(of_case);
+    ask_given(a, chain)
+}
+
+fn ask_given(a: &Asked, chain: Option<u64>) -> R<()> {
+    let inline: Vec<String> = a.args.iter().filter(|(k, _)| k == "endpoint").map(|(_, v)| v.clone()).collect();
+    let file = given(a, "table");
+    if inline.is_empty() && file.is_none() {
+        return Ok(());
+    }
+    let chain = match chain {
+        Some(c) => c,
+        None => eravon_vault::store::network(&a.data, &a.who).map_err(Cf::from)?,
+    };
+    eravon_vault::given::ask_only(chain, eravon_cli::home::table(chain, None, &inline, file, None)?.0.list);
+    Ok(())
+}
+
+fn window_reads(a: &Asked) -> Option<Cf> {
+    let verb = crate::cli_local::bare(&a.verb);
+    if !eravon_cli::deskport::asks_nodes(verb, &a.args) {
+        return None;
+    }
+    let carried: &[&str] = if eravon_cli::deskport::carries_nodes(verb) { &["roots"] } else { &eravon_cli::deskport::NODE_FLAGS };
+    let k = carried.iter().find(|k| given(a, k).is_some())?;
+    Some(Cf::Named { name: eravon_cli::codes::Reason::Args.as_str(), why: format!("the open desktop answers {} by its own nodes and proxy, so --{k} is not taken: quit the desktop, or leave out --{k}", a.verb) })
+}
+
 fn reads_the_chain(step: crate::house::action::Action) -> bool {
     use crate::house::action::Action as S;
     matches!(step, S::WlReload | S::HomeRefresh | S::FlowList)
@@ -163,10 +216,13 @@ fn off_row(req: &eravon_cli::door::Request) -> Option<Cf> {
 
 fn by_data(a: &Asked) -> R<Out> {
     let act = crate::cli_local::action_of(a)?;
+    way_here(a)?;
     if let Action::House(step) = act {
         return by_house(a, step);
     }
     let mut shell = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+    take_way();
+    ask_given(a, given(a, "chain").and_then(|c| c.trim().parse().ok()))?;
     if !matches!(act, Action::SelfCheck) {
         if let (None, Err(f)) = (&a.passcode, &a.sealed) {
             return Err(f.clone());
@@ -193,10 +249,20 @@ fn by_data(a: &Asked) -> R<Out> {
         shell.reread_vault();
         shell.refresh_anchor().map_err(down)?;
     }
+    signs_as(a, &act)?;
     read_left(&mut shell, a, &act);
     let got = crate::cli_local::gate_apply(&mut shell, act.clone());
     let got = crate::cli_local::settle(&mut shell, got);
     crate::cli_local::answer(&shell, a, &got)
+}
+
+fn signs_as(a: &Asked, act: &Action) -> R<()> {
+    let Action::FaceConsent { seat, .. } = act else { return Ok(()) };
+    let own = crate::register::now_row_listed().map_err(down)?.and_then(|(row, _)| row.current(*seat)).map(|k| k.hex());
+    if own.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(a.who.trim())) {
+        return Ok(());
+    }
+    Err(Cf::Down { layer: "desk", token: "E_DOOR_OTHER_KEY".into(), why: a.who.clone() })
 }
 
 fn current_key(a: &Asked) -> R<()> {
@@ -240,6 +306,10 @@ pub fn at_desk(shell: &mut Shell, req: &eravon_cli::door::Request, answer: &std:
         shell.door_send(answer, body(Err(Cf::Down { layer: "desk", token: "E_DOOR_OTHER_KEY".into(), why: a.who.clone() })));
         return true;
     }
+    if let Some(f) = window_reads(&a) {
+        shell.door_send(answer, body(Err(f)));
+        return true;
+    }
     let act = match crate::cli_local::action_of(&a) {
         Ok(x) => x,
         Err(f) => {
@@ -249,6 +319,10 @@ pub fn at_desk(shell: &mut Shell, req: &eravon_cli::door::Request, answer: &std:
     };
     if let Action::House(step) = act {
         house_at_desk(shell, answer, a, step);
+        return true;
+    }
+    if let Err(f) = signs_as(&a, &act) {
+        shell.door_send(answer, body(Err(f)));
         return true;
     }
     match crate::cli_local::gate_apply(shell, act.clone()) {

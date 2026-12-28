@@ -3,7 +3,7 @@ use std::process::Command;
 
 pub const TARGET: &str = "x86_64-pc-windows-msvc";
 
-pub const FONT_LICENCES: &[&str] = &["packaging/licences/BIP39-english-wordlist.txt", "crates/eravon-ui/fonts/OFL-Inter.txt", "crates/eravon-ui/fonts/OFL-JetBrainsMono.txt", "crates/eravon-ui/fonts/OFL-NotoSansSC.txt"];
+pub const FONT_LICENCES: &[&str] = &["packaging/licences/BIP39-english-wordlist.txt", "packaging/licences/Unicode-CLDR.txt", "crates/eravon-ui/fonts/OFL-Inter.txt", "crates/eravon-ui/fonts/OFL-JetBrainsMono.txt", "crates/eravon-ui/fonts/OFL-NotoSansSC.txt"];
 
 pub const DEFINITION: &str = "packaging/windows/installer.wxs";
 

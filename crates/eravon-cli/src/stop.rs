@@ -16,6 +16,10 @@ impl Stop {
         self.0.compare_exchange(FREE, STOPPED, Ordering::SeqCst, Ordering::SeqCst).map_or_else(|at| at == STOPPED, |_| true)
     }
 
+    pub fn stopped(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == STOPPED
+    }
+
     pub fn left(&self) -> bool {
         self.0.load(Ordering::SeqCst) == LEFT
     }

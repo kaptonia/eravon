@@ -72,7 +72,7 @@ impl Kind {
 
     pub const fn word(self) -> &'static str {
         match self {
-            Kind::Pay => "pay",
+            Kind::Pay => eravon_cli::buyer::PAY_KIND,
             Kind::Open => "open",
             Kind::Fee => "fee",
             Kind::Approve => "approve",
@@ -246,7 +246,7 @@ pub fn post(
 ) -> R<String> {
     crate::mark::mark(crate::mark::FEATURE);
     eravon_store::mirror::need_writable(k.data)?;
-    let d = eravon_cli::send::deliver_key(key_of, &named(k, o, call, tag), w, from, call, value)?;
+    let d = eravon_cli::send::deliver_key(key_of, &named(k, o, call, tag), w, eravon_cli::send::Sender { data: k.data, who: from }, call, value)?;
     let kept = keep(k, w, from, call, &d.tx_hash, tag);
     match (d.outcome(), kept) {
         (Ok(tx), Ok(())) => Ok(tx),
@@ -287,21 +287,18 @@ pub const PARTIAL_SECS: u64 = 86_400;
 
 fn facts(w: &Wire, hash: &str) -> R<Option<Facts>> {
     use eravon_chain::seam;
-    let r = eravon_chain::read::read_agreed(&w.t, &w.table, seam::M_GET_RECEIPT, vec![Out::S(hash.to_string())])?;
-    if matches!(r.value, In::Null) {
-        return Ok(None);
-    }
+    let Some(r) = eravon_chain::sending::receipt_whole(&w.t, &w.table, hash)? else { return Ok(None) };
     let q = |v: &In, k: &str| v.get(k).and_then(|x| x.as_str()).and_then(|x| seam::read_quantity(x).ok());
     let shape = || Fault::new("E_P7_RECEIPT", format!("交易 {hash} 的回执缺栏位"));
-    let block = q(&r.value, "blockNumber").ok_or_else(shape)?;
+    let block = q(&r, "blockNumber").ok_or_else(shape)?;
     eravon_cli::send::landed(w, block);
-    let status = q(&r.value, "status").ok_or_else(shape)?;
-    let gas_used = q(&r.value, "gasUsed").ok_or_else(shape)?;
-    let price = r.value.get("effectiveGasPrice").and_then(|x| x.as_str()).and_then(|x| seam::read_big_decimal(x).ok()).and_then(|d| U256::from_dec(&d)).ok_or_else(shape)?;
-    let hash_at = r.value.get("blockHash").and_then(|x| x.as_str()).map(str::to_string);
+    let status = q(&r, "status").ok_or_else(shape)?;
+    let gas_used = q(&r, "gasUsed").ok_or_else(shape)?;
+    let price = r.get("effectiveGasPrice").and_then(|x| x.as_str()).and_then(|x| seam::read_big_decimal(x).ok()).and_then(|d| U256::from_dec(&d)).ok_or_else(shape)?;
+    let hash_at = r.get("blockHash").and_then(|x| x.as_str()).map(str::to_string);
     let at = eravon_scan::scan::block_stamp_at(&w.t, &w.table, block, hash_at.as_deref()).map_err(|e| Fault::new(&e.name(), e.detail()))?;
-    let l1_fee = r.value.get("l1Fee").and_then(|x| x.as_str()).and_then(|x| seam::read_big_decimal(x).ok()).and_then(|d| U256::from_dec(&d));
-    Ok(Some(Facts { block, status, gas_used, price, at, index: q(&r.value, "transactionIndex"), l1_fee }))
+    let l1_fee = r.get("l1Fee").and_then(|x| x.as_str()).and_then(|x| seam::read_big_decimal(x).ok()).and_then(|d| U256::from_dec(&d));
+    Ok(Some(Facts { block, status, gas_used, price, at, index: q(&r, "transactionIndex"), l1_fee }))
 }
 
 fn ahead_facts(w: &Wire, hashes: &[String]) {

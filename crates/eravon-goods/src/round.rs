@@ -103,6 +103,14 @@ pub fn guild(w: &Wire, logs: &Logs, a: &str) -> Result<GuildView, Absent> {
 }
 
 #[cfg(test)]
+pub(crate) fn told(chain: u64, judge: JudgeView) {
+    keep(|r| {
+        r.logs.push((chain, vec![judge.address.clone()], Logs::default()));
+        r.judges.push(((chain, judge.address.clone()), judge));
+    });
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;

@@ -1,6 +1,6 @@
 use crate::house::i18n::{self, Lang};
 
-pub const NAMES: [&str; 395] = [
+pub const NAMES: [&str; 403] = [
     "E_FLOW_CLAIM_FAILS",
     "E_FLOW_L1_CODE",
     "E_GL_CHAIN",
@@ -89,6 +89,7 @@ pub const NAMES: [&str; 395] = [
     "E_V_SENT_VOID",
     "E_SEND_REFUSED",
     "E_SEND_BUSY",
+    "E_NONCE_GAP",
     "E_WATCH_ORDER_BUSY",
     "E_SEND_STOPPED",
     "E_UNREACHABLE",
@@ -107,6 +108,7 @@ pub const NAMES: [&str; 395] = [
     "E_TX_NOT_YET",
     "E_P7_NO_ETH",
     "E_P7_FORMER_FEE",
+    "E_P7_FORMER_OWED",
     "E_P7_NO_TOKEN",
     "E_P7_DEPOSITS_ONLY",
     "E_PAYWAYS_CHANNEL",
@@ -238,7 +240,13 @@ pub const NAMES: [&str; 395] = [
     "E_MSG_FILE_NAME",
     "E_MSG_PARTIES_SHORT",
     "E_MSG_LINE_ALONE",
+    "E_MSG_HIDDEN_LINE",
+    "E_MSG_HIDDEN_NO_JUDGE",
     "E_MSG_NOT_MEMBER",
+    "E_SHIPTO_FIELD",
+    "E_SHIPTO_NAMED",
+    "E_SHIPTO_NOT_IN",
+    "E_SHIPTO_COUNTRY",
     "E_MSG_RELAY_DOWN",
     "E_MSG_RELAY_REFUSED",
     "E_MSG_AUTH_REFUSED",
@@ -481,6 +489,11 @@ pub fn next(lang: Lang, name: &str) -> Option<String> {
     words(lang, name, ".next")
 }
 
+pub fn way_out(lang: Lang, x: &crate::house::seller::Said) -> String {
+    let below = crate::house::sync::unfold(&x.name, &x.detail);
+    next(lang, below.as_ref().map_or(&x.name, |f| f.name())).unwrap_or_default()
+}
+
 fn words(lang: Lang, name: &str, tail: &str) -> Option<String> {
     if NAMES.contains(&name) {
         return Some(i18n::get_named(lang, &format!("err.{name}{tail}")).0);
@@ -623,6 +636,17 @@ fn han(c: char) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_node_that_did_not_answer_is_said_with_the_way_out_whichever_layer_names_it() {
+        use crate::house::seller::Said;
+        for (name, detail) in [("E_CHAIN_TRANSPORT", "http://127.0.0.1:9 refused"), ("E_CHAIN_ENDPOINT", "malformed"), ("E_V_DOWN", "A2 说 E_CHAIN_TRANSPORT:x")] {
+            for lang in Lang::ALL {
+                assert!(!way_out(lang, &Said::bad(name, detail)).is_empty(), "{name} {lang:?}");
+            }
+        }
+        assert!(way_out(Lang::Zh, &Said::bad("E_CHAIN_TRANSPORT", "x")).contains("节点设置") && way_out(Lang::Zh, &Said::bad("E_CHAIN_ENDPOINT", "x")).contains("更换节点"), "victim: a buyer near the deadline whose refund sheet does not open, told only that the node cannot be reached");
+    }
+
     fn linked(root: &std::path::Path) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let mut todo = vec!["app".to_string()];
@@ -641,7 +665,7 @@ mod tests {
         out
     }
 
-    const NOT_SAID: [(&str, &str); 8] = [("eravon-recordkit/src/tokens.rs", "记录包之拒:更新核验读发布者的记录包,读不成即判没通过链上核验,这些名不上页"), ("eravon-recordkit/src/v2/tokens.rs", "同上"), ("eravon-record/src/pack.rs", "同上"), ("eravon-record/src/retraction.rs", "同上"), ("eravon-cli/src/codes.rs", "命令行答面的码表:命令行与 AI 应用从答面读它,不经桌面页"), ("eravon-cli/src/codes_own.rs", "命令行答面码表的本家一份(登记口 ⑥,由 codes.rs 重导出):同上"), ("eravon-literals/src/misuse.rs", "误用:命令行退出码 2、只出 stderr,不成页上的拒因"), ("eravon-chain/src/scan.rs", "件的日志窗之拒:读层 read::sweep 改说成节点或通道的错(Node::fault、Fault::Endpoint),这几个名不上页")];
+    const NOT_SAID: [(&str, &str); 7] = [("eravon-recordkit/src/tokens.rs", "记录包之拒:更新核验读发布者的记录包,读不成即判没通过链上核验,这些名不上页"), ("eravon-recordkit/src/v2/tokens.rs", "同上"), ("eravon-record/src/pack.rs", "同上"), ("eravon-record/src/retraction.rs", "同上"), ("eravon-cli/src/codes.rs", "命令行答面的码表:命令行与 AI 应用从答面读它,不经桌面页"), ("eravon-cli/src/codes_own.rs", "命令行答面码表的本家一份(登记口 ⑥,由 codes.rs 重导出):同上"), ("eravon-literals/src/misuse.rs", "误用:命令行退出码 2、只出 stderr,不成页上的拒因")];
 
     #[test]
     fn every_refusal_name_has_its_words_and_next_step_in_both_languages() {

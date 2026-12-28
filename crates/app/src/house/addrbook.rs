@@ -8,6 +8,7 @@ pub struct Book {
     pub entries: Option<Result<Vec<Entry>, (String, String)>>,
     pub related: Vec<Related>,
     pub seats: Vec<Here>,
+    pub ship: Option<Result<eravon_orders::shipto::Book, (String, String)>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +72,7 @@ impl Book {
             entries: Some(eravon_orders::label::all(data, me)),
             related: related_of(data, owners, side),
             seats: seats_here().into_iter().map(|(address, label, role)| Here { address, label, role }).collect(),
+            ship: (side == Side::Buyer).then(|| eravon_orders::shipto::book(data, me)),
         }
     }
 
@@ -147,6 +149,7 @@ mod tests {
             entries: Some(Ok(vec![Entry { address: "0x2222222222222222222222222222222222222222".into(), label: "Wu".into() }])),
             related: vec![Related { address: "0x2222222222222222222222222222222222222222".into(), chain: 8453, instance: "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9f3c".into(), number: eravon_literals::constants::order_number(8453, "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9f3c") }],
             seats: Vec::new(),
+            ship: None,
         };
         assert_eq!(b.hits("Base · 0x1a2b").len(), 1);
         let Out::O(m) = b.rows("1a2b3c4d", None) else { panic!("an object") };

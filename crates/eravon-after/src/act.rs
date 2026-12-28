@@ -12,7 +12,7 @@ use crate::fault::{Fault, R};
 pub use eravon_cli::deskops::buyerpage::{Access, Case};
 
 pub(crate) fn past_gate(c: &Case) -> R<()> {
-    Ok(a1::chain::past_gate(c.past())?)
+    Ok(a1::chain::past_gate(&c.logic())?)
 }
 
 pub const PAST_LACKS: &str = "E_P6_PAST_LACKS";
@@ -87,7 +87,7 @@ fn acting(w: &Wire, b: &By<'_>, c: &Case) -> R<()> {
 }
 
 fn acts(w: &Wire, b: &By<'_>, c: &Case) -> R<bool> {
-    Ok(a1::chain::acting_key(&w.t, &w.table, &c.buyer_key, c.past())?.eq_ignore_ascii_case(b.me))
+    Ok(a1::chain::acting_key(&w.t, &w.table, &c.buyer_key, eravon_literals::constants::trial_logic(&c.logic()))?.eq_ignore_ascii_case(b.me))
 }
 
 
@@ -124,7 +124,7 @@ pub fn confirm(w: &Wire, b: &By<'_>, c: &Case) -> R<String> {
     let tag = Tag::of(Kind::Confirm, &c.instance);
     guard(c)?;
     chain(c)?;
-    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic, a1::chain::CaseOf::Text(&c.case_id))?;
     as_buyer(w, b, c, a1::call::Action::Confirm, &tag)
 }
 
@@ -193,9 +193,8 @@ pub fn refund_view(w: &Wire, c: &Case) -> R<Refund> {
     } else {
         "approve"
     };
-    let past = c.chain.as_ref().is_some_and(|v| v.past);
     let lapse = lapse_split(w, c);
-    if !past {
+    if !eravon_literals::constants::trial_logic(&c.logic()) {
         held(w, c, &rungs, lapse.as_ref().ok().map(|(b, _, _)| *b))?;
     }
     Ok(Refund { lf: lf.to_dec(), stray: stray.to_dec(), need: need.to_dec(), rungs, pull, lapse })
@@ -311,13 +310,13 @@ fn lapse_split(w: &Wire, c: &Case) -> Result<(u64, u64, u64), String> {
     let opened = rows
         .iter()
         .filter_map(|r| eravon_scan::log::Log::read(r).ok())
-        .find(|l| l.topics.first() == Some(&t0))
+        .find(|l| l.topics.first() == Some(&t0) && l.topics.get(1).is_some_and(|id| a1::chain::placed(w.table.on, &w.logic, &c.instance, id)))
         .ok_or_else(|| format!("E_DISPUTE_NOT_OPEN:实例 {} 上没有开案(Opened)", c.instance))?;
-    let (init, past) = match eravon_scan::scan::rebuild(&w.t, &w.table, &opened.tx, w.chain_id, &w.logic, &c.case_id).map_err(|e| format!("{}:{}", e.name(), e.detail()))? {
-        eravon_scan::scan::Rebuild::Done(r) => (r.init, r.past),
+    let (init, logic) = match eravon_scan::scan::rebuild(&w.t, &w.table, &opened.tx, w.chain_id, &w.logic, &c.case_id).map_err(|e| format!("{}:{}", e.name(), e.detail()))? {
+        eravon_scan::scan::Rebuild::Done(r) => (r.init, r.logic),
         eravon_scan::scan::Rebuild::Untraced => return Err(format!("E_SCAN_UNTRACED:开案交易 {} 的 init 在内层调用,端点追踪不了", opened.tx)),
     };
-    if past {
+    if !eravon_literals::constants::shape_of_logic(&logic).reads_as_current() {
         return past_lapse_at(&init);
     }
     let q = k2::quote::decode(&init.quote).map_err(|f| format!("E_ACT_BAD_QUOTE:{:?}", f.token))?;
@@ -343,16 +342,21 @@ pub fn dispute(w: &Wire, b: &By<'_>, c: &Case) -> R<String> {
     guard(c)?;
     chain(c)?;
     eravon_cli::buyer::refund_after(c.handed).map_err(|(n, d)| Fault::new(n, d))?;
-    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic, a1::chain::CaseOf::Text(&c.case_id))?;
     eravon_dispute::refund::dispute_open(&dw(w), &c.instance, &c.case_id).map_err(|(n, d)| Fault::new(n, d))?;
     let fee = eravon_cli::after_company::refund_fee(w, &c.instance, &c.case_id, b.me).map_err(|(n, d)| Fault::new(n, d))?;
     let need = fee.need;
     acting(w, b, c)?;
-    let mut done = Vec::new();
-    if !need.is_zero() {
-        then(&mut done, post(w, b, b.me, &a1::call::erc20_transfer(&fee.token, &c.instance, &need.to_be())?, &Tag::moving(Kind::Fee, &c.instance, &fee.token, &need.to_dec())))?;
+    let ask = a1::call::Action::Dispute.call(&c.instance)?;
+    let pay = if need.is_zero() { None } else { Some(a1::call::erc20_transfer(&fee.token, &c.instance, &need.to_be())?) };
+    for call in pay.iter().chain([&ask]) {
+        a1::gate::sender_current(&w.t, &w.table, b.me, call)?;
     }
-    then(&mut done, as_buyer(w, b, c, a1::call::Action::Dispute, &Tag::of(Kind::Dispute, &c.instance)))
+    let mut done = Vec::new();
+    if let Some(pay) = &pay {
+        then(&mut done, post(w, b, b.me, pay, &Tag::moving(Kind::Fee, &c.instance, &fee.token, &need.to_dec())))?;
+    }
+    then(&mut done, post(w, b, b.me, &ask, &Tag::of(Kind::Dispute, &c.instance)))
 }
 
 pub fn dispute_pull(w: &Wire, b: &By<'_>, c: &Case) -> R<String> {
@@ -360,7 +364,7 @@ pub fn dispute_pull(w: &Wire, b: &By<'_>, c: &Case) -> R<String> {
     guard(c)?;
     chain(c)?;
     eravon_cli::buyer::refund_after(c.handed).map_err(|(n, d)| Fault::new(n, d))?;
-    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic, a1::chain::CaseOf::Text(&c.case_id))?;
     eravon_dispute::refund::dispute_open(&dw(w), &c.instance, &c.case_id).map_err(|(n, d)| Fault::new(n, d))?;
     let (fee, frozen) = eravon_cli::after_company::pull_fee(w, &c.instance, &c.case_id, b.me).map_err(|(n, d)| Fault::new(n, d))?;
     let need = fee.need;
@@ -394,20 +398,20 @@ pub fn redraw(w: &Wire, b: &By<'_>, c: &Case) -> R<Option<String>> {
     }
     chain(c)?;
     let ww = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    let Some(call) = eravon_watch::pool::draw_due(&ww, &c.instance).map_err(|(n, d)| Fault::new(n, d))? else { return Ok(None) };
+    let Some(call) = eravon_watch::pool::draw_due(&ww, &c.instance, a1::chain::CaseOf::Text(&c.case_id)).map_err(|(n, d)| Fault::new(n, d))? else { return Ok(None) };
     if !(b.still)() {
         return Err(Fault::new("E_P6_STALE", "状态已变化,操作未执行"));
     }
     let key = || b.s.own_key(b.me, b.me).map_err(|e| eravon_cli::fault::Fault::Arg(format!("{}:{}", e.name(), e.detail())));
-    let sent = eravon_cli::send::deliver_key(&key, &eravon_cli::send::Opts::default(), w, b.me, &call, "0").map_err(|f| Fault::new(f.name(), f.detail())).and_then(|d| d.outcome().map_err(|(n, dd)| Fault::new(n, dd)));
-    eravon_watch::pool::drawn_elsewhere(sent, || eravon_watch::pool::still_due(&ww, &c.instance))
+    let sent = eravon_cli::send::deliver_key(&key, &eravon_cli::send::Opts::default(), w, eravon_cli::send::Sender { data: b.s.data(), who: b.me }, &call, "0").map_err(|f| Fault::new(f.name(), f.detail())).and_then(|d| d.outcome().map_err(|(n, dd)| Fault::new(n, dd)));
+    eravon_watch::pool::drawn_elsewhere(sent, || eravon_watch::pool::still_due(&ww, &c.instance, a1::chain::CaseOf::Text(&c.case_id)))
 }
 
 pub fn advance(w: &Wire, b: &By<'_>, c: &Case) -> R<String> {
     crate::mark::mark(crate::mark::FEATURE);
     guard_any(c)?;
     let v = chain(c)?;
-    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic, a1::chain::CaseOf::Text(&c.case_id))?;
     let case_id = a1::order::b32_of("案号", &c.case_id)?;
     let seat = v.seats.saturating_sub(1);
     if !due(w, &c.instance, &case_id, seat)?.moves() {
@@ -479,7 +483,7 @@ pub fn offer_of(w: &Wire, c: &Case, st: k3::settle::Settle) -> R<Offer> {
 pub fn settle(w: &Wire, b: &By<'_>, c: &Case, o: &Offer, by_call: bool) -> R<String> {
     crate::mark::mark(crate::mark::FEATURE);
     past_gate(c)?;
-    let s = eravon_cli::deskops::settle::Settlement { instance: &c.instance, buyer_key: &c.buyer_key, offer: &o.st, digest: &o.digest };
+    let s = eravon_cli::deskops::settle::Settlement { instance: &c.instance, case_id: &c.case_id, buyer_key: &c.buyer_key, offer: &o.st, digest: &o.digest };
     let tag = Tag::of(Kind::Settle, &c.instance);
     guard(c)?;
     chain(c)?;
@@ -504,22 +508,19 @@ pub fn cancel(w: &Wire, b: &By<'_>, c: &Case) -> R<Cancelled> {
         return Err(Fault::new("E_P6_READONLY", c.access.note()));
     }
     acting(w, b, c)?;
-    let plan = eravon_cli::buyer::cancel_plan(w, b.me, &k, &eravon_cli::send::Opts::default())?;
-    if let Some(p) = &plan {
-        eravon_cli::buyer::cancel_afford(w, p)?;
-    }
+    let plan = eravon_cli::buyer::cancel_funded(w, b.me, &k, &eravon_cli::send::Opts::default())?;
     let leg = |i: usize| plan.as_ref().map(|p| p.leg(i)).unwrap_or_default();
     let mut done = Vec::new();
     let deploy = match &k.deploy {
         Some(dep) => then(&mut done, post_with(w, b, b.me, dep, &tag, &leg(0)))?,
         None => {
-            a1::chain::code_matches(&w.t, &w.table, &c.instance, &logic)?;
+            a1::chain::code_matches(&w.t, &w.table, &c.instance, &logic, a1::chain::CaseOf::Text(&k.case_id))?;
             String::new()
         }
     };
     let cancel = match then(&mut done, post_with(w, b, b.me, &k.cancel, &tag, &leg(1))) {
         Err(e) if e.token == "E_V_REVERTED" || e.token == "E_TX_STATUS" => {
-            let lost = eravon_cli::buyer::cancel_lost(w, &k.instance, eravon_cli::fault::Fault::Arg(e.detail.clone()));
+            let lost = eravon_cli::buyer::cancel_lost(w, &k.instance, &k.case_id, eravon_cli::fault::Fault::Arg(e.detail.clone()));
             return Err(if lost.name() == "E_CANCEL_OPENED" { lost.into() } else { e });
         }
         r => r?,
@@ -565,12 +566,12 @@ pub fn expire(w: &Wire, b: &By<'_>, c: &Case) -> R<Expired> {
     let o = eravon_cli::shared::order_of(pk.listing.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev)?;
     let now = a1::precheck::chain_now(&w.t, &w.table)?;
     let logic = pk.listing.logic.clone();
-    let (_, deploy, init) = eravon_cli::seller::expire_calls(w, &o, &logic, now)?;
+    let (d, deploy, init) = eravon_cli::seller::expire_calls(w, &o, &logic, now)?;
     let mut done = Vec::new();
     let t1 = match &deploy {
         Some(dep) => then(&mut done, post(w, b, b.me, dep, &Tag::of(Kind::Expire, &c.instance)))?,
         None => {
-            a1::chain::code_matches(&w.t, &w.table, &c.instance, &logic)?;
+            a1::chain::code_matches(&w.t, &w.table, &c.instance, &logic, a1::chain::CaseOf::Id(&d.salt))?;
             String::new()
         }
     };
@@ -620,7 +621,7 @@ pub fn sweep(w: &Wire, b: &By<'_>, c: &Case, token: Option<&str>) -> R<(String, 
     past_gate(c)?;
     company_proposes(c)?;
     let o = eravon_cli::after_company::sweep_due(w, &c.instance, &c.token, c.chain.as_ref(), c.pack.as_deref(), token).map_err(|(n, d)| Fault::new(n, d))?;
-    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic, a1::chain::CaseOf::Text(&c.case_id))?;
     let tx = post(w, b, b.me, &a1::call::Action::Sweep { who: o.payout.clone(), token: o.token.clone() }.call(&c.instance)?, &Tag::of(Kind::Sweep, &c.instance))?;
     Ok((tx, o))
 }
@@ -690,7 +691,7 @@ mod tests {
             lf: z(),
             events: Vec::new(),
             past,
-            logic: String::new(),
+            logic: if past { eravon_literals::constants::TRIAL_SEPOLIA.logic } else { eravon_literals::constants::STANDARD_TABLE.logic }.to_string(),
         }
     }
 
@@ -699,7 +700,7 @@ mod tests {
     }
 
     #[test]
-    fn a_case_of_an_older_contract_is_written_only_with_the_switch_on() {
+    fn a_case_of_the_trial_contract_is_written_only_with_the_switch_on() {
         eravon_literals::constants::set_past_switch(false);
         for a in [Access::Key, Access::Company, Access::ByCall] {
             let c = case(a, true);
@@ -713,6 +714,11 @@ mod tests {
         let c = case(Access::Key, true);
         assert!(past_gate(&c).is_ok());
         eravon_literals::constants::set_past_switch(false);
+        let mut first = case(Access::Key, true);
+        if let Some(v) = first.chain.as_mut() {
+            v.logic = eravon_literals::constants::FIRST_MAINNET.logic.to_string();
+        }
+        assert!(past_gate(&first).is_ok() && guard(&first).is_ok(), "victim: a buyer on the last formal contract who can neither confirm nor get the money back");
         let now = case(Access::Key, false);
         assert!(!now.past() && past_gate(&now).is_ok() && guard(&now).is_ok());
     }

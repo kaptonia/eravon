@@ -51,9 +51,17 @@ pub fn key_row(act: &str, label: String, enabled: bool, why: &str) -> Out {
 }
 
 pub fn said(lang: Lang, x: &Said) -> Out {
-    let f = crate::house::shown::said::face(lang, x, "");
+    said_next(lang, x, "")
+}
+
+fn said_next(lang: Lang, x: &Said, next: &str) -> Out {
+    let f = crate::house::shown::said::face(lang, x, next);
     let fee_chain = eravon_cli::send::fee_gap(&x.detail).and_then(|g| g.chain).map_or(Out::Null, Out::N);
     obj(vec![("bad", Out::B(f.bad)), ("detail", s(f.detail)), ("feeChain", fee_chain), ("head", s(f.head)), ("next", s(f.next))])
+}
+
+pub fn said_with_way(lang: Lang, x: &Said) -> Out {
+    said_next(lang, x, &crate::house::refusal::way_out(lang, x))
 }
 
 pub fn said_opt(lang: Lang, x: Option<&Said>) -> Out {

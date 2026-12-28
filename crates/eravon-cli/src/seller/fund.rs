@@ -56,12 +56,12 @@ pub(super) fn fund_check(c: &Ctx, f: &Flags) -> R<Out> {
             _ => {}
         }
     }
-    rows.push(("token", Out::S(token)));
+    rows.push(("token", Out::S(token.clone())));
     let mut hints: Vec<Out> = Vec::new();
     if f.opt("--id").is_some() {
         let h = held(c, f, &w, &me)?;
         let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-        match eravon_watch::act::check(&sw, &h.o) {
+        match eravon_watch::act::check(&sw.under(&h.logic), &h.o) {
             Ok(p) => {
                 rows.push(("deposit", Out::S(p.priced.deposit.to_dec())));
                 rows.push(("orders", Out::S(st.orders(&p.priced.deposit).map(|n| n.to_dec()).unwrap_or_default())));
@@ -72,20 +72,23 @@ pub(super) fn fund_check(c: &Ctx, f: &Flags) -> R<Out> {
             Err(r) => rows.push(("act", Out::O(vec![("gate", Out::S(r.gate.to_string())), ("token", Out::S(r.name.clone())), ("why", Out::S(r.why.clone()))]))),
         }
     }
-    let mut said: Vec<String> = Vec::new();
-    for r in eravon_goods::goods::list(&c.data, &me, "").map_err(goods_down)?.into_iter().filter(|r| !r.draft) {
-        let Ok(Some(b)) = eravon_goods::goods::terms_of(&c.data, &me, &r.id) else { continue };
-        let Ok(t) = k2::doc::terms(&b) else { continue };
-        if let Some(x) = eravon_goods::fund::new_standard(&t.logic) {
-            if !said.contains(&x.say()) {
-                said.push(x.say());
-                hints.push(Out::O(vec![("say", Out::S(x.say())), ("word", Out::S(x.word().to_string()))]));
-            }
-        }
+    let former = eravon_goods::fund::formers(&w.t, &w.table, &who, &st.fund, &token);
+    if eravon_goods::fund::on_former(&st, &former) {
+        let x = eravon_goods::fund::moved();
+        hints.push(Out::O(vec![("say", Out::S(x.say())), ("word", Out::S(x.word().to_string()))]));
     }
+    rows.push(("former", Out::A(former.into_iter().map(|x| Out::O(vec![("allowance", Out::S(x.allowance.to_dec())), ("bound", Out::B(x.bound)), ("logic", Out::S(x.logic))])).collect())));
     rows.push(("hints", Out::A(hints)));
     rows.extend(w.rows());
     Ok(ok(rows))
+}
+
+pub fn former_free(w: &shared::Wire, data: &str, who: &str) -> R<()> {
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    match eravon_watch::limit::former_owed(&sw, data, who).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })? {
+        0 => Ok(()),
+        n => Err(Fault::Named { name: eravon_goods::fund::E_FORMER_OWED, why: format!("旧版合约上还有 {n} 笔订单或分期没办完,要用这份额度;办完之后再撤销") }),
+    }
 }
 
 pub(super) fn fund_setup(c: &Ctx, f: &Flags) -> R<Out> {
@@ -98,8 +101,12 @@ pub(super) fn fund_setup(c: &Ctx, f: &Flags) -> R<Out> {
     let fund = fund_of(c, f, &who)?;
     let amount = f.opt("--amount").ok_or_else(|| Fault::Arg("要 --amount(给逻辑合约的押金额度,最小单位)".into()))?;
     let amount = k2::u256::U256::from_dec(&amount).ok_or_else(|| Fault::Arg(format!("--amount 要是十进制整数、不过 2^256 − 1:{amount}")))?;
+    let taking_back = amount.is_zero() && eravon_literals::constants::generation_of_logic(w.chain_id, &w.logic).is_some_and(|g| g.is_past());
+    if taking_back {
+        former_free(&w, &c.data, &who)?;
+    }
     let st = eravon_goods::fund::state(&w.t, &w.table, &w.logic, &who, &fund, &token).map_err(s1)?;
-    let calls = eravon_goods::fund::setup(&w.logic, &token, &who, &fund, &amount, &st.allowance, st.bound, &fund).map_err(s1)?;
+    let calls = eravon_goods::fund::setup(&w.logic, &token, &who, &fund, &amount, &st.allowance, st.bound || taking_back, &fund).map_err(s1)?;
     let sellers = eravon_vault::keyset::seller(&c.data, &who).map_err(home::down)?;
     if calls.iter().any(|c| c.data.starts_with(&a1::sol::ACCEPT_FUNDING.selector())) {
         eravon_goods::fund::binding_from(&w.logic, &sellers, &fund, &who).map_err(s1)?;

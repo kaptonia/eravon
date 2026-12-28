@@ -240,6 +240,9 @@ impl Win {
                         card::section(ui, &t(crate::house::i18n::Key::JudgeNote), "", |ui| super::casepages::text_box(ui, "cand-judge-note", n, eravon_ui::house::TEXT_BOX_MAX_H));
                     }
                     beyond_rows(ui, &j.beyond, lang);
+                    if j.undeclared {
+                        states::banner(ui, states::Banner::Warn, &t(crate::house::i18n::Key::CandsNotDeclared), |_| ());
+                    }
                     if j.needs_resign {
                         states::banner(ui, states::Banner::Warn, &resign_line(lang, &j.resign_items), |_| ());
                     }
@@ -305,6 +308,9 @@ impl Win {
                         card::section(ui, &t(crate::house::i18n::Key::CandsGuildWords), "", |ui| super::casepages::text_box(ui, "cand-guild-words", w, eravon_ui::house::TEXT_BOX_MAX_H));
                     }
                     beyond_rows(ui, &g.beyond, lang);
+                    if g.unengaged {
+                        states::banner(ui, states::Banner::Warn, &t(crate::house::i18n::Key::CandsNotEngaged), |_| ());
+                    }
                     if g.needs_resign {
                         states::banner(ui, states::Banner::Warn, &resign_line(lang, &g.resign_items), |_| ());
                     }
@@ -403,8 +409,19 @@ pub(super) fn cand_pill(b: &eravon_cands::view::Brief, lang: crate::lang::Lang) 
         Pill::Unpaced => (t(crate::house::i18n::Key::CandsUnpaced), eravon_ui::palette::Tone::Warn),
         Pill::NoLane => (t(crate::house::i18n::Key::CandsUnlaned), eravon_ui::palette::Tone::Grey),
         Pill::Undecided => (t(crate::house::i18n::Key::LedgerUndecided), eravon_ui::palette::Tone::Warn),
-        Pill::NoQuote => (t(crate::house::i18n::Key::CandsNoQuote), eravon_ui::palette::Tone::Grey),
+        Pill::NotEngaged => (t(crate::house::i18n::Key::CandsUnengaged), eravon_ui::palette::Tone::Warn),
+        Pill::NotDeclared | Pill::NoQuote => (t(crate::house::i18n::Key::CandsNoQuote), eravon_ui::palette::Tone::Grey),
     }
+}
+
+pub(super) fn cand_unmoved(b: &eravon_cands::view::Brief, lang: crate::lang::Lang) -> Option<String> {
+    use crate::house::seller::Pill;
+    let k = match crate::house::seller::pill_of(b) {
+        Pill::NotDeclared => crate::house::i18n::Key::CandsNotDeclared,
+        Pill::NotEngaged => crate::house::i18n::Key::CandsNotEngaged,
+        _ => return None,
+    };
+    Some(crate::house::i18n::get(lang, k).0)
 }
 
 pub(super) fn home_pill(cands: Option<&crate::house::seller::Cands>, me: &str, address: &str, lang: crate::lang::Lang) -> (String, eravon_ui::palette::Tone) {

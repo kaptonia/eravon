@@ -16,9 +16,9 @@ that day).
 
 | chainId | key | value |
 |---|---|---|
-| 1 | `logicInitcodeHash` | `0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14` |
-| 1 | `logic` | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` |
-| 1 | `proxyCodeHash` | `0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f` |
+| 1 | `logicInitcodeHash` | `0xf53728c787f5f39858e5cfa3eac4e947cc42bad32d928569762549ab663e03e9` |
+| 1 | `logic` | `0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80` |
+| 1 | `proxyCodeHash` | `0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519` |
 | 1 | `panelInitcodeHash` | `0x7a8e34943181637c413e9889d06e945dfd2ed5496eac89f445e9f099f401e864` |
 | 1 | `panel` | `0x4eD1d231cD27a84517F183f1455188713dbD06d1` |
 | 1 | `panelCodeHash` | `0x91dc1b8a8092f9a24232897224f2cef9234c75b42e625d3b162092b49f5073d8` |
@@ -53,11 +53,33 @@ document (`revoke(seller, termsHash)` from the seller's current key,
 order's `sellerFund` allowance into the calling instance and nowhere else.
 The board, `EravonBoard`, is the broadcast face (standard s7b): one
 function, `post(key, document)`, one event, no storage. Runtime sizes under
-the pinned compile: logic 24308 bytes, verifier 12906, book 1801, board 241;
+the pinned compile: logic 24443 bytes, verifier 12906, book 1801, board 241;
 EIP-170 allows 24576. Every measure is under forge 1.8.3; `identity.sh`
 reads the artifacts under `out/` rather than embedding the contracts, since
 a script that embedded every creation and runtime code passed 64 KiB and the
 assembler's two-byte offsets.
+
+Superseded (the seat faces prove the address, 2026-12-25: `seatOf`,
+`outcomeOf`, `advanceOf`, `accept`, `rule` and `resign` answer only on the
+account the call's `caseId` derives under standard s1, `UnknownSeat`
+otherwise, so that an account carrying the proxy's code over storage no
+order wrote answers no seat; the verifier, the panel book and the board are
+unchanged):
+
+| chainId | key | value |
+|---|---|---|
+| 1 | `logicInitcodeHash` | `0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14` |
+| 1 | `logic` | `0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875` |
+| 1 | `proxyCodeHash` | `0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f` |
+| 1 | `panelInitcodeHash` | `0x7a8e34943181637c413e9889d06e945dfd2ed5496eac89f445e9f099f401e864` |
+| 1 | `panel` | `0x4eD1d231cD27a84517F183f1455188713dbD06d1` |
+| 1 | `panelCodeHash` | `0x91dc1b8a8092f9a24232897224f2cef9234c75b42e625d3b162092b49f5073d8` |
+| 1 | `verifierInitcodeHash` | `0x1b71b7e340dd6e1882635ae2b80b0dd4726e604608169e90a40eb091291b1596` |
+| 1 | `verifier` | `0x86e73507BB79c888C968Fe7eF733688957af18aF` |
+| 1 | `verifierCodeHash` | `0x2bbc633e66fd4b81e7660302716aec28dc978145093b7cb3cd2f399ad1c4991d` |
+| 1 | `boardInitcodeHash` | `0x2fdb06cfcf689779f3148cee2bfb0662266ac99f7b9763e3df145e3408c457d7` |
+| 1 | `board` | `0x62D4040839c4d4b9480f0Fb60028b257acEf6420` |
+| 1 | `boardCodeHash` | `0xac601fba7fc2b8f38d9116c746dd485944f06d5306c4ed6930321b82b6035353` |
 
 Superseded before any deployment (the draw opened to any sender, 2026-10-27:
 `redraw` tests no sender, its answer being the seed's and the panel's

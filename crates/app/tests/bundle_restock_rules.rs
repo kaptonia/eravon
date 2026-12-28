@@ -36,7 +36,10 @@ fn paid(s: &Shop, terms_hash: &str) {
 fn a_bundle_leaves_to_the_seller_what_is_the_sellers() {
     let s = shop();
     let me = s.h.address.clone();
-    let posts = || s.board.lock().unwrap().posts.len();
+    let posts = || {
+        let next = s.next_posts().len();
+        s.board.lock().unwrap().posts.len() - next
+    };
     let load = |id: &str| goods::load(s.h.data_s(), &me, id).expect("what is on sale");
     let limited = |price: &'static str, more: &'static str| Cup { key: "red", price, more };
     const FIVE: &str = r#","limitOrders":true,"maxOrders":5"#;

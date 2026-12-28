@@ -35,6 +35,7 @@ eravon-dispute = { path = "../eravon-dispute" }
 eravon-casepost = { path = "../eravon-casepost" }
 eravon-orders = { path = "../eravon-orders" }
 eravon-addrbook = { path = "../eravon-addrbook" }
+eravon-shipto = { path = "../eravon-shipto" }
 eravon-home = { path = "../eravon-home" }
 eravon-pay = { path = "../eravon-pay" }
 eravon-import = { path = "../eravon-import" }

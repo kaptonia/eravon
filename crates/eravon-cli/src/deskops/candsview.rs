@@ -31,6 +31,8 @@ pub enum Pill {
     NoLane,
     Undecided,
     NoQuote,
+    NotDeclared,
+    NotEngaged,
 }
 
 impl Pill {
@@ -46,6 +48,8 @@ impl Pill {
             Pill::NoLane => "noLane",
             Pill::Undecided => "undecided",
             Pill::NoQuote => "noQuote",
+            Pill::NotDeclared => "notDeclared",
+            Pill::NotEngaged => "notEngaged",
         }
     }
 }
@@ -58,6 +62,8 @@ pub fn pill_of(b: &Brief) -> Pill {
         Err(eravon_cands::fault::Absent::Succeeded { .. }) => Pill::Succeeded,
         Err(_) => Pill::Absent,
         Ok(s) if !s.accepting => Pill::Closed,
+        Ok(s) if s.unmoved && b.row.kind == eravon_cands::table::Side::Guild.word() => Pill::NotEngaged,
+        Ok(s) if s.unmoved => Pill::NotDeclared,
         Ok(s) if s.needs_resign => Pill::Resign,
         Ok(s) if s.selectable => Pill::Choosable,
         Ok(s) if s.unlaned => Pill::NoLane,
@@ -342,7 +348,7 @@ mod page_tests {
     }
 
     fn summary(accepting: bool, resign: bool, selectable: bool, current: &str) -> Summary {
-        Summary { version: Some(1), unread: None, accepting, selectable, unpaced: false, unlaned: false, needs_resign: resign, resign_items: if resign { vec!["goods".into()] } else { Vec::new() }, members: 0, pool: false, lapses: Vec::new(), current: current.into() }
+        Summary { version: Some(1), unread: None, accepting, selectable, unpaced: false, unlaned: false, needs_resign: resign, resign_items: if resign { vec!["goods".into()] } else { Vec::new() }, members: 0, pool: false, lapses: Vec::new(), current: current.into(), unmoved: false }
     }
 
     fn key(o: &Out, k: &str) -> Option<Out> {
@@ -365,6 +371,8 @@ mod page_tests {
             (brief(a, Ok(summary(false, false, true, a)), None), "closed"),
             (brief(a, Err(Absent::Unreachable("尚未配置节点".into())), None), "absent"),
             (brief(a, Ok(summary(true, false, false, a)), None), "noQuote"),
+            (brief(a, Ok(Summary { unmoved: true, ..summary(true, false, false, a) }), None), "notDeclared"),
+            (Brief { row: eravon_store::record::Candidate { kind: "guild".into(), ..row(a) }, ..brief(a, Ok(Summary { unmoved: true, pool: true, ..summary(true, false, false, a) }), None) }, "notEngaged"),
             (brief(a, Err(Absent::Succeeded { to: "0x00000000000000000000000000000000000000b2".into(), block: 7 }), None), "succeeded"),
             (brief(a, Ok(summary(true, false, true, a)), Some("kind".into())), "flawed"),
         ];

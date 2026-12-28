@@ -95,9 +95,16 @@ pub fn ctx_musts() -> &'static [&'static str] {
 
 pub const E_CHAIN_PICK: &str = crate::deskops::chain::E_CHAIN_PICK;
 
-pub const E_UNCHECKED: &str = "E_UNCHECKED";
+pub use eravon_literals::schema::E_UNCHECKED;
 
-pub fn unread_said(chains: &[u64]) -> String {
+pub fn unchecked(unread: &[(u64, String)], mut members: Vec<(&'static str, Out)>) -> Out {
+    let mut chains: Vec<u64> = unread.iter().map(|(c, _)| *c).collect();
+    chains.dedup();
+    members.push(("downToken", Out::S(answer::one_name(unread.iter().map(|(_, n)| n.as_str())))));
+    answer::refused(E_UNCHECKED, unread_said(&chains), members)
+}
+
+fn unread_said(chains: &[u64]) -> String {
     format!("这几条链没读成:{}", listed(chains))
 }
 
@@ -277,14 +284,14 @@ pub fn per_chain(c: &mut Ctx, f: &Flags, g: impl Fn(&Ctx, &Flags) -> R<Out>) -> 
     }
     let chains = match picked(c, f) {
         Err(e) => return said(c, Err(e)),
-        Ok(None) => return said(c, g(c, f)),
+        Ok(None) => return crate::topup::by_flag(c, f, &|e| said(c, Err(e)), || g(c, f)),
         Ok(Some(chains)) => chains,
     };
     let answers = chains
         .into_iter()
         .map(|ch| {
             c.stand_on(ch);
-            (ch, said(c, g(c, f)))
+            (ch, crate::topup::by_flag(c, f, &|e| said(c, Err(e)), || g(c, f)))
         })
         .collect();
     chains_said(answers)
@@ -305,7 +312,7 @@ fn chains_said(answers: Vec<(u64, Out)>) -> Out {
     let mut unread = Vec::new();
     for (ch, v) in answers {
         if !matches!(&v, Out::O(m) if m.iter().any(|(k, x)| *k == "ok" && matches!(x, Out::B(true)))) {
-            unread.push(ch);
+            unread.push((ch, name_in(&v)));
         }
         rows.push(Out::O(vec![("answer", v), ("chainId", Out::N(ch))]));
     }
@@ -313,7 +320,12 @@ fn chains_said(answers: Vec<(u64, Out)>) -> Out {
     if unread.is_empty() {
         return answer::ok(m);
     }
-    answer::refused(E_UNCHECKED, unread_said(&unread), m)
+    unchecked(&unread, m)
+}
+
+fn name_in(v: &Out) -> String {
+    let Out::O(m) = v else { return String::new() };
+    ["downToken", "token"].iter().find_map(|k| m.iter().find(|(n, _)| n == k)).and_then(|(_, x)| if let Out::S(s) = x { Some(s.clone()) } else { None }).unwrap_or_default()
 }
 
 pub fn ctx(f: &Flags, seat: Seat) -> Result<Ctx, Misuse> {
@@ -340,6 +352,10 @@ pub struct Wire {
 }
 
 impl Wire {
+    pub fn listed(&self, listing_logic: &str) -> Wire {
+        Wire { logic: eravon_watch::poll::made_under(self.chain_id, listing_logic, &self.logic).0, ..self.clone() }
+    }
+
     pub fn rows(&self) -> Vec<(&'static str, Out)> {
         vec![
             ("endpointCount", Out::N(self.table.list.len() as u64)),
@@ -400,7 +416,7 @@ pub fn advance_gate(f: &Flags, c: &Ctx, instance: &str, case_id: &[u8; 32], seat
 pub fn redraw_lists(f: &Flags, w: &Wire, instance: &str) -> R<(Vec<String>, Vec<[u8; 32]>)> {
     let down = |token: &str, why: String| Fault::Down { layer: "watch", token: token.to_string(), why };
     let ww = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    let (members, hashes) = eravon_watch::pool::draw_lists(&ww, instance)
+    let (members, hashes) = eravon_watch::pool::draw_lists(&ww, instance, eravon_standard::chain::CaseOf::Itself)
         .map_err(|(n, d)| down(&n, d))?
         .ok_or_else(|| down("E_DISPUTE_DRAW_NOT_DUE", format!("{instance} 没有待抽的签,或抽签那一块还没过")))?;
     let given_members = f.many("--member");
@@ -496,6 +512,10 @@ pub fn log_indexes_given(f: &Flags, chain: u64) -> R<eravon_chain::table::Indexe
     Ok(eravon_chain::table::Indexes { nodes, seeded: Vec::new() })
 }
 
+pub fn proxy_given(f: &Flags) -> Option<&str> {
+    f.one("--proxy")
+}
+
 pub fn nodes_given(f: &Flags) -> (Vec<String>, Option<&str>) {
     (f.many("--endpoint"), f.one("--table"))
 }
@@ -567,15 +587,11 @@ fn deliver_now(c: &Ctx, f: &Flags, who: &str, staged: &mut eravon_dispute::outbo
     eravon_dispute::outbox::tick_one(&c.data, &c.writer, c.now, who, &keys, &dw, &at, staged, &mine, &pick).ok()
 }
 
-pub fn evidence_staged(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, tx: Option<&str>, held: &Result<Held, eravon_dispute::Why>) -> (&'static str, Out) {
+pub fn evidence_staged(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, tx: &str, held: &Result<Held, eravon_dispute::Why>) -> (&'static str, Out) {
     let (who, messages, case_id) = (l.who, l.messages, eravon_standard::order::hex_of(&l.case_id));
     let mut s = held.as_ref().map_err(Clone::clone).and_then(|h| {
         let pick = judge_pick_here(c, f, who, l.instance, &case_id);
-        let kept = eravon_dispute::outbox::submit(&c.data, &c.writer, c.now, who, l.instance, w.chain_id, &case_id, h, pick.as_ref().map(std::slice::from_ref));
-        match tx {
-            Some(tx) => eravon_dispute::outbox::after_send(tx, kept),
-            None => kept,
-        }
+        eravon_dispute::outbox::after_send(tx, eravon_dispute::outbox::submit(&c.data, &c.writer, c.now, who, l.instance, w.chain_id, &case_id, h, pick.as_ref().map(std::slice::from_ref)))
     });
     if messages > 0
         && let Ok(st) = s.as_mut()
@@ -614,6 +630,7 @@ pub struct Lodge<'a> {
     pub case_id: [u8; 32],
     pub ev: &'a eravon_dispute::evidence::Evidence,
     pub messages: u64,
+    pub held: Option<&'a Held>,
 }
 
 pub type Sender<'a> = &'a mut dyn FnMut(&Call) -> Result<String, (String, String)>;
@@ -625,7 +642,7 @@ pub enum Via<'a> {
 
 pub fn evidence_commit(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, via: Via<'_>) -> R<Out> {
     let given = matches!(via, Via::Given(_));
-    let held = eravon_dispute::seal::held(&l.ev.origins, &l.ev.bytes);
+    let held = l.held.map_or_else(|| eravon_dispute::seal::held(&l.ev.origins, &l.ev.bytes), |h| Ok(h.clone()));
     if (given || crate::send::asked(f)) && crate::company::asked(f).is_none() {
         if let Some(done) = lodged_before(c, f, w, l, &held)? {
             return Ok(done);
@@ -670,7 +687,7 @@ fn commit_given(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, held: Held, seat: e
     let case = eravon_standard::order::hex_of(&l.case_id);
     let tx = match seat {
         Seat::Buyer => {
-            eravon_standard::chain::code_matches(&w.t, &w.table, l.instance, &w.logic)?;
+            eravon_standard::chain::code_matches(&w.t, &w.table, l.instance, &w.logic, eravon_standard::chain::CaseOf::Id(&l.case_id))?;
             let call = eravon_standard::call::Action::Commit { case_id: l.case_id, manifest: l.ev.manifest }.call(l.instance)?;
             let tx = send(&call).map_err(s6)?;
             let kept = crate::buyer::keep_evidence(c, l.who, l.instance, &case, &evidence_kept_name(&tx), l.ev.bytes.clone());
@@ -683,7 +700,7 @@ fn commit_given(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, held: Held, seat: e
             eravon_dispute::evidence::commit(&c.data, &c.writer, c.now, l.who, &sw, &o, l.ev, &mut p).map_err(s6)?
         }
     };
-    let staged = evidence_staged(c, f, w, l, Some(&tx), &Ok(held));
+    let staged = evidence_staged(c, f, w, l, &tx, &Ok(held));
     let mut m = vec![("action", Out::S("commit".into())), ("instance", Out::S(l.instance.to_string())), ("txHash", Out::S(tx)), staged];
     m.extend(evidence_rows(l.ev));
     Ok(staged_answer("S6", m))
@@ -702,7 +719,7 @@ pub fn evidence_already(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, tx: String,
     let there = eravon_dispute::outbox::list(&c.data, l.who).ok().and_then(|v| v.into_iter().find(|s| s.id == id && matches!(s.state.as_str(), eravon_dispute::outbox::DELIVERED | eravon_dispute::outbox::RECEIVED)));
     let staged = match there {
         Some(s) => ("outbox", eravon_dispute::outbox::rows(&Ok(s))),
-        None => evidence_staged(c, f, w, l, Some(&tx), held),
+        None => evidence_staged(c, f, w, l, &tx, held),
     };
     let mut m = vec![("action", Out::S("commit".into())), ("already", Out::B(true)), ("instance", Out::S(l.instance.to_string())), ("txHash", Out::S(tx)), staged];
     m.extend(evidence_rows(l.ev));
@@ -795,13 +812,17 @@ pub fn deliver_rows(
     call: &Call,
     value: &str,
 ) -> R<Vec<(&'static str, Out)>> {
+    deliver_rows_about(c, f, w, who, call, value, None)
+}
+
+pub fn deliver_rows_about(c: &Ctx, f: &Flags, w: &Wire, who: &str, call: &Call, value: &str, about: Option<crate::deskops::underway::About>) -> R<Vec<(&'static str, Out)>> {
     let mut rows = tx_rows(call, value);
     if !crate::send::asked(f) {
         rows.push(("sent", Out::B(false)));
         rows.push(("why", Out::S("没给 --send true,故只把这一笔的字节交出来".into())));
         return Ok(rows);
     }
-    let d = crate::send::deliver(c, f, w, who, call, value)?;
+    let d = crate::send::deliver_pinned(c, f, w, who, call, value, &crate::send::Opts { about, ..crate::send::Opts::of(f)? })?;
     let verdict = d.verdict();
     rows.extend(d.rows());
     if let crate::send::Verdict::Reverted = verdict {

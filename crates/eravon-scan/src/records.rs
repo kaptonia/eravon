@@ -67,9 +67,17 @@ pub fn for_record<T: Transport>(t: &T, table: &Table, chain_id: u64, logic: &str
         let c = ctx.clone();
         move || crate::board::by_poster(&c.0, &c.1, &c.3, 0, eravon_chain::seam::Upto::Latest)
     };
+    let logics: Vec<String> = std::iter::once(logic).chain(eravon_literals::constants::past_rows(chain_id).iter().filter(|r| r.shape.reads_as_current() && !r.logic.eq_ignore_ascii_case(logic)).map(|r| r.logic)).map(str::to_ascii_lowercase).collect();
     let logic_recs = {
-        let c = ctx.clone();
-        move || crate::scan::logic_records(&c.0, &c.1, &c.2, &c.3, a2::seam::Upto::Latest)
+        let (c, logics) = (ctx.clone(), logics.clone());
+        move || -> R<Vec<Log>> {
+            let mut all = Vec::new();
+            for got in a2::read::side_by_side(logics, move |l| crate::scan::logic_records(&c.0, &c.1, &l, &c.3, a2::seam::Upto::Latest)) {
+                all.extend(got?);
+            }
+            all.sort_by(|a: &Log, b: &Log| a.block.cmp(&b.block).then(a.log_index.cmp(&b.log_index)));
+            Ok(all)
+        }
     };
     let scans = {
         let c = ctx.clone();
@@ -82,7 +90,7 @@ pub fn for_record<T: Transport>(t: &T, table: &Table, chain_id: u64, logic: &str
     let records = records?;
     for (ev, kind) in [(a1::sol::CONSENTED_EV, 0u8), (a1::sol::REVOKED_EV, 1), (a1::sol::PULLED_EV, 2)] {
         for l in crate::scan::picked(&records, &ev.topic0(), &[]) {
-            if !l.address.eq_ignore_ascii_case(logic) || l.topics.len() < 3 {
+            if !logics.iter().any(|x| x.eq_ignore_ascii_case(&l.address)) || l.topics.len() < 3 {
                 continue;
             }
             let r = match kind {

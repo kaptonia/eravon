@@ -473,7 +473,7 @@ pub fn resumable(f: &eravon_store::settings::Flow, pay: Option<&str>) -> bool {
 
 fn post(k: &Keep<'_>, w: &Wire, me: &str, key: &dyn Fn() -> CR<[u8; 32]>, o: &Opts, call: &a1::call::Call, value: &str, tag: &Tag, note: &dyn Fn(&str) -> CR<()>) -> CR<eravon_cli::send::Delivered> {
     eravon_store::mirror::need_writable(k.data)?;
-    let d = eravon_cli::send::direct_noted(key, &tx::named(k, o, call, tag), w, me, call, value, note)?;
+    let d = eravon_cli::send::direct_noted(key, &tx::named(k, o, call, tag), w, eravon_cli::send::Sender { data: k.data, who: me }, call, value, note)?;
     let _ = tx::keep(k, w, me, &call, &d.tx_hash, tag);
     Ok(d)
 }
@@ -711,7 +711,7 @@ pub fn wrap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
     }
     let key = || s.own_key(me, me).map_err(|e| Cf::Arg(format!("{}:{}", e.name(), e.detail())));
     let tag = Tag::moving(if unwrap { Kind::Unwrap } else { Kind::Wrap }, "", &weth, &amount.to_dec());
-    let mut d = eravon_cli::send::deliver_key(&key, &tx::named(k, &o, &call, &tag), w, me, &call, &value)?;
+    let mut d = eravon_cli::send::deliver_key(&key, &tx::named(k, &o, &call, &tag), w, eravon_cli::send::Sender { data: k.data, who: me }, &call, &value)?;
     if let Some(x) = source {
         d.fee_source = x;
     }
@@ -745,7 +745,8 @@ pub fn revoke_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me
     };
     let token = take.token.to_ascii_lowercase();
     let signer = take.signer.unwrap_or(me).to_ascii_lowercase();
-    let current = U256::from_be(&a1::chain::erc20_allowance(&w.t, &w.table, &token, &signer, &router)?.value);
+    let said = a1::chain::erc20_allowance(&w.t, &w.table, &token, &signer, &router)?;
+    let current = U256::from_be(&said.value);
     let send = eravon_cli::send::asked(f);
     let mut rows: Vec<(&'static str, Out)> = vec![("action", Out::S("revoke".into())), ("allowance", Out::S(current.to_dec())), ("spender", Out::S(router.clone())), ("token", Out::S(token.clone()))];
     let clear = || -> CR<usize> {
@@ -758,6 +759,7 @@ pub fn revoke_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me
     };
     if current.is_zero() {
         if send {
+            said.to_act_on(&w.table, &format!("{token} 授权给 {router} 的额度是零"))?;
             eravon_store::mirror::need_writable(k.data)?;
             rows.push(("cleared", Out::N(clear()? as u64)));
         }
@@ -784,7 +786,7 @@ pub fn revoke_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me
     }
     let key = || s.own_key(&signer, &signer).map_err(|e| Cf::Arg(format!("{}:{}", e.name(), e.detail())));
     let tag = Tag::moving(Kind::Revoke, "", &token, "0");
-    let d = eravon_cli::send::deliver_key(&key, &tx::named(k, &Opts::of(f)?, &call, &tag), w, &signer, &call, "0")?;
+    let d = eravon_cli::send::deliver_key(&key, &tx::named(k, &Opts::of(f)?, &call, &tag), w, eravon_cli::send::Sender { data: k.data, who: &signer }, &call, "0")?;
     let unkept = tx::keep(k, w, &signer, &call, &d.tx_hash, &tag).err();
     let verdict = d.verdict();
     rows.extend(d.rows());

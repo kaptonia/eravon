@@ -213,6 +213,7 @@ fun HomePage(host: Host) {
                     }
                 }
             }
+            s.text("former")?.let { Banner(it) }
             val notes = s.obj("notes")
             val rows = listedNotes(s)
             Head(w("PhoneTodo")) {
@@ -244,6 +245,7 @@ fun OrderLine(host: Host, o: JSONObject, home: Boolean) {
             Column(Modifier.widthIn(max = 160.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(o.obj("amount")?.optString("shown") ?: "", fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
                 Tag(o.optString("say"), o.optString("shade"))
+                o.text("past")?.let { Tag(it, "grey") }
             }
         },
     )

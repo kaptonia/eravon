@@ -107,6 +107,13 @@ fn judge(args: &[String]) {
             let dir = flag(args, "--out").unwrap_or_else(|| fail("stand: arguments", "--out <dir>"));
             done(desk.fetch(&k, std::path::Path::new(&dir)).map(Value::Arr))
         }
+        "check" => {
+            let r = reading();
+            let path = flag(args, "--transcript").unwrap_or_else(|| fail("stand: arguments", "--transcript <file>"));
+            let html = std::fs::read_to_string(&path).unwrap_or_else(|e| fail("stand: arguments", &e.to_string()));
+            let files: Vec<Vec<u8>> = list(args, "--with").iter().map(|p| std::fs::read(p).unwrap_or_else(|e| fail("stand: arguments", &e.to_string()))).collect();
+            done(desk.check(&r, &html, &files))
+        }
         "receipt" => {
             let r = reading();
             let k = pick(&r);
@@ -139,7 +146,7 @@ fn judge(args: &[String]) {
             let r = reading();
             done(desk.send(&r, &Line::Group, if verb == "close" { Type::Closed } else { Type::Opened }, "", None, None, None))
         }
-        _ => fail("stand: arguments", "judge setup|find|pull|fetch|receipt|send|sendfile|added|close|open"),
+        _ => fail("stand: arguments", "judge setup|find|pull|fetch|check|receipt|send|sendfile|added|close|open"),
     }
 }
 

@@ -323,13 +323,17 @@ pub fn still_current(w: &crate::Wire<'_>, key: &str) -> Result<bool, Why> {
     Ok(cur.value.eq_ignore_ascii_case(key))
 }
 
-pub fn still_acting(w: &crate::Wire<'_>, key: &str, instance: &str) -> Result<bool, Why> {
-    let g = eravon_standard::chain::case_generation(w.t, w.table, instance, w.logic, None).map_err(|e| why(&e.name(), e.detail()))?;
-    let acting = eravon_standard::chain::acting_key(w.t, w.table, key, g.is_past()).map_err(|e| why(&e.name(), e.detail()))?;
+pub fn still_acting(w: &crate::Wire<'_>, key: &str, instance: &str, case_id: &str) -> Result<bool, Why> {
+    let g = eravon_standard::chain::case_generation(w.t, w.table, instance, w.logic, eravon_standard::chain::CaseOf::Text(case_id), None).map_err(|e| why(&e.name(), e.detail()))?;
+    let acting = eravon_standard::chain::acting_key(w.t, w.table, key, g.trial()).map_err(|e| why(&e.name(), e.detail()))?;
     Ok(acting.eq_ignore_ascii_case(key))
 }
 
 pub const CHAIN: &str = "chainId";
+
+pub const LOGIC: &str = "logic";
+
+pub const FROM_SCAN: &str = "scan";
 
 impl Order {
     pub fn chain(&self) -> Option<u64> {
@@ -338,6 +342,12 @@ impl Order {
 
     pub fn set_chain(&mut self, chain: u64) {
         self.set_extra(CHAIN, &chain.to_string());
+    }
+
+    pub fn set_logic(&mut self, chain: u64, logic: &str) {
+        if eravon_literals::constants::generation_of_logic(chain, logic).is_none() {
+            self.set_extra(LOGIC, logic);
+        }
     }
 }
 

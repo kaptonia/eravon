@@ -65,7 +65,7 @@ fn offer(amount: &str) -> k2::derive::Offer {
 fn a_settlement_token_quote_is_priced_on_the_order_amount_offline() {
     let t = Down(std::sync::Arc::new(AtomicUsize::new(0)));
     let table = Table::new(1, vec!["http://127.0.0.1:1".into()]).expect("端点表");
-    let q = precheck::quoted(&t, &table, &offer("12500000000000000000"), &quote(&a('0'))).expect("离线即得");
+    let q = precheck::quoted(&t, &table, eravon_literals::constants::STANDARD_TABLE.logic, &offer("12500000000000000000"), &quote(&a('0'))).expect("离线即得");
     assert_eq!(q.premium.to_dec(), "125000000000000000");
     assert_eq!(q.lf.to_dec(), "625000000000000000");
     assert_eq!(q.deposit.to_dec(), "750000000000000000");
@@ -78,7 +78,7 @@ fn a_reference_unit_quote_is_priced_only_by_the_verifier() {
     let t = Down(std::sync::Arc::new(AtomicUsize::new(0)));
     let table = Table::new(1, vec!["http://127.0.0.1:1".into()]).expect("端点表");
     eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
-    let got = precheck::quoted(&t, &table, &offer("12500000000000000000"), &quote(&a('9')));
+    let got = precheck::quoted(&t, &table, eravon_literals::constants::STANDARD_TABLE.logic, &offer("12500000000000000000"), &quote(&a('9')));
     assert!(got.is_err(), "{got:?}");
     assert!(t.0.load(Ordering::SeqCst) > 0, "参考币报价问验证器");
 }

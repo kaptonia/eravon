@@ -205,9 +205,11 @@ fn places_answering_no_quantity_are_the_chains_shape() {
 fn several_refusing_places_are_read_off_the_first() {
     let coded = || erring("{\"code\":-32000,\"message\":\"x\"}");
     let text = || erring("{\"code\":\"-32000\",\"message\":\"x\"}");
-    assert_eq!(estimate(&[coded(), text()]), is("coded", true));
-    assert_eq!(estimate(&[text(), coded()]), is("coded", true));
+    assert_eq!(estimate(&[coded(), coded()]), is("coded", true));
+    assert_eq!(estimate(&[coded(), text()]), is("other", false), "victim: one told the chain refuses the call when one node alone said so");
+    assert_eq!(estimate(&[text(), coded()]), is("other", false));
     let limited = || erring("{\"code\":-32005,\"message\":\"x\"}");
-    assert_eq!(estimate(&[limited(), coded()]), is("coded", true));
+    assert_eq!(estimate(&[limited(), coded()]), is("rate-limited", false));
+    assert_eq!(estimate(&[limited(), coded(), coded()]), is("coded", true), "two nodes that refuse the call settle it");
     assert_eq!(estimate(&[limited(), text()]), is("rate-limited", false));
 }

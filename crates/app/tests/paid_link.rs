@@ -2,6 +2,7 @@ mod common;
 
 use common::board::{shop, Shop, Signed, ENDS, LATER};
 use common::PIN;
+use eravon_cli::deskops::buyerpage::{self, Ship};
 
 fn put_out(s: &Shop, nonce: u64) -> (Signed, String) {
     let sign = |b: &[u8]| eravon_goods::sign::sign_all(&s.signer(), b).expect("signed");
@@ -38,10 +39,22 @@ fn a_link_opened_again_names_the_order_paid_under_it_and_still_sells_another() {
     let listing = eravon_link::listing::listing(&v.listing).expect("a listing");
     let key = open.own_key(&me, &me).expect("the buyer's key");
     let link_bytes = eravon_link::transport::decode_link(link.as_bytes()).expect("a link").0;
-    let sd = eravon_cli::buyer::sign_order(&eravon_cli::buyer::SignIn { key: &key, buyer: &me, payout: &me, link: &link_bytes, listing: &v.listing, p: &listing, candidate: 0, seq: None, open_by: ENDS - 1, prev: eravon_standard::order::NO_PREV, attachments: &[] }).expect("an order");
+    let sd = eravon_cli::buyer::sign_order(&eravon_cli::buyer::SignIn { key: &key, buyer: &me, payout: &me, link: &link_bytes, listing: &v.listing, p: &listing, candidate: 0, seq: None, open_by: ENDS - 1, prev: eravon_standard::order::NO_PREV, trade: eravon_standard::chain::Trade::New, attachments: &[] }).expect("an order");
     {
         let st = eravon_vault::store::open_write(&data, "t", now).expect("writable");
-        eravon_cli::buyer::keep_order(&st, &me, "o1", &sd, Some(6), now, None).expect("kept");
+        let ship = |wanted: bool| Some(Ship::at_payment(&data, &me, wanted));
+        for (wanted, auto) in [(ship(false), false), (ship(true), false)] {
+            assert_eq!(wanted.map(|s| s.auto), Some(auto), "victim: a buyer who never turned the switch on");
+        }
+        drop(st);
+        eravon_orders::shipto::set_auto(&data, "t", now, &me, true).expect("turned on");
+        let st = eravon_vault::store::open_write(&data, "t", now).expect("writable");
+        assert_eq!(buyerpage::ship_of(&data, &me, "o1"), None);
+        eravon_cli::buyer::keep_order(&st, &me, "o1", &sd, Some(6), now, None, ship(true)).expect("kept");
+        assert_eq!(buyerpage::ship_of(&data, &me, "o1"), Some(Ship { wanted: true, auto: true }), "what was said at payment stays with the order");
+        buyerpage::keep_ship(&st, &me, "o1", Ship { wanted: false, auto: false }, now).expect("kept again");
+        assert_eq!(buyerpage::ship_of(&data, &me, "o1"), Some(Ship { wanted: false, auto: false }));
+        assert!(eravon_vault::store::open_read(&data).expect("readable").part(&me, eravon_store::seam::Box_::Packs, "o1", "pack.json").is_ok_and(|b| !b.is_empty()), "the order's own file stands beside it");
     }
     s.board.lock().unwrap().held.push((sd.instance.clone(), 1000));
     let again = page();

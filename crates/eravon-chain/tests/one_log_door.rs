@@ -71,6 +71,11 @@ fn every_log_read_outside_the_chain_crate_goes_through_the_one_door_that_names_i
             product(&src, &mut files);
         }
     }
+    for c in ["zikaron", "zikaron-net", "zikaron-os", "zikaron-together"] {
+        let before = files.len();
+        product(&root.join("vendor/zikaron-crates/crates").join(c).join("src"), &mut files);
+        assert!(files.len() > before, "{c}: the snapshot's crate reads");
+    }
     assert!(files.len() > 100, "the walk found the product: {}", files.len());
     let raw: Vec<String> = files
         .iter()

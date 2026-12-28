@@ -415,6 +415,12 @@ pub struct Row {
     pub posted_before: bool,
 }
 
+impl Row {
+    pub fn take_down_failed(&self) -> bool {
+        self.fault.as_ref().is_some_and(|f| f.kind == Sent::Revoke)
+    }
+}
+
 pub fn chain_of(s: &eravon_vault::store::Store, owner: &str, r: &eravon_store::record::Record) -> Option<u64> {
     if let Some(c) = r.field(field::CHAIN).and_then(|x| x.parse().ok()) {
         return Some(c);

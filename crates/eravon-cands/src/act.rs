@@ -90,7 +90,7 @@ pub fn check_seated<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> (Ve
     if let Err(r) = standard(a, logic) {
         return (Vec::new(), Err(r));
     }
-    let (quote, seat) = match seat(a, &Candidate::of(o)) {
+    let (quote, seat) = match seat(a, &Candidate::of(o), logic) {
         Ok(x) => x,
         Err(r) => return (Vec::new(), Err(r)),
     };
@@ -99,7 +99,7 @@ pub fn check_seated<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> (Ve
         Seat::Guild { .. } => Vec::new(),
     };
     let rest = (|| -> Result<Passed, Refused> {
-        let priced = precheck::priced(a.t, a.table, o, &quote)?;
+        let priced = precheck::priced(a.t, a.table, logic, o, &quote)?;
         precheck::deposit(a.t, a.table, o, logic, &priced)?;
         precheck::not_revoked(a.t, a.table, o, logic)?;
         if matches!(seat, Seat::Guild { .. }) {
@@ -114,23 +114,23 @@ pub fn check_seated<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> (Ve
 pub fn priced<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> Result<Priced, Refused> {
     crate::mark::mark(crate::mark::FEATURE);
     let (quote, _) = quote_seated(a, o, logic)?;
-    Ok(precheck::priced(a.t, a.table, o, &quote)?)
+    Ok(precheck::priced(a.t, a.table, logic, o, &quote)?)
 }
 
 pub fn needed<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> Result<(Priced, Option<&'static str>), Refused> {
     crate::mark::mark(crate::mark::FEATURE);
     let (quote, _) = quote_seated(a, o, logic)?;
-    Ok(precheck::needed(a.t, a.table, o, &quote)?)
+    Ok(precheck::needed(a.t, a.table, logic, o, &quote)?)
 }
 
 fn quote_seated<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> Result<(Vec<u8>, Seat), Refused> {
     standard(a, logic)?;
-    seat(a, &Candidate::of(o))
+    seat(a, &Candidate::of(o), logic)
 }
 
 fn standard<T: Transport>(a: &Act<'_, T>, logic: &str) -> Result<(), Refused> {
     let row = eravon_literals::constants::STANDARD_TABLE;
-    if !logic.eq_ignore_ascii_case(row.logic) {
+    if eravon_literals::constants::generation_of_logic(a.chain_id, logic).is_none_or(|g| g.trial()) {
         return Err(refuse(gate::STANDARD, "E_ACT_STANDARD_LOGIC", format!("逻辑地址 {logic} 不是标准表那一枚 {}", row.logic)));
     }
     let (code, _) = eravon_chain::read::code(a.t, a.table, logic, eravon_chain::seam::TAG_LATEST).map_err(|e| refuse(gate::STANDARD, e.name(), e.detail()))?;
@@ -145,6 +145,7 @@ pub struct Candidate {
     pub judge: String,
     pub guild: String,
     pub amanah_hash: [u8; 32],
+    pub quote_hash: [u8; 32],
     pub token: String,
     pub parties: Vec<String>,
 }
@@ -155,14 +156,23 @@ impl Candidate {
             judge: o.offer.judge.to_ascii_lowercase(),
             guild: o.offer.guild.to_ascii_lowercase(),
             amanah_hash: o.offer.amanah_hash,
+            quote_hash: o.offer.quote_hash,
             token: o.offer.token.to_ascii_lowercase(),
             parties: vec![o.offer.seller_key.to_ascii_lowercase(), o.buyer_key.to_ascii_lowercase()],
         }
     }
 }
 
-pub fn seat<T: Transport>(a: &Act<'_, T>, c: &Candidate) -> Result<(Vec<u8>, Seat), Refused> {
-    if !zero(&c.judge) { named(a, c) } else { guild(a, c) }
+pub fn seat<T: Transport>(a: &Act<'_, T>, c: &Candidate, logic: &str) -> Result<(Vec<u8>, Seat), Refused> {
+    if !zero(&c.judge) { named(a, c, logic) } else { guild(a, c, logic) }
+}
+
+fn as_signed(logic: &str) -> bool {
+    !logic.eq_ignore_ascii_case(eravon_literals::constants::STANDARD_TABLE.logic)
+}
+
+fn code_hash(logic: &str) -> String {
+    a1::order::hex_of(&eravon_terms::derive::proxy_code_hash(logic))
 }
 
 pub fn guild_covenant(logs: &Logs, chain: u64, addr: &str) -> Result<(String, eravon_roster::adapter::CovenantFace), Refused> {
@@ -174,8 +184,8 @@ pub fn guild_covenant(logs: &Logs, chain: u64, addr: &str) -> Result<(String, er
     }
 }
 
-fn quote_under(quotes: Option<&Value>, chain: u64, token: &str) -> Result<Vec<u8>, Refused> {
-    let key = adapter::quote_keys_standard(chain, eravon_roster::pool::standard_code_hash(), &token.to_ascii_lowercase())[0].clone();
+fn quote_under(quotes: Option<&Value>, chain: u64, logic: &str, token: &str) -> Result<Vec<u8>, Refused> {
+    let key = adapter::quote_keys_standard(chain, &code_hash(logic), &token.to_ascii_lowercase())[0].clone();
     let v = quotes.and_then(|q| q.get(&key)).ok_or_else(|| refuse(gate::QUOTE, "E_ACT_NO_QUOTE", format!("键 {key} 下没有报价")))?;
     let s = v.as_str().filter(|s| adapter::quote_spelling(s)).ok_or_else(|| refuse(gate::QUOTE, "E_QUOTE_FORM", format!("键 {key} 下的报价不是小写 0x 十六进制")))?;
     eravon_galeed::hexform::decode_digits(&s.as_bytes()[2..]).ok_or_else(|| refuse(gate::QUOTE, "E_QUOTE_FORM", "报价不是偶数位十六进制"))
@@ -183,7 +193,7 @@ fn quote_under(quotes: Option<&Value>, chain: u64, token: &str) -> Result<Vec<u8
 
 pub const E_ACT_AMANAH_DISCARDED: &str = "E_ACT_AMANAH_DISCARDED";
 
-fn named<T: Transport>(a: &Act<'_, T>, c: &Candidate) -> Result<(Vec<u8>, Seat), Refused> {
+fn named<T: Transport>(a: &Act<'_, T>, c: &Candidate, logic: &str) -> Result<(Vec<u8>, Seat), Refused> {
     let judge = c.judge.clone();
     let r = adapter::resolve_judge(a.logs, &judge);
     let doc = match r.judge {
@@ -192,36 +202,45 @@ fn named<T: Transport>(a: &Act<'_, T>, c: &Candidate) -> Result<(Vec<u8>, Seat),
         JudgeReading::Unread(t) => return Err(refuse(gate::JUDGE, t, "判官资料读不出")),
         JudgeReading::Mismatch => return Err(refuse(gate::JUDGE, "E_ACT_JUDGE_MISMATCH", "判官资料中的地址与该判官不符")),
     };
-    let want = offered(&doc.entry_id, r.active, &a1::order::hex_of(&c.amanah_hash))?;
+    let want = offered(&doc.entry_id, r.active, &a1::order::hex_of(&c.amanah_hash), as_signed(logic))?;
     let f = eravon_scan::fast::read(a.t, a.table, a.ev, a.head, &doc.root, &doc.basis, &eravon_scan::fast::wants_entry(&want)).map_err(|e| refuse(gate::LEDGER, &e.name(), e.detail()))?;
     let state = crate::judge::LedgerState::of(&f, &doc.judge, &want);
     state.gate(&doc.judge, &want).map_err(|(n, why)| refuse(gate::LEDGER, n, why))?;
     let entry = f.ledger().entry(&want).ok_or_else(|| refuse(gate::LEDGER, crate::judge::E_LEDGER_UNDECIDED, format!("判法条目 {want} 未能判定")))?;
-    let quote = quote_under(entry.value.get("body").and_then(|b| b.get("quotes")), a.chain_id, &c.token)?;
+    let quote = quote_under(entry.value.get("body").and_then(|b| b.get("quotes")), a.chain_id, logic, &c.token)?;
     Ok((quote, Seat::Named { judge: r.final_addr.clone(), unadded: state.unadded }))
 }
 
-fn offered(offers: &str, active: bool, want: &str) -> Result<String, Refused> {
+fn offered(offers: &str, active: bool, want: &str, as_signed: bool) -> Result<String, Refused> {
     if !active {
         return Err(refuse(gate::JUDGE, E_JUDGE_PAUSED, "判官暂停接新案"));
     }
-    if !offers.eq_ignore_ascii_case(want) {
+    if !as_signed && !offers.eq_ignore_ascii_case(want) {
         return Err(refuse(gate::JUDGE, E_JUDGE_AMANAH, format!("判官资料现在供的是 {offers},不是本单的 {want}")));
     }
     Ok(want.to_string())
 }
 
 
-fn guild<T: Transport>(a: &Act<'_, T>, c: &Candidate) -> Result<(Vec<u8>, Seat), Refused> {
-    let (_, cov) = guild_covenant(a.logs, a.chain_id, &c.guild)?;
-    let cov = cov.covenant;
+fn guild<T: Transport>(a: &Act<'_, T>, c: &Candidate, logic: &str) -> Result<(Vec<u8>, Seat), Refused> {
     let want = a1::order::hex_of(&c.amanah_hash);
-    if !cov.sha256.eq_ignore_ascii_case(&want) {
-        return Err(refuse(gate::GUILD, E_GUILD_AMANAH, format!("行会公约正文的 sha256 是 {},不是本单的 {want}", cov.sha256)));
-    }
     let pointer = adapter::pointer_string(a.chain_id, &c.guild.to_ascii_lowercase());
-    let pc = eravon_roster::pool::pool_candidate(a.logs, a.book, a.chain_id, &pointer, &cov.text_md, &c.token, &c.parties, a.now, a.head.saturating_add(1))
-        .map_err(|r| refuse(gate::GUILD, r.name(), "行会候选的池读法没过"))?;
+    let next = a.head.saturating_add(1);
+    let pc = if as_signed(logic) {
+        let signed = eravon_roster::pool::Signed { code_hash: &code_hash(logic), covenant: &want, quote_hash: &c.quote_hash };
+        eravon_roster::pool::pool_signed(a.logs, a.book, a.chain_id, &pointer, &signed, &c.token, &c.parties, a.now, next).map_err(|r| match r {
+            eravon_roster::pool::PoolRefusal::TermsDigest => refuse(gate::GUILD, E_GUILD_AMANAH, format!("行会发布过的公约里没有本单签的那一份 {want}")),
+            r => refuse(gate::GUILD, r.name(), "行会候选的池读法没过"),
+        })
+    } else {
+        let (_, cov) = guild_covenant(a.logs, a.chain_id, &c.guild)?;
+        let cov = cov.covenant;
+        if !cov.sha256.eq_ignore_ascii_case(&want) {
+            return Err(refuse(gate::GUILD, E_GUILD_AMANAH, format!("行会公约正文的 sha256 是 {},不是本单的 {want}", cov.sha256)));
+        }
+        eravon_roster::pool::pool_candidate(a.logs, a.book, a.chain_id, &pointer, &cov.text_md, &c.token, &c.parties, a.now, next)
+            .map_err(|r| refuse(gate::GUILD, r.name(), "行会候选的池读法没过"))
+    }?;
     let quote = eravon_galeed::hexform::decode_digits(&pc.quote.as_bytes()[2..]).ok_or_else(|| refuse(gate::QUOTE, "E_QUOTE_FORM", "报价不是偶数位十六进制"))?;
     let routed = !zero(&pc.router);
     crate::gas::fits(pc.panel_len as u64, routed).map_err(|w| refuse(gate::GAS, "E_ACT_GAS", w))?;
@@ -231,6 +250,15 @@ fn guild<T: Transport>(a: &Act<'_, T>, c: &Candidate) -> Result<(Vec<u8>, Seat),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_order_on_the_last_contract_is_priced_as_signed_and_still_waits_for_a_judge_who_paused() {
+        let (was, now) = (format!("0x{}", "aa".repeat(32)), format!("0x{}", "bb".repeat(32)));
+        assert_eq!(offered(&now, true, &was, true), Ok(was.clone()), "victim: a buyer who paid before the judge declared again, whose case nobody can open");
+        assert_eq!(offered(&now, true, &was, false).map_err(|r| r.name), Err(E_JUDGE_AMANAH.to_string()), "a new order takes what the judge offers now");
+        assert_eq!(offered(&was, false, &was, true).map_err(|r| r.name), Err(E_JUDGE_PAUSED.to_string()), "a judge who paused takes no case on either contract");
+        assert!(as_signed(eravon_literals::constants::FIRST_MAINNET.logic) && !as_signed(eravon_literals::constants::STANDARD_TABLE.logic));
+    }
 
     #[test]
     fn a_judge_who_is_a_party_is_named() {

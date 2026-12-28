@@ -271,7 +271,7 @@ fn every_scroll_area_goes_in_through_the_librarys_scroll() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 5, "the scan reaches the app's five scroll areas");
+    assert_eq!(seen, 7, "the scan reaches the app's seven scroll areas");
 }
 
 #[test]
@@ -757,6 +757,8 @@ fn whether_the_gate_covers_the_window_is_one_closed_table_over_the_four_vault_st
     assert!(shell.vault.gate_up() && !shell.unlocked(), "库坏了:门在、钥不可得");
 }
 
+const SNAPSHOT: [&str; 4] = ["../vendor/zikaron-crates/crates/zikaron", "../vendor/zikaron-crates/crates/zikaron-anchor", "../vendor/zikaron-crates/crates/zikaron-net", "../vendor/zikaron-crates/crates/zikaron-together"];
+
 fn shipped_crate_files() -> Vec<(PathBuf, String)> {
     fn walk(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -773,6 +775,11 @@ fn shipped_crate_files() -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(&crates).expect("crates/ reads").flatten() {
         walk(&e.path().join("src"), &mut out);
+    }
+    for c in SNAPSHOT {
+        let before = out.len();
+        walk(&crates.join(c).join("src"), &mut out);
+        assert!(out.len() > before, "{c}: the snapshot's crate reads");
     }
     out
 }
@@ -815,7 +822,7 @@ fn an_l2_transactions_cost_is_reckoned_only_in_the_one_fee_formula() {
     assert!(!gas_times_fee("Fees { max_fee: base.saturating_mul(2).saturating_add(priority), priority, gas_limit: GAS_LIMIT, from_chain: true, data: 0 }"));
     assert!(!gas_times_fee("(\"insufficient funds for gas * price + value\", Refusal::Funds),"));
     const TEST_TOOLING: &str = "eravon-campaign";
-    let formula = Path::new("eravon-chain").join("src").join("send.rs");
+    let formula = Path::new("zikaron-anchor").join("src").join("send.rs");
     let mut found = Vec::new();
     for (path, text) in shipped_crate_files() {
         if path.components().any(|c| c.as_os_str() == TEST_TOOLING) {
@@ -1007,10 +1014,10 @@ fn a_restore_stages_everything_before_it_lands_anything() {
 
 #[test]
 fn the_single_source_column_comes_from_the_endpoint_law() {
-    let text = read_crate_file("eravon-send", "node.rs").expect("读不出发送器 node.rs");
-    let code = code_only(&text);
-    assert!(code.contains("single_source: r.single_source"), "单源那一栏要照抄端点法给的");
-    for (name, text) in [("node.rs", text.clone()), ("chainx.rs", read_src_file("chainx.rs").expect("读不出 chainx.rs"))] {
+    let family = read_src_file("../../../vendor/zikaron-crates/crates/zikaron-anchor/src/node.rs").expect("读不出快照的 node.rs");
+    assert!(code_only(&family).contains("single_source: r.single_source"), "单源那一栏要照抄端点法给的");
+    let of = |c: &str| read_crate_file(c, "node.rs").expect("读不出 node.rs");
+    for (name, text) in [("the snapshot's node.rs", family), ("eravon-chain/node.rs", of("eravon-chain")), ("eravon-send/node.rs", of("eravon-send")), ("chainx.rs", read_src_file("chainx.rs").expect("读不出 chainx.rs"))] {
         assert!(!code_only(&text).contains("sources == 1"), "{name}:别在这一层自己判单源");
     }
 }
@@ -1935,10 +1942,13 @@ fn the_read_of_the_places_that_fixes_none_is_left_to_the_bench() {
 
 #[test]
 fn what_the_node_said_is_dispatched_in_one_place() {
-    let sender: Vec<(&str, String)> = ["lib.rs", "node.rs", "batch.rs", "sent.rs"]
+    let family = code_only(&read_src_file("../../../vendor/zikaron-crates/crates/zikaron-anchor/src/node.rs").expect("读不出快照的 node.rs"));
+    let mut sender: Vec<(&str, String)> = ["lib.rs", "node.rs", "agree.rs", "batch.rs", "sent.rs"]
         .into_iter()
         .map(|f| (f, code_only(&read_crate_file("eravon-send", f).expect("读不出发送器源"))))
         .collect();
+    sender.push(("eravon-chain/node.rs", code_only(&read_crate_file("eravon-chain", "node.rs").expect("读不出开节点那一层壳"))));
+    sender.push(("the snapshot's node.rs", family.clone()));
     for k in [
         "NonceUsed", "AlreadyPending", "Underpriced", "GasTooLow", "ContractRefused", "RateLimited", "MethodMissing",
         "NodeAuth", "ServiceUnserved", "ServiceKeyMissing", "WrongChain", "NodeRefused", "NodeTls", "NodeTimeout", "AnswerTooLong", "AnswerNotJson",
@@ -1951,12 +1961,14 @@ fn what_the_node_said_is_dispatched_in_one_place() {
             .collect();
         assert!(uses.is_empty(), "Known::{k} 只许由发送器那一处分派给出,应用里出现在 {uses:?}");
         let given: Vec<&str> = sender.iter().filter(|(n, _)| *n != "lib.rs").filter(|(_, t)| t.contains(&format!("Code::{k}"))).map(|(n, _)| *n).collect();
-        assert_eq!(given, vec!["node.rs"], "Code::{k} 只许由 node::said_trouble 那一处分派给出");
+        let of_the_table = if k == "WrongChain" { vec!["eravon-chain/node.rs", "the snapshot's node.rs"] } else { vec!["the snapshot's node.rs"] };
+        assert_eq!(given, of_the_table, "Code::{k} 只许由 node::said_trouble 那一处分派给出");
     }
-    let node = code_only(&read_crate_file("eravon-send", "node.rs").expect("读不出发送器 node.rs"));
+    let shell = code_only(&read_crate_file("eravon-chain", "node.rs").expect("读不出开节点那一层壳"));
+    let settings = code_only(&read_crate_file("eravon-send", "node.rs").expect("读不出发送器 node.rs"));
     let chainx = code_only(&read_crate_file("eravon-vault", "chainx.rs").expect("读不出 chainx.rs"));
-    assert!(node.contains("rpc::ask_node("), "那一扇 https 端点经共用那一处问与读");
-    for (name, code) in [("node.rs", &node), ("chainx.rs", &chainx)] {
+    assert!(family.contains("rpc::ask_node("), "那一扇 https 端点经共用那一处问与读");
+    for (name, code) in [("the snapshot's node.rs", &family), ("node.rs", &shell), ("eravon-send/node.rs", &settings), ("chainx.rs", &chainx)] {
         assert!(!code.contains("got.body") && !code.contains("member(\"result\")"), "{name}:不另读一份应答");
         assert!(!code.contains("const MARKS"), "{name}:拒因表只一份,在共用层");
     }
@@ -2098,7 +2110,7 @@ fn every_fetched_byte_goes_through_the_one_tls_client() {
         let t = code_only(&text);
         assert!(!t.contains("TcpStream") && !t.contains("TcpListener") && !t.contains("rustls::"), "the case post component opens no connection of its own, only through the transport's line: {name}");
     }
-    let net = code_only(&std::fs::read_to_string(src().join("../../eravon-net/src/lib.rs")).expect("读不出 eravon-net"));
+    let net = code_only(&std::fs::read_to_string(src().join("../../../vendor/zikaron-crates/crates/zikaron-net/src/lib.rs")).expect("读不出 zikaron-net"));
     assert_eq!(net.matches("ClientConfig::builder").count(), 1, "TLS 配置只建一处");
 }
 
@@ -2222,14 +2234,32 @@ fn the_desktop_says_the_connection_layers_before_it_reaches_the_sender() {
         }
     }
     let chainx = code_only(&read_crate_file("eravon-vault", "chainx.rs").expect("chainx"));
-    for f in ["endpoint_at", "https", "ask", "ask_call", "tx_known", "tx_as_held", "head_block", "head_time", "serving", "balance", "fee_reading"] {
+    for f in ["endpoint_at", "ask", "ask_call", "tx_known", "tx_as_held", "head_block", "head_time", "serving", "balance", "fee_reading"] {
         let body = body_of(&chainx, &format!("pub fn {f}("));
         assert!(!body.is_empty(), "chainx::{f}");
         assert!(body.contains("speak();"), "chainx::{f} says the layers first");
     }
-    let node = code_only(&read_crate_file("eravon-send", "node.rs").expect("node.rs"));
+    let node = code_only(&read_crate_file("eravon-chain", "node.rs").expect("node.rs"));
     assert_eq!(node.matches("LAYER_WORDS.set(").count(), 1, "the words are set in one place");
-    assert!(!node.contains("lang::"), "the sender holds no sentence");
+    assert_eq!(node.matches("family::say_layers(").count(), 1, "and handed on to the reading layer there");
+    for (c, f) in [("eravon-chain", "node.rs"), ("eravon-send", "node.rs")] {
+        assert!(!code_only(&read_crate_file(c, f).expect("a source file")).contains("lang::"), "{c}/{f}: the reader and the sender hold no sentence");
+    }
+}
+
+#[test]
+fn no_road_of_the_product_leaves_a_node_unheard_in_the_reading_layers_own_register() {
+    let writes = ["serving(", "tx_as_held(", "fee_reading(", "fees(", "open_each(", "caught_up("];
+    let mut off = Vec::new();
+    for (path, text) in shipped_crate_files() {
+        let name = path.display().to_string();
+        if name.contains("zikaron-crates") || name.ends_with("eravon-vault/src/chainx.rs") || name.ends_with("eravon-chain/src/node.rs") {
+            continue;
+        }
+        let code = code_only(&text);
+        off.extend(["chainx::", "node::"].iter().flat_map(|m| writes.iter().map(move |w| format!("{m}{w}"))).filter(|n| code.contains(n.as_str())).map(|n| format!("{name}: {n}")));
+    }
+    assert!(off.is_empty(), "victim: a buyer whose orders are asked their chain again before every question, or read as another chain's on a bench, because a page of the window asked a slow node first: {off:#?}");
 }
 
 #[test]

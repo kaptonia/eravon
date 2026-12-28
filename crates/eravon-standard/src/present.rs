@@ -9,6 +9,12 @@ use crate::chain::{self, TokenProbe};
 use crate::multi::{self, Ask};
 use crate::{call, order, sol};
 
+pub use eravon_vault::own::STANDARD_REGISTRY as ANCHORS;
+
+pub fn anchors_from(chain_id: u64, registry: &str) -> Option<u64> {
+    eravon_vault::deploy::KNOWN.iter().filter(|d| d.chain_id == chain_id && d.registry.eq_ignore_ascii_case(registry)).map(|d| d.from_block).min()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contract {
     Deployer,

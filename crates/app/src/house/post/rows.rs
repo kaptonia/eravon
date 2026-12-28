@@ -1,6 +1,7 @@
 use super::keep::{Book, Stored};
 use super::ops;
 use eravon_casepost::hexs;
+use super::ship::Told;
 use eravon_casepost::letter::{self, Line, Type};
 use eravon_casepost::member::Members;
 use eravon_literals::json::Out;
@@ -68,6 +69,19 @@ pub struct Shown<'a> {
     pub pulled_at: Option<u64>,
     pub outbox: &'a [eravon_dispute::outbox::Staged],
     pub judges: &'a [String],
+    pub pairs: &'a Told,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stage {
+    pub accepted: bool,
+    pub awaits_delivery: bool,
+}
+
+impl Stage {
+    pub fn of(f: Option<&super::facts::CaseFacts>) -> Stage {
+        f.map_or_else(Stage::default, |f| Stage { accepted: f.judge_accepted(), awaits_delivery: f.awaits_delivery() })
+    }
 }
 
 impl Shown<'_> {
@@ -102,6 +116,9 @@ impl Shown<'_> {
     pub fn message(&self, e: &Stored) -> Option<Out> {
         let l = letter::read(&e.letter)?;
         let id = e.letter.id_hex();
+        if self.pairs.joined(&id) {
+            return None;
+        }
         let unread = !e.mine && e.seq > self.book.read_of(&e.line);
         let mut m = vec![("seq", Out::N(e.seq)), ("id", s(&id)), ("at", Out::N(e.letter.created_at)), ("gotAt", Out::N(e.got_at)), ("from", self.who(&e.from)), ("unread", Out::B(unread)), ("line", s(&self.line_word(&e.line)))];
         let kind = match l.kind {
@@ -113,6 +130,10 @@ impl Shown<'_> {
         };
         m.push(("kind", s(kind)));
         m.push(("text", s(&e.letter.content)));
+        if let Some(x) = self.pairs.over(&id).or_else(|| self.pairs.stand(&id)) {
+            m.push(("hidden", super::hidden::out(x)));
+        }
+        m.extend(self.pairs.ships.out(&id).map(|x| ("shipTo", x)));
         if let Some(b) = l.blobs.first().filter(|_| l.kind == Type::File) {
             let (state, path) = self.book.file_state(&id);
             let path = path.filter(|p| std::path::Path::new(p).is_file());
@@ -146,9 +167,10 @@ impl Shown<'_> {
             };
             m.push(("system", o(vec![("event", s(event)), ("class", l.class.clone().map_or(Out::Null, Out::S)), ("manifest", l.manifest.clone().map_or(Out::Null, Out::S))])));
         }
-        if e.mine && matches!(l.kind, Type::Note | Type::File) {
-            let ds = self.book.deliveries(&id);
-            let to = ds.iter().map(|d| self.to_out(&d.address, &d.seat, &d.state, d.why.as_deref().unwrap_or_default(), super::words::delivery(&d.state, d.why.as_deref().unwrap_or_default(), &d.seat))).collect();
+        if e.mine && l.kind != Type::Evidence {
+            let ds = self.book.told(&id);
+            let line = |state: &str| (state == eravon_casepost::post::WAITING).then(|| super::hidden::waits(&self.book.seat));
+            let to = ds.iter().map(|d| self.to_out(&d.address, &d.seat, &d.state, d.why.as_deref().unwrap_or_default(), super::words::delivery(&d.state, d.why.as_deref().unwrap_or_default(), &d.seat), line(&d.state))).collect();
             m.push(("delivery", o(vec![("sending", Out::B(ds.iter().any(|d| d.state == "sending"))), ("to", Out::A(to))])));
         }
         Some(o(m))
@@ -178,9 +200,9 @@ impl Shown<'_> {
         self.members.is_none().then_some(("membersRead", Out::B(false)))
     }
 
-    fn to_out(&self, address: &str, seat: &str, state: &str, why: &str, said: Option<super::words::Said>) -> Out {
+    fn to_out(&self, address: &str, seat: &str, state: &str, why: &str, said: Option<super::words::Said>, line: Option<String>) -> Out {
         let (words, hard, resend, settings) = said.map_or((String::new(), false, false, false), |x| (x.words, x.hard, x.resend, x.settings));
-        o(vec![("address", s(address)), ("label", s(&self.label(address))), ("seat", s(seat)), ("state", s(state)), ("why", if why.is_empty() { Out::Null } else { s(why) }), ("resend", Out::B(resend)), ("said", s(&words)), ("line", s(&if matches!(state, "sending" | "delivered" | "received" | "none" | "off" | "closed" | "failed") { super::words::delivery_line(state, why) } else { words.clone() })), ("hard", Out::B(hard)), ("settings", Out::B(settings))])
+        o(vec![("address", s(address)), ("label", s(&self.label(address))), ("seat", s(seat)), ("state", s(state)), ("why", if why.is_empty() { Out::Null } else { s(why) }), ("resend", Out::B(resend)), ("said", s(&words)), ("line", s(&line.unwrap_or_else(|| if matches!(state, "sending" | "delivered" | "received" | "none" | "off" | "closed" | "failed") { super::words::delivery_line(state, why) } else { words.clone() }))), ("hard", Out::B(hard)), ("settings", Out::B(settings))])
     }
 
     fn evidence_out(&self, manifest: String, files: u64, messages: u64, state: &str, why: &str, rec: Option<&eravon_dispute::outbox::Staged>) -> Out {
@@ -203,7 +225,7 @@ impl Shown<'_> {
         }
         let (st, said) = super::words::evidence(state, why);
         let said = said.or_else(|| super::words::redirected(state, &rec.map(|r| r.was_judge.clone()).unwrap_or_default()));
-        let mut row = self.to_out(judge, "judge", st, why, said);
+        let mut row = self.to_out(judge, "judge", st, why, said, None);
         if let (Out::O(m), Some(r)) = (&mut row, rec) {
             m.push(("whyName", s(&r.why_name)));
             m.sort_by(|a, b| a.0.cmp(b.0));
@@ -235,10 +257,10 @@ impl Shown<'_> {
 
     pub fn unread_on(&self, line: &Line) -> u64 {
         let r = self.book.read_of(line);
-        self.book.entries.iter().filter(|e| e.line == *line && !e.mine && e.seq > r && letter::read(&e.letter).is_some_and(|l| l.kind != Type::Receipt)).count() as u64
+        self.book.entries.iter().filter(|e| e.line == *line && !e.mine && e.seq > r && !self.pairs.joined(&e.letter.id_hex()) && letter::read(&e.letter).is_some_and(|l| l.kind != Type::Receipt)).count() as u64
     }
 
-    pub fn lines(&self, mine: &[Line], states: &[(String, String)], set_up: bool, on: bool, company: bool) -> Out {
+    pub fn lines(&self, mine: &[Line], states: &[(String, String)], set_up: bool, on: bool, company: bool, stage: Stage) -> Out {
         let lines: Vec<Out> = mine.iter().map(|l| o(vec![("line", s(&self.line_word(l))), ("unread", Out::N(self.unread_on(l))), ("readThrough", Out::N(self.book.read_of(l)))])).collect();
         let unread: u64 = mine.iter().map(|l| self.unread_on(l)).sum();
         let mut members: Vec<Out> = Vec::new();
@@ -272,6 +294,8 @@ impl Shown<'_> {
             ("setUp", Out::B(set_up)),
             ("on", Out::B(on)),
             ("company", Out::B(company)),
+            ("judgeAccepted", Out::B(stage.accepted)),
+            ("awaitsDelivery", Out::B(stage.awaits_delivery)),
             ("receiving", Out::B(!self.book.closed)),
             ("muted", Out::B(self.book.mute)),
             ("unread", Out::N(unread)),
@@ -310,20 +334,17 @@ fn files_of<'a>(names: impl Iterator<Item = &'a str>) -> u64 {
     names.filter(|n| !n.contains(TRANSCRIPT) && !n.starts_with(eravon_dispute::seal::MANIFEST_NAME)).count() as u64
 }
 
-pub fn last_of(book: &Book) -> Option<&Stored> {
-    book.entries.iter().rev().find(|e| letter::read(&e.letter).is_some_and(|l| l.kind != Type::Receipt))
-}
-
-pub fn conversation(me: &str, book: &Book, labels: &Names, active: bool, seat_of: &dyn Fn(&str) -> String) -> Vec<(u64, Out)> {
-    let sh = Shown { me, book, members: None, labels, live: false, pulled_at: None, outbox: &[], judges: &[] };
+pub fn conversation(me: &str, book: &Book, labels: &Names, active: bool, seat_of: &dyn Fn(&str) -> String, pairs: &Told) -> Vec<(u64, Out)> {
+    let sh = Shown { me, book, members: None, labels, live: false, pulled_at: None, outbox: &[], judges: &[], pairs };
+    let shown = |e: &&Stored| !pairs.joined(&e.letter.id_hex());
     let mut lines: Vec<Line> = book.entries.iter().map(|e| e.line.clone()).collect();
     lines.sort();
     lines.dedup();
     lines
         .iter()
         .filter_map(|l| {
-            let newest = book.entries.iter().rev().find(|e| e.line == *l && letter::read(&e.letter).is_some_and(|x| x.kind != Type::Receipt))?;
-            let last = book.entries.iter().rev().find(|e| e.line == *l && letter::read(&e.letter).is_some_and(|x| matches!(x.kind, Type::Note | Type::File | Type::Evidence))).unwrap_or(newest);
+            let newest = book.entries.iter().rev().filter(shown).find(|e| e.line == *l && letter::read(&e.letter).is_some_and(|x| x.kind != Type::Receipt))?;
+            let last = book.entries.iter().rev().filter(shown).find(|e| e.line == *l && letter::read(&e.letter).is_some_and(|x| matches!(x.kind, Type::Note | Type::File | Type::Evidence))).unwrap_or(newest);
             let lk = letter::read(&last.letter).map(|x| x.kind);
             let kind = match lk {
                 Some(Type::File) => "file",
@@ -332,6 +353,17 @@ pub fn conversation(me: &str, book: &Book, labels: &Names, active: bool, seat_of
                 _ => "system",
             };
             let name = letter::read(&last.letter).and_then(|x| x.blobs.first().map(|b| b.name.clone())).unwrap_or_default();
+            let stand = pairs.stand(&last.letter.id_hex());
+            let say = match kind {
+                "file" => name.clone(),
+                "evidence" => crate::house::i18n::t(crate::house::i18n::Key::OrdersEvidence),
+                _ if pairs.ships.get(&last.letter.id_hex()).is_some() => crate::house::i18n::t(crate::house::i18n::Key::ShipOne),
+                _ => stand.map_or_else(|| last.letter.content.clone(), super::hidden::alone),
+            };
+            let mut line = vec![("seq", Out::N(last.seq)), ("from", o(vec![("address", s(&last.from)), ("label", s(&sh.label(&last.from))), ("me", Out::B(last.mine)), ("seat", s(&seat_of(&last.from)))])), ("kind", s(kind)), ("text", s(&last.letter.content)), ("name", s(&name)), ("say", s(&say)), ("at", Out::N(last.letter.created_at)), ("gotAt", Out::N(last.got_at))];
+            if let Some(x) = stand.or_else(|| pairs.over(&last.letter.id_hex())) {
+                line.push(("hidden", super::hidden::out(x)));
+            }
             let row = o(vec![
                 ("instance", s(&book.case.as_ref().map(|c| c.venue.clone()).unwrap_or_default())),
                 ("title", s(&book.title)),
@@ -340,17 +372,17 @@ pub fn conversation(me: &str, book: &Book, labels: &Names, active: bool, seat_of
                 ("unread", Out::N(sh.unread_on(l))),
                 ("muted", Out::B(book.mute)),
                 ("active", Out::B(active)),
-                ("last", o(vec![("seq", Out::N(last.seq)), ("from", o(vec![("address", s(&last.from)), ("label", s(&sh.label(&last.from))), ("me", Out::B(last.mine)), ("seat", s(&seat_of(&last.from)))])), ("kind", s(kind)), ("text", s(&last.letter.content)), ("name", s(&name)), ("at", Out::N(last.letter.created_at)), ("gotAt", Out::N(last.got_at))])),
+                ("last", o(line)),
             ]);
             Some((newest.got_at, row))
         })
         .collect()
 }
 
-pub fn inbox(me: &str, books: &[(Book, bool)], labels: &Names, set_up: bool, live: bool, pulled_at: Option<u64>, seat_of: &dyn Fn(&Book, &str) -> String) -> (u64, Out) {
+pub fn inbox(me: &str, books: &[(Book, bool)], labels: &Names, set_up: bool, live: bool, pulled_at: Option<u64>, seat_of: &dyn Fn(&Book, &str) -> String, pairs_of: &dyn Fn(&Book) -> Told) -> (u64, Out) {
     let mut rows: Vec<(u64, Out, u64, bool)> = Vec::new();
     for (b, active) in books {
-        for (at, r) in conversation(me, b, labels, *active, &|a| seat_of(b, a)) {
+        for (at, r) in conversation(me, b, labels, *active, &|a| seat_of(b, a), &pairs_of(b)) {
             let unread = if let Out::O(x) = &r { x.iter().find(|(k, _)| *k == "unread").and_then(|(_, v)| if let Out::N(n) = v { Some(*n) } else { None }).unwrap_or(0) } else { 0 };
             rows.push((at, r, unread, b.mute));
         }

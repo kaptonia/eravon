@@ -55,7 +55,7 @@ contract Eravon is IGaleedVenue {
 
     /// The logic's own address, the seller's EIP-712 verifying contract (s9).
     address public immutable LOGIC;
-    /// keccak256 of the proxy initcode that embeds LOGIC (s1).
+    /// keccak256 of the proxy initcode that embeds LOGIC (s1); every seat face proves this account's address under it.
     bytes32 internal immutable PROXY_INITCODE_HASH;
     /// keccak256 of the proxy runtime code: the standard's identity, the judge's declared codeHash.
     bytes32 public immutable PROXY_CODEHASH;
@@ -1443,8 +1443,10 @@ contract Eravon is IGaleedVenue {
         return _seats[_seats.length - 1];
     }
 
+    /// A seat is answered only on the account its case derives under s1: an account that carries the proxy's code
+    /// over storage no order wrote proves no address and answers no seat, to a judge's call or to a view (s1).
     function _seatChecked(bytes32 id, uint64 seat) internal view returns (SeatRec storage) {
-        if (_phase == Phase.None || id != caseId || seat >= _seats.length) revert UnknownSeat();
+        if (_phase == Phase.None || id != caseId || seat >= _seats.length || _create2(id, PROXY_INITCODE_HASH) != address(this)) revert UnknownSeat();
         return _seats[seat];
     }
 

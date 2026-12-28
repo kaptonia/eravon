@@ -24,6 +24,11 @@ impl Win {
             }
             return;
         }
+        if seat == Seat::Buyer && self.shell.desk.ship.form.is_some() {
+            self.ship_form_page(ui);
+            self.ship_sheets(ui.ctx());
+            return;
+        }
         match (route, seat) {
             (Route::Root(Place::Home) | Route::Root(Place::Page(_)), Seat::Seller) => self.home_page(ui),
             (Route::Root(Place::View(View::Alerts, _)), Seat::Seller) => self.alerts_page(ui),
@@ -47,9 +52,13 @@ impl Win {
             self.relist_moved_sheet(ui.ctx(), &m);
         }
         self.book_sheet(ui.ctx());
+        self.ship_sheets(ui.ctx());
     }
 
     pub(in crate::window) fn house_title(&self, route: &Route) -> String {
+        if let Some(f) = self.shell.desk.ship.form.as_ref().filter(|_| self.ship_here()) {
+            return t(if f.was.is_some() { Key::ShipEdit } else { Key::ShipAdd }).to_string();
+        }
         if matches!(route, Route::Root(crate::nav::Place::View(View::Alerts, 1))) {
             return t(Key::BoTabMessages).to_string();
         }
@@ -66,7 +75,14 @@ impl Win {
             self.export_seg(ui);
             return;
         }
+        if self.shell.desk.ship.form.is_some() && self.ship_here() {
+            return;
+        }
         if page == Some(HPage::Addrbook) {
+            if self.ship_here() && self.shell.desk.ship.tab {
+                self.ship_add_key(ui);
+                return;
+            }
             self.addrbook_add_key(ui);
             return;
         }

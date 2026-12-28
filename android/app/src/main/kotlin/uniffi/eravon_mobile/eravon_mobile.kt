@@ -803,6 +803,22 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_set_zone_years(
     ): Int
+    external fun uniffi_eravon_mobile_checksum_func_ship_args(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_func_ship_countries(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_func_ship_country(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_func_ship_form(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_func_ship_moved(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_func_ship_phone(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_func_ship_text_max(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_func_ship_trouble(
+    ): Int
     external fun uniffi_eravon_mobile_checksum_func_size_said(
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_strangers(
@@ -1003,6 +1019,22 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_eravon_mobile_fn_func_set_zone_years(`years`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_eravon_mobile_fn_func_ship_args(`fields`: RustBuffer.ByValue,`was`: RustBuffer.ByValue,`default`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_func_ship_countries(`lang`: RustBuffer.ByValue,`q`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_func_ship_country(`lang`: RustBuffer.ByValue,`code`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_func_ship_form(`lang`: RustBuffer.ByValue,`country`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_func_ship_moved(`fields`: RustBuffer.ByValue,`country`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_func_ship_phone(`fields`: RustBuffer.ByValue,`typed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_func_ship_text_max(uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_eravon_mobile_fn_func_ship_trouble(`lang`: RustBuffer.ByValue,`fields`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_size_said(`lang`: RustBuffer.ByValue,`bytes`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_strangers(`cells`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1176,6 +1208,30 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_func_set_zone_years() and 0xFFFF) != 14949) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_ship_args() and 0xFFFF) != 34873) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_ship_countries() and 0xFFFF) != 4924) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_ship_country() and 0xFFFF) != 38166) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_ship_form() and 0xFFFF) != 5938) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_ship_moved() and 0xFFFF) != 15425) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_ship_phone() and 0xFFFF) != 38320) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_ship_text_max() and 0xFFFF) != 63190) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_ship_trouble() and 0xFFFF) != 7027) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_func_size_said() and 0xFFFF) != 15569) {
@@ -2857,6 +2913,102 @@ public object FfiConverterTypeChainCells: FfiConverterRustBuffer<ChainCells> {
 
 
 
+data class ShipCountry (
+    var `code`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `dial`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeShipCountry: FfiConverterRustBuffer<ShipCountry> {
+    override fun read(buf: ByteBuffer): ShipCountry {
+        return ShipCountry(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ShipCountry) = (
+            FfiConverterString.allocationSize(value.`code`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`dial`)
+    )
+
+    override fun write(value: ShipCountry, buf: ByteBuffer) {
+            FfiConverterString.write(value.`code`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`dial`, buf)
+    }
+}
+
+
+
+data class ShipField (
+    var `field`: kotlin.String
+    , 
+    var `label`: kotlin.String
+    , 
+    var `required`: kotlin.Boolean
+    , 
+    var `eg`: kotlin.String
+    , 
+    var `regions`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeShipField: FfiConverterRustBuffer<ShipField> {
+    override fun read(buf: ByteBuffer): ShipField {
+        return ShipField(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ShipField) = (
+            FfiConverterString.allocationSize(value.`field`) +
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterBoolean.allocationSize(value.`required`) +
+            FfiConverterString.allocationSize(value.`eg`) +
+            FfiConverterSequenceString.allocationSize(value.`regions`)
+    )
+
+    override fun write(value: ShipField, buf: ByteBuffer) {
+            FfiConverterString.write(value.`field`, buf)
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterBoolean.write(value.`required`, buf)
+            FfiConverterString.write(value.`eg`, buf)
+            FfiConverterSequenceString.write(value.`regions`, buf)
+    }
+}
+
+
+
 data class WatchNote (
     var `id`: kotlin.String
     , 
@@ -3194,6 +3346,62 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeShipCountry: FfiConverterRustBuffer<List<ShipCountry>> {
+    override fun read(buf: ByteBuffer): List<ShipCountry> {
+        val len = buf.getInt()
+        return List<ShipCountry>(len) {
+            FfiConverterTypeShipCountry.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ShipCountry>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeShipCountry.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ShipCountry>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeShipCountry.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeShipField: FfiConverterRustBuffer<List<ShipField>> {
+    override fun read(buf: ByteBuffer): List<ShipField> {
+        val len = buf.getInt()
+        return List<ShipField>(len) {
+            FfiConverterTypeShipField.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ShipField>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeShipField.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ShipField>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeShipField.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeWatchNote: FfiConverterRustBuffer<List<WatchNote>> {
     override fun read(buf: ByteBuffer): List<WatchNote> {
         val len = buf.getInt()
@@ -3268,6 +3476,45 @@ public object FfiConverterSequenceSequenceBoolean: FfiConverterRustBuffer<List<L
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterSequenceBoolean.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.String, kotlin.String>> {
+    override fun read(buf: ByteBuffer): Map<kotlin.String, kotlin.String> {
+        val len = buf.getInt()
+        return buildMap<kotlin.String, kotlin.String>(len) {
+            repeat(len) {
+                val k = FfiConverterString.read(buf)
+                val v = FfiConverterString.read(buf)
+                this[k] = v
+            }
+        }
+    }
+
+    override fun allocationSize(value: Map<kotlin.String, kotlin.String>): ULong {
+        val spaceForMapSize = 4UL
+        val spaceForChildren = value.map { (k, v) ->
+            FfiConverterString.allocationSize(k) +
+            FfiConverterString.allocationSize(v)
+        }.sum()
+        return spaceForMapSize + spaceForChildren
+    }
+
+    override fun write(value: Map<kotlin.String, kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        // The parens on `(k, v)` here ensure we're calling the right method,
+        // which is important for compatibility with older android devices.
+        // Ref https://blog.danlew.net/2017/03/16/kotlin-puzzler-whose-line-is-it-anyways/
+        value.forEach { (k, v) ->
+            FfiConverterString.write(k, buf)
+            FfiConverterString.write(v, buf)
         }
     }
 } fun `chainCells`(): ChainCells {
@@ -3406,6 +3653,105 @@ public object FfiConverterSequenceSequenceBoolean: FfiConverterRustBuffer<List<L
         FfiConverterSequenceTypeZoneYear.lower(`years`),_status)
 }
     
+    
+ fun `shipArgs`(`fields`: Map<kotlin.String, kotlin.String>, `was`: kotlin.String?, `default`: kotlin.Boolean): Map<kotlin.String, kotlin.String> {
+            return FfiConverterMapStringString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_ship_args(
+    
+        
+        FfiConverterMapStringString.lower(`fields`),
+        FfiConverterOptionalString.lower(`was`),
+        FfiConverterBoolean.lower(`default`),_status)
+}
+    )
+    }
+    
+
+    @Throws(MobileException::class) fun `shipCountries`(`lang`: kotlin.String, `q`: kotlin.String): List<ShipCountry> {
+            return FfiConverterSequenceTypeShipCountry.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_ship_countries(
+    
+        
+        FfiConverterString.lower(`lang`),
+        FfiConverterString.lower(`q`),_status)
+}
+    )
+    }
+    
+
+    @Throws(MobileException::class) fun `shipCountry`(`lang`: kotlin.String, `code`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_ship_country(
+    
+        
+        FfiConverterString.lower(`lang`),
+        FfiConverterString.lower(`code`),_status)
+}
+    )
+    }
+    
+
+    @Throws(MobileException::class) fun `shipForm`(`lang`: kotlin.String, `country`: kotlin.String): List<ShipField> {
+            return FfiConverterSequenceTypeShipField.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_ship_form(
+    
+        
+        FfiConverterString.lower(`lang`),
+        FfiConverterString.lower(`country`),_status)
+}
+    )
+    }
+    
+ fun `shipMoved`(`fields`: Map<kotlin.String, kotlin.String>, `country`: kotlin.String): Map<kotlin.String, kotlin.String> {
+            return FfiConverterMapStringString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_ship_moved(
+    
+        
+        FfiConverterMapStringString.lower(`fields`),
+        FfiConverterString.lower(`country`),_status)
+}
+    )
+    }
+    
+ fun `shipPhone`(`fields`: Map<kotlin.String, kotlin.String>, `typed`: kotlin.String): Map<kotlin.String, kotlin.String> {
+            return FfiConverterMapStringString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_ship_phone(
+    
+        
+        FfiConverterMapStringString.lower(`fields`),
+        FfiConverterString.lower(`typed`),_status)
+}
+    )
+    }
+    
+ fun `shipTextMax`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_ship_text_max(
+    
+        _status)
+}
+    )
+    }
+    
+
+    @Throws(MobileException::class) fun `shipTrouble`(`lang`: kotlin.String, `fields`: Map<kotlin.String, kotlin.String>): Map<kotlin.String, kotlin.String> {
+            return FfiConverterMapStringString.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_ship_trouble(
+    
+        
+        FfiConverterString.lower(`lang`),
+        FfiConverterMapStringString.lower(`fields`),_status)
+}
+    )
+    }
     
 
     @Throws(MobileException::class) fun `sizeSaid`(`lang`: kotlin.String, `bytes`: kotlin.ULong): kotlin.String {

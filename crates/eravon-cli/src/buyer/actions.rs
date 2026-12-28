@@ -8,7 +8,10 @@ pub(super) fn act_with(c: &Ctx, f: &Flags, a: a1::call::Action, evidence: Option
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
-    a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic, match &a {
+        a1::call::Action::Commit { case_id, .. } | a1::call::Action::Advance { case_id, .. } => a1::chain::CaseOf::Id(case_id),
+        _ => a1::chain::CaseOf::Itself,
+    })?;
     let call = a.call(&instance)?;
     if let Some(path) = exporting(f) {
         return company_export(c, f, &who, &path, |w, co| {
@@ -60,7 +63,7 @@ fn hand_over(c: &Ctx, f: &Flags) -> R<Out> {
     let mut answer = act(c, f, a1::call::Action::Confirm)?;
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
-    let phase = super::case::phase_of(&w, &instance)?;
+    let phase = super::case::phase_of(&w, &instance, a1::chain::CaseOf::Itself)?;
     if phase != a1::precheck::PHASE_CLAIMED {
         return Err(a1::fault::Fault::Precheck { gate: a1::precheck::GATE_STAGE, why: format!("{instance} 不在待确认(阶段 {phase}),确认交出去也没人提交得了;没签") }.into());
     }
@@ -132,7 +135,7 @@ pub(super) fn dispute_pull(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
-    a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic, a1::chain::CaseOf::Itself)?;
     dispute_gate(c, &who, &w, &instance)?;
     let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let (case_id, _, _, _) = eravon_dispute::settle::opened(&dw, &instance).map_err(p6)?;
@@ -233,7 +236,7 @@ fn dispute_send(c: &Ctx, f: &Flags) -> R<Out> {
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
-    a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic)?;
+    a1::chain::code_matches(&w.t, &w.table, &instance, &w.logic, a1::chain::CaseOf::Itself)?;
     dispute_gate(c, &who, &w, &instance)?;
     let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let (case_id, _, _, _) = eravon_dispute::settle::opened(&dw, &instance).map_err(p6)?;
@@ -284,7 +287,7 @@ pub(super) fn settle_sign(c: &Ctx, f: &Flags) -> R<Out> {
     let d = settle_consent(c, f, &who, &st)?.digest;
     if let Some(path) = exporting(f) {
         return company_export(c, f, &who, &path, |w, co| {
-            Ok(export_of(crate::after_company::settle_plan(w, &co.address, &st.instance, &st, &d).map_err(p6)?))
+            Ok(export_of(crate::after_company::settle_plan(w, &co.address, &st.instance, "", &st, &d).map_err(p6)?))
         });
     }
     let key = c.key(&who, f.one("--passcode"))?;
@@ -306,7 +309,7 @@ pub(super) fn settle(c: &Ctx, f: &Flags) -> R<Out> {
     let d = settle_consent(c, f, &buyer_key, &st)?.digest;
     let w = shared::wire(f, c, Some(&me))?;
     let by_call = f.flag("--by-call");
-    let s = crate::deskops::settle::Settlement { instance: &st.instance, buyer_key: &buyer_key, offer: &st, digest: &d };
+    let s = crate::deskops::settle::Settlement { instance: &st.instance, case_id: "", buyer_key: &buyer_key, offer: &st, digest: &d };
     let own = buyer_key.eq_ignore_ascii_case(&me);
     let pass = f.one("--passcode");
     let mut rows = crate::deskops::settle::submit(&w, &s, &me, own, by_call, &|k: &str| c.key(k, pass), |from, call| shared::deliver_rows(c, f, &w, from, call, "0"))?;
@@ -332,7 +335,7 @@ fn commit_built(c: &Ctx, f: &Flags, case_id: [u8; 32]) -> R<Out> {
     let (_, _, buyer_key, _) = eravon_dispute::settle::opened(&dw, &instance).map_err(p6)?;
     let case = a1::order::hex_of(&case_id);
     let ev = shared::evidence_built(c, f, &who, &buyer_key, &instance, &case, &w)?.ok_or_else(|| Fault::Arg("要 --manifest-dir 或 --kit".into()))?;
-    shared::evidence_commit(c, f, &w, &shared::Lodge { who: &who, instance: &instance, case_id, ev: &ev, messages: 0 }, shared::Via::Cli)
+    shared::evidence_commit(c, f, &w, &shared::Lodge { who: &who, instance: &instance, case_id, ev: &ev, messages: 0, held: None }, shared::Via::Cli)
 }
 
 pub(crate) fn commit_lodged(c: &Ctx, f: &Flags, w: &shared::Wire, l: &shared::Lodge<'_>, held: eravon_dispute::seal::Held) -> R<Out> {
@@ -345,7 +348,7 @@ pub(crate) fn commit_lodged(c: &Ctx, f: &Flags, w: &shared::Wire, l: &shared::Lo
     if let (Some(tx), None) = (tx, exporting(f)) {
         let kept = super::case::keep_evidence(c, l.who, l.instance, &case, &shared::evidence_kept_name(&tx), l.ev.bytes.clone());
         let tx = eravon_watch::send::after_send(tx, kept.map_err(|e| (e.name().to_string(), e.detail()))).map_err(p6)?;
-        m.push(shared::evidence_staged(c, f, w, l, Some(&tx), &Ok(held)));
+        m.push(shared::evidence_staged(c, f, w, l, &tx, &Ok(held)));
     }
     m.extend(shared::evidence_rows(l.ev));
     Ok(shared::staged_answer("P6", m))
@@ -437,7 +440,7 @@ pub(crate) fn wallet_former_move(c: &Ctx, f: &Flags) -> R<Out> {
     h2::session::need_open(&*c.session(None)?).map_err(home::down)?;
     let base = crate::send::Opts::of(f)?;
     let mut post = |p: &former::Post<'_>| -> R<String> {
-        let d = crate::send::direct(&|| c.key(p.from, None), p.opts, &w, p.from, p.call, p.value)?;
+        let d = crate::send::direct(&|| c.key(p.from, None), p.opts, &w, crate::send::Sender { data: &c.data, who: p.from }, p.call, p.value)?;
         match d.verdict() {
             crate::send::Verdict::Mined => Ok(d.tx_hash),
             crate::send::Verdict::Reverted => Err(Fault::Reverted { tx_hash: d.tx_hash }),
@@ -515,7 +518,7 @@ pub fn candidate_gate(wire: Option<&shared::Wire>, p: &k3::listing::Listing) -> 
     if p.by_call.is_empty() {
         return gate::gate(n, &[], &mut |_, _| Registration::Unverified);
     }
-    let std_ok = p.logic.eq_ignore_ascii_case(eravon_literals::constants::STANDARD_TABLE.logic);
+    let std_ok = eravon_literals::constants::generation_of_logic(p.chain_id, &p.logic).is_some_and(|g| !g.trial());
     let wire = if std_ok { wire } else { None };
     if let Some(w) = wire {
         let digests: Vec<[u8; 32]> = p.by_call.iter().filter_map(|(_, d)| a1::order::b32_of("要约摘要", d).ok()).collect();

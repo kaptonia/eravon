@@ -7,6 +7,7 @@ pub enum Reason {
     Candidate,
     Payout,
     Fund,
+    Standard,
 }
 
 impl Reason {
@@ -16,6 +17,7 @@ impl Reason {
             Reason::Candidate => "candidate",
             Reason::Payout => "payout",
             Reason::Fund => "fund",
+            Reason::Standard => "standard",
         }
     }
     pub fn of(s: &str) -> Option<Reason> {
@@ -24,6 +26,7 @@ impl Reason {
             "candidate" => Some(Reason::Candidate),
             "payout" => Some(Reason::Payout),
             "fund" => Some(Reason::Fund),
+            "standard" => Some(Reason::Standard),
             _ => None,
         }
     }
@@ -43,6 +46,7 @@ pub fn due(data: &str, me: &str, terms_bytes: &[u8], now: u64, chain: Option<(&W
 pub struct Read {
     judges: Vec<((String, String), Option<String>)>,
     guilds: Vec<(String, Option<(Option<String>, Vec<(String, String)>)>)>,
+    down: Vec<(String, String)>,
 }
 
 impl Read {
@@ -65,7 +69,15 @@ impl Read {
         let jv: Vec<Option<String>> = judges.iter().map(|(a, _)| eravon_cands::judge::offered_word(logs, a).ok()).collect();
         let held = std::sync::Arc::new((w.clone(), logs.clone()));
         let gv = eravon_chain::read::side_by_side(guilds.clone(), move |g| eravon_cands::guild::open(&held.0, &held.1, &g).ok().map(|v| (v.quote_hashes(), v.terms.map(|x| x.sha256))).map(|(q, t)| (t, q)));
-        Read { judges: judges.into_iter().zip(jv).collect(), guilds: guilds.into_iter().zip(gv).collect() }
+        Read { judges: judges.into_iter().zip(jv).collect(), guilds: guilds.into_iter().zip(gv).collect(), down: Vec::new() }
+    }
+
+    pub fn seen_down(self, down: Vec<(String, String)>) -> Read {
+        Read { down, ..self }
+    }
+
+    pub fn is_down(&self, id: &str, terms_id: &str) -> bool {
+        self.down.iter().any(|(i, t)| i == id && t == terms_id)
     }
 
     fn judge(&self, addr: &str, word: &str) -> Option<&String> {
@@ -122,8 +134,16 @@ pub fn due_with(data: &str, me: &str, terms_bytes: &[u8], now: u64, chain: Optio
     if fund_moved(data, me, &t.seller_key, &t.seller_fund) {
         out.push(Reason::Fund);
     }
+    if standard_moved(&t.logic) {
+        out.push(Reason::Standard);
+    }
     out
 }
+
+fn standard_moved(signed: &str) -> bool {
+    crate::fund::new_standard(signed).is_some()
+}
+
 
 fn fund_moved(data: &str, me: &str, seller: &str, signed: &str) -> bool {
     let ours = seller.eq_ignore_ascii_case(me) || eravon_vault::store::keys_of(data, me).is_ok_and(|v| v.iter().any(|k| k.eq_ignore_ascii_case(seller)));
@@ -148,6 +168,14 @@ fn payout_source(data: &str, me: &str, seller: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_item_signed_on_a_contract_since_replaced_asks_for_its_re_sign() {
+        use eravon_literals::constants as k7;
+        assert!(super::standard_moved(k7::FIRST_MAINNET.logic), "victim: a seller whose links stop taking orders and whose products are not listed to update");
+        assert!(!super::standard_moved(&k7::STANDARD_TABLE.logic.to_ascii_lowercase()));
+        assert_eq!(super::Reason::Standard.word(), "standard");
+    }
+
     #[test]
     fn a_vault_moved_off_what_an_item_signed_asks_for_its_re_sign() {
         const NOW: u64 = 1_790_000_000;

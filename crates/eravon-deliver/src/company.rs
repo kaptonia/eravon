@@ -17,7 +17,7 @@ fn calls_of(_o: &Order, claim: &a1::call::Call) -> Result<Vec<a1::proposal::PCal
 pub fn deliver(w: &Wire<'_>, o: &Order, s: &Sheet) -> Result<Plan, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     crate::deliver::gate(&crate::deliver::stand(w, &o.instance, &o.case_id)?)?;
-    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
+    a1::chain::code_matches(w.t, w.table, &o.instance, w.logic, a1::chain::CaseOf::Text(&o.case_id)).map_err(a1w)?;
     let claim = a1::call::Action::ClaimDelivery(s.manifest).call(&o.instance).map_err(a1w)?;
     let calls = calls_of(o, &claim)?;
     let originals = vec![

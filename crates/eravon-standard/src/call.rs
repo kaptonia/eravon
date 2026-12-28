@@ -77,7 +77,7 @@ fn shape_at(logic: &str) -> k7::Shape {
 
 pub fn expire_init_at(o: &Order, instance: &str, logic: &str) -> R<Call> {
     match shape_at(logic) {
-        k7::Shape::Current => expire_init(o, instance),
+        k7::Shape::Current | k7::Shape::First => expire_init(o, instance),
         k7::Shape::Trial => Ok(Call {
             to: instance.to_string(),
             data: with(
@@ -90,7 +90,7 @@ pub fn expire_init_at(o: &Order, instance: &str, logic: &str) -> R<Call> {
 
 pub fn cancel_at(o: &Order, instance: &str, sig: &[u8], logic: &str) -> R<Call> {
     match shape_at(logic) {
-        k7::Shape::Current => cancel(o, instance, sig),
+        k7::Shape::Current | k7::Shape::First => cancel(o, instance, sig),
         k7::Shape::Trial => {
             if !sig.is_empty() && sig.len() != 65 {
                 return Err(Fault::Form(format!("撤单签名是六十五字节,给的是 {}", sig.len())));

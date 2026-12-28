@@ -179,7 +179,8 @@ pub fn write(now: u64, w: &Wire, co: &Company, path: &str, gate_on: bool, confir
     }
     crate::write::land(path, &bytes)?;
     for (o, dp) in kept.iter().zip(&dps) {
-        crate::write::land(dp, &o.bytes)?;
+        let from_others = [eravon_literals::literals::DOC_LISTING, eravon_literals::literals::DOC_RECEIPT].contains(&o.kind.as_str());
+        if from_others { crate::write::land_received(dp, &o.bytes) } else { crate::write::land(dp, &o.bytes) }?;
     }
     let hash = eravon_galeed::hash::sha256(&bytes);
     Ok(vec![
@@ -264,7 +265,11 @@ mod tests {
         Yes,
     }
 
-    const INSTANCE: &str = "0x00000000000000000000000000000000000001e5";
+    const LOGIC: &str = "0x1111111111111111111111111111111111111111";
+
+    fn instance() -> String {
+        a1::chain::instance_at(LOGIC, &[0xca; 32]).to_ascii_lowercase()
+    }
 
     fn node_opened(garbled: bool, seller: &'static str, buyer: &'static str) -> String {
         node_with(if garbled { Answers::Garbled } else { Answers::ByHolder }, seller.to_string(), buyer.to_string())
@@ -273,7 +278,8 @@ mod tests {
     fn node_with(answers: Answers, seller: String, buyer: String) -> String {
         let topic = |a: &str| format!("0x{}{}", "0".repeat(24), &a[2..]);
         let opened = if seller.is_empty() { "[]".to_string() } else { format!(
-            r#"[{{"address":"{INSTANCE}","topics":["{}","0x{}","{}","{}"],"data":"0x","blockNumber":"0x5","logIndex":"0x0","transactionHash":"0x{}","blockHash":"0x{}","transactionIndex":"0x0","removed":false}}]"#,
+            r#"[{{"address":"{}","topics":["{}","0x{}","{}","{}"],"data":"0x","blockNumber":"0x5","logIndex":"0x0","transactionHash":"0x{}","blockHash":"0x{}","transactionIndex":"0x0","removed":false}}]"#,
+            instance(),
             a1::order::hex_of(&a1::sol::OPENED.topic0()),
             "ca".repeat(32),
             topic(&seller),
@@ -382,16 +388,16 @@ mod tests {
         let d = dir("opened");
         let path = d.join("proposal.json").display().to_string();
         let w = wire(node_opened(false, HOLDER, COMPANY));
-        match write(1, &w, &co, &path, true, true, export(Deal::Opened(INSTANCE.into()))) {
+        match write(1, &w, &co, &path, true, true, export(Deal::Opened(instance()))) {
             Err(Fault::Precheck { gate, why }) => assert!(gate == HOLDER_GATE && why.contains(HOLDER), "{gate}:{why}"),
             other => panic!("Opened 里的卖家持席,该拒:{other:?}"),
         }
         assert!(!std::path::Path::new(&path).exists());
-        write(1, &wire(node_opened(false, STRANGER, COMPANY)), &co, &path, true, true, export(Deal::Opened(INSTANCE.into()))).expect("对手方不持席照导出");
+        write(1, &wire(node_opened(false, STRANGER, COMPANY)), &co, &path, true, true, export(Deal::Opened(instance()))).expect("对手方不持席照导出");
         assert!(write(1, &w, &co, &d.join("blank.json").display().to_string(), true, true, export(Deal::Unopened(String::new()))).is_err(), "空的对手方钥不放行");
         write(1, &w, &co, &d.join("none.json").display().to_string(), true, true, export(Deal::None)).expect("无成交照导出");
         let nothing = wire(node_says_yes());
-        assert!(matches!(write(1, &nothing, &co, &d.join("unopened.json").display().to_string(), true, true, export(Deal::Opened(INSTANCE.into()))), Err(Fault::Down { .. })));
+        assert!(matches!(write(1, &nothing, &co, &d.join("unopened.json").display().to_string(), true, true, export(Deal::Opened(instance()))), Err(Fault::Down { .. })));
         let mut split = wire(node(false));
         split.table = eravon_chain::endpoints::Table::new(1, vec![node(false), node_says_yes()]).expect("table");
         match write(1, &split, &co, &d.join("split.json").display().to_string(), true, true, export(Deal::Unopened(STRANGER.into()))) {

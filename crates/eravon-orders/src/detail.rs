@@ -207,12 +207,12 @@ pub fn dispute_keyed(data: &str, me: &str, keys: &[String], w: &Wire<'_>, r: &Ro
     ahead_stamps(w, std::iter::once(d.block).chain(v.events.iter().filter(|e| e.name == "Committed" || e.name == "DeliveryClaimed").map(|e| e.block)));
     let mut roll = eravon_dispute::view::post_read(w, &r.instance, &r.case_id).ok().flatten();
     if let Some(p) = roll.as_mut() {
-        for by in v.events.iter().filter(|e| e.name == "Committed").filter_map(|e| e.args.get(1)).filter(|by| !mine(by) && !p.seats.iter().any(|(j, _)| j.eq_ignore_ascii_case(by))) {
+        for by in v.events.iter().filter(|e| e.name == "Committed").filter_map(|e| e.args.get(1)).filter(|by| !mine(by) && !p.seats.iter().any(|s| s.judge.eq_ignore_ascii_case(by))) {
             p.current.extend(between_keys(w, &p.parties, &p.current, by));
         }
     }
     let party = |i: usize, by: &str| roll.as_ref().is_some_and(|p| stands_for(&p.parties, &p.current, i, by));
-    let is_judge = |by: &str| by.eq_ignore_ascii_case(&v.judge) || roll.as_ref().is_some_and(|p| p.seats.iter().any(|(j, _)| j.eq_ignore_ascii_case(by)));
+    let is_judge = |by: &str| by.eq_ignore_ascii_case(&v.judge) || roll.as_ref().is_some_and(|p| p.seats.iter().any(|s| s.judge.eq_ignore_ascii_case(by)));
     let i_buy = keys.iter().any(|k| k.eq_ignore_ascii_case(&r.buyer));
     let handed = eravon_dispute::view::handed_over(&v.events);
     let evidence = v

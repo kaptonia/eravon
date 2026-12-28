@@ -8,7 +8,6 @@ pub fn known(typed: &str) -> Result<eravon_literals::constants::Network, No> {
 }
 
 pub fn in_effect() {
-    eravon_chain::read::forget_checked();
     eravon_vault::chainx::forget_serving();
 }
 

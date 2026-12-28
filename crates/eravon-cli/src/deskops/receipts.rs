@@ -43,6 +43,10 @@ impl Tx {
         self.status == LOST
     }
 
+    pub fn went_to(&self, instance: &str) -> bool {
+        [&self.order, &self.payee].iter().any(|x| x.eq_ignore_ascii_case(instance)) && !self.lost() && self.status != "0"
+    }
+
     pub fn settled(&self) -> bool {
         !self.status.is_empty() && !self.fee.is_empty()
     }
