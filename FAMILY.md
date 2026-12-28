@@ -115,7 +115,7 @@ Files the components' files declare or reach that are in no component's home, ea
 - ZIKARON's registered tests placed here under another name (19) and not carried (412).
 <!-- family-manifest:none:end -->
 
-## Changes after 0.1.6
+## Changes in the code after 0.1.6
 
 Every ZIKARON component stands on ZIKARON's head `a56bc6c7`, four of them on `84019c62` after it, and takes ZIKARON's number. `os-platform`, under the same number: on musl `renameat2` is a function of this crate and no longer a global symbol of the program (`musl.rs`, `unix.rs`), so a program that takes this crate from two products of the family links; test `no_exported_symbol.rs`.
 

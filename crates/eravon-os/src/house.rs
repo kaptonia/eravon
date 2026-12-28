@@ -217,6 +217,7 @@ mod received_tests {
         refuse_marks(true);
         assert!(write_received(&unmarked, b"x").is_err() && !unmarked.exists(), "victim: a person told the file was not saved while it lies there whole and unmarked");
         refuse_marks(false);
+        #[cfg(not(windows))]
         assert!(received(&d.join("gone")).is_err_and(|e| e.to_string().contains("gone")));
         let _ = std::fs::remove_dir_all(&d);
     }

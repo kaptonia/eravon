@@ -2252,7 +2252,7 @@ fn no_road_of_the_product_leaves_a_node_unheard_in_the_reading_layers_own_regist
     let writes = ["serving(", "tx_as_held(", "fee_reading(", "fees(", "open_each(", "caught_up("];
     let mut off = Vec::new();
     for (path, text) in shipped_crate_files() {
-        let name = path.display().to_string();
+        let name = path.display().to_string().replace('\\', "/");
         if name.contains("zikaron-crates") || name.ends_with("eravon-vault/src/chainx.rs") || name.ends_with("eravon-chain/src/node.rs") {
             continue;
         }

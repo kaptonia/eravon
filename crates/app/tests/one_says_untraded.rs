@@ -1,12 +1,11 @@
 mod common;
 
 use common::book::Book;
-use common::{Node, Scene, node};
+use common::{Node, Scene, hung_up, node};
 use eravon_literals::constants::{FLOW_COIN_NATIVE, FLOW_GASLESS, NETWORK_MAINNET};
 use eravon_store::settings::{Flow, FlowStep};
 use eravon_wallet::gasless as gl;
 
-const DOWN: &str = "http://127.0.0.1:9";
 const LAPSED: u64 = 1_797_333_000;
 
 fn quiet() -> Node {
@@ -25,14 +24,14 @@ fn order(me: &str) -> Flow {
 #[test]
 fn an_order_one_node_alone_shows_no_trade_of_is_not_ended_as_expired_and_one_two_nodes_show_none_of_is() {
     let b = Book::new("one-untraded");
-    let (one, two) = (quiet(), quiet());
+    let (one, two, down) = (quiet(), quiet(), hung_up());
     let ended = || b.kept("gl").and_then(|f| f.kept(gl::KEEP_ENDED).map(str::to_string));
-    b.nodes(&[(&NETWORK_MAINNET, &[one.url.as_str(), DOWN][..])]);
+    b.nodes(&[(&NETWORK_MAINNET, &[one.url.as_str(), down.url.as_str()][..])]);
     b.puts(order(&b.me));
     for time in ["first", "second"] {
         let (row, text) = b.row("gl");
         assert_eq!(row, Some(("unsubmitted".into(), "E_CHAIN_UNREAD".into())), "{time}; victim: one whose order was filled, told it ran out by one node that is behind, who swaps again: {text}");
-        assert!(text.contains("没有两处同答") && text.contains(":9"), "the node that did not answer is named: {text}");
+        assert!(text.contains("没有两处同答") && text.contains(down.url.trim_start_matches("http://")), "the node that did not answer is named: {text}");
         assert_eq!(ended(), None, "{time}: the order stays on record as it was");
     }
     let again = b.run("buyer-wallet-swap", &["--chain", "1", "--to-token", common::TOKEN, "--amount", "5"]);

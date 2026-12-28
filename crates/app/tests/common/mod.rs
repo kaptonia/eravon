@@ -170,6 +170,12 @@ fn answer_of(data: &str, word: &str) -> String {
     out
 }
 
+pub fn hung_up() -> Node {
+    let n = node();
+    n.set(Scene { said: vec![(String::new(), Reply::Close)], ..Scene::default() });
+    n
+}
+
 pub fn node() -> Node {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}", l.local_addr().expect("addr"));

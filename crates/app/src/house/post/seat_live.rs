@@ -324,6 +324,7 @@ fn a_key_handed_over_elsewhere_twice_is_told_so_on_the_judges_line_too() {
         return;
     }
     let mut s = opened("seat-old", Seat::Buyer);
+    s.sh.post_unlisten();
     let me = s.d.b.me.clone();
     let (first, last) = ("0x00000000000000000000000000000000000000f1".to_string(), "0x00000000000000000000000000000000000000f3".to_string());
     let mut f = kept(&s);

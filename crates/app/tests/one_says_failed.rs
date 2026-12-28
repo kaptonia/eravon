@@ -1,12 +1,11 @@
 mod common;
 
 use common::book::Book;
-use common::{AMOUNT, Node, Scene, TO, TOKEN, node};
+use common::{AMOUNT, Node, Scene, TO, TOKEN, hung_up, node};
 use eravon_literals::constants::{FLOW_COIN_NATIVE, FLOW_SWAP, NETWORK_MAINNET, NETWORK_OP};
 use eravon_literals::ethbridge as eb;
 use eravon_store::settings::{Flow, FlowStep};
 
-const DOWN: &str = "http://127.0.0.1:9";
 const TX: &str = "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1";
 const ARRIVE: &str = "0xb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
 const FAILED: &str = "{\"blockHash\":\"0x0000000000000000000000000000000000000000000000000000000000000009\",\"blockNumber\":\"0x9\",\"contractAddress\":null,\"effectiveGasPrice\":\"0x7\",\"gasUsed\":\"0x5208\",\"logs\":[],\"status\":\"0x0\"}";
@@ -45,6 +44,7 @@ fn arriving(id: &str, me: &str) -> Flow {
 fn a_move_or_a_payment_one_node_alone_says_was_reverted_is_not_taken_down_as_failed_and_one_two_nodes_say_it_of_is() {
     let b = Book::new("one-failed");
     let (one, two, op, op_two) = (failing(1, &b.me), failing(1, &b.me), failing(10, &b.me), failing(10, &b.me));
+    let down = hung_up();
     let state = |f: &Flow, step: &str| eb::step(f, step).map(|s| s.state.clone()).unwrap_or_default();
     let unconfirmed = "E_V_UNCONFIRMED".to_string();
     let all = || {
@@ -53,7 +53,7 @@ fn a_move_or_a_payment_one_node_alone_says_was_reverted_is_not_taken_down_as_fai
         b.puts(arriving("arr", &b.me));
     };
 
-    b.nodes(&[(&NETWORK_MAINNET, &[one.url.as_str(), DOWN][..]), (&NETWORK_OP, &[op.url.as_str(), DOWN][..])]);
+    b.nodes(&[(&NETWORK_MAINNET, &[one.url.as_str(), down.url.as_str()][..]), (&NETWORK_OP, &[op.url.as_str(), down.url.as_str()][..])]);
     all();
     let (row, text) = b.row("sw");
     assert_eq!(row, Some(("sent".into(), unconfirmed.clone())), "victim: one whose swap went through, told it failed by one node that is wrong, who swaps a second time: {text}");
@@ -84,7 +84,7 @@ fn a_move_or_a_payment_one_node_alone_says_was_reverted_is_not_taken_down_as_fai
         eravon_wallet::flows::done(b.h.data_s(), &b.me, id).expect("off the record");
     }
     eravon_store::writer::let_go(b.h.data_s());
-    for (tag, second, settles) in [("one alone", DOWN, false), ("two", two.url.as_str(), true)] {
+    for (tag, second, settles) in [("one alone", down.url.as_str(), false), ("two", two.url.as_str(), true)] {
         says(&one, 1, None, &b.me);
         b.nodes(&[(&NETWORK_MAINNET, &[one.url.as_str()][..])]);
         let sent = one.broadcasts();
