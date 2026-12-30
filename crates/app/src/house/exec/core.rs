@@ -267,6 +267,10 @@ fn buyer_order_with(sh: &mut Shell, instance: &str, tab: crate::house::buyer_ord
     if !sh.desk.sh.go(crate::house::seller::Leave::Page(Some(Page::Orders))) {
         return Err(crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave));
     }
+    if let Some(b) = sh.desk.sh.buyer_orders.as_mut().filter(|b| b.open.as_ref().is_some_and(|o| !o.instance.eq_ignore_ascii_case(instance))) {
+        b.leave();
+        b.open = None;
+    }
     sh.desk.goto = Some(Some(Page::Orders));
     sh.desk.bo_let_go = None;
     sh.desk.bo_opening = Some(instance.to_string());
@@ -308,7 +312,7 @@ fn home_order(sh: &mut Shell, a: &Act) -> Said {
     let i = a.arg("i")?;
     let tab = a.opt("tab").filter(|t| !t.is_empty());
     if let Some(l) = a.opt("line").filter(|l| !l.is_empty()) {
-        sh.desk.post.line = l.to_string();
+        sh.desk.post.stand_on(&i, l);
         sh.desk.post.instance.clear();
     }
     if sh.desk.addr.is_empty() {

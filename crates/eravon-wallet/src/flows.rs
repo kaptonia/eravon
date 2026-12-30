@@ -439,6 +439,30 @@ pub fn judge_with(data: &str, me: &str, wires: Wires<'_>, proofs: Proofs<'_>, no
     Ok(rows)
 }
 
+pub fn filled_on_record(data: &str, me: &str, id: &str) -> Result<Option<Row>, (String, String)> {
+    let filled = |flow: Flow| Row { flow, state: State::Filled, explorer: None, unread: None, resume: false };
+    if let Some(f) = read(data, me)?.into_iter().find(|f| f.id == id) {
+        return Ok(Some(f).filter(crate::gasless::filled).map(filled));
+    }
+    let traded = crate::tx::bought_by(data, me, id).map_err(|e| (e.token, e.detail))?;
+    Ok(traded.map(|(tx, bought)| {
+        let mut f = Flow { id: id.to_string(), kind: k7::FLOW_GASLESS.into(), key: me.to_ascii_lowercase(), ..Flow::default() };
+        f.put(crate::gasless::KEEP_FILL_TX, &tx);
+        f.put(crate::gasless::KEEP_BOUGHT, &bought);
+        filled(f)
+    }))
+}
+
+pub fn look_id(data: &str, me: &str, wires: Wires<'_>, proofs: Proofs<'_>, now: u64, id: &str) -> Result<Option<Row>, (String, String)> {
+    if let Some(r) = filled_on_record(data, me, id)? {
+        return Ok(Some(r));
+    }
+    match judge_id(data, me, wires, proofs, now, id)? {
+        None => filled_on_record(data, me, id),
+        r => Ok(r),
+    }
+}
+
 pub fn judge_id(data: &str, me: &str, wires: Wires<'_>, proofs: Proofs<'_>, now: u64, id: &str) -> Result<Option<Row>, (String, String)> {
     let Some(f) = read(data, me)?.into_iter().find(|f| f.id == id) else { return Ok(None) };
     Ok(judge_one(data, me, wires, proofs, now, f))

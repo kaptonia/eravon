@@ -88,8 +88,7 @@ impl CaseFacts {
 
     pub fn holds_seat(&self, lineage: &[String]) -> bool {
         let n = eravon_casepost::member::role_count(&self.roles).max(2).min(self.parties.len());
-        let now_of = |a: &str| self.current.iter().find(|(k, _)| k.eq_ignore_ascii_case(a)).map(|(_, v)| v.clone()).unwrap_or_else(|| a.to_string());
-        self.parties.iter().take(n).any(|p| lineage.iter().any(|k| k.eq_ignore_ascii_case(p) || k.eq_ignore_ascii_case(&now_of(p))))
+        (0..n).any(|i| lineage.iter().any(|k| eravon_orders::detail::stands_for(&self.parties, &self.current, i, k)))
     }
 
     pub fn stands_as(&self, v: &eravon_dispute::view::CaseView) -> bool {
@@ -114,9 +113,18 @@ pub struct SeatKey {
     pub read: u64,
 }
 
+static START: AtomicU64 = AtomicU64::new(0);
+
 pub fn run_start() -> u64 {
-    static START: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *START.get_or_init(stamp)
+    match START.compare_exchange(0, stamp(), Ordering::SeqCst, Ordering::SeqCst) {
+        Ok(_) => START.load(Ordering::SeqCst),
+        Err(at) => at,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn run_again() {
+    START.store(stamp(), Ordering::SeqCst);
 }
 
 pub fn stamp() -> u64 {
@@ -171,7 +179,24 @@ fn seats_value(f: &CaseFacts) -> Value {
     Value::Arr(f.seats.iter().map(|s| Value::Arr(vec![Value::s(&s.judge), Value::n(u64::from(s.state)), Value::n(s.accepted)])).collect())
 }
 
+static SHELF: Mutex<()> = Mutex::new(());
+
+fn newer(kept: u64, read: u64) -> bool {
+    kept > read && kept <= stamp()
+}
+
+fn both_halves(had: &CaseFacts, f: &CaseFacts) -> CaseFacts {
+    let mut out = if newer(had.read, f.read) { had.clone() } else { f.clone() };
+    let (at, other) = if newer(had.ev_read, f.ev_read) { (had, f) } else { (f, had) };
+    (out.block, out.ev_read, out.events) = (at.block, at.ev_read, at.events.clone());
+    out.events.extend(other.events.iter().filter(|e| e.block > at.block).cloned());
+    out
+}
+
 pub fn keep_case(data: &str, owner: &str, f: &CaseFacts) -> Result<(), Said> {
+    let _one = SHELF.lock().unwrap_or_else(|e| e.into_inner());
+    let had = load_case_of(data, owner, Some(f.chain), &f.venue).filter(|h| h.case_id.eq_ignore_ascii_case(&f.case_id));
+    let f = &had.map_or_else(|| f.clone(), |h| both_halves(&h, f));
     let fields = vec![
         ("chain".to_string(), f.chain.to_string()),
         ("venue".to_string(), f.venue.clone()),
@@ -234,6 +259,10 @@ pub fn load_case(data: &str, owner: &str, chain: Option<u64>, venue: &str) -> Op
 }
 
 pub fn keep_key(data: &str, owner: &str, k: &SeatKey) -> Result<(), Said> {
+    let _one = SHELF.lock().unwrap_or_else(|e| e.into_inner());
+    if load_key(data, owner, k.chain).is_some_and(|h| newer(h.read, k.read)) {
+        return Ok(());
+    }
     let fields = vec![("chain".to_string(), k.chain.to_string()), ("current".to_string(), k.current.clone()), ("block".to_string(), k.block.to_string()), ("read".to_string(), k.read.to_string())];
     kept(data).put(owner, Shelf::Post, &key_name(k.chain), &fields, &[])
 }
@@ -269,7 +298,7 @@ pub fn read_case(data: &str, owner: &str, chain: u64, venue: &str, case_id: Opti
             o.0
         }
     };
-    let r = eravon_dispute::view::post_read(&sw, venue, &case_id).map_err(|(n, d)| chain_unread(n, d))?.ok_or_else(|| (E_NO_CASE.to_string(), format!("no order contract at {venue} on chain {chain}")))?;
+    let r = eravon_dispute::view::post_read(&sw, venue, &case_id).map_err(|(n, d)| chain_unread(n, d))?.ok_or_else(|| (E_NO_CASE.to_string(), format!("no order contract at {venue} on chain {chain}: the case is not open yet, or this is no order; its messages, the shipping address among them, can go once the case is open")))?;
     let before = lineage(data, owner).iter().filter_map(|o| load_case_of(data, o, Some(chain), venue)).filter(|f| f.case_id.eq_ignore_ascii_case(&case_id)).max_by_key(|f| f.ev_read.max(f.block));
     let (events, block, ev_read) = if with_events {
         let (events, block) = scan_events(&w, &sw, chain, venue, before.as_ref().filter(|f| f.block > 0))?;

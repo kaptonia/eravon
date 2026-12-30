@@ -171,6 +171,7 @@ pub struct PayLink {
     pub answer: Option<Result<Out, eravon_cli::fault::Fault>>,
     pub fuel: Option<crate::house::ahead::Fuel>,
     pub resume: Option<String>,
+    pub lapsed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1528,7 +1529,7 @@ mod refused_refund {
 crate::house::merge::lands!(PayLink {
     whole: [owner, page],
     data: [ticket, opened, opened_for, key_for, paid, form, company, company_on, co_open, ask, export_why, held, checked, payout_said, import, chain, back, taken, again, held_said, paid_gen, batch, old_held, fuel],
-    page: [ship, ship_now, resume, tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for, count, count_bad, cap, answer],
+    page: [ship, ship_now, resume, lapsed, tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for, count, count_bad, cap, answer],
     keyed(|_: &PayLink| ()): [],
     nested: [],
     said: [],
@@ -2180,4 +2181,4 @@ mod batch_more_tests {
 #[cfg(test)]
 mod cap_tests;
 #[cfg(test)]
-mod ahead_tests;
+pub(crate) mod ahead_tests;

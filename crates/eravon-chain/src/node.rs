@@ -172,13 +172,16 @@ fn hear(eps: &[Endpoint]) -> Vec<String> {
     let mut asked: Vec<(String, String)> = Vec::new();
     for e in eps {
         let (row, place) = (e.url.for_transport(), e.url.place());
-        if held(&place).is_none() && passed_over(row).is_none() && !asked.iter().any(|(p, _)| *p == place) {
+        if held(&place).is_none() && crate::action::unnamed(&place).is_none() && passed_over(row).is_none() && !asked.iter().any(|(p, _)| *p == place) {
             asked.push((place, row.to_string()));
         }
     }
     let mut names_none = Vec::new();
     for (row, a) in ask_chain_ids(asked.into_iter().map(|(_, r)| r).collect()) {
         let place = crate::endpoints::place_of(&row);
+        if let Some(said) = &a {
+            crate::action::chain_asked(&place, said);
+        }
         match a.map(|a| named(&place, &a).map_err(|t| t.clone())) {
             Some(Ok(true)) | None => {}
             Some(Ok(false)) => names_none.push(place),

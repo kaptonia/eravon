@@ -35,7 +35,6 @@ pub const SKEL_LONG: f32 = 0.9;
 pub const RAIL_NOTE_CHARS: usize = 40;
 pub const PASTE_MAX_H: f32 = 96.0;
 pub const WORDS_MASK_H: f32 = 106.0;
-pub const FORM_SEG_W: f32 = 160.0;
 pub const DD_MENU_MIN_W: f32 = 160.0;
 pub const ROLE_MENU_W: f32 = 150.0;
 pub const LADDER_PCT_W: f32 = 120.0;

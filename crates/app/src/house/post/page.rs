@@ -8,14 +8,13 @@ use eravon_store::vault::Seat;
 #[derive(Default)]
 pub struct Page {
     pub instance: String,
-    pub line: String,
+    stands: std::collections::BTreeMap<String, String>,
     pub lines: Option<Result<Out, String>>,
     pub list: Option<Result<Out, String>>,
     pub inbox: Option<Result<(u64, Out), String>>,
     pub status: Option<Result<Out, String>>,
     pub said: Option<Result<Out, String>>,
-    pub picking: bool,
-    pub picked: Vec<String>,
+    pick: Option<(String, Vec<String>)>,
     pub inbox_open: bool,
     pub seen_gen: u64,
     pub inbox_gen: Option<u64>,
@@ -54,6 +53,43 @@ pub struct Waiting {
 }
 
 impl Page {
+    pub fn line_on(&self, instance: &str) -> String {
+        self.stands.get(&instance.to_ascii_lowercase()).cloned().unwrap_or_else(|| super::hidden::ALL.to_string())
+    }
+
+    pub fn stand_on(&mut self, instance: &str, line: &str) {
+        self.stands.insert(instance.to_ascii_lowercase(), line.to_string());
+    }
+
+    pub fn line_here(&self) -> String {
+        self.line_on(&self.instance)
+    }
+
+    pub fn picked_on(&self, instance: &str) -> Option<&[String]> {
+        self.pick.as_ref().filter(|(i, _)| i.eq_ignore_ascii_case(instance)).map(|(_, ids)| ids.as_slice())
+    }
+
+    pub fn pick_on(&mut self, instance: &str) {
+        self.pick = Some((instance.to_ascii_lowercase(), Vec::new()));
+    }
+
+    pub fn pick_none(&mut self) {
+        self.pick = None;
+    }
+
+    pub fn pick_turn(&mut self, instance: &str, id: &str) {
+        if self.picked_on(instance).is_none() {
+            self.pick_on(instance);
+        }
+        let Some((_, ids)) = self.pick.as_mut() else { return };
+        match ids.iter().position(|x| x == id) {
+            Some(i) => {
+                ids.remove(i);
+            }
+            None => ids.push(id.to_string()),
+        }
+    }
+
     pub fn queue(&mut self, act: crate::house::act::Act, slip: Option<crate::house::slip::Slip>) {
         if slip.is_some() || !self.queued.iter().any(|w| w.act == act) {
             self.queued.push_back(Waiting { act, slip });
@@ -172,9 +208,9 @@ pub fn took(sh: &mut crate::shell::Shell, u: &Outgoing) {
 pub fn listed(p: &Page) -> Option<Result<Out, String>> {
     let list = p.list.clone()?;
     let Ok(Out::O(mut members)) = list else { return Some(list) };
-    let here: Vec<&Pressed> = p.pressed.iter().filter(|x| x.out.instance.eq_ignore_ascii_case(&p.instance) && (p.line.is_empty() || x.out.line == p.line)).collect();
+    let here: Vec<&Pressed> = p.pressed.iter().filter(|x| x.out.instance.eq_ignore_ascii_case(&p.instance) && x.out.line == p.line_here()).collect();
     if let Some((_, Out::A(rows))) = members.iter_mut().find(|(k, _)| *k == "messages") {
-        for x in here.into_iter().filter(|_| !p.picking) {
+        for x in here.into_iter().filter(|_| p.picked_on(&p.instance).is_none()) {
             if x.id.as_ref().is_some_and(|id| rows.iter().any(|m| rows::text(m, "id") == *id)) {
                 continue;
             }
@@ -204,6 +240,8 @@ pub fn refused(sh: &mut crate::shell::Shell, e: &str) {
     sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head, next: crate::house::refusal::next(crate::lang::lang(), name).unwrap_or_default(), detail: Some(e.to_string()) });
     sh.desk.post.said = Some(Err(e.to_string()));
 }
+
+pub const UNDONE: &str = "undone";
 
 #[derive(Clone)]
 pub struct Done {
@@ -252,10 +290,13 @@ impl Ask {
         super::facts::load_case(&self.data, &self.me, Some(c.case.chain), &c.case.venue)
     }
 
-    pub fn pulled(&self) -> Option<u64> {
+    pub fn pulled(&self, of: Option<&CaseRef>) -> Option<u64> {
         if self.one_act {
             *self.pulled_once.get_or_init(|| {
-                let _ = ops::pull_all(&self.s, &self.data, self.now);
+                let _ = match of {
+                    Some(c) => ops::pull_case(&self.s, &self.data, c, self.now),
+                    None => ops::pull_all(&self.s, &self.data, self.now),
+                };
                 Some(self.now)
             })
         } else {
@@ -350,13 +391,13 @@ pub fn member_states(a: &Ask, m: &eravon_casepost::member::Members) -> Vec<(Stri
 }
 
 pub fn lines(a: &Ask, c: &CaseRef, states: bool) -> Result<Out, String> {
-    let pulled = a.pulled();
+    let pulled = a.pulled(Some(c));
     let set = ops::set_of(&a.data);
     let book = ops::book_of(&a.data, &a.me, c)?;
     let m = a.members(c);
     let mine: Vec<Line> = match &m {
         Some(m) => m.lines().into_iter().filter(|l| m.holds(l, &a.me)).collect(),
-        None => vec![Line::Group],
+        None => lines_kept(&book, &a.me),
     };
     let states = m.as_ref().filter(|_| states).map(|m| member_states(a, m)).unwrap_or_default();
     let labels = a.labels();
@@ -431,7 +472,7 @@ fn merged(list: Out, extra: Vec<(u64, Out)>) -> Out {
 
 #[allow(clippy::too_many_arguments)]
 pub fn list(a: &Ask, c: &CaseRef, line_word: &str, after: u64, count: usize, unread: bool, one: Option<&str>) -> Result<Out, String> {
-    let pulled = a.pulled();
+    let pulled = a.pulled(Some(c));
     let book = ops::book_of(&a.data, &a.me, c)?;
     let m = a.members(c);
     let f = a.facts(c);
@@ -461,22 +502,27 @@ pub fn open_order(sh: &crate::shell::Shell) -> String {
     sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).map(|o| o.instance.to_ascii_lowercase()).unwrap_or_default()
 }
 
+fn lines_kept(book: &super::keep::Book, me: &str) -> Vec<Line> {
+    let own = book.entries.iter().map(|e| e.line.clone()).find(|l| *l != Line::Group).unwrap_or_else(|| Line::Party(me.to_ascii_lowercase()));
+    vec![Line::Group, own]
+}
+
 pub fn kept(data: &str, me: &str, c: &CaseRef, line_word: &str, labels: &rows::Names) -> Result<(Out, Out), String> {
     let book = ops::book_of(data, me, c)?;
     let set = ops::set_of(data);
     let line = match line_word {
         "all" | "group" => Line::Group,
-        w => Line::of(w).unwrap_or(Line::Group),
+        _ => lines_kept(&book, me).pop().unwrap_or(Line::Group),
     };
     let pairs = super::hidden::pairs(data, me, &book);
     let sh = Shown { me, book: &book, members: None, labels, live: false, pulled_at: super::listen::pulled_at(), outbox: &[], judges: &[], pairs: &pairs };
     let stage = rows::Stage::of(super::facts::load_case(data, me, Some(c.case.chain), &c.case.venue).as_ref());
-    let lines = sh.lines(&[Line::Group], &[], set.is_some(), set.as_ref().is_some_and(|x| x.on), ops::company(data, me), stage);
+    let lines = sh.lines(&lines_kept(&book, me), &[], set.is_some(), set.as_ref().is_some_and(|x| x.on), ops::company(data, me), stage);
     Ok((lines, sh.list(&line, 0, 200, false, None)))
 }
 
 pub fn inbox(a: &Ask) -> Result<(u64, Out), String> {
-    let pulled = a.pulled();
+    let pulled = a.pulled(None);
     let books = super::keep::books(&a.data, &a.me)?;
     let labels = a.labels();
     let active: Vec<(super::keep::Book, bool)> = books.into_iter().map(|b| (b, true)).collect();
@@ -573,12 +619,13 @@ pub fn out_of(o: &ops::Out) -> Out {
 
 pub fn land(sh: &mut crate::shell::Shell, d: Done) {
     let p = &mut sh.desk.post;
-    let stale = d.step == Step::MsgList && d.instance.as_ref().is_none_or(|i| i.eq_ignore_ascii_case(&p.instance)) && d.line.as_ref().is_some_and(|l| !p.line.is_empty() && *l != p.line);
+    let stale = d.step == Step::MsgList && d.instance.as_ref().is_none_or(|i| i.eq_ignore_ascii_case(&p.instance)) && d.line.as_ref().is_some_and(|l| p.stands.get(&p.instance.to_ascii_lowercase()).is_some_and(|at| at != l));
     if let Some(i) = d.instance {
         p.instance = i;
     }
     if let Some(l) = d.line.filter(|_| !stale) {
-        p.line = l;
+        let here = p.instance.clone();
+        p.stand_on(&here, &l);
     }
     if let Some(now) = d.lines {
         let was = p.lines.take().and_then(Result::ok);
@@ -739,7 +786,7 @@ fn reread(sh: &mut crate::shell::Shell) {
     let quiet = (QUIET.to_string(), "true".to_string());
     let mut asks = Vec::new();
     if !p.instance.is_empty() {
-        let line = if p.line.is_empty() { "all".to_string() } else { p.line.clone() };
+        let line = p.line_here();
         asks.push(crate::house::act::Act { step: Step::MsgList, args: vec![("instance".into(), p.instance.clone()), ("line".into(), line), quiet.clone()] });
     }
     asks.push(crate::house::act::Act { step: Step::MsgInbox, args: vec![quiet.clone()] });
@@ -754,7 +801,7 @@ pub fn after_write(sh: &mut crate::shell::Shell) {
     if p.instance.is_empty() {
         return;
     }
-    let line = if p.line.is_empty() { "all".to_string() } else { p.line.clone() };
+    let line = p.line_here();
     let quiet = (QUIET.to_string(), "true".to_string());
     let asks = [
         crate::house::act::Act { step: Step::MsgList, args: vec![("instance".into(), p.instance.clone()), ("line".into(), line), quiet.clone()] },

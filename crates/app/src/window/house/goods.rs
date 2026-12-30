@@ -61,6 +61,7 @@ impl Win {
             Err(s) => states::err_box(ui, "goods", &t(crate::house::i18n::Key::GoodsListFailed), &t(crate::house::sync::unsynced_next(s)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
             Ok(_) => {
                 let groups = &gd.groups;
+                let behind = |g: &eravon_goods::goods::Group| !matches!(g.state, eravon_goods::goods::PieceState::FeesNew | eravon_goods::goods::PieceState::Unrevoked) && g.pieces.iter().any(|p| gd.unrenewed.iter().any(|(id, _)| *id == p.row.id));
                 let heads = [t(crate::house::i18n::Key::PlTitle), t(crate::house::i18n::Key::GoodsPrice), t(crate::house::i18n::Key::SetZkState), t(crate::house::i18n::Key::CandsJudges)];
                 let cols = [
                     table::col(&heads[0], eravon_ui::house::REST),
@@ -73,8 +74,9 @@ impl Win {
                         let g = &groups[i];
                         let r = g.lead_row();
                         let name = if r.name.trim().is_empty() { t(crate::house::i18n::Key::GoodsUnnamed) } else { r.name.clone() };
-                        let price = if r.price.is_empty() { "—".to_string() } else { format!("{} {}", r.price, token_shown(r.chain, lang, &r.token)) };
+                        let price = if r.price.is_empty() { "—".to_string() } else { crate::house::coin::typed(r.chain, lang, &r.price, &r.token) };
                         let (word, tone) = group_word(lang, g.state, g.count, g.total, g.pieces.iter().any(|p| p.state == g.state && p.row.posted_before));
+                        let (word, tone) = if behind(g) { (t(crate::house::i18n::Key::GoodsNotRenewed), eravon_ui::palette::Tone::Warn) } else { (word, tone) };
                         let names = if r.cands.is_empty() { "—".to_string() } else { r.cands.join(&t(crate::house::i18n::Key::ListJoin)) };
                         table::Row { cells: vec![table::Cell::Text({
                             let body = crate::house::seller::goods::list_line(&eravon_goods::refs::read(&r.description).body);
@@ -116,7 +118,7 @@ impl Win {
         let d = &v.draft;
         let name = if v.row.name.trim().is_empty() { t(crate::house::i18n::Key::GoodsUnnamed) } else { v.row.name.clone() };
         let lead_chain = v.row.chain;
-        let price = if d.price.is_empty() { t(crate::house::i18n::Key::SetNone) } else { format!("{} {}", d.price, token_shown(lead_chain, lang, &d.token)) };
+        let price = if d.price.is_empty() { t(crate::house::i18n::Key::SetNone) } else { crate::house::coin::typed(lead_chain, lang, &d.price, &d.token) };
         let sending: Vec<String> = self.shell.desk.sh.seller.goods.as_ref().and_then(|g| g.pass.as_ref()).map(|p| match p {
             crate::house::seller::Pass::Gas { rows, .. } => rows.iter().map(|r| r.id.clone()).collect(),
             crate::house::seller::Pass::Restock { pieces, .. } => pieces.iter().map(|(_, id)| id.clone()).collect(),
@@ -124,6 +126,12 @@ impl Win {
         let (word, tone) = group_word(lang, s.state.0, s.state.1, s.state.2, s.pieces.iter().any(|p| p.state == s.state.0 && p.view.as_ref().is_ok_and(|x| x.row.posted_before)));
         let pills = if !sending.is_empty() && s.state.0 == eravon_goods::goods::PieceState::Unsent { Vec::new() } else { vec![hero_pill(&word, tone)] };
         self.hero_keys(ui, &name, &format!("{} · {price}", t(crate::house::i18n::Key::NavGoods)), &pills);
+        let behind = self.shell.desk.sh.seller.goods.as_ref().and_then(|g| g.unrenewed.iter().find(|(id, _)| s.pieces.iter().any(|p| p.id == *id))).map(|(_, f)| f.clone());
+        if let Some(f) = behind
+            && states::banner(ui, states::Banner::Warn, &crate::house::seller::relist::not_renewed(lang, &f), |ui| key::key(ui, &t(crate::house::i18n::Key::RelistTitle), Role::Secondary, true).clicked())
+        {
+            self.step(Step::RelistOpen, &[]);
+        }
         if !v.row.draft && v.editing {
             states::banner(ui, states::Banner::Note, &t(crate::house::i18n::Key::GoodsEditingDraft), |_| ());
         }
@@ -139,6 +147,7 @@ impl Win {
         let names: Vec<(u64, String)> = eravon_vault::chains::trade_chains(&self.shell.settings).into_iter().map(|c| (c, crate::house::coin::chain_name(c, self.shell.settings.chain(c).and_then(|x| x.name.as_deref())))).collect();
         let chain_said = |c: u64| names.iter().find(|(x, _)| *x == c).map_or_else(|| crate::house::coin::chain_name(c, None), |(_, n)| n.clone());
         let mut chain_act: Option<(&'static str, u64)> = None;
+        let mut old_off: Option<String> = None;
         let posting = self.shell.key_busy(crate::task::Kind::Goods, Step::PdPost) || self.shell.key_busy(crate::task::Kind::Goods, Step::PePublishSend);
         if s.pieces.iter().any(|p| p.view.as_ref().is_ok_and(|x| !x.row.draft)) || s.pieces.len() > 1 || !s.waiting.is_empty() {
             let count = crate::house::i18n::filln(crate::house::i18n::Key::ChainsCount, &[&(s.pieces.len() + s.waiting.len()).to_string()]);
@@ -217,6 +226,16 @@ impl Win {
                             None => f.free(ui, |ui| eravon_ui::states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO)),
                         }
                     }
+                    for o in &s.old {
+                        let word = crate::house::i18n::filln(crate::house::i18n::Key::GoodsOldOnSale, &[&o.version.to_string()]);
+                        let title = if s.pieces.len() > 1 { format!("{} · {word}", chain_said(o.chain)) } else { word };
+                        let sub = format!("{} · {}", old_price(lang, o), crate::house::i18n::filln(crate::house::i18n::Key::DateRangeTo, &[&date_of(Some(o.until))]));
+                        let _ = f.line(ui, None, &title, &sub, false, false, c(C::Ink), |ui| {
+                            if key::key(ui, &t(crate::house::i18n::Key::WlKindUnlist), Role::Secondary, true).clicked() {
+                                old_off = Some(o.tid.clone());
+                            }
+                        });
+                    }
                     let fresh: Vec<&crate::house::seller::goods::ShownPiece> = s.pieces.iter().filter(|p| p.view.as_ref().is_ok_and(|x| !x.fees_new.is_empty())).collect();
                     if !fresh.is_empty() {
                         for p in &fresh {
@@ -255,6 +274,9 @@ impl Win {
                 });
                 tell_copied(ui.ctx(), copied);
             });
+        }
+        if let Some(tid) = old_off {
+            self.ask_revoke(Some(tid));
         }
         let judge_names: Vec<String> = d.cands.iter().map(|a| self.cand_label(a)).collect();
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
@@ -355,7 +377,7 @@ impl Win {
                 }
             } else if v.row.listed {
                 if f.danger(ui, &t(crate::house::i18n::Key::GoodsRevokeTitle)).clicked() {
-                    self.ask_revoke();
+                    self.ask_revoke(None);
                 }
             } else if f.act(ui, &t(crate::house::i18n::Key::GoodsList), "", key::Key::new(&t(crate::house::i18n::Key::GoodsList), Role::Secondary)).clicked() {
                 act = Some("pd-list-on");
@@ -386,7 +408,10 @@ impl Win {
                 let revoke = c == crate::house::seam::STEP_PD_REVOKE;
                 let waits = |w: &Win| revoke && w.shell.desk.sh.seller.goods.as_ref().is_some_and(|g| g.revoke_gas.is_none());
                 if waits(self) && !self.shell.key_busy(crate::task::Kind::Goods, Step::PdRevoke) {
-                    self.step(Step::PdRevoke, &[("ask", "true")]);
+                    let old = self.shell.desk.goods_old.clone();
+                    let mut asks = vec![("ask", "true")];
+                    asks.extend(old.as_deref().map(|v| ("version", v)));
+                    self.step(Step::PdRevoke, &asks);
                     if !self.shell.key_busy(crate::task::Kind::Goods, Step::PdRevoke) {
                         self.shell.desk.goods_confirm = None;
                         return;
@@ -397,12 +422,16 @@ impl Win {
                 let ready = !revoke || (gas.is_some() && !self.shell.key_busy(crate::task::Kind::Goods, Step::PdRevoke) && (unread || self.may_send()));
                 let mut asked = None;
                 let reading = self.fuel_busy();
+                let going = match self.shell.desk.goods_old.as_deref().and_then(|v| s.old.iter().find(|o| o.tid == v)) {
+                    Some(o) => format!("{name} · v{} · {}", o.version, old_price(lang, o)),
+                    None => format!("{name} · {price}"),
+                };
                 let per = gas.as_deref().map(crate::house::seller::goods::gas_by_chain);
                 let (_, go, back) = Self::sheet_with(ui.ctx(), "goods-confirm", eravon_ui::metrics::MODAL_W, |ui, keys| {
                     Self::sheet_head(ui, &title, "");
                     card::form(ui, |ui, f| {
                         if revoke {
-                            f.info(ui, &t(crate::house::i18n::Key::NavGoods), card::Show::Text(&format!("{name} · {price}")));
+                            f.info(ui, &t(crate::house::i18n::Key::NavGoods), card::Show::Text(&going));
                             f.info(ui, &t(crate::house::i18n::Key::GoodsRevokeAfter), card::Show::Text(&t(crate::house::i18n::Key::GoodsRevokeAfterSay)));
                             f.info(ui, &t(crate::house::i18n::Key::OrdersSentDeploy), card::Show::Text(&t(crate::house::i18n::Key::GoodsRevokeOpenSay)));
                         } else {
@@ -439,7 +468,7 @@ impl Win {
                     }
                 }
                 crate::house::seam::STEP_PD_QR => self.step(Step::PdQr, &[("chain", &ch)]),
-                crate::house::seam::STEP_PD_REVOKE => self.ask_revoke(),
+                crate::house::seam::STEP_PD_REVOKE => self.ask_revoke(None),
                 _ => self.step(Step::PdPost, &[("chain", &ch), ("ask", "true")]),
             }
             return;
@@ -458,7 +487,11 @@ impl Win {
             crate::house::seam::STEP_PD_DELETE => self.step(Step::PdDelete, &[]),
             crate::house::seam::STEP_PD_POST => self.step(Step::PdPost, &[]),
             crate::house::seam::STEP_PD_FEES_CONFIRM => self.step(Step::PdFeesConfirm, &[]),
-            crate::house::seam::STEP_PD_REVOKE => self.step(Step::PdRevoke, &[]),
+            crate::house::seam::STEP_PD_REVOKE => {
+                let old = self.shell.desk.goods_old.take();
+                let which: Vec<(&str, &str)> = old.as_deref().map(|v| ("version", v)).into_iter().collect();
+                self.step(Step::PdRevoke, &which);
+            }
             "pd-list-on" => self.step(Step::PdList, &[("on", "true")]),
             _ => self.step(Step::PdList, &[("on", "false")]),
         }
@@ -993,7 +1026,8 @@ impl Win {
         }
     }
 
-    fn ask_revoke(&mut self) {
+    fn ask_revoke(&mut self, old: Option<String>) {
+        self.shell.desk.goods_old = old;
         if let Some(g) = self.shell.desk.sh.seller.goods.as_mut() {
             g.revoke_gas = None;
         }
@@ -1103,6 +1137,10 @@ impl Win {
         let _ = (ctx, to);
         self.step(Step::PeAsk, &[("a", a)]);
     }
+}
+
+fn old_price(lang: crate::lang::Lang, o: &eravon_cli::deskops::relist::Old) -> String {
+    crate::house::coin::pair(o.chain, lang, &o.amount, o.decimals, &o.token).0
 }
 
 fn token_shown(chain: u64, lang: crate::lang::Lang, cell: &str) -> String {
@@ -1324,7 +1362,7 @@ fn goods_confirm(ui: &mut egui::Ui, e: &crate::house::seller::GoodsEdit, data: &
     let d = &e.draft;
     let unset = t(crate::house::i18n::Key::SetNone);
     let or_unset = |s: &str| if s.trim().is_empty() { unset.clone() } else { s.to_string() };
-    let price = if d.price.trim().is_empty() { unset.clone() } else { format!("{} {}", d.price, token_shown(e.chain, lang, &d.token)) };
+    let price = if d.price.trim().is_empty() { unset.clone() } else { crate::house::coin::typed(e.chain, lang, &d.price, &d.token) };
     let ladder: Vec<String> = d.ladder.iter().map(|l| format!("{} {}%", l.name, l.pct)).collect();
     let cands: Vec<String> = d.cands.iter().map(|a| name_of(a)).collect();
     let read = eravon_goods::refs::read(&d.description);

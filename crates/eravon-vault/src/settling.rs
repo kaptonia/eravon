@@ -106,7 +106,7 @@ mod tests {
         let saves = || disk.saves.load(std::sync::atomic::Ordering::SeqCst);
         let key = settled::Key { chain: 1, nodes: "n".into(), filter: "f-later".into() };
         let part = settled::part_of(&key);
-        let entry = |settled: u64, logs: Vec<eravon_chain::wire::W>| settled::render_entry(&key, &settled::Entry { from: 5, settled, logs, single_source: false, vouched: Vec::new() });
+        let entry = |settled: u64, logs: Vec<eravon_chain::wire::W>| settled::render_entry(&key, &settled::Entry { from: 5, settled, logs, single_source: false });
         let log = eravon_chain::wire::parse(br#"{"address":"0x00000000000000000000000000000000000000a1","blockNumber":"0x7"}"#).expect("a log");
         keep.save(&part, &entry(10, Vec::new())).expect("saved");
         assert_eq!(saves(), 1);

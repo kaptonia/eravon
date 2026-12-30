@@ -2809,6 +2809,8 @@ mod seat_landing;
 mod unsafe_confined;
 #[path = "checks_more/recovery_seals.rs"]
 mod recovery_seals;
+#[path = "checks_more/shared_key.rs"]
+mod shared_key;
 #[path = "checks_more/window_habits.rs"]
 mod window_habits;
 #[path = "checks_more/house_segments.rs"]

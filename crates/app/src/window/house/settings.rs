@@ -249,7 +249,8 @@ impl Win {
                     match &rotation {
                         None => states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO),
                         Some(Err(e)) => {
-                            states::err_box(ui, "set-rotate-err", &crate::house::refusal::line(lang, &e.name, &e.detail), &crate::house::refusal::next(lang, &e.name).unwrap_or_default(), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail));
+                            let (line, next) = crate::house::settings::nodes_short(lang, &e.name, &e.detail).unwrap_or_else(|| (crate::house::refusal::line(lang, &e.name, &e.detail), crate::house::refusal::next(lang, &e.name).unwrap_or_default()));
+                            states::err_box(ui, "set-rotate-err", &line, &next, &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail));
                             held = e.name == eravon_cli::vaultverbs::rotate::E_ROTATE_HELD && *keep;
                         }
                         Some(Ok(v)) => {
@@ -326,7 +327,10 @@ impl Win {
                             if v.backup_again {
                                 states::hint(ui, &t(crate::house::i18n::Key::IdRotateBackupAgain));
                             }
-                            if !v.left_on.is_empty() {
+                            for line in v.stay_lines(lang, &net_of) {
+                                states::hint(ui, &line);
+                            }
+                            if !v.left_on.is_empty() || (*keep && !v.stays.is_empty()) {
                                 states::hint(ui, &t(crate::house::i18n::Key::IdRotateLeftOn));
                             }
                             if !v.phrase.is_empty() {
@@ -356,11 +360,8 @@ impl Win {
                             if v.owed_other > 0 {
                                 states::hint(ui, &crate::house::i18n::filln(crate::house::i18n::Key::IdRotateOwedOther, &[&v.owed_other.to_string()]));
                             }
-                            for l in &v.stops {
-                                let net = l.chain.map(net_of);
-                                let why = crate::house::refusal::line(lang, &l.name, &l.detail);
-                                let head = [Some(eravon_orders::table::short(&l.what)), net, Some(why)].into_iter().flatten().collect::<Vec<String>>().join(" · ");
-                                states::hint_ex(ui, &head, true);
+                            for line in v.stop_lines(lang, &net_of) {
+                                states::hint_ex(ui, &line, true);
                             }
                             if !v.left.is_empty() {
                                 eravon_ui::fold::fold(ui, "set-rotate-left", &t(crate::house::i18n::Key::ToastDetail), |ui| {

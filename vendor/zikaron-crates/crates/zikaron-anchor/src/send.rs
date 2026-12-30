@@ -14,13 +14,9 @@ pub const PRIORITY_FEE: u64 = 1_000_000_000;
 pub const MAX_FEE: u64 = 3_000_000_000;
 pub const GAS_LIMIT: u64 = 200_000;
 
-pub const PLAIN_GAS_MAX: u64 = u64::MAX / 3 * 2;
+pub const GAS_MAX: u64 = u64::MAX / 3 * 2;
 
 pub fn limit_for(estimate: u64) -> u64 {
-    estimate.saturating_mul(3).div_ceil(2).min(GAS_LIMIT)
-}
-
-pub fn plain_limit_for(estimate: u64) -> u64 {
     u64::try_from((estimate as u128 * 3).div_ceil(2)).unwrap_or(u64::MAX)
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -59,22 +55,10 @@ pub fn estimate_gas<E>(
         other => return Err(NoGas::NotText(other.clone())),
     };
     let n = quantity_128(&hex).ok_or_else(|| NoGas::Unreadable(hex.clone()))?;
-    if n > GAS_LIMIT as u128 {
+    if n > GAS_MAX as u128 {
         return Err(NoGas::OverCap(n));
     }
     Ok(n as u64)
-}
-
-pub fn estimate_plain_gas<E>(
-    head: impl FnOnce() -> Result<u64, E>,
-    ask: impl FnOnce(&Value) -> Result<Value, E>,
-    call: Value,
-    is_network: impl Fn(&E) -> bool,
-) -> Result<u64, NoGas<E>> {
-    match estimate_gas(head, ask, call, is_network) {
-        Err(NoGas::OverCap(n)) if n <= PLAIN_GAS_MAX as u128 => Ok(n as u64),
-        other => other,
-    }
 }
 
 fn quantity_128(x: &str) -> Option<u128> {
@@ -117,6 +101,14 @@ impl Fees {
         Fees { max_fee, priority, gas_limit: old.gas_limit, from_chain: now.from_chain, data: now.data }
     }
 
+    pub fn higher(self, other: Fees) -> Fees {
+        Fees { max_fee: self.max_fee.max(other.max_fee), priority: self.priority.max(other.priority), ..self }
+    }
+
+    pub fn emptying(self) -> Fees {
+        Fees { data: self.data.saturating_mul(DATA_FEE_ROOM), ..self }
+    }
+
     pub fn of_raw(raw: &[u8]) -> Option<Fees> {
         let (2, list) = (*raw.first()?, rlp::decode_all(&raw[1..])?) else { return None };
         let cell = |i: usize| list.list()?.get(i)?.u64();
@@ -125,10 +117,6 @@ impl Fees {
 
     pub fn with_estimate(self, estimate: u64) -> Fees {
         Fees { gas_limit: limit_for(estimate), ..self }
-    }
-
-    pub fn with_plain_estimate(self, estimate: u64) -> Fees {
-        Fees { gas_limit: plain_limit_for(estimate), ..self }
     }
 
     pub fn with_data(self, data: u128) -> Fees {
@@ -166,6 +154,8 @@ pub fn again(old: Fees, base: Option<u64>, estimate: Option<u64>, now: Fees) -> 
         _ => Again::Same(Fees { data: now.data, ..old }),
     }
 }
+
+pub const DATA_FEE_ROOM: u128 = 2;
 
 pub const DATA_FEE_ORACLE: [u8; 20] = [0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0f];
 
@@ -1144,7 +1134,7 @@ mod fee_tests {
         assert_eq!((Fees::of_raw(&raw), value_of_raw(&raw)), (Some(old), Some(5_000_000_000_000)), "read back from the bytes");
         assert_eq!((Fees::of_raw(&[]), Fees::of_raw(b"\x02nothing")), (None, None), "bytes that do not read say nothing");
         for estimate in [1u64, 2, 3, 21_000, 30_001] {
-            assert_eq!(estimate_within(plain_limit_for(estimate)), estimate, "the estimate a limit came of");
+            assert_eq!(estimate_within(limit_for(estimate)), estimate, "the estimate a limit came of");
         }
     }
 
@@ -1155,9 +1145,9 @@ mod fee_tests {
         assert_eq!(limit_for(21_000), 31_500);
         assert_eq!(limit_for(25_001), 37_502);
         assert_eq!(limit_for(133_333), 200_000);
-        assert_eq!(limit_for(133_334), 200_000);
-        assert_eq!(limit_for(GAS_LIMIT), GAS_LIMIT);
-        assert_eq!(limit_for(u64::MAX), GAS_LIMIT);
+        assert_eq!(limit_for(133_334), 200_001);
+        assert_eq!(limit_for(GAS_LIMIT), 300_000);
+        assert_eq!(limit_for(u64::MAX), u64::MAX);
         let f = Fees::of(Some(10), Some(3)).with_estimate(30_000);
         assert_eq!((f.max_fee, f.priority, f.gas_limit), (23, 3, 45_000));
         assert_eq!(f.cap_wei(), 23 * 45_000);

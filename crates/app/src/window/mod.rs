@@ -579,6 +579,7 @@ struct Ux {
     bk_dir: String,
     bk_trouble: Option<crate::fault::Fault>,
     cli_sheet: bool,
+    cli_off: bool,
     cli_pin: crate::secret::Secret,
     cli_span: [String; 3],
     cli_never: bool,

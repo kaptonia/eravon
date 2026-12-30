@@ -47,7 +47,7 @@ impl Drop for Signer {
     }
 }
 
-fn locked() -> Why {
+pub(crate) fn locked() -> Why {
     ("E_VAULT_LOCKED".to_string(), "已锁定".to_string())
 }
 

@@ -78,20 +78,19 @@ fn a_receipt_with_a_number_outside_the_value_domain_in_a_log_is_still_unread() {
 }
 
 #[test]
-fn a_transaction_past_the_familys_anchor_gas_is_estimated_and_sent_under_this_products_ceiling() {
+fn every_send_carries_one_and_a_half_times_the_chains_own_estimate_and_none_is_refused_here_for_its_size() {
     let estimate = |hex: &str| {
         let hex = hex.to_string();
         send::estimate_gas(|| Ok::<u64, Trouble>(0x40), move |_| Ok(Value::Str(hex)), Value::Null, |_| false)
     };
-    assert_eq!(send::GAS_LIMIT, 16_777_216);
-    for (what, gas) in [("one past the family's 200,000", 200_001u64), ("opening a case", 412_345), ("a deployment", 5_400_000), ("the ceiling itself", 16_777_216)] {
-        assert_eq!(estimate(&format!("0x{gas:x}")), Ok(gas), "{what}; victim: whoever opens a case, deploys or swaps and is refused for gas");
+    for (what, gas) in [("opening a case", 412_345u64), ("a deployment", 5_400_000), ("what one transaction may take today", 16_777_216), ("a chain that prices new state higher", 16_777_217), ("and higher still", 40_000_000)] {
+        assert_eq!(estimate(&format!("0x{gas:x}")), Ok(gas), "{what}; victim: whoever opens a case, deploys or swaps and is refused for a number written down once");
     }
-    assert_eq!(estimate("0x1000001"), Err(NoGas::OverCap(16_777_217)));
     assert_eq!(estimate(&format!("0x{:x}", u64::MAX)), Err(NoGas::OverCap(u128::from(u64::MAX))));
-    assert_eq!((send::limit_for(412_345), send::limit_for(11_184_810), send::limit_for(11_184_811), send::limit_for(u64::MAX)), (618_518, 16_777_215, 16_777_216, 16_777_216));
+    assert_eq!((send::limit_for(412_345), send::limit_for(11_184_810), send::limit_for(40_000_000), send::limit_for(u64::MAX)), (618_518, 16_777_215, 60_000_000, u64::MAX));
+    assert_eq!((send::limit_for(11_184_811), send::limit_for(16_777_216)), (16_777_216, 16_777_216), "victim: a seller opening with a guild of three hundred, whose transaction the chain would take and whose margin alone is past what it takes");
     for fees in [send::fees_of(Some(100), Some(5)), send::fees_of(None, None)] {
-        assert_eq!(fees.gas_limit, 16_777_216);
+        assert_eq!(fees.gas_limit, 16_777_216, "a place to put the estimate's limit");
     }
     assert_eq!(send::Fees { gas_limit: 0, ..send::fees_of(Some(100), Some(5)) }, send::Fees { gas_limit: 0, ..send::Fees::of(Some(100), Some(5)) }, "only the gas of the two differs");
 }

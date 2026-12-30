@@ -304,6 +304,21 @@ fn an_order_whose_instance_has_no_code_yet_is_shown_from_its_row_with_the_deploy
     assert!(landed.out.member("pending").is_none(), "{}", landed.text);
 }
 
+#[test]
+fn an_order_whose_case_was_opened_is_refused_as_expired_before_anything_is_sent_and_pointed_to_advance() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, instance, _) = pasted("opened-expire");
+    let s = stub(&instance);
+    on_stub(&h, "seller", &s);
+    s.deployed.store(true, Ordering::SeqCst);
+    for send in ["false", "true"] {
+        let r = run(&h, "seller-expire", &["--id", "o1", "--send", send]);
+        assert_eq!((r.code != 0, r.get("downToken").as_str()), (true, "E_OPEN_OPENED"), "victim: a seller's agent told it can collect and refused by the contract when it does: {}", r.text);
+        assert!(r.text.contains("seller-advance"), "{}", r.text);
+    }
+    assert_eq!(s.sent(), 0);
+}
+
 fn scan(h: &Home, seat: &str, instance: &str, case: &str, verbs: &[(&str, Vec<&str>)]) -> Vec<(String, Ran)> {
     verbs
         .iter()

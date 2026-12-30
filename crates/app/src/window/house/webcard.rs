@@ -196,7 +196,7 @@ impl Win {
             Self::sheet_keys(keys, &t(Key::DoorAskDecline), Some((&t(Key::CsOk), Role::Commit, x.ready)));
         });
         if go {
-            self.step(Step::DoorApprove, &[]);
+            self.door_approve();
         } else if back {
             self.step(Step::DoorDecline, &[]);
         }
@@ -216,7 +216,7 @@ impl Win {
             Self::sheet_keys(keys, &t(Key::CfBack), Some((&t(Key::LgAskOk), Role::Primary, true)));
         });
         if go {
-            self.step(Step::DoorApprove, &[]);
+            self.door_approve();
         } else if back {
             self.step(Step::DoorDecline, &[]);
         }

@@ -166,7 +166,7 @@ class Draft {
         back = now
         if (now == null) return
         text = unsent
-        hide = hidden
+        if (hidden || (file == null && hide != true)) hide = hidden
     }
 
     fun hiding(line: String): Boolean = line == "all" && hide == true

@@ -392,6 +392,12 @@ mod hit_tests {
         assert_eq!(crate::house::buyer_orders::hit_act(&mut desk, "settle").map(|a| a.step), Some(Step::BoSheet));
         desk.bo_sheet = Some("settle");
         desk.bo_input = " 50 ".into();
+        let mut row = crate::house::shown::bo::tests::row(eravon_orders::status::Word::AwaitConfirm, 1);
+        row.offers.until = Some(9);
+        let open = crate::house::buyer_orders::Open { instance: row.row.instance.clone(), ..Default::default() };
+        let mut known = crate::house::desk::Desk::default();
+        known.sh.buyer_orders = Some(crate::house::buyer_orders::BOrders { rows: Some(Ok(vec![row])), open: Some(open), ..Default::default() });
+        assert_eq!(crate::house::buyer_orders::hit_act(&mut known, "settle").map(|a| a.step), Some(Step::BoOffersScan), "victim: a buyer whose app knows of the offer and asks them to paste a link");
         let a = crate::house::buyer_orders::hit_act(&mut desk, "settle").expect("sent");
         assert_eq!((a.step, a.arg("v")), (Step::BoOffer, Ok("50".to_string())));
         assert_eq!(crate::house::buyer_orders::hit_act(&mut desk, "export").map(|a| a.step), Some(Step::BoExport));

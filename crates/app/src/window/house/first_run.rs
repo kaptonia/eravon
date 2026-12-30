@@ -13,18 +13,31 @@ pub(in crate::window) fn choice_row(ui: &mut egui::Ui, f: &mut card::Form, salt:
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::window) enum Pick {
+    Kept,
     Main,
     Custom,
     Test,
 }
 
 impl Win {
+    fn wiz_kept(&self) -> Option<String> {
+        let own = eravon_vault::onboard::table_here(&self.shell.desk.data, &self.shell.desk.addr);
+        let table = match own {
+            Some(t) => Some(t).filter(|t| ![false, true].iter().any(|test| eravon_vault::chains::is_factory_set(t, *test)) && t.chains.iter().all(|c| eravon_literals::constants::network_of(c.chain_id).is_some())),
+            None => eravon_vault::onboard::table_to_keep(&self.shell.desk.data, &self.shell.desk.addr),
+        }?;
+        let names: Vec<String> = table.chains.iter().map(|c| crate::house::coin::chain_name(c.chain_id, c.name.as_deref())).collect();
+        Some(crate::fill!(Key::ChainKeep; names.join(&crate::house::i18n::t(Key::ListJoin))))
+    }
+
     fn wiz_held(&self) -> Pick {
         let s = &self.shell.settings;
         if self.shell.home.is_none() {
             return Pick::Main;
         }
-        if s.test_mode() {
+        if self.wiz_kept().is_some() {
+            Pick::Kept
+        } else if crate::house::first::test_held(&self.shell) {
             Pick::Test
         } else if eravon_literals::constants::network_of(crate::house::coin::home(s)).is_some() {
             Pick::Main
@@ -88,14 +101,23 @@ impl Win {
             return;
         }
         let pick = self.wiz_pick();
-        let rows = [t(Key::ChainFactoryPick).to_string(), t(Key::SetTokensCustom).to_string()];
-        let at = usize::from(pick == Pick::Custom);
+        let kept = self.wiz_kept();
+        let skip = usize::from(kept.is_some());
+        let rows: Vec<String> = kept.into_iter().chain([t(Key::ChainFactoryPick).to_string(), t(Key::SetTokensCustom).to_string()]).collect();
+        let at = match pick {
+            Pick::Kept => 0,
+            Pick::Custom => skip + 1,
+            _ => skip,
+        };
         let sub = if pick == Pick::Test { t(Key::ChainSepoliaFull) } else { "" };
         match self.chain_pick(ui, &rows, at, pick == Pick::Test, sub) {
+            Some(super::super::chainpages::PickHit::Row(i)) if i < skip => {
+                (self.shell.desk.wiz_test, self.shell.desk.wiz_custom, self.shell.desk.wiz_chain) = (false, false, None);
+            }
             Some(super::super::chainpages::PickHit::Row(i)) => {
                 self.shell.desk.wiz_test = false;
-                self.shell.desk.wiz_custom = i == 1;
-                if i == 0 {
+                self.shell.desk.wiz_custom = i == skip + 1;
+                if i == skip {
                     self.shell.desk.wiz_chain = Some(eravon_vault::chains::Ground::Factory);
                 }
             }
@@ -114,6 +136,7 @@ impl Win {
     fn wiz_network_go(&mut self) {
         let landed = match self.wiz_pick() {
             Pick::Custom => return self.wiz_custom_open(),
+            Pick::Kept => self.stepped(Step::Network, &[("keep", "on")]),
             Pick::Test => self.stepped(Step::Network, &[("test", "on")]),
             Pick::Main => self.stepped(Step::Network, &[]),
         };
@@ -198,7 +221,7 @@ impl Win {
 
     fn wiz_landed(&self) -> bool {
         let shown = self.wiz_pick();
-        shown == self.wiz_held() && !(shown == Pick::Custom && self.shell.desk.wiz_custom)
+        shown == self.wiz_held() && eravon_vault::onboard::table_to_keep(&self.shell.desk.data, &self.shell.desk.addr).is_none() && !(shown == Pick::Custom && self.shell.desk.wiz_custom)
     }
 
     pub(in crate::window) fn own_wiz_readable(&self, o: crate::own::OwnStep) -> bool {
@@ -290,5 +313,120 @@ impl Win {
 
     pub(super) fn first_busy(&self) -> bool {
         self.shell.house_in_flight(crate::task::Kind::First)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::house::action::Action;
+    use crate::house::i18n::{t, Key};
+    use crate::window::house::windrive::WinDrive;
+    use eravon_store::vault::Seat;
+    use eravon_vault::onboard;
+
+    const PIN: &str = "48261537";
+    const PHRASE: &str = "test test test test test test test test test test test junk";
+    const NODE: &str = "http://127.0.0.1:1";
+    const NOW: u64 = 1_700_000_000;
+
+    fn alone(name: &str) -> bool {
+        let flag = "ERAVON_FIRST_RUN_LIVE";
+        if std::env::var(flag).is_ok() {
+            return true;
+        }
+        let home = std::env::temp_dir().join(format!("eravon-first-run-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&home).expect("the machine folder");
+        let me = std::env::current_exe().expect("this test binary");
+        let out = std::process::Command::new(me).args([format!("window::house::first_run::tests::{name}"), format!("--{}", "exact"), "--test-threads=1".to_string()]).env(flag, "1").env(eravon_os::HOME_VAR, &home).output().expect("the child runs");
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        false
+    }
+
+    #[test]
+    fn a_buyer_seat_first_opened_in_a_home_with_its_own_node_keeps_that_node_on_both_seats() {
+        if !alone("a_buyer_seat_first_opened_in_a_home_with_its_own_node_keeps_that_node_on_both_seats") {
+            return;
+        }
+        let data = std::path::PathBuf::from(std::env::var(eravon_os::HOME_VAR).expect("the machine folder")).join("data").display().to_string();
+        std::fs::create_dir_all(&data).expect("the data root");
+        eravon_vault::records::bind(&data).expect("the data root is bound");
+        let _ = eravon_vault::keybox::set_light_kdf(None);
+        onboard::land(&data, onboard::Mode::First, Seat::Seller, "main", false, onboard::Source::Words(PHRASE), PIN, None, None, NOW).expect("an identity made on the command line");
+        let mut open = eravon_vault::session::Session::locked(&data);
+        open.unlock(PIN).expect("unlocked");
+        let seller = eravon_vault::accounts::who(&data, Seat::Seller).expect("the seller's key");
+        let (row, _) = eravon_vault::records::seat_of(&seller).expect("its row");
+        let buyer = row.address(eravon_vault::roles::Role::Grantee).expect("the buyer's key").hex();
+        eravon_vault::store::change_home(&data, &seller, |s| {
+            eravon_vault::chains::only(s, eravon_seal::ground::Chain { nodes: vec![NODE.into()], log_indexes: Vec::new(), ..eravon_vault::chains::factory(&eravon_literals::constants::default_network()) });
+        })
+        .expect("its own node");
+        let run = crate::house::drive::Run { data: &data, lang: crate::house::i18n::Lang::Zh, budget_ms: 3_000, now: NOW, door_tallied: Default::default(), registries: Vec::new(), home: String::new(), passcode: Some(PIN.into()) };
+        let sh = crate::house::drive::booted(&run).expect("the home opens unlocked");
+        let mut d = WinDrive::start(sh, None).expect("the window");
+        let to = eravon_literals::json::read(br#"{"seat":"buyer"}"#).expect("the step");
+        d.step(Action::WinPage, &to).expect("the buyer seat");
+        let kept = crate::fill!(Key::ChainKeep; crate::house::coin::chain_name(1, None));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !d.texts().contains(&kept) && std::time::Instant::now() < end {
+            d.frames(1);
+        }
+        assert!(d.texts().contains(&kept) && d.texts().contains(&t(Key::ChainFactoryPick)), "the network step offers what is set already first: {}", d.texts());
+        assert!(d.press(&t(Key::WizardNext)), "its key: {}", d.texts());
+        d.frames(10);
+        assert!(!d.texts().contains(&kept), "the step is done with one press: {}", d.texts());
+        for a in [seller, buyer] {
+            let h = eravon_vault::store::written_settings(&data, &a).expect("read").expect("the seat's settings");
+            assert_eq!(h.chains.iter().map(|c| (c.chain_id, c.nodes.clone(), c.log_indexes.clone())).collect::<Vec<_>>(), vec![(1, vec![NODE.to_string()], Vec::<String>::new())], "victim: a seller on a node of their own, whose shop no longer reads once the buyer seat is opened: {a}");
+        }
+    }
+
+    #[test]
+    fn halfway_through_a_key_change_the_sheet_shows_the_words_of_the_seat_it_is_opened_in() {
+        if !alone("halfway_through_a_key_change_the_sheet_shows_the_words_of_the_seat_it_is_opened_in") {
+            return;
+        }
+        let data = std::path::PathBuf::from(std::env::var(eravon_os::HOME_VAR).expect("the machine folder")).join("data").display().to_string();
+        std::fs::create_dir_all(&data).expect("the data root");
+        eravon_vault::records::bind(&data).expect("the data root is bound");
+        let _ = eravon_vault::keybox::set_light_kdf(None);
+        let seller = onboard::land(&data, onboard::Mode::First, Seat::Seller, "main", false, onboard::Source::Words(PHRASE), PIN, None, None, NOW).expect("an identity").address;
+        let mut open = eravon_vault::session::Session::locked(&data);
+        open.unlock(PIN).expect("unlocked");
+        let (_, fresh) = eravon_vault::accounts::next_words(&open, &seller).expect("new words made ready");
+        let fresh = fresh.expect("a row of words gets new words");
+        let (row, _) = eravon_vault::records::seat_of(&seller).expect("its row");
+        eravon_vault::register::change(|reg| eravon_vault::identity::take_office(reg, &row.id, eravon_vault::roles::Role::Author)).expect("the seller's seat only");
+        let run = crate::house::drive::Run { data: &data, lang: crate::house::i18n::Lang::Zh, budget_ms: 3_000, now: NOW, door_tallied: Default::default(), registries: Vec::new(), home: String::new(), passcode: Some(PIN.into()) };
+        let mut d = WinDrive::start(crate::house::drive::booted(&run).expect("the home opens unlocked"), None).expect("the window");
+        d.size = eravon_ui::egui::vec2(1180.0, 1100.0);
+        d.show_words(PIN);
+        let drawn = d.texts();
+        let there = |words: &str| words.split(' ').all(|w| drawn.lines().any(|l| l.trim() == w));
+        assert!(there(&fresh) && !there(PHRASE), "victim: a seller who opens the seller's words and finds the buyer's beside them: {drawn}");
+        assert!(drawn.contains(crate::lang::t(crate::lang::Key::IdNotBacked)), "and the page says the new words are not written down yet: {drawn}");
+    }
+
+    #[test]
+    fn a_read_of_the_chain_that_failed_is_said_in_the_language_the_window_is_in() {
+        if !alone("a_read_of_the_chain_that_failed_is_said_in_the_language_the_window_is_in") {
+            return;
+        }
+        let data = std::path::PathBuf::from(std::env::var(eravon_os::HOME_VAR).expect("the machine folder")).join("data").display().to_string();
+        std::fs::create_dir_all(&data).expect("the data root");
+        eravon_vault::records::bind(&data).expect("the data root is bound");
+        let _ = eravon_vault::keybox::set_light_kdf(None);
+        eravon_vault::lang::speak(eravon_vault::lang::Tongue::En);
+        onboard::land(&data, onboard::Mode::First, Seat::Seller, "main", false, onboard::Source::Words(PHRASE), PIN, None, None, NOW).expect("an identity");
+        let run = crate::house::drive::Run { data: &data, lang: crate::house::i18n::Lang::En, budget_ms: 3_000, now: NOW, door_tallied: Default::default(), registries: Vec::new(), home: String::new(), passcode: Some(PIN.into()) };
+        let mut d = WinDrive::start(crate::house::drive::booted(&run).expect("the home opens unlocked"), None).expect("the window");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while d.shell_mut().desk.sh.toasts.is_empty() && std::time::Instant::now() < until {
+            d.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let said = d.shell_mut().desk.sh.toasts.first().map(|x| format!("{} | {}", x.head, x.next)).expect("no node answers here: it is said");
+        assert!(!said.is_empty() && !said.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "victim: one who reads English and is told in Chinese that the chain was not read: {said}");
     }
 }

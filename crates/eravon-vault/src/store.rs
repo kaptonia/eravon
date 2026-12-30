@@ -126,6 +126,10 @@ pub fn open_write(data: &str, writer: &str, now: u64) -> R<Store> {
     Ok(Store { data: data.to_string(), writer: writer.to_string(), writable: true })
 }
 
+pub fn pen(data: &str, writer: &str, now: u64) -> R<()> {
+    open_write(data, writer, now).map(drop)
+}
+
 fn sweep_put_leftovers(data: &str) -> R<()> {
     static SWEPT: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
     if !SWEPT.lock().unwrap_or_else(|e| e.into_inner()).insert(data.to_string()) {
@@ -686,6 +690,9 @@ pub fn written_settings(data: &str, addr: &str) -> R<Option<crate::settings::Set
 
 pub fn filled(mut s: crate::settings::Settings) -> crate::settings::Settings {
     crate::chains::fill_test_set(&mut s);
+    s.chains.iter_mut().for_each(|c| {
+        let _ = crate::own::seed_nodes(c);
+    });
     s
 }
 

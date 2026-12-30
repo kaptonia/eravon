@@ -40,7 +40,7 @@ pub fn cards(w: &Wire<'_>, data: &str, me: &str, t: &Result<Table, Why>, now: u6
             return Cards { active, income, month, former: 0 };
         }
     };
-    let active = rows.iter().filter(|r| !table::done(r)).count() as u64;
+    let active = table::counts(rows).0 as u64;
     let former = rows.iter().filter(|r| r.on_former() && !table::done(r)).count() as u64;
     Cards { active: Ok(active), income: income(w, data, me, rows, &month), month, former }
 }

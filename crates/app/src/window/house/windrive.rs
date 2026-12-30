@@ -18,6 +18,8 @@ pub struct WinDrive {
     #[cfg(test)]
     spots: Vec<(String, egui::Rect)>,
     #[cfg(test)]
+    switches: Vec<(egui::Rect, bool)>,
+    #[cfg(test)]
     next: Vec<egui::Event>,
 }
 
@@ -48,7 +50,7 @@ impl WinDrive {
         let _ = eravon_ui::skin::dress(&ctx);
         let mut w = fresh_win(shell, Typed::default(), ux);
         w.faults_told = usize::MAX;
-        let mut d = WinDrive { size: egui::vec2(eravon_ui::house::WINDOW_W, eravon_ui::house::WINDOW_H), ctx, w, t: 0.0, vault_frames: 0, gate_busy_filled: 0, #[cfg(test)] drawn: String::new(), #[cfg(test)] spots: Vec::new(), #[cfg(test)] next: Vec::new() };
+        let mut d = WinDrive { size: egui::vec2(eravon_ui::house::WINDOW_W, eravon_ui::house::WINDOW_H), ctx, w, t: 0.0, vault_frames: 0, gate_busy_filled: 0, #[cfg(test)] drawn: String::new(), #[cfg(test)] spots: Vec::new(), #[cfg(test)] switches: Vec::new(), #[cfg(test)] next: Vec::new() };
         d.frame();
         if let Some(p) = passcode.filter(|_| !d.w.shell.unlocked()) {
             let now = d.t;
@@ -104,12 +106,23 @@ impl WinDrive {
             _out.shapes.iter().for_each(|c| into(&c.shape, &mut words));
             self.drawn = words.iter().map(|(w, _): &(String, egui::Rect)| w.as_str()).collect::<Vec<_>>().join("\n");
             self.spots = words;
+            fn tracks(s: &egui::Shape, out: &mut Vec<(egui::Rect, bool)>) {
+                use eravon_ui::palette::{c, C};
+                let near = |a: egui::Color32, b: egui::Color32| a.to_array().iter().zip(b.to_array()).map(|(x, y)| x.abs_diff(y) as u32).sum::<u32>();
+                match s {
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| tracks(s, out)),
+                    egui::Shape::Rect(r) if (r.rect.size() - egui::vec2(eravon_ui::tokens::SWITCH_W, eravon_ui::tokens::SWITCH_H)).length() < 0.5 => out.push((r.rect, near(r.fill, c(C::Accent)) < near(r.fill, c(C::TonePress)))),
+                    _ => {}
+                }
+            }
+            self.switches.clear();
+            _out.shapes.iter().for_each(|c| tracks(&c.shape, &mut self.switches));
         }
     }
 
     #[cfg(test)]
     pub(crate) fn past_the_guide(&mut self) {
-        self.w.ux.wizard_asked = true;
+        (self.w.ux.wizard_asked, self.w.ux.wizard) = (true, None);
         let d = &mut self.w.shell.desk;
         (d.wizard_due, d.wizard_up, d.ready.seat, d.ready.chained) = (false, None, true, true);
     }
@@ -120,6 +133,57 @@ impl WinDrive {
         let (place, now) = (self.w.keys_place(), self.t);
         self.w.go(place, now);
         self.frame();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn show_words(&mut self, pin: &str) {
+        self.to_keys();
+        self.w.ux.id_modal = Some(super::super::IdModal::Words);
+        let now = self.t;
+        let _ = self.w.act(Fam::RevealWords { pin: crate::secret::Secret::of(pin) }, now);
+        self.vault_settle();
+        self.frames(40);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn to_command_line(&mut self) {
+        self.past_the_guide();
+        let now = self.t;
+        self.w.go(crate::nav::Place::Settings(crate::nav::Section::Cli), now);
+        self.frames(40);
+    }
+
+    #[cfg(test)]
+    fn switch_of(&self, word: &str) -> Option<(egui::Rect, bool)> {
+        self.spots.iter().filter(|(w, _)| w == word).find_map(|(_, r)| self.switches.iter().find(|(s, _)| (s.center().y - r.center().y).abs() < 12.0 && s.min.x > r.max.x)).copied()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn switch_drawn_on(&self, word: &str) -> Option<bool> {
+        self.switch_of(word).map(|(_, on)| on)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn turn_switch(&mut self, word: &str) -> bool {
+        let Some((at, _)) = self.switch_of(word) else { return false };
+        self.press_at(at.center());
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn press_switch(&mut self, word: &str) -> bool {
+        let Some(row) = self.spots.iter().rev().find(|(w, _)| w == word).map(|(_, r)| *r) else { return false };
+        let stands = |d: &WinDrive| (d.w.shell.cli_alone_now() == crate::shell::CliAloneNow::Off, d.w.ux.cli_off);
+        let was = stands(self);
+        let mut x = self.size.x;
+        while x > row.max.x {
+            self.press_at(egui::pos2(x, row.center().y));
+            if stands(self) != was {
+                return true;
+            }
+            x -= 16.0;
+        }
+        false
     }
 
     #[cfg(test)]

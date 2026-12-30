@@ -142,6 +142,19 @@ pub fn decode_receipt_field(text: &str) -> R<Vec<u8>> {
     k3::transport::decode_receipt(text.trim().as_bytes()).map(|(b, _)| b).map_err(Fault::from)
 }
 
+pub fn receipt_chain(data: &str, who: &str, text: &str, listing: Option<&str>) -> Option<u64> {
+    if let Some(p) = listing {
+        return k3::listing::listing(&home::read_bounded(p).ok()?).ok().map(|l| l.chain_id);
+    }
+    let file = home::read_bounded(text).ok();
+    let held = file.as_ref().and_then(|b| String::from_utf8(b.clone()).ok()).unwrap_or_else(|| text.to_string());
+    let held = crate::deskops::web::pasted(&held).ok()?;
+    let one = if crate::deskops::batch::is_batch(&held) { crate::deskops::batch::singles(&held).ok()?.into_iter().next()? } else { held };
+    let bytes = decode_receipt_field(&one).ok().or(file)?;
+    let hash = eravon_watch::paste::terms_hash_of(&bytes).ok()?;
+    eravon_watch::paste::archived(data, who, &hash).ok()?.map(|(l, ..)| l.chain_id)
+}
+
 pub(super) fn receipt_paste(c: &Ctx, f: &Flags) -> R<Out> {
     let docs = match (f.opt("--listing"), f.opt("--terms")) {
         (Some(l), Some(t)) => Some((home::read_bounded(&l)?, home::read_bounded(&t)?)),
@@ -198,7 +211,7 @@ pub(super) fn receipt_paste(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(pasted_rows(&o, chain, None, false)))
 }
 
-pub fn pasted_rows(o: &eravon_watch::order::Order, chain: u64, sent: Option<&str>, opens: bool) -> Vec<(&'static str, Out)> {
+pub fn pasted_rows(o: &eravon_watch::order::Order, chain: u64, sent: Option<(&str, &str)>, opens: bool) -> Vec<(&'static str, Out)> {
     let mut rows = vec![
         ("budget", Out::S(o.instance.clone())),
         ("buyerKey", Out::S(o.buyer_key.clone())),
@@ -212,8 +225,9 @@ pub fn pasted_rows(o: &eravon_watch::order::Order, chain: u64, sent: Option<&str
         ("state", Out::S(o.state.word().to_string())),
         ("verdict", Out::S(o.verdict.clone())),
     ];
-    if let Some(tx) = sent {
+    if let Some((what, tx)) = sent {
         rows.push(("sent", Out::S(tx.to_string())));
+        rows.push(("sentFor", Out::S(if what == eravon_watch::send::SENT_EXPIRE { "return" } else { "open" }.to_string())));
     }
     rows.sort_by(|a, b| a.0.cmp(b.0));
     rows

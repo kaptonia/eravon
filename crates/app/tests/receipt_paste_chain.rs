@@ -2,7 +2,7 @@ mod common;
 
 use std::cell::RefCell;
 
-use common::{Home, PIN};
+use common::{Home, PHRASE, PIN};
 use eravon_galeed as k1;
 use k1::Value;
 
@@ -58,7 +58,10 @@ fn block(h: &Home, chain_id: u64) -> String {
 
 #[test]
 fn a_receipt_pasted_from_the_archive_is_read_on_its_listings_chain() {
-    let h = Home::new("paste-chain");
+    let mut h = Home::bare("paste-chain");
+    let made = h.run(&["seller-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
+    assert_eq!(made.code, 0, "{} {}", made.text, made.err);
+    h.address = made.get("address");
     let terms = h.root.join("terms.md").display().to_string();
     let listing = h.root.join("listing.json").display().to_string();
     let b = block(&h, SEPOLIA);
@@ -91,4 +94,12 @@ fn a_receipt_pasted_from_the_archive_is_read_on_its_listings_chain() {
     app::keybox::unlock(PIN).expect("the vault opens in this process");
     let got = eravon_watch::paste::paste_receipt(h.data_s(), "t", 1_758_412_800, &h.address, &receipt, Some("x"), &wire_on);
     assert_eq!(asked.into_inner(), vec![SEPOLIA], "victim: a seller on two chains whose later-part receipt on the second chain is checked on the first chain: {:?}", got.err());
+    let carried = eravon_link::transport::encode_receipt(&receipt);
+    assert_eq!(eravon_cli::seller::receipt_chain(h.data_s(), &h.address, &carried, None), Some(SEPOLIA));
+    eravon_store::writer::let_go(h.data_s());
+    let given = common::node();
+    given.set(common::Scene { chain: Some(SEPOLIA), logs: Some("[]".into()), ..common::Scene::default() });
+    let r = h.run(&["seller-receipt-paste", "--data", h.data_s(), "--now", NOW, "--writer", "t", "--passcode", PIN, "--address", &h.address, "--receipt", &carried, "--endpoint", &given.url], |_| {});
+    let asked = given.asked("eth_call");
+    assert!(asked > 0, "victim: a seller whose own node is down, who names another for the receipt and is answered by the one that is down: {} {}", r.text, r.err);
 }

@@ -19,7 +19,8 @@ pub const E_AHEAD_MOVED: &str = "E_AHEAD_MOVED";
 pub const E_AHEAD_EXPIRED: &str = "E_AHEAD_EXPIRED";
 pub const E_AHEAD_STOPPED: &str = "E_AHEAD_STOPPED";
 
-pub const NAMES: [&str; 4] = [E_AHEAD_SMALL, E_AHEAD_MOVED, E_AHEAD_EXPIRED, E_AHEAD_STOPPED];
+pub const E_AHEAD_LEFT: &str = "E_AHEAD_LEFT";
+pub const NAMES: [&str; 5] = [E_AHEAD_SMALL, E_AHEAD_MOVED, E_AHEAD_EXPIRED, E_AHEAD_STOPPED, E_AHEAD_LEFT];
 
 pub const LATER_GAS: u64 = 800_000;
 pub const TIMES: u64 = 2;
@@ -270,7 +271,7 @@ pub fn turn(look: &mut dyn FnMut() -> CR<Option<fl::Row>>, again: &mut dyn FnMut
 
 pub fn turn_on(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Session, me: &str, id: &str, now: u64, still: &dyn Fn() -> bool) -> CR<Option<Got>> {
     let flags = no_flags()?;
-    let mut look = || fl::judge_id(k.data, me, wires, &fl::ask_circle, now, id).map_err(|(n, d)| p9(&n, d));
+    let mut look = || fl::look_id(k.data, me, wires, &fl::ask_circle, now, id).map_err(|(n, d)| p9(&n, d));
     let mut again = |row: &fl::Row| gl::next_out(k, wires, s, me, me, row, &flags, now, still).map(|_| ());
     let got = turn(&mut look, &mut again, still)?;
     if matches!(got, Some(Got::Expired | Got::Refused(_))) {

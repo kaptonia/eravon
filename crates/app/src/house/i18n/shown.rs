@@ -124,6 +124,11 @@ const EVENTS: &[(&str, Key)] = &[
     ("", Key::OrdersEvOther),
 ];
 
+#[cfg(test)]
+pub(crate) fn event_word(lang: Lang, name: &str) -> String {
+    super::get(lang, EVENTS.iter().find(|(n, _)| *n == name).map(|(_, k)| *k).expect("an event of the record")).0
+}
+
 const LOCAL_ACTS: &[(&str, Key)] = &[("部署", Key::HomeActDeploy), ("已过期,退回买家", Key::HomeActExpire)];
 
 fn enum_key(text: &str) -> Option<Key> {

@@ -113,28 +113,18 @@ fn index_log() -> String {
     format!(r#"{{"address":"0x{}","blockHash":"0x{}","blockNumber":"0x10","data":"0x","logIndex":"0x0","topics":["0x{}"],"transactionHash":"{TX}","transactionIndex":"0x0"}}"#, "11".repeat(20), "cd".repeat(32), "ef".repeat(32))
 }
 
-fn receipt(holds: bool) -> String {
-    let logs = if holds { index_log() } else { String::new() };
-    format!(r#"{{"blockHash":"0x{}","blockNumber":"0x10","logs":[{logs}],"status":"0x1","transactionHash":"{TX}","transactionIndex":"0x0"}}"#, "cd".repeat(32))
-}
-
-fn publics(a: &Node, b: &Node, idx: &Node, (in_a, in_b): (Option<bool>, Option<bool>)) {
-    let sealed = format!(r#""hash":"0x{}","transactions":["{TX}"],"#, "cd".repeat(32));
-    let at = |r: Option<bool>| Scene { receipt: r.map(receipt), block: Some(sealed.clone()), logs: Some(format!("[{}]", index_log())), ..on(31_337) };
-    a.set(at(in_a));
-    b.set(at(in_b));
-    idx.set(Scene { logs: Some(format!("[{}]", index_log())), ..on(31_337) });
-}
-
 fn receipts_asked(n: &Node) -> usize {
     n.asked("eth_getTransactionReceipt")
 }
 
 #[test]
-fn a_log_the_index_gives_counts_on_each_public_node_whose_receipt_holds_it() {
-    let h = Home::new("log-index-vouched");
+fn a_log_the_index_gives_is_used_as_given_and_no_public_node_is_asked_its_receipt() {
+    let h = Home::new("log-index-as-given");
     let (a, b, idx) = (node(), node(), node());
-    publics(&a, &b, &idx, (Some(true), Some(true)));
+    let with_log = || Scene { logs: Some(format!("[{}]", index_log())), ..on(31_337) };
+    for n in [&a, &b, &idx] {
+        n.set(with_log());
+    }
     let file = h.root.join("asks.jsonl");
     let args: Vec<String> = ["buyer-list", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--chain", "31337", "--passcode", PIN, "--endpoint", &a.url, "--endpoint", &b.url, "--log-index", &idx.url].iter().map(|s| s.to_string()).collect();
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -142,66 +132,15 @@ fn a_log_the_index_gives_counts_on_each_public_node_whose_receipt_holds_it() {
         c.env(eravon::asks::VAR, &file);
     });
     assert_eq!(r.code, 0, "{} {}", r.text, r.err);
-    assert_eq!(r.get("agreement"), "agreed", "victim: one whose script re-reads every reading not agreed, though both public nodes hold the log the index gave: {}", r.text);
-    assert!(receipts_asked(&a) >= 1 && receipts_asked(&b) >= 1, "each public node is asked for the receipt of the log's transaction");
+    assert_eq!(r.get("agreement"), "agreed", "victim: one whose script re-reads every reading not agreed: {}", r.text);
+    assert_eq!((receipts_asked(&a), receipts_asked(&b)), (0, 0), "victim: a buyer whose list asks a receipt for every log of the contract: {}", r.text);
     assert_eq!((logs_asked(&a), logs_asked(&b)), (0, 0), "the public nodes are asked no logs");
     let all = std::fs::read_to_string(&file).unwrap_or_default();
     let rows: Vec<eravon::json::Value> = all.lines().filter_map(|l| eravon::json::parse(l.as_bytes()).ok()).collect();
     let cell = |r: &eravon::json::Value, k: &str| r.member(k).and_then(eravon::json::Value::as_str).unwrap_or_default().to_string();
-    let digest = |n: &Node| eravon::asks::node_digest(&format!("{}/", n.url));
+    let index = eravon::asks::node_digest(&format!("{}/", idx.url));
     let logs: Vec<&eravon::json::Value> = rows.iter().filter(|r| cell(r, "method") == "eth_getLogs").collect();
-    assert!(!logs.is_empty() && logs.iter().all(|r| cell(r, "lane") == "index" && cell(r, "node") == digest(&idx)), "victim: a campaign telling the log index's questions from the public nodes' by the lane: {all}");
-    let asks_receipt = |r: &eravon::json::Value| cell(r, "method") == "eth_getTransactionReceipt" || r.member("methods").and_then(eravon::json::Value::as_arr).is_some_and(|ms| ms.iter().any(|x| x.as_str() == Some("eth_getTransactionReceipt")));
-    let vouched: Vec<&eravon::json::Value> = rows.iter().filter(|r| asks_receipt(r)).collect();
-    assert!(!vouched.is_empty(), "{all}");
-    for v in vouched {
-        assert!(cell(v, "lane") == "node" && [digest(&a), digest(&b)].contains(&cell(v, "node")), "a receipt asked of a public node goes by the node lane: {all}");
-    }
-}
-
-fn instance_read(a: &Node, b: &Node, idx: &Node) -> eravon_chain::read::Reading {
-    let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
-    let table = eravon_chain::endpoints::Table::new(31_337, vec![a.url.clone(), b.url.clone()]).expect("a table").with_indexes(eravon_chain::table::Indexes { nodes: vec![(31_337, idx.url.clone())], seeded: Vec::new() });
-    let _action = eravon_chain::action::open(None);
-    eravon_chain::read::logs_asked(&t, &table, &eravon_chain::read::LogAsk::instance(&format!("0x{}", "11".repeat(20)), eravon_chain::read::Deployed::Known, 0, eravon_chain::seam::Upto::Latest)).expect("the read stands").1
-}
-
-#[test]
-fn a_public_node_whose_receipt_lacks_the_log_reads_the_range_itself_only_on_a_read_with_a_contract_address() {
-    let h = Home::new("log-index-one-lacks");
-    let (a, b, idx) = (node(), node(), node());
-    for lacks in [Some(false), None] {
-        publics(&a, &b, &idx, (Some(true), lacks));
-        let r = list(&h, "31337", &[&a, &b], Some(&idx));
-        assert_eq!((addressless_logs_asked(&a), addressless_logs_asked(&b)), (0, 0), "a read by event alone is not asked of a public node, even the one whose receipt lacks the log; victim: one whose order list goes to the public nodes in wide reads where a log index serves the chain: {}", r.text);
-    }
-    publics(&a, &b, &idx, (Some(true), Some(false)));
-    let before = logs_asked(&b);
-    let reading = instance_read(&a, &b, &idx);
-    assert!(logs_asked(&b) > before, "victim: one shown a log as checked by a public node that does not hold it: on a read with a contract address that node reads the logs itself");
-    let left: Vec<String> = reading.left.iter().map(|(n, w)| format!("{} {w}", n.said())).collect();
-    assert!(left.iter().any(|l| l.contains(&TX[2..]) || l.contains(TX)), "victim: a script reading which node could not vouch for a log: the reading names the transaction: {left:?}");
-}
-
-#[test]
-fn when_no_public_node_holds_the_log_the_index_gave_a_read_by_event_alone_is_refused_and_one_with_an_address_is_read_by_each_node() {
-    let h = Home::new("log-index-none-hold");
-    let (a, b, idx) = (node(), node(), node());
-    publics(&a, &b, &idx, (Some(false), None));
-    let r = list(&h, "31337", &[&a, &b], Some(&idx));
-    assert_eq!((r.code, r.get("downToken")), (4, "E_CHAIN_LOG_INDEX".to_string()), "{} {}", r.text, r.err);
-    assert!(r.text.contains("LOG_NOT_IN_RECEIPT"), "named as the log index whose logs did not hold: {}", r.text);
-    assert_eq!((addressless_logs_asked(&a), addressless_logs_asked(&b)), (0, 0), "no public node is asked the logs by event alone");
-    publics(&a, &b, &idx, (Some(false), Some(false)));
-    let reading = instance_read(&a, &b, &idx);
-    assert!(logs_asked(&a) >= 1 && logs_asked(&b) >= 1, "victim: one whose read of an order instance stops because the log index gave a log no node holds: each node reads the logs itself");
-    assert!(matches!(reading.agreement, eravon_chain::read::Agreement::Agreed), "the two nodes' own reads are compared");
-    publics(&a, &b, &idx, (Some(true), None));
-    let before = (logs_asked(&a), logs_asked(&b));
-    let reading = instance_read(&a, &b, &idx);
-    assert_eq!((logs_asked(&a), logs_asked(&b)), before, "a node with no receipt of it is no evidence against the log index: no node reads the range itself");
-    let left: Vec<String> = reading.left.iter().map(|(n, w)| format!("{} {w}", n.said())).collect();
-    assert!(matches!(reading.agreement, eravon_chain::read::Agreement::Single) && left.iter().any(|l| l.contains("not-kept ") && l.contains(TX)), "victim: a buyer who cannot choose a judge for one node that keeps no old receipts: one node's word, and the other is named: {left:?}");
+    assert!(!logs.is_empty() && logs.iter().all(|r| cell(r, "lane") == "index" && cell(r, "node") == index), "victim: a campaign telling the log index's questions from the public nodes' by the lane: {all}");
 }
 
 #[test]

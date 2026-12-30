@@ -443,6 +443,18 @@ impl Mine {
         }
     }
 
+    pub fn since_at(&self, formers: &[String], url: &str) -> u64 {
+        formers.iter().map(|f| self.mark_of(&told_key(f, url))).chain([self.mark_of(url)]).min().unwrap_or(self.since)
+    }
+
+    fn answered_for(&mut self, formers: &[String], urls: &[String], now: u64) {
+        self.answered(urls, now);
+        for f in formers {
+            let keyed: Vec<String> = urls.iter().map(|u| told_key(f, u)).collect();
+            self.answered(&keyed, now);
+        }
+    }
+
     pub fn told_at(&self, owner: &str, url: &str) -> Option<u64> {
         let k = told_key(owner, url);
         self.published.iter().find(|(r, _)| *r == k).map(|(_, t)| *t)
@@ -483,6 +495,36 @@ fn change_mine(st: &dyn Store, owner: &str, f: impl FnOnce(&mut Mine)) -> Result
     let mut m = mine_of(st, owner);
     f(&mut m);
     save_mine(st, owner, &m)
+}
+
+pub struct Ring {
+    pub now: Me,
+    formers: Vec<Me>,
+}
+
+impl Ring {
+    pub fn of(h: &dyn Host, owner: &str) -> Result<Ring, Said> {
+        let now = Me::of(h, owner)?;
+        let formers = h.formers(owner).iter().filter(|k| !k.eq_ignore_ascii_case(owner)).filter_map(|k| Me::of(h, k).ok().map(|m| Me { address: k.to_ascii_lowercase(), comm: m.comm, key: m.key })).collect();
+        Ok(Ring { now, formers })
+    }
+
+    pub fn comms(&self) -> Vec<[u8; 32]> {
+        std::iter::once(&self.now).chain(&self.formers).map(|m| m.comm).collect()
+    }
+
+    fn formers(&self) -> Vec<String> {
+        self.formers.iter().map(|m| m.address.clone()).collect()
+    }
+
+    fn holds(&self, key: &str) -> bool {
+        std::iter::once(&self.now).chain(&self.formers).any(|m| *key == hexs::lower(&m.key))
+    }
+}
+
+pub fn since(h: &dyn Host, owner: &str, url: &str) -> u64 {
+    let formers = Ring::of(h, owner).map(|r| r.formers()).unwrap_or_default();
+    mine_of(h, owner).since_at(&formers, url)
 }
 
 pub fn directory() -> Vec<String> {
@@ -960,12 +1002,16 @@ pub fn send(h: &dyn Host, owner: &str, c: &CaseRef, line_word: &str, text: &str,
     }
 }
 
-
 pub fn resume(h: &dyn Host, owner: &str, fan: &dyn Fan) -> usize {
+    resume_of(h, owner, None, fan)
+}
+
+
+fn resume_of(h: &dyn Host, owner: &str, only: Option<&Case>, fan: &dyn Fan) -> usize {
     let Ok(all) = books(h, owner) else { return 0 };
     let mut n = 0;
     for b in all {
-        let Some(case) = b.case.clone() else { continue };
+        let Some(case) = b.case.clone().filter(|c| only.is_none_or(|o| o == c)) else { continue };
         let c = CaseRef { case, title: b.title.clone(), seat: b.seat.clone() };
         let ids: Vec<String> = b.entries.iter().filter(|e| e.mine && b.sending(&e.letter.id_hex())).map(|e| e.letter.id_hex()).filter(|id| !b.waits(id)).collect();
         for id in ids {
@@ -986,6 +1032,10 @@ pub fn told_anywhere(h: &dyn Host, owner: &str, set: &Set) -> bool {
 }
 
 pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String, bool)> {
+    publish_told(h, owner, set, force).into_iter().map(|(u, why)| (u, why.is_none())).collect()
+}
+
+pub fn publish_told(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String, Option<Said>)> {
     let now = h.now();
     let targets = book::targets(&directory(), &set.inbox);
     let self_rec = mine_of(h, owner);
@@ -996,13 +1046,16 @@ pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String
     let Ok(m) = Me::of(h, owner) else { return Vec::new() };
     let Ok(evs) = book::statements(h, owner, &m, set.on, &set.inbox, &set.files, now) else { return Vec::new() };
     let mut sess = Session::directory(&due, now);
-    let mut out: Vec<(String, bool)> = due.iter().map(|u| (u.clone(), true)).collect();
+    let mut out: Vec<(String, Option<Said>)> = due.iter().map(|u| (u.clone(), None)).collect();
     for e in &evs {
         for (url, r) in sess.publish_all(e, Some(&m.comm)) {
-            if !matches!(r, Ok(crate::relay::Put::Taken))
-                && let Some(x) = out.iter_mut().find(|(u, _)| *u == url)
-            {
-                x.1 = false;
+            let why = match r {
+                Ok(crate::relay::Put::Taken) => continue,
+                Ok(crate::relay::Put::Refused(why)) => (crate::refuse::RELAY_REFUSED.to_string(), why),
+                Err(e) => said(e),
+            };
+            if let Some(x) = out.iter_mut().find(|(u, _)| *u == url) {
+                x.1.get_or_insert(why);
             }
         }
     }
@@ -1011,8 +1064,8 @@ pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String
         if set.on && self_rec.since == 0 {
             self_rec.since = self_rec.published.iter().map(|(_, t)| *t).min().unwrap_or(now);
         }
-        for (u, ok) in &out {
-            if *ok {
+        for (u, why) in &out {
+            if why.is_none() {
                 self_rec.told(owner, u, now);
             }
         }
@@ -1020,16 +1073,16 @@ pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String
     out
 }
 
-pub fn publish_every(h: &dyn Host, set: &Set, force: bool) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = Vec::new();
+pub fn publish_every(h: &dyn Host, set: &Set, force: bool) -> Vec<(String, Option<Said>)> {
+    let mut out: Vec<(String, Option<Said>)> = Vec::new();
     let mut owners: Vec<String> = h.locals().into_iter().map(|(o, _)| o).collect();
     owners.sort();
     owners.dedup();
     for owner in owners {
-        for (u, ok) in publish(h, &owner, set, force) {
+        for (u, why) in publish_told(h, &owner, set, force) {
             match out.iter_mut().find(|(x, _)| *x == u) {
-                Some(x) => x.1 &= ok,
-                None => out.push((u, ok)),
+                Some(x) => x.1 = x.1.take().or(why),
+                None => out.push((u, why)),
             }
         }
     }
@@ -1044,18 +1097,26 @@ pub struct Pulled {
 }
 
 pub fn pull_all(h: &dyn Host, ob: Option<&dyn Outbox>) -> Result<Pulled, Said> {
+    pull_of(h, ob, None)
+}
+
+pub fn pull_case(h: &dyn Host, ob: Option<&dyn Outbox>, case: &Case) -> Result<Pulled, Said> {
+    pull_of(h, ob, Some(case))
+}
+
+fn pull_of(h: &dyn Host, ob: Option<&dyn Outbox>, only: Option<&Case>) -> Result<Pulled, Said> {
     let mut total = Pulled { kept: 0, reached: 0, down: Vec::new(), closing: false };
     let Some(set) = h.set() else { return Ok(total) };
     for (owner, seat) in h.locals() {
         if !set.on || crate::halt::on() {
             break;
         }
-        let Ok(me) = Me::of(h, &owner) else { continue };
+        let Ok(ring) = Ring::of(h, &owner) else { continue };
         let _ = publish(h, &owner, &set, false);
-        let p = pull_one(h, &owner, &seat, &me, &set)?;
-        resume(h, &owner, &InTurn);
+        let p = pull_one(h, &owner, &seat, &ring, &set, only)?;
+        resume_of(h, &owner, only, &InTurn);
         if let Some(ob) = ob {
-            crate::outbox::tick_all(h, ob, &owner, &set);
+            crate::outbox::tick_of(h, ob, &owner, &set, only);
         }
         total.kept += p.kept;
         total.reached = total.reached.max(p.reached);
@@ -1068,21 +1129,23 @@ pub fn pull_all(h: &dyn Host, ob: Option<&dyn Outbox>) -> Result<Pulled, Said> {
     Ok(total)
 }
 
-pub fn pull_one(h: &dyn Host, owner: &str, seat: &str, me: &Me, set: &Set) -> Result<Pulled, Said> {
+fn pull_one(h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, only: Option<&Case>) -> Result<Pulled, Said> {
     let now = h.now();
     let relays = book::targets(&directory(), &set.inbox);
     let marks = mine_of(h, owner);
-    let got = book::pull(&[me.comm], &relays, &|u| marks.mark_of(u), now);
+    let formers = ring.formers();
+    let got = book::pull(&ring.comms(), &relays, &|u| marks.since_at(&formers, u), now);
     let arrived = h.stamp();
-    let kept = take(h, owner, seat, me, set, got.wraps.iter().cloned().map(|w| (w, arrived)).collect())?;
-    change_mine(h, owner, |m| m.answered(&got.answered, now))?;
+    let kept = take(h, owner, seat, ring, set, got.wraps.iter().cloned().map(|w| (w, arrived)).collect(), only)?;
+    change_mine(h, owner, |m| m.answered_for(&formers, &got.answered, now))?;
     Ok(Pulled { kept, reached: got.reached, down: got.down.iter().map(|(u, r)| format!("{u} · {}", r.name)).collect(), closing: got.closing })
 }
 
 pub fn caught_up(h: &dyn Host, url: &str) {
     let now = h.now();
     for (owner, _) in h.locals() {
-        let _ = change_mine(h, &owner, |m| m.answered(&[url.to_string()], now));
+        let formers = Ring::of(h, &owner).map(|r| r.formers()).unwrap_or_default();
+        let _ = change_mine(h, &owner, |m| m.answered_for(&formers, &[url.to_string()], now));
     }
 }
 
@@ -1091,12 +1154,12 @@ pub fn take_pushed(h: &dyn Host, wraps: Vec<Event>) -> Result<usize, Said> {
     let arrived = h.stamp();
     let mut kept = 0;
     for (owner, seat) in h.locals() {
-        let Ok(me) = Me::of(h, &owner) else { continue };
-        let mine: Vec<(Event, u64)> = wraps.iter().filter(|w| w.tag("p").iter().any(|t| t.get(1).is_some_and(|k| *k == hexs::lower(&me.key)))).cloned().map(|w| (w, arrived)).collect();
+        let Ok(ring) = Ring::of(h, &owner) else { continue };
+        let mine: Vec<(Event, u64)> = wraps.iter().filter(|w| w.tag("p").iter().any(|t| t.get(1).is_some_and(|k| ring.holds(k)))).cloned().map(|w| (w, arrived)).collect();
         if mine.is_empty() {
             continue;
         }
-        kept += take(h, &owner, &seat, &me, &set, mine)?;
+        kept += take(h, &owner, &seat, &ring, &set, mine, None)?;
     }
     Ok(kept)
 }
@@ -1105,11 +1168,11 @@ pub fn rejudge(h: &dyn Host) -> usize {
     let Some(set) = h.set() else { return 0 };
     let mut kept = 0;
     for (owner, seat) in h.locals() {
-        let Ok(me) = Me::of(h, &owner) else { continue };
         if mine_of(h, &owner).wait.is_empty() {
             continue;
         }
-        kept += take(h, &owner, &seat, &me, &set, Vec::new()).unwrap_or(0);
+        let Ok(ring) = Ring::of(h, &owner) else { continue };
+        kept += take(h, &owner, &seat, &ring, &set, Vec::new(), None).unwrap_or(0);
     }
     kept
 }
@@ -1121,20 +1184,23 @@ struct Opened {
     arrived: u64,
 }
 
-pub fn take(h: &dyn Host, owner: &str, seat: &str, me: &Me, set: &Set, wraps: Vec<(Event, u64)>) -> Result<usize, Said> {
+fn take(h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, wraps: Vec<(Event, u64)>, only: Option<&Case>) -> Result<usize, Said> {
     let now = h.now();
+    let comms = ring.comms();
     let Mine { wait: waited, seen, .. } = mine_of(h, owner);
     let taken: Vec<[u8; 32]> = waited.iter().map(|(w, _)| w.id).collect();
     let mut all = wraps;
     all.extend(waited);
     let mut opened: Vec<Opened> = Vec::new();
     let mut dropped: Vec<String> = Vec::new();
+    let mut waits: Vec<(Event, u64)> = Vec::new();
     for (w, arrived) in all {
         let wid = w.id_hex();
         if seen.contains(&wid) || opened.iter().any(|o| o.wrap.id == w.id) {
             continue;
         }
-        match book::unwrap(&w, &[me.comm]) {
+        match book::unwrap(&w, &comms) {
+            Unwrapped::Letter { letter, .. } if only.is_some_and(|c| *c != letter.case) => waits.push((w, arrived)),
             Unwrapped::Letter { opened: o, letter, .. } => opened.push(Opened { wrap: w, keys: o.keys, letter: *letter, arrived }),
             Unwrapped::Drop("keys") => {}
             Unwrapped::Drop(_) => dropped.push(wid),
@@ -1157,7 +1223,6 @@ pub fn take(h: &dyn Host, owner: &str, seat: &str, me: &Me, set: &Set, wraps: Ve
     };
     let mut kept = 0;
     let mut replies: Vec<(CaseRef, Line, Type)> = Vec::new();
-    let mut waits: Vec<(Event, u64)> = Vec::new();
     {
         let _g = guard();
         for o in opened {
@@ -1235,7 +1300,7 @@ pub fn take(h: &dyn Host, owner: &str, seat: &str, me: &Me, set: &Set, wraps: Ve
         save_mine(h, owner, &m)?;
     }
     for (c, line, kind) in replies {
-        let _ = simple(h, owner, me, set, &c, &line, kind, None);
+        let _ = simple(h, owner, &ring.now, set, &c, &line, kind, None);
     }
     Ok(kept)
 }
@@ -1476,8 +1541,13 @@ pub fn station(list: &mut Vec<String>, url: &str, add: bool, relay: bool) -> Res
 }
 
 pub fn bindings_of(pubkeys: &[[u8; 32]], now: u64) -> Vec<Event> {
+    bindings_asked(pubkeys, now).0
+}
+
+pub fn bindings_asked(pubkeys: &[[u8; 32]], now: u64) -> (Vec<Event>, bool) {
     let mut dir = Session::directory(&directory(), now);
     let mut out = Vec::new();
+    let mut answered = true;
     let mut seen: Vec<[u8; 32]> = Vec::new();
     for k in pubkeys {
         if seen.contains(k) {
@@ -1485,13 +1555,14 @@ pub fn bindings_of(pubkeys: &[[u8; 32]], now: u64) -> Vec<Event> {
         }
         seen.push(*k);
         let f = crate::relay::filter(&[crate::KIND_BINDING], &[hexs::lower(k)], &[], None);
-        let (evs, _) = dir.query_all(&f, &[]);
+        let (evs, n) = dir.query_all(&f, &[]);
+        answered &= n > 0;
         if let Some(b) = evs.into_iter().filter(|e| crate::key::read(e).is_some()).max_by_key(|e| e.created_at) {
             out.push(b);
         }
     }
     dir.close();
-    out
+    (out, answered)
 }
 
 pub fn live_filter(keys: &[[u8; 32]], since: u64) -> Value {

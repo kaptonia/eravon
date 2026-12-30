@@ -82,6 +82,7 @@ impl eravon_goods::goods::Sender for GoodsSend<'_> {
         let Some(k) = self.key.get() else {
             return Err(("E_VAULT_LOCKED".into(), crate::house::i18n::t(crate::house::i18n::Key::OrdersLockedFirst)));
         };
+        pen(self.data)?;
         let d = eravon_cli::send::deliver_key(&|| Ok(k), &named_tx(self.data, self.addr, &eravon_cli::send::Opts::default(), call, None), self.w, eravon_cli::send::Sender { data: self.data, who: self.addr }, call, "0").map_err(|e| (e.name().to_string(), e.detail()))?;
         self.last = Some(d.tx_hash.clone());
         kept_tx(self.data, self.addr, self.w, call, &d.tx_hash, None);
@@ -101,6 +102,10 @@ pub(crate) fn named_tx(data: &str, addr: &str, o: &eravon_cli::send::Opts, call:
 pub(crate) fn kept_tx(data: &str, addr: &str, w: &eravon_cli::shared::Wire, call: &eravon_standard::call::Call, tx: &str, tag: Option<eravon_wallet::tx::Tag>) {
     let Some(tag) = tag.or_else(|| eravon_wallet::tx::tag_of(call)) else { return };
     let _ = eravon_wallet::tx::keep(&eravon_wallet::tx::Keep { data, writer: crate::house::seam::WRITER, owner: addr }, w, addr, call, tx, &tag);
+}
+
+pub(crate) fn pen(data: &str) -> Result<(), eravon_watch::Why> {
+    eravon_watch::send::pen(data, crate::house::seam::WRITER, crate::house::desk::wall_now())
 }
 
 struct ShellPost<'a> {
@@ -140,8 +145,21 @@ impl Post for ShellPost<'_> {
     }
 }
 
+thread_local! {
+    static BEGAN: std::cell::RefCell<Option<(Orders, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn began(from: Option<Orders>, read: bool) {
+    BEGAN.with(|b| *b.borrow_mut() = from.map(|o| (o, read)));
+}
+
+pub(crate) fn began_from() -> Option<Orders> {
+    BEGAN.with(|b| b.borrow_mut().take()).map(|(o, _)| o)
+}
+
 pub(crate) fn shown_now(o: &Orders) {
-    crate::task::land_part(crate::task::Done::House(Box::new(crate::house::landed::Landed::Orders(Box::new(crate::house::merge::Pass::new(None, o.clone(), false))))));
+    let (from, read) = BEGAN.with(|b| b.borrow_mut().as_mut().map(|(was, read)| (std::mem::replace(was, o.clone()), *read))).unzip();
+    crate::task::land_part(crate::task::Done::House(Box::new(crate::house::landed::Landed::Orders(Box::new(crate::house::merge::Pass::new(from, o.clone(), read.unwrap_or(false)))))));
 }
 
 pub(crate) fn draw_round(data: &str, addr: &str, now: u64, key: &Key, cur: &Orders) -> Option<Said> {
@@ -257,6 +275,7 @@ impl ShellPost<'_> {
     fn send(&mut self, call: &eravon_standard::call::Call, o: &eravon_cli::send::Opts, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
         let (k, moved) = (self.key, self.moved);
         self.sent = None;
+        pen(self.data)?;
         let mut landed = None;
         if let Some(m) = moved {
             m();
@@ -445,9 +464,10 @@ impl DeliverModal {
 #[derive(Clone, Debug, Default)]
 pub struct Orders {
     pub company: bool,
-    pub paste: String,
+    pub paste: PasteBox,
     pub pending_ask: Option<crate::house::action::Action>,
     pub advance_ask: bool,
+    pub open_ask: bool,
     pub order: Option<Order>,
     pub scan: Option<Result<String, Said>>,
     pub said: Option<Said>,
@@ -461,7 +481,6 @@ pub struct Orders {
     pub search: Search,
     pub sel: Option<String>,
     pub sel_chain: Option<u64>,
-    pub paste_open: bool,
     pub export_dir: String,
     pub ticket: crate::house::Ticket,
     pub open: Open,
@@ -473,7 +492,7 @@ pub struct Orders {
 pub struct Pasted {
     pub order: Order,
     pub chain: u64,
-    pub sent: Option<String>,
+    pub sent: Option<(&'static str, String)>,
     pub opens: bool,
 }
 
@@ -483,6 +502,7 @@ pub struct PasteAsk {
     pub docs: Option<(String, String)>,
     pub id: Option<String>,
     pub opts: eravon_cli::send::Opts,
+    pub shown: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -520,6 +540,12 @@ pub struct Open {
     pub co_err: Option<Said>,
     pub ask: Option<crate::house::ask::TimeAsk>,
     pub export_why: Option<Said>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PasteBox {
+    pub text: String,
+    pub open: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -719,11 +745,38 @@ mod seller_routes {
 crate::house::merge::lands!(Orders {
     whole: [me],
     data: [company, scan, copied, table, unscanned, follow, foreign, export_dir, ticket],
-    page: [paste, pending_ask, advance_ask, done_tab, search, sel, sel_chain, paste_open],
+    page: [pending_ask, advance_ask, open_ask, done_tab, search, sel, sel_chain],
     keyed(|m: &Orders| m.sel.clone()): [order],
-    nested: [open],
+    nested: [open, paste],
     said: [said, pasted, pasted_all],
 });
+
+impl crate::house::merge::Lands for PasteBox {
+    fn land(live: &mut Self, from: &Self, got: Self, read: bool) {
+        if read || live.text != from.text {
+            return;
+        }
+        if got.open != from.open && live.open == from.open {
+            live.open = got.open;
+        }
+        live.text = got.text;
+    }
+
+    fn fresh(live: &mut Self, got: Self, read: bool) {
+        if !read {
+            *live = got;
+        }
+    }
+}
+
+impl Open {
+    pub fn posted_offers(&self) -> &[eravon_cli::deskops::settle::Sent] {
+        match self.detail.as_ref().and_then(|d| d.offers.as_ref()) {
+            Some(Ok(list)) => list,
+            _ => &[],
+        }
+    }
+}
 
 impl crate::house::merge::Lands for Open {
     fn land(live: &mut Self, from: &Self, got: Self, read: bool) {

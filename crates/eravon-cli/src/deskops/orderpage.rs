@@ -109,6 +109,7 @@ pub struct Detail {
     pub advance: Option<Result<eravon_dispute::refund::Settling, Said>>,
     pub auto: Option<eravon_goods::goods::auto::Plan>,
     pub party_now: Option<String>,
+    pub offers: Option<Result<Vec<super::settle::Sent>, Said>>,
 }
 
 pub fn read_detail(data: &str, addr: &str, w: &eravon_watch::Wire<'_>, r: &Row) -> (Detail, Option<Said>) {
@@ -129,10 +130,14 @@ pub fn read_detail(data: &str, addr: &str, w: &eravon_watch::Wire<'_>, r: &Row) 
         let c = ctx.clone();
         move || eravon_orders::detail::record(&c.0.wire(), &c.3, c.4.as_ref(), eravon_orders::detail::signed_since(&c.1, &c.2, &c.3, c.4.as_ref())).map_err(|(n, d)| Said::bad(&n, d))
     };
-    let (delivery, ((dispute, refused), record)) = if eravon_chain::recall::current().is_none() {
-        eravon_chain::read::both(delivery, move || eravon_chain::read::both(dispute, record))
+    let offers = {
+        let c = ctx.clone();
+        move || super::settle::sent_of(&c.0.wire(), &c.3)
+    };
+    let ((delivery, offers), ((dispute, refused), record)) = if eravon_chain::recall::current().is_none() {
+        eravon_chain::read::both(move || eravon_chain::read::both(delivery, offers), move || eravon_chain::read::both(dispute, record))
     } else {
-        (delivery(), (dispute(), record()))
+        ((delivery(), offers()), (dispute(), record()))
     };
     let detail = Detail {
         overview: eravon_orders::detail::overview(data, addr, r, o.as_ref()),
@@ -144,6 +149,7 @@ pub fn read_detail(data: &str, addr: &str, w: &eravon_watch::Wire<'_>, r: &Row) 
         advance: None,
         auto: o.as_ref().and_then(|o| eravon_goods::goods::auto::plan(data, addr, &o.id).ok().flatten()),
         party_now: None,
+        offers,
     };
     (detail, refused)
 }
@@ -225,6 +231,7 @@ pub fn detail_out(d: &Detail, r: &Row, order: Option<&eravon_watch::order::Order
             ]),
         ),
     ];
+    det.push(("settleOffers", super::settle::sent_out(d.offers.as_ref())));
     if let Some(h) = &dl.hand_over {
         det.push((
             "handOver",

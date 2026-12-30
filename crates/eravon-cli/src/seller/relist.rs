@@ -13,11 +13,15 @@ impl rl::Chains for CliChains<'_> {
     }
 
     fn send(&self, _chain: u64, w: &shared::Wire, call: &a1::call::Call) -> Result<String, (String, String)> {
+        self.c.pen().map_err(|e| (e.name().to_string(), e.detail()))?;
         crate::send::deliver(self.c, self.f, w, self.who, call, "0").map_err(|e| (e.name().to_string(), e.detail()))?.outcome()
     }
 
     fn ready(&self) -> Result<(), (String, String)> {
-        Ok(())
+        if !crate::send::asked(self.f) {
+            return Ok(());
+        }
+        self.c.pen().map_err(|e| (e.name().to_string(), e.detail()))
     }
 }
 
@@ -60,7 +64,7 @@ pub(super) fn old_out(o: &rl::Old) -> Out {
 }
 
 pub(super) fn old_rows(c: &Ctx, who: &str, id: &str) -> Vec<(&'static str, Out)> {
-    match rl::old_on_sale(&c.data, who, Some(id), c.now) {
+    match rl::old_on_sale(&c.data, who, Some(&[id]), c.now) {
         Ok(v) if !v.is_empty() => vec![("oldOnSale", Out::A(v.iter().map(old_out).collect()))],
         _ => Vec::new(),
     }

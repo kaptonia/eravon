@@ -518,7 +518,7 @@ pub fn lower_names() -> Vec<&'static str> {
     v
 }
 
-pub const DOWN: [&str; 606] = [
+pub const DOWN: [&str; 609] = [
     "E_A1_PAST_CONTRACT",
     "E_A1_PAST_LISTING",
     "E_A1_READ",
@@ -547,6 +547,7 @@ pub const DOWN: [&str; 606] = [
     "E_ACT_STANDARD_LOGIC",
     "E_ACT_STANDARD_NO_CODE",
     "E_AHEAD_EXPIRED",
+    "E_AHEAD_LEFT",
     "E_AHEAD_MOVED",
     "E_AHEAD_SMALL",
     "E_AHEAD_STOPPED",
@@ -908,6 +909,7 @@ pub const DOWN: [&str; 606] = [
     "E_MSG_TRANSCRIPT_CHANGED",
     "E_MSG_TRANSCRIPT_MEMBER",
     "E_MSG_TRANSCRIPT_SIGNED",
+    "E_MSG_TRANSCRIPT_UNBOUND",
     "E_MSG_UNSENT",
     "E_NAME_NOT_A_TARGET",
     "E_NAME_NOT_IN_LEDGER",
@@ -1056,6 +1058,7 @@ pub const DOWN: [&str; 606] = [
     "E_SEGMENT_HASH",
     "E_SEGMENT_INLINE",
     "E_SEND_BUSY",
+    "E_SEND_IN_THE_WAY",
     "E_SEND_STOPPED",
     "E_SEQ",
     "E_SHIPTO_COUNTRY",

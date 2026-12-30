@@ -194,6 +194,7 @@ pub fn commit(
     post: &mut dyn Post,
 ) -> Result<String, Why> {
     crate::mark::mark(crate::mark::FEATURE);
+    eravon_watch::send::pen(data, writer, now)?;
     a1::chain::code_matches(w.t, w.table, &o.instance, w.logic, a1::chain::CaseOf::Text(&o.case_id)).map_err(a1w)?;
     let call = a1::call::Action::Commit {
         case_id: case_of(o)?,

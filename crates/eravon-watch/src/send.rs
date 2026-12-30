@@ -100,6 +100,10 @@ pub fn gap_says(g: &eravon_chain::nonce::Gap) -> String {
     format!("这个账户在这条链上下一个序号是 {},这一笔的序号是 {};中间的序号空着,这一笔上不了块。这个账户在这条链上再发任何一笔即补上", g.next, g.nonce)
 }
 
+pub fn pen(data: &str, writer: &str, now: u64) -> Result<(), Why> {
+    eravon_vault::store::pen(data, writer, now).map_err(|e| (e.name().to_string(), e.detail()))
+}
+
 pub fn after_send(tx: String, local: Result<(), Why>) -> Result<String, Why> {
     match local {
         Ok(()) => Ok(tx),
@@ -121,6 +125,7 @@ fn held(o: &mut Order, n: &str, what: &str, p: &dyn Post) {
 
 pub const SEND_REFUSED: &str = "E_SEND_REFUSED";
 pub const SEND_BUSY: &str = "E_SEND_BUSY";
+pub const SEND_IN_THE_WAY: &str = "E_SEND_IN_THE_WAY";
 
 pub fn none_holds(name: &str) -> bool {
     name == SEND_REFUSED || name == SEND_BUSY
@@ -249,6 +254,9 @@ pub fn draw_round(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, po
     }
     Ok(out)
 }
+
+pub const SENT_INIT: &str = "init";
+pub const SENT_EXPIRE: &str = "expire";
 
 pub struct Ticked {
     pub order: Order,
@@ -443,11 +451,11 @@ fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Orde
             match what {
                 PENDING_EXPIRE => {
                     o.expire_tx = tx.clone();
-                    sent = Some(("expire", tx));
+                    sent = Some((SENT_EXPIRE, tx));
                 }
                 PENDING_INIT => {
                     o.deployed(&tx);
-                    sent = Some(("init", tx));
+                    sent = Some((SENT_INIT, tx));
                 }
                 _ => {
                     o.note = format!("{DEPLOYED_NOTE} · {tx}");
@@ -740,7 +748,7 @@ pub fn tick(
                 match deploy(data, writer, now, me, w, &d, &mut o, panel.as_ref(), p) {
                     Ok(tx) => {
                         o.deployed(&tx);
-                        sent = Some(("init", tx));
+                        sent = Some((SENT_INIT, tx));
                     }
                     Err((n, detail)) => {
                         let landed = o.pending().is_some();
@@ -760,7 +768,7 @@ pub fn tick(
                 Ok(tx) => {
                     o.expire_tx = tx.clone();
                     o.note = EXPIRED_NOTE.to_string();
-                    sent = Some(("expire", tx));
+                    sent = Some((SENT_EXPIRE, tx));
                 }
                 Err((n, detail)) => {
                     let landed = o.pending().is_some();

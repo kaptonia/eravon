@@ -342,7 +342,7 @@ mod fit_tests {
 
     fn quote(impact: Option<u32>, private: Option<sw::Private>) -> sw::Quote {
         let n = |x: &str| U256::from_dec(x).expect("a number");
-        sw::Quote { chain: 1, route: sw::Route::Pool, pay: None, get: Some("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48".into()), amount: n("100000000000000000"), fee: 500, out: n("341520000"), gas: 120_000, impact_bps: impact, way: sw::Way::None, spender: "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45".into(), allowance: U256::ZERO, private, fee_need: Ok(n("20000000000000")), agreement: "agreed" }
+        sw::Quote { chain: 1, route: sw::Route::Pool, pay: None, get: Some("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48".into()), amount: n("100000000000000000"), fee: 500, out: n("341520000"), gas: 120_000, impact_bps: impact, way: sw::Way::None, spender: "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45".into(), allowance: U256::ZERO, private, fee_need: Ok(n("20000000000000")), gas_source: "estimate", agreement: "agreed" }
     }
 
     fn drawn(q: sw::Quote, bad: bool) -> eravon_ui::probe::Sheet {

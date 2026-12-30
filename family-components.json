@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "product": "ERAVON",
- "release": "0.1.6",
+ "release": "0.1.7",
  "components": [
   {
    "id": "transport",
@@ -279,7 +279,7 @@
    },
    "vendored": {
     "path": "vendor/zikaron-crates",
-    "commit": "a56bc6c7fe8de62edb7c095659fa176ae24debf5"
+    "commit": "79849f3f0d2920654147617ae736f74a0891bfa6"
    },
    "home": [
     "crates/app/tests/checks_more/foreign_home.rs",
@@ -318,11 +318,15 @@
     },
     {
      "path": "crates/eravon-send/tests/settled_logs.rs",
-     "name": "processes_rate_limited_past_patience_never_keep_the_method_lacking"
+     "name": "a_home_whose_notes_name_a_method_a_node_lacked_asks_it_at_the_first_question"
     },
     {
      "path": "crates/eravon-send/tests/settled_logs.rs",
-     "name": "the_next_process_does_not_ask_a_node_the_method_it_said_it_lacks"
+     "name": "processes_rate_limited_past_patience_keep_nothing_against_the_node"
+    },
+    {
+     "path": "crates/eravon-send/tests/settled_logs.rs",
+     "name": "the_next_process_asks_a_node_the_method_it_said_it_lacks_and_nothing_kept_stops_it"
     },
     {
      "path": "crates/eravon-send/tests/settled_logs.rs",
@@ -829,7 +833,7 @@
    },
    "vendored": {
     "path": "vendor/zikaron-crates",
-    "commit": "84019c62314185d9f5691d777c56cc0015b2de62"
+    "commit": "79849f3f0d2920654147617ae736f74a0891bfa6"
    },
    "home": [
     "crates/app/src/shell.rs",
@@ -3392,6 +3396,7 @@
     "crates/eravon-ui/tests/note_row.rs",
     "crates/eravon-ui/tests/outside_pages.rs",
     "crates/eravon-ui/tests/pane_on_top.rs",
+    "crates/eravon-ui/tests/rail_ink.rs",
     "crates/eravon-ui/tests/reveal.rs",
     "crates/eravon-ui/tests/row_geometry.rs",
     "crates/eravon-ui/tests/rows_structure.rs",
@@ -4358,6 +4363,10 @@
      "name": "the_wizards_sheet_passcode_cells_take_keys_in_the_step_card"
     },
     {
+     "path": "crates/eravon-ui/tests/rail_ink.rs",
+     "name": "the_quiet_words_of_both_side_panels_take_one_ink_in_the_light_look_and_keep_theirs_in_the_dark"
+    },
+    {
      "path": "crates/eravon-ui/tests/reveal.rs",
      "name": "a_drop_down_near_the_foot_takes_the_page_along"
     },
@@ -5302,11 +5311,23 @@
     },
     {
      "path": "crates/eravon-cli/tests/mcp_engine.rs",
+     "name": "a_moment_left_out_is_the_machines_clock_where_the_host_says_so_and_one_given_is_taken_whatever_it_is"
+    },
+    {
+     "path": "crates/eravon-cli/tests/mcp_engine.rs",
+     "name": "a_parameters_type_and_words_come_from_the_flags_kind"
+    },
+    {
+     "path": "crates/eravon-cli/tests/mcp_engine.rs",
      "name": "a_refused_token_is_named_where_it_stands"
     },
     {
      "path": "crates/eravon-cli/tests/mcp_engine.rs",
      "name": "a_row_of_the_desktops_verbs_can_be_offered_as_a_read_through_the_desktop"
+    },
+    {
+     "path": "crates/eravon-cli/tests/mcp_engine.rs",
+     "name": "no_group_of_flags_is_listed_twice"
     },
     {
      "path": "crates/eravon-cli/tests/mcp_engine.rs",
@@ -7566,10 +7587,10 @@
   },
   {
    "id": "address-book",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ERAVON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     "crates/app/src/window/house/addrbook.rs",
@@ -8155,10 +8176,10 @@
   },
   {
    "id": "case-post",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ERAVON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     "crates/eravon-casepost/",
@@ -8176,6 +8197,10 @@
     {
      "path": "crates/eravon-casepost-stand/tests/flow.rs",
      "name": "a_letter_put_while_a_live_line_is_open_is_heard_without_asking_again"
+    },
+    {
+     "path": "crates/eravon-casepost-stand/tests/flow.rs",
+     "name": "a_letter_sealed_to_the_key_before_and_never_fetched_is_read_after_the_key_was_changed"
     },
     {
      "path": "crates/eravon-casepost-stand/tests/flow.rs",
@@ -8240,6 +8265,10 @@
     {
      "path": "crates/eravon-casepost-stand/tests/hidden.rs",
      "name": "with_no_judge_who_accepted_a_hidden_message_is_refused_and_nothing_enters_the_book"
+    },
+    {
+     "path": "crates/eravon-casepost-stand/tests/host.rs",
+     "name": "asked_about_one_order_only_that_order_is_read_and_the_letters_of_the_others_are_kept_for_later"
     },
     {
      "path": "crates/eravon-casepost-stand/tests/host.rs",
@@ -8479,6 +8508,10 @@
     },
     {
      "path": "crates/eravon-casepost/src/transcript.rs",
+     "name": "a_record_whose_senders_key_is_bound_nowhere_is_told_apart_from_one_that_was_changed"
+    },
+    {
+     "path": "crates/eravon-casepost/src/transcript.rs",
      "name": "a_script_in_a_message_cannot_leave_the_data_block"
     },
     {
@@ -8514,10 +8547,10 @@
   },
   {
    "id": "case-chat",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ERAVON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     "crates/app/src/window/house/chatcard.rs"

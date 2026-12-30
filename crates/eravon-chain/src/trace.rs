@@ -78,8 +78,7 @@ fn traces_by(e: &crate::seam::NodeAt, w: &'static str) {
 }
 
 fn gave_no_trace(e: &crate::seam::NodeAt) {
-    let lacks = |m: &str| crate::endpoints::lacking(&e.place(), m).is_some();
-    note_kind(e, WORD_NONE, (!(lacks(M_DEBUG_TRACE) && lacks(M_TRACE_TX))).then(|| std::time::Instant::now() + UNSURE_FOR));
+    note_kind(e, WORD_NONE, Some(std::time::Instant::now() + UNSURE_FOR));
 }
 
 fn kinds_kept(k: &dyn crate::settled::Keep) -> std::collections::BTreeMap<String, &'static str> {

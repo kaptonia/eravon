@@ -57,6 +57,19 @@ class DraftTest {
     }
 
     @Test
+    fun open_words_that_come_back_do_not_turn_off_a_switch_the_writer_turned_on() {
+        val d = Draft()
+        d.hide = true
+        d.take("稍等", false)
+        assertEquals("稍等", d.text)
+        assertEquals("victim: a buyer whose file, chosen to stay from the judge, is sealed to the judge", "true", d.goes("all").hidden)
+        assertEquals("the refused words are still let go as they were kept", "false", d.goes("all").backHidden)
+        val e = Draft()
+        e.take("稍等", false)
+        assertEquals("false", e.goes("all").hidden)
+    }
+
+    @Test
     fun a_lock_leaves_no_address_and_no_words_on_the_phones_pages() {
         val bare = Class.forName("sun.misc.Unsafe")
         val maker = bare.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)

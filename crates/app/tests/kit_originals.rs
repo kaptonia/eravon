@@ -326,10 +326,20 @@ fn originals_taken_away_while_the_send_is_waited_for_are_kept_all_the_same() {
 fn a_commit_whose_original_changed_since_it_was_listed_never_reaches_the_sender() {
     use eravon_cli::shared::{evidence_commit, wire, Flags, Lodge, Via};
     use eravon_store::vault::Seat;
-    for (seat, name) in [(Seat::Seller, "seller"), (Seat::Buyer, "buyer")] {
+    const SEAT: &str = "ERAVON_KIT_CHANGED_SEAT";
+    let Ok(mine) = std::env::var(SEAT) else {
+        for name in ["seller", "buyer"] {
+            let me = std::env::current_exe().expect("this test binary");
+            let out = std::process::Command::new(me).args(["a_commit_whose_original_changed_since_it_was_listed_never_reaches_the_sender", "--exact", "--test-threads=1"]).env(SEAT, name).output().expect("the child runs");
+            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{name}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        }
+        return;
+    };
+    for (seat, name) in [(Seat::Seller, "seller"), (Seat::Buyer, "buyer")].into_iter().filter(|(_, n)| *n == mine) {
         let b = bench(&format!("kit-changed-{name}"), name);
+        eravon_store::writer::machine_at(Some(b.h.machine()));
+        app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(b.h.data.clone()), user_home: None });
         if seat == Seat::Seller {
-            app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(b.h.data.clone()), user_home: None });
             app::keybox::unlock(PIN).expect("the vault opens in this process");
         }
         let (i, case) = (instance(), hex(&CASE));

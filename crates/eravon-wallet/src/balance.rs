@@ -80,7 +80,7 @@ pub fn formers(w: &Wire, data: &str, me: &str, extra: &[String]) -> Vec<Balances
     keys.into_iter()
         .filter(|k| !k.eq_ignore_ascii_case(me))
         .map(|k| read_at(w, data, &k, extra, None))
-        .filter_map(|b| match leaves(w, &b) {
+        .filter_map(|b| match leaves(w, me, &b) {
             Leaves::Can => Some(b),
             Leaves::Cannot => None,
             Leaves::Unread => Some(Balances { fee_unread: true, ..b }),
@@ -88,9 +88,9 @@ pub fn formers(w: &Wire, data: &str, me: &str, extra: &[String]) -> Vec<Balances
         .collect()
 }
 
-pub fn leaves(w: &Wire, b: &Balances) -> Leaves {
-    let mut all: Vec<Leaves> = b.coins.iter().map(|c| eravon_cli::shared::former_leaves(w, Some(c.token.as_str()), &c.have)).collect();
-    all.push(eravon_cli::shared::former_leaves(w, None, &b.native));
+pub fn leaves(w: &Wire, me: &str, b: &Balances) -> Leaves {
+    let mut all: Vec<Leaves> = b.coins.iter().map(|c| eravon_cli::shared::former_leaves(w, &b.address, me, Some(c.token.as_str()), &c.have)).collect();
+    all.push(eravon_cli::shared::former_leaves(w, &b.address, me, None, &b.native));
     [Leaves::Can, Leaves::Unread].into_iter().find(|l| all.contains(l)).unwrap_or(Leaves::Cannot)
 }
 

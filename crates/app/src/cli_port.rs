@@ -7,6 +7,8 @@ use eravon_literals::json::Out;
 
 pub fn install() {
     static DESK: Desk = Desk;
+    eravon_dispute::outbox::take_named();
+    let _ = crate::house::post::facts::run_start();
     eravon_cli::deskport::install(&DESK);
     asks::install();
 }
@@ -90,6 +92,18 @@ fn other_seat(sh: &Shell, a: &Asked) -> Option<Cf> {
     (crate::house::shell::Seat::of_store(a.seat) != sh.desk.seat()).then(|| Cf::Down { layer: "desk", token: E_DESK_OTHER_SEAT.into(), why: if a.seat == eravon_store::vault::Seat::Buyer { eravon_cli::seam::SEAT_BUYER } else { eravon_cli::seam::SEAT_SELLER }.to_string() })
 }
 
+fn locked_said(sh: &Shell, f: Cf) -> Cf {
+    let held_elsewhere = eravon_cli::home::opened_alone() && sh.writer() == Some(eravon_store::lock::Mode::Reader);
+    let said = sh.write_why(crate::house::shell::Write::Vault).filter(|_| held_elsewhere);
+    match f {
+        Cf::Down { layer, token, why } if token == crate::house::consent::HELD_BACK && said.as_ref().is_some_and(|w| why.contains(w.as_str())) => {
+            let held = eravon_store::fault::Fault::Locked { holder: sh.lock.as_ref().map(|l| l.holder().to_string()).unwrap_or_default() };
+            Cf::Down { layer, token: held.name().to_string(), why: held.detail() }
+        }
+        other => other,
+    }
+}
+
 fn by_house(a: &Asked, step: crate::house::act::Act) -> R<Out> {
     match (a.passcode.as_deref(), &a.sealed) {
         (None, Err(f)) => return Err(f.clone()),
@@ -115,9 +129,12 @@ fn by_house(a: &Asked, step: crate::house::act::Act) -> R<Out> {
     if reads {
         landed(&mut sh, &[crate::task::Kind::Sync]);
     }
+    if kinds.iter().any(|k| sh.house_in_flight(*k)) {
+        landed(&mut sh, &kinds);
+    }
     if let Some(page) = step.step.opens() {
         if let Err(why) = crate::house::drive::house_said(&mut sh, page_said(page)) {
-            return Err(crate::cli_local::step_refused(&why));
+            return Err(locked_said(&sh, crate::cli_local::step_refused(&why)));
         }
         landed(&mut sh, &kinds);
     }
@@ -133,7 +150,7 @@ fn by_house(a: &Asked, step: crate::house::act::Act) -> R<Out> {
         sh.reenter_read(k);
         landed(&mut sh, &kinds);
     }
-    crate::cli_local::answer(&sh, a, &got)
+    crate::cli_local::answer(&sh, a, &got).map_err(|f| locked_said(&sh, f))
 }
 
 fn seat_here(sh: &mut Shell, a: &Asked) -> R<()> {
@@ -175,7 +192,12 @@ fn nodes_here(a: &Asked, step: &crate::house::act::Act) -> R<()> {
             _ => None,
         }
     };
-    let chain = whole("chain").or_else(|| whole("from-chain")).or_else(|| only_chain(step)).or_else(of_case);
+    let of_receipt = || eravon_cli::seller::receipt_chain(&a.data, &a.who, given(a, "receipt")?, given(a, "listing"));
+    let of_flow = || {
+        let id = given(a, "flow")?.trim();
+        eravon_wallet::flows::read(&a.data, &a.who).ok()?.into_iter().find(|f| f.id == id && f.from == f.to).map(|f| f.from)
+    };
+    let chain = whole("chain").or_else(|| whole("from-chain")).or_else(|| only_chain(step)).or_else(of_case).or_else(of_receipt).or_else(of_flow);
     ask_given(a, chain)
 }
 

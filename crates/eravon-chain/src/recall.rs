@@ -456,7 +456,7 @@ pub fn method_of(m: &str) -> Option<&'static str> {
     BOOK_READS.into_iter().find(|x| *x == m)
 }
 
-const BOOK_READS: [&str; 13] = [
+const BOOK_READS: [&str; 14] = [
     seam::M_CHAIN_ID,
     seam::M_BLOCK_NUMBER,
     seam::M_GET_BLOCK,
@@ -470,6 +470,7 @@ const BOOK_READS: [&str; 13] = [
     seam::M_GET_BLOCK_RECEIPTS,
     seam::M_GET_RAW_TX,
     seam::M_GET_PROOF,
+    seam::M_ESTIMATE_GAS,
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

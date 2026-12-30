@@ -11,7 +11,7 @@ use eravon_literals::json::Out;
 
 pub const SHEET: &str = "web-consent";
 
-const HELD_BACK: &str = "E_APP_WRITE";
+pub(crate) const HELD_BACK: &str = "E_APP_WRITE";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fee {

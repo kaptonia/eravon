@@ -66,4 +66,21 @@ fn a_link_opened_again_names_the_order_paid_under_it_and_still_sells_another() {
     s.board.lock().unwrap().held = vec![(sd.instance.clone(), 400)];
     let part = page();
     assert!(part.old_held.is_none() && part.again().is_none_or(|t| t.signed.instance.eq_ignore_ascii_case(&sd.instance)), "one not paid in full is gone on with, not said twice");
+
+    eravon_store::writer::let_go(&data);
+    let v2 = s.version(2, &s.h.address, ENDS, true);
+    {
+        let mut b = s.board.lock().unwrap();
+        b.held = vec![(sd.instance.clone(), 1000)];
+        b.revoked.push(v.terms_hash.clone());
+        let tx = b.put(&s.h.address, eravon_terms::doc::terms_hash(&v2.terms), v2.listing.clone());
+        let row = eravon_goods::next::Row { from: v.terms_hash.clone(), to: v2.terms_hash.clone(), nonce: 2, tx, hash: common::board::hex(&eravon_galeed::hash::sha256(&v2.listing)) };
+        let signer = s.signer();
+        let (_, doc) = eravon_goods::goods::relist::next_call(1, &s.h.address, &[row], |d| eravon_goods::sign::sign_next(&signer, d)).expect("the seller's own record");
+        b.put(&s.h.address, eravon_goods::next::key(&s.h.address), doc);
+    }
+    let led = page();
+    let said = led.old_held.clone().expect("victim: a buyer led on to the newer version who paid the older one, waits for the case and is told nothing of it");
+    assert!(said.former_link && said.full && said.instance.eq_ignore_ascii_case(&sd.instance), "{said:?}");
+    assert_eq!(said.said(), app::house::i18n::Key::PlOldPaidFull);
 }

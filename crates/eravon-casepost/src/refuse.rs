@@ -39,11 +39,12 @@ pub const URL: &str = "E_MSG_STATION_URL";
 pub const CONFLICT: &str = "E_MSG_CONFLICT";
 pub const TRANSCRIPT: &str = "E_MSG_TRANSCRIPT";
 pub const TRANSCRIPT_SIGNED: &str = "E_MSG_TRANSCRIPT_SIGNED";
+pub const TRANSCRIPT_UNBOUND: &str = "E_MSG_TRANSCRIPT_UNBOUND";
 pub const TRANSCRIPT_CHANGED: &str = "E_MSG_TRANSCRIPT_CHANGED";
 pub const TRANSCRIPT_MEMBER: &str = "E_MSG_TRANSCRIPT_MEMBER";
 pub const ENTROPY: &str = "E_MSG_ENTROPY";
 
-pub const NAMES: [&str; 26] = [
+pub const NAMES: [&str; 27] = [
     KEY,
     TOO_LONG,
     TOO_LARGE,
@@ -67,6 +68,7 @@ pub const NAMES: [&str; 26] = [
     CONFLICT,
     TRANSCRIPT,
     TRANSCRIPT_SIGNED,
+    TRANSCRIPT_UNBOUND,
     TRANSCRIPT_CHANGED,
     TRANSCRIPT_MEMBER,
     ENTROPY,

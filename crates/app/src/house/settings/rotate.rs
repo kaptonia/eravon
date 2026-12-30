@@ -29,6 +29,7 @@ pub struct RotView {
     pub stops: Vec<eravon_cli::vaultverbs::rotate::Left>,
     pub swept: Vec<eravon_cli::vaultverbs::rotate::Swept>,
     pub unswept: Vec<u64>,
+    pub stays: Vec<eravon_cli::vaultverbs::rotate::Stays>,
     pub stranded: Vec<(String, u64)>,
     pub refused: Vec<(eravon_store::vault::Seat, String, String)>,
     pub unfinished: bool,
@@ -161,7 +162,15 @@ impl RotView {
     }
 
     pub fn refused_lines(&self, lang: crate::house::i18n::Lang) -> Vec<String> {
-        self.refused.iter().map(|(seat, name, why)| format!("{} \u{b7} {}", seat_word(lang, *seat), refused_line(lang, name, why))).collect()
+        self.refused.iter().map(|(seat, name, why)| if nodes_short(lang, name, why).is_some() { refused_line(lang, name, why) } else { format!("{} \u{b7} {}", seat_word(lang, *seat), refused_line(lang, name, why)) }).collect()
+    }
+
+    pub fn stop_lines(&self, lang: crate::house::i18n::Lang, name: &dyn Fn(u64) -> String) -> Vec<String> {
+        let one = |l: &eravon_cli::vaultverbs::rotate::Left| match nodes_short(lang, &l.name, &l.detail) {
+            Some(_) => refused_line(lang, &l.name, &l.detail),
+            None => [Some(eravon_orders::table::short(&l.what)), l.chain.map(name), Some(crate::house::refusal::line(lang, &l.name, &l.detail))].into_iter().flatten().collect::<Vec<String>>().join(" \u{b7} "),
+        };
+        self.stops.iter().map(one).collect()
     }
 
     pub fn local_lines(&self, lang: crate::house::i18n::Lang) -> Vec<String> {
@@ -198,6 +207,17 @@ impl RotView {
             out.push(crate::house::i18n::get(lang, Key::IdRotateGoods).0);
         }
         out
+    }
+
+    pub fn stay_lines(&self, lang: crate::house::i18n::Lang, name: &dyn Fn(u64) -> String) -> Vec<String> {
+        use crate::house::coin::{amount, eth, known_decimals, Form};
+        self.stays
+            .iter()
+            .map(|x| {
+                let held: Vec<String> = x.eth.iter().map(|wei| eth(lang, wei, Form::Full)).chain(x.coins.iter().map(|(t, n)| amount(x.chain, lang, n, known_decimals(x.chain, t), t, Form::Full))).collect();
+                crate::house::i18n::filln_in(lang, crate::house::i18n::Key::IdRotateStays, &[&name(x.chain), &held.join(" \u{b7} ")])
+            })
+            .collect()
     }
 
     pub fn opens_on_resume(&self) -> bool {
@@ -241,6 +261,7 @@ impl RotView {
             ("unfinished", Out::B(self.unfinished)),
             ("txsAtMost", Out::N(self.txs_most)),
             ("stranded", Out::A(self.stranded.iter().map(|(k, c)| Out::O(vec![("chainId", Out::N(*c)), ("key", s(k))])).collect())),
+            ("stays", Out::A(self.stays.iter().map(|x| Out::O(vec![("chainId", Out::N(x.chain)), ("key", s(&x.key)), ("held", s(&x.left().detail))])).collect())),
             ("unswept", Out::A(self.unswept.iter().map(|c| Out::N(*c)).collect())),
         ])
     }
@@ -254,7 +275,18 @@ pub fn kept_said(lang: crate::house::i18n::Lang, chain: u64, all: &[eravon_watch
     (!on.is_empty()).then(|| said.join(" \u{b7} "))
 }
 
+pub fn nodes_short(lang: crate::house::i18n::Lang, name: &str, why: &str) -> Option<(String, String)> {
+    use crate::house::i18n::{filln_in, Key};
+    let (name, why) = eravon_cli::fault::down_of(why).filter(|_| name == "E_V_DOWN").map_or((name, why), |(_, token, why)| (token, why));
+    let (seat, chain) = Some(why).filter(|_| name == eravon_cli::vaultverbs::rotate::E_ROTATE_UNSURE).and_then(eravon_cli::vaultverbs::rotate::unsure_of)?;
+    let (chain, seat) = (crate::house::coin::chain_name_in(lang, chain, None), seat_word(lang, seat));
+    Some((filln_in(lang, Key::IdRotateUnread, &[&chain, &seat]), filln_in(lang, Key::IdRotateUnreadNext, &[&chain, &seat])))
+}
+
 pub fn refused_line(lang: crate::house::i18n::Lang, name: &str, why: &str) -> String {
+    if let Some((line, next)) = nodes_short(lang, name, why) {
+        return format!("{line} \u{b7} {next}");
+    }
     let line = crate::house::refusal::line(lang, name, why);
     match crate::house::refusal::next(lang, name).filter(|_| [eravon_cli::vaultverbs::rotate::E_ROTATE_DESKTOP, eravon_cli::vaultverbs::rotate::E_ROTATE_UNSURE].contains(&name)) {
         Some(next) => format!("{line} \u{b7} {next}"),
@@ -343,6 +375,7 @@ impl Settings {
             stops: d.left.clone(),
             swept: d.swept.clone(),
             unswept: d.unswept.clone(),
+            stays: d.stays.clone(),
             owed: d.owed.clone(),
             owed_other: d.owed_other,
             backup_again: d.backup_again,
@@ -363,6 +396,29 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_key_not_changed_for_want_of_nodes_says_which_seat_and_which_chain_to_add_one_to() {
+        let air = "buyer 0xc1af0a8d87f837ebd5bc8865b831cac332fd71b7 \u{b7} 链 84532 发送序号:E_V_DOWN:A1 说 E_CHAIN_UNREAD:一笔交易也没发过:只有一处这样答,没有两处同答;https://base-sepolia.gateway.tenderly.co unanswered E_CHAIN_ENDPOINT:rate-limited 码 -32005:rate limit exceeded";
+        for lang in [crate::house::i18n::Lang::Zh, crate::house::i18n::Lang::En] {
+            let said = super::refused_line(lang, eravon_cli::vaultverbs::rotate::E_ROTATE_UNSURE, air);
+            assert!(said.contains("Base Sepolia") && said.contains(&super::seat_word(lang, eravon_store::vault::Seat::Buyer)), "victim: a seller changing a key that leaked, who adds nodes on the seller seat three times while the buyer seat's are the ones short: {said}");
+            assert!(super::refused_line(lang, eravon_cli::vaultverbs::rotate::E_ROTATE_UNSURE, "").contains(&crate::house::refusal::line(lang, eravon_cli::vaultverbs::rotate::E_ROTATE_UNSURE, "")), "with no chain named the words stand as they were");
+        }
+    }
+
+    #[test]
+    fn a_seat_left_unchanged_is_said_on_the_result_as_it_was_before_the_change() {
+        use eravon_cli::vaultverbs::rotate::{Left, E_ROTATE_UNSURE};
+        let (key, why) = ("0x60521f1d3a3b4a7c9a27c0d1a1c1b0d2e3f42780", "buyer 0x60521f1d3a3b4a7c9a27c0d1a1c1b0d2e3f42780 \u{b7} 链 1 发送序号:E_V_DOWN:A1 说 E_CHAIN_UNREAD:x");
+        let left = |detail: &str| Left { what: key.into(), chain: None, name: "E_V_DOWN".into(), detail: detail.into() };
+        let v = RotView { stops: vec![left(&format!("V2 说 {E_ROTATE_UNSURE}:{why}")), left("A2 说 E_CHAIN_TRANSPORT:x")], refused: vec![(Seat::Buyer, E_ROTATE_UNSURE.into(), why.into())], ..RotView::default() };
+        for lang in crate::house::i18n::Lang::ALL {
+            let said = v.stop_lines(lang, &|c| c.to_string());
+            assert_eq!(said[..1], v.refused_lines(lang)[..], "victim: one who skipped the list and reads on the result only a short key, not which seat needs a node on which chain");
+            assert!(said[1].starts_with(&eravon_orders::table::short(key)), "another reason is said as before: {said:?}");
+        }
+    }
+
     use super::RotView;
     use eravon_store::vault::Seat;
 
@@ -390,6 +446,18 @@ mod tests {
             let said = v.after_lines(lang, &|c| format!("chain-{c}"));
             assert!(said.len() == 2 && said[0].contains("chain-1") && said[0].contains("chain-10") && said[1].contains("chain-8453"), "victim: a seller who changed a key and learns at the next order that no deposit can be pulled: {said:?}");
         }
+    }
+
+    #[test]
+    fn what_stays_on_the_old_key_is_a_line_and_never_a_change_left_part_way() {
+        use crate::house::i18n::Lang;
+        let left = eravon_cli::vaultverbs::rotate::Stays { chain: 11_155_111, key: "0x00000000000000000000000000000000000000a1".into(), eth: Some("1000000000000000".into()), coins: Vec::new() };
+        let v = RotView { new: "0x00000000000000000000000000000000000000b2".into(), stays: vec![left], ..RotView::default() };
+        for lang in [Lang::Zh, Lang::En] {
+            let said = v.stay_lines(lang, &|c| format!("chain-{c}"));
+            assert!(said.len() == 1 && said[0].contains("chain-11155111") && said[0].contains("0.001"), "victim: a seller who switched to a new key and is not told what the old one still holds: {said:?}");
+        }
+        assert!(!v.awaiting(), "the change is done: the sheet offers its finish, not a resume that would move nothing");
     }
 
     #[test]

@@ -266,8 +266,8 @@ fn dispute_send(c: &Ctx, f: &Flags) -> R<Out> {
 
 fn settle_offer(c: &Ctx, f: &Flags, who: &str) -> R<k3::settle::Settle> {
     let text = f.opt("--settle").ok_or_else(|| Fault::Arg("要 --settle".into()))?;
-    let unread = match home::read_bounded(&text) {
-        Ok(b) => return k3::settle::settle(&b).map_err(Fault::from),
+    let unread = match home::read_bounded(text.trim()) {
+        Ok(b) => return k3::settle::settle(b.trim_ascii()).map_err(Fault::from),
         Err(e) => e,
     };
     let link = match k3::transport::decode_link(text.trim().as_bytes()).map_err(Fault::from) {
@@ -347,7 +347,10 @@ pub(crate) fn commit_lodged(c: &Ctx, f: &Flags, w: &shared::Wire, l: &shared::Lo
     });
     if let (Some(tx), None) = (tx, exporting(f)) {
         let kept = super::case::keep_evidence(c, l.who, l.instance, &case, &shared::evidence_kept_name(&tx), l.ev.bytes.clone());
-        let tx = eravon_watch::send::after_send(tx, kept.map_err(|e| (e.name().to_string(), e.detail()))).map_err(p6)?;
+        let tx = match eravon_watch::send::after_send(tx, kept.map_err(|e| (e.name().to_string(), e.detail()))).map_err(p6) {
+            Ok(tx) => tx,
+            Err(e) => return shared::not_kept(e, &l.ev.manifest, &l.ev.bytes, f.one("--note")),
+        };
         m.push(shared::evidence_staged(c, f, w, l, &tx, &Ok(held)));
     }
     m.extend(shared::evidence_rows(l.ev));
@@ -356,7 +359,7 @@ pub(crate) fn commit_lodged(c: &Ctx, f: &Flags, w: &shared::Wire, l: &shared::Lo
 
 pub(super) fn advance(c: &Ctx, f: &Flags) -> R<Out> {
     let case_id = a1::order::b32_of("--case", &f.opt("--case").ok_or_else(|| Fault::Arg("要 --case".into()))?)?;
-    let seat = f.int("--seat").map_err(|_| Fault::Arg("要 --seat".into()))?;
+    let seat = shared::seat_given(f)?;
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
     shared::advance_gate(f, c, &instance, &case_id, seat)?;
     act(c, f, a1::call::Action::Advance { case_id, seat })
@@ -410,12 +413,12 @@ pub(crate) fn wallet_former_move(c: &Ctx, f: &Flags) -> R<Out> {
     if let Some(t) = f.one("--token") {
         let t = h2::payout::accept(t.trim()).map_err(home::down)?;
         let held = k2::u256::U256::from_be(&a1::chain::erc20_balance(&w.t, &w.table, &t, &from)?.value).to_dec();
-        if shared::former_leaves(&w, Some(&t), &Ok::<_, Fault>(held.clone())) != shared::Leaves::Cannot {
+        if shared::former_leaves(&w, &from, &who, Some(&t), &Ok::<_, Fault>(held.clone())) != shared::Leaves::Cannot {
             coins.push((t, held));
         }
     }
     let (native, _) = eravon_chain::read::balance(&w.t, &w.table, &from, "latest")?;
-    if coins.is_empty() && shared::former_leaves(&w, None, &Ok::<_, Fault>(native.clone())) == shared::Leaves::Cannot {
+    if coins.is_empty() && shared::former_leaves(&w, &from, &who, None, &Ok::<_, Fault>(native.clone())) == shared::Leaves::Cannot {
         return Err(former::p7(if native == "0" { former::AMOUNT } else { former::FEE }, format!("{from} 上没有可转到 {who} 的")));
     }
     let eth = native != "0";
@@ -439,10 +442,10 @@ pub(crate) fn wallet_former_move(c: &Ctx, f: &Flags) -> R<Out> {
     }
     h2::session::need_open(&*c.session(None)?).map_err(home::down)?;
     let base = crate::send::Opts::of(f)?;
-    let mut post = |p: &former::Post<'_>| -> R<String> {
+    let mut post = |p: &former::Post<'_>| -> R<former::Went> {
         let d = crate::send::direct(&|| c.key(p.from, None), p.opts, &w, crate::send::Sender { data: &c.data, who: p.from }, p.call, p.value)?;
         match d.verdict() {
-            crate::send::Verdict::Mined => Ok(d.tx_hash),
+            crate::send::Verdict::Mined => Ok(former::Went { tx: d.tx_hash, value: d.value }),
             crate::send::Verdict::Reverted => Err(Fault::Reverted { tx_hash: d.tx_hash }),
             crate::send::Verdict::Unknown(why) => Err(match d.receipt {
                 Err(e) => e,

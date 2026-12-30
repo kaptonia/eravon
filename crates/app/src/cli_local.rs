@@ -212,8 +212,17 @@ pub(crate) fn partly_sent(o: Out, only: Option<&str>) -> Out {
     eravon_cli::answer::undone("desk", &undone, m)
 }
 
+fn published_or_not(o: Out) -> Out {
+    let Out::O(mut m) = o else { return o };
+    let undone = m.iter().position(|(k, _)| *k == crate::house::post::page::UNDONE).map(|i| m.remove(i).1);
+    let Some(Out::S(e)) = undone else { return Out::O(m) };
+    let (token, why) = e.split_once(": ").unwrap_or((e.as_str(), ""));
+    eravon_cli::answer::refuse_with(&Cf::Down { layer: "desk", token: token.to_string(), why: why.to_string() }, m)
+}
+
 pub(crate) fn post_out(said: Option<&Result<Out, String>>, a: &Asked) -> R<Out> {
     match said {
+        Some(Ok(o)) if matches!(bare(&a.verb), "settings-messages" | "settings-inbox-add" | "settings-inbox-remove" | "settings-files-add" | "settings-files-remove") => Ok(published_or_not(o.clone())),
         Some(Ok(o)) if matches!(bare(&a.verb), "message-send" | "message-send-file" | "message-resend" | "shipto-send") => Ok(partly_sent(o.clone(), a.args.iter().find(|(k, _)| k == "to").map(|(_, v)| v.as_str()))),
         Some(Ok(o)) => Ok(o.clone()),
         Some(Err(e)) => {
@@ -667,11 +676,11 @@ fn pasted_out(o: Option<&crate::house::orders::Orders>, a: &Asked) -> R<Out> {
         if let Some(s) = o.and_then(|o| o.said.as_ref()).filter(|s| s.tone == eravon_cli::deskops::said::Tone::Bad) {
             return Err(Cf::Down { layer: "desk", token: s.name.clone(), why: s.detail.clone() });
         }
-        let orders: Vec<Out> = all.iter().map(|p| Out::O(eravon_cli::seller::pasted_rows(&p.order, p.chain, p.sent.as_deref(), p.opens))).collect();
+        let orders: Vec<Out> = all.iter().map(|p| Out::O(eravon_cli::seller::pasted_rows(&p.order, p.chain, p.sent.as_ref().map(|(what, tx)| (*what, tx.as_str())), p.opens))).collect();
         return Ok(ok(vec![("count", Out::N(orders.len() as u64)), ("orders", Out::A(orders))]));
     }
     match o.and_then(|o| o.pasted.as_ref()) {
-        Some(p) => Ok(ok(eravon_cli::seller::pasted_rows(&p.order, p.chain, p.sent.as_deref(), p.opens))),
+        Some(p) => Ok(ok(eravon_cli::seller::pasted_rows(&p.order, p.chain, p.sent.as_ref().map(|(what, tx)| (*what, tx.as_str())), p.opens))),
         None => match o.and_then(|o| o.said.as_ref()).filter(|s| s.tone == eravon_cli::deskops::said::Tone::Bad) {
             Some(s) => Err(Cf::Down { layer: "desk", token: s.name.clone(), why: s.detail.clone() }),
             None => Err(lost(bare(&a.verb))),

@@ -56,7 +56,7 @@ fn a_recovery_word_primary_recovers_with_its_words_or_either_seat_key() {
     assert_eq!(app::keybox::primary().ok().flatten(), Some((row.id.clone(), PrimaryKind::Words)));
     assert_eq!(labels(&vault()), ["primary", "primary-author", "primary-grantee"], "one seal per secret");
     let view = app::register::view().expect("the register");
-    let phrase = app::identity::words_of(&view, &row.id).expect("the words").iter().map(|w| w.expose().to_string()).collect::<Vec<_>>().join(" ");
+    let phrase = app::identity::words_of(&view, &row.id, Role::Author).expect("the words").iter().map(|w| w.expose().to_string()).collect::<Vec<_>>().join(" ");
     let seats: Vec<(Role, Vec<u8>)> = Role::ALL.into_iter().map(|r| (r, key_of(&row, r))).collect();
     let theirs = key_of(&second, Role::Author);
     let mut pin = NEW_PIN.to_string();

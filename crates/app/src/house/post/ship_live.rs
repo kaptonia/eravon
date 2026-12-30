@@ -121,6 +121,17 @@ fn an_address_reaches_the_seller_whole_the_judge_as_a_mark_and_the_last_one_sent
     let mut s = ready("ship-send");
     s.ask("shipto-add", HOME);
     s.ask("shipto-add", WORK);
+    eravon_cli::deskops::buyerpage::beside_by(super::beside);
+    let told = |s: &mut Door| {
+        let now = crate::house::desk::wall_now().to_string();
+        let v = s.ask("show", &[("instance", case_at()), ("now", now.as_str())]);
+        let d = v.member("detail").cloned().unwrap_or(Value::Null);
+        let ship = d.member("shipTo").cloned().unwrap_or(Value::Null);
+        assert!(d.member("delivery").is_some_and(|x| x.member("files").is_none() && x.member("note").is_none() && x.member("inMessages").is_some()), "victim: a buyer whose agent reads empty cells it could never fill: {v:?}");
+        (word(&ship, "state"), word(&ship, "next"))
+    };
+    let owed = told(&mut s);
+    assert!(owed.0 == "notSent" && owed.1.contains("buyer-shipto-send"), "victim: a buyer who paid, left, and comes back in a new conversation while the seller waits for the address: {owed:?}");
     let on = [("instance", case_at()), ("label", "家")];
     let quote = s.ask("shipto-send", &on);
     assert_eq!((flag(&quote, "quote"), flag(&quote, "sendable"), letters(&s)), (Some(true), Some(true), 0), "without --send nothing goes: {quote:?}");
@@ -139,6 +150,7 @@ fn an_address_reaches_the_seller_whole_the_judge_as_a_mark_and_the_last_one_sent
     let first = word(&sent, "id");
     assert_eq!((flag(&sent, "ok"), flag(&sent, "judgeReads"), word(&sent, "label").as_str(), sent.member("replaces").cloned()), (Some(true), Some(false), "家", Some(Value::Null)), "{sent:?}");
     settled(&mut s, &first);
+    assert_eq!(told(&mut s).0, "sent");
     s.d.chain.on(|_| ());
     let again = s.ask("shipto-send", &[on[0], ("label", "办公室"), ("send", "true")]);
     let second = word(&again, "id");
@@ -272,6 +284,12 @@ struct Auto {
 }
 
 impl Auto {
+    fn ready(tag: &str) -> Auto {
+        let mut s = ready(tag);
+        s.sh.post_unlisten();
+        Auto { s }
+    }
+
     fn order(&self, ship: Option<Ship>) {
         let (data, me) = (&self.s.d.b.data, &self.s.d.b.me);
         let st = eravon_vault::store::open_write(data, crate::house::seam::WRITER, NOW).expect("the store opens");
@@ -311,7 +329,7 @@ fn the_switch_sends_only_what_was_marked_and_said_at_payment_and_each_order_once
     if !alone(&name("the_switch_sends_only_what_was_marked_and_said_at_payment_and_each_order_once"), FLAG) {
         return;
     }
-    let a = Auto { s: ready("ship-auto") };
+    let a = Auto::ready("ship-auto");
     let (data, me) = (a.s.d.b.data.clone(), a.s.d.b.me.clone());
     assert!(!shipto::auto_on(&data, &me).expect("read"), "off until it is turned on");
     a.order(Some(Ship::at_payment(&data, &me, true)));
@@ -381,7 +399,7 @@ fn once_the_order_has_moved_on_an_address_that_never_arrived_is_not_put_out_agai
     if !alone(&name("once_the_order_has_moved_on_an_address_that_never_arrived_is_not_put_out_again"), FLAG) {
         return;
     }
-    let a = Auto { s: ready("ship-auto-over") };
+    let a = Auto::ready("ship-auto-over");
     let (data, me) = (a.s.d.b.data.clone(), a.s.d.b.me.clone());
     a.turn(true);
     a.order(Some(PAID));
@@ -442,7 +460,7 @@ fn a_letter_kept_and_not_yet_out_is_carried_on_and_not_written_twice() {
     if !alone(&name("a_letter_kept_and_not_yet_out_is_carried_on_and_not_written_twice"), FLAG) {
         return;
     }
-    let a = Auto { s: ready("ship-auto-cut") };
+    let a = Auto::ready("ship-auto-cut");
     let (data, me) = (a.s.d.b.data.clone(), a.s.d.b.me.clone());
     a.turn(true);
     a.order(Some(PAID));
@@ -458,11 +476,13 @@ fn a_letter_kept_and_not_yet_out_is_carried_on_and_not_written_twice() {
 
 #[test]
 fn what_an_order_row_says_follows_the_messages() {
-    let at = |sent: Option<&str>| Seen { ship: Some(PAID), accepted: true, phase: Some(1), auto: true, label: Some("家".into()), on: true, sent: sent.map(|s| ("id".to_string(), NOW, s.to_string())) };
+    let at = |sent: Option<&str>| Seen { ship: Some(PAID), accepted: true, phase: Some(1), auto: true, label: Some("家".into()), on: true, sent: sent.map(|s| ("id".to_string(), NOW, Some(s.to_string()).filter(|s| !s.is_empty()))) };
     let state = |s: &Seen, held: Option<&str>, over: bool| ship::stand_of(s, held, over).map(|x| (x.state, x.go.word()));
     assert_eq!(state(&at(Some("delivered")), None, true), Some((State::Sent, "send")), "one that was sent stays on an ended order");
     assert_eq!(state(&at(Some("sending")), None, false), Some((State::Sending, "send")));
     assert_eq!(state(&at(Some("failed")), None, false), Some((State::Failed, "messages")));
+    assert_eq!(state(&at(Some("received")), None, false), Some((State::Sent, "send")), "an answer another client gave is no less than sent");
+    assert_eq!(state(&at(Some("")), None, false), Some((State::Elsewhere, "send")), "victim: a buyer whose phone could not reach the seller and whose desktop says the address was sent");
     assert_eq!(state(&at(None), None, true), None, "never sent, nothing on an ended order");
     assert_eq!(state(&Seen { phase: Some(2), ..at(None) }, None, false), None, "nor once the seller has delivered");
     assert_eq!(state(&Seen { ship: Some(Ship { wanted: false, auto: false }), ..at(None) }, None, false), None, "victim: a buyer of digital goods asked where to ship");
@@ -472,6 +492,78 @@ fn what_an_order_row_says_follows_the_messages() {
     assert_eq!(state(&Seen { on: false, ..at(None) }, Some(autoship::NOT_SET_UP), false), Some((State::NotSent, "messages")), "not set up here: the card that sets it up");
     let plain = ship::stand_of(&Seen { ship: None, ..at(None) }, None, false).expect("a row");
     assert_eq!((plain.state, plain.asked), (State::NotSent, false), "a link that says nothing is not pressed on");
+}
+
+fn seen_on_chain(phase: u64, accepted: u64) -> eravon_dispute::view::CaseView {
+    let n = eravon_terms::u256::U256::ZERO;
+    let none = String::new;
+    eravon_dispute::view::CaseView { phase, seats: 1, premium: n, deposit: n, lf_held: n, pending_redraw: false, redraw_deadline: 0, judge: none(), accepted, window_end: 0, seat_state: Some(1), amount: n, token: none(), buyer_payout: none(), seller_fund: none(), seller_payout: none(), lf: n, events: Vec::new(), past: false, logic: none() }
+}
+
+#[test]
+fn a_judge_seen_to_accept_on_the_orders_own_row_is_enough_for_the_address_to_be_asked_for() {
+    if !alone(&name("a_judge_seen_to_accept_on_the_orders_own_row_is_enough_for_the_address_to_be_asked_for"), FLAG) {
+        return;
+    }
+    let s = Door::open("ship-row", Seat::Buyer);
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    let elsewhere = format!("0x{}", "ed".repeat(20));
+    let st = eravon_vault::store::open_write(&data, crate::house::seam::WRITER, NOW).expect("the store opens");
+    let fields = vec![("instance".to_string(), elsewhere.clone()), ("caseId".to_string(), format!("0x{:0>64}", "9")), (eravon_watch::order::CHAIN.to_string(), "1".to_string())];
+    st.put(&me, eravon_store::record::Kind::OrderFile, "o9", &fields, &[], NOW).expect("the order");
+    keep_ship(&st, &me, "o9", Ship { wanted: true, auto: false }, NOW).expect("the mark");
+    drop(st);
+    let mut r = crate::house::shown::bo::tests::row(eravon_orders::status::Word::AwaitDelivery, 1);
+    (r.owner, r.record, r.row.instance) = (me.clone(), "o9".into(), elsewhere);
+    let stand = |r: &eravon_cli::deskops::buyerpage::BRow| ship::stand(&data, &me, r).map(|x| (x.state, x.asked));
+    r.row.chain = Some(seen_on_chain(1, 0));
+    assert_eq!(stand(&r), Some((State::Later, true)), "no judge has accepted");
+    r.row.chain = Some(seen_on_chain(1, 1_765_000_000));
+    assert_eq!(stand(&r), Some((State::NotSent, true)), "victim: a buyer who never set up messages, told the judge has not accepted, whose seller has nowhere to ship to");
+    r.row.chain = Some(seen_on_chain(2, 1_765_000_000));
+    assert_eq!(stand(&r), None, "past awaiting delivery it is not asked for");
+}
+
+#[test]
+fn an_address_sent_from_another_device_is_not_called_sent_or_read_here() {
+    if !alone(&name("an_address_sent_from_another_device_is_not_called_sent_or_read_here"), FLAG) {
+        return;
+    }
+    let mut s = ready("ship-other");
+    s.ask("shipto-add", HOME);
+    let sent = s.ask("shipto-send", &[("instance", case_at()), ("label", "家"), ("send", "true")]);
+    let id = word(&sent, "id");
+    settled(&mut s, &id);
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    let st = eravon_vault::store::open_write(&data, crate::house::seam::WRITER, NOW).expect("the store opens");
+    let fields = vec![("instance".to_string(), case_at().to_string()), ("caseId".to_string(), super::bench::case().case_id), (eravon_watch::order::CHAIN.to_string(), "1".to_string())];
+    st.put(&me, eravon_store::record::Kind::OrderFile, "o9", &fields, &[], NOW).expect("the order");
+    keep_ship(&st, &me, "o9", Ship { wanted: true, auto: false }, NOW).expect("the mark");
+    drop(st);
+    let mut r = crate::house::shown::bo::tests::row(eravon_orders::status::Word::AwaitDelivery, 1);
+    (r.owner, r.record, r.row.instance) = (me.clone(), "o9".into(), case_at().to_string());
+    let stand = || {
+        super::listen::bump();
+        ship::stand(&data, &me, &r).map(|x| (x.state, crate::house::shipto::stand_words(&x)))
+    };
+    assert_eq!(stand().map(|x| x.0), Some(State::Sent), "the device it was sent from says so");
+    s.sh.post_unlisten();
+    s.quiet();
+    use eravon_casepost::host::{Shelf, Store};
+    let kept = eravon_dispute::host::Kept { data: &data, writer: crate::house::seam::WRITER, now: NOW };
+    for n in kept.names(&me, Shelf::Post).expect("the names").into_iter().filter(|n| !n.starts_with(eravon_dispute::host::FACTS)) {
+        kept.delete(&me, Shelf::Post, &n).expect("another device holds none of it");
+    }
+    s.d.b.pull_here();
+    assert!(s.d.b.book_here().told(&id).is_empty() && s.d.b.book_here().entries.iter().any(|e| e.letter.id_hex() == id), "its own copy comes back without a word on who got it");
+    assert_eq!(stand(), Some((State::Elsewhere, crate::house::i18n::t(crate::house::i18n::Key::ShipElsewhere))), "victim: a buyer whose phone could not reach the seller, told on the desktop that the seller has the address");
+    s.d.b.pull_seller();
+    let b = &s.d.b;
+    let theirs = b.seller_book().entries.iter().find(|e| e.letter.id_hex() == id).cloned().expect("the seller has it");
+    let who = eravon_casepost::book::Me::of(&b.seller, &b.seller.me).expect("the seller's messaging key");
+    post::simple(&b.seller, &b.seller.me, &who, &b.seller.set, &b.seller.case(), &theirs.line.clone(), eravon_casepost::letter::Type::Receipt, Some((&theirs, Vec::new()))).expect("the seller answers it");
+    s.d.b.pull_here();
+    assert_eq!(stand(), Some((State::Elsewhere, crate::house::i18n::t(crate::house::i18n::Key::ShipElsewhere))), "no app of this product answers an address, so none is called read");
 }
 
 #[test]
@@ -510,4 +602,24 @@ impl Bench {
     fn seller_book(&self) -> post::Book {
         self.seller.book()
     }
+}
+
+#[test]
+fn turned_on_with_no_relay_taking_it_the_answer_is_a_refusal_that_names_each_relay() {
+    if !alone(&name("turned_on_with_no_relay_taking_it_the_answer_is_a_refusal_that_names_each_relay"), FLAG) {
+        return;
+    }
+    let mut s = Door::open("post-unpublished", Seat::Buyer);
+    let well = s.ask("settings-messages", &[("on", "true")]);
+    assert!(flag(&well, "ok") == Some(true) && rows(&well, "published").iter().all(|r| flag(r, "ok") == Some(true)) && well.member("undone").is_none(), "{well:?}");
+    let dead = "ws://127.0.0.1:9";
+    eravon_casepost::table::set_stations(Some(eravon_casepost::table::Stations { directory: vec![dead.into()], inbox: vec![dead.into()], files: Vec::new() }));
+    super::ops::write_set(&s.d.b.data, 1_700_000_000, |p| {
+        p.inbox = vec![dead.into()];
+        Ok(())
+    })
+    .expect("only a relay that is down");
+    let v = s.ask("settings-messages", &[("on", "true")]);
+    assert_eq!((flag(&v, "ok"), code(&v).as_str()), (Some(false), eravon_casepost::refuse::RELAY_DOWN), "victim: a buyer whose agent says messages are on while nobody can find where to write to them: {v:?}");
+    assert!(whole(&v).contains(dead) && rows(&v, "published").iter().all(|r| flag(r, "ok") == Some(false)), "{v:?}");
 }

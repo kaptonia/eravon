@@ -36,6 +36,9 @@ pub struct Board {
     pub registered: bool,
     pub codes: Vec<(String, String)>,
     pub lost: bool,
+    pub unmined: Option<[u8; 32]>,
+    pub broke: bool,
+    pub no_allowance: bool,
 }
 
 pub struct Case {
@@ -134,7 +137,7 @@ impl Board {
             .collect();
         let of = |p: &Post| [hex(&eravon_standard::sol::POSTED.topic0()), format!("0x{:0>64}", p.poster.trim_start_matches("0x")), hex(&p.key), hex(&eravon_galeed::hash::sha256(&p.doc))];
         let hit = |p: &&Post| topics.iter().zip(of(p)).all(|(want, got)| want.is_empty() || want.iter().any(|w| w.eq_ignore_ascii_case(&got)));
-        format!("[{}]", self.posts.iter().filter(hit).map(log).collect::<Vec<_>>().join(","))
+        format!("[{}]", self.posts.iter().filter(|p| self.unmined != Some(p.key)).filter(hit).map(log).collect::<Vec<_>>().join(","))
     }
 }
 
@@ -143,6 +146,9 @@ pub fn view(b: &Board, data: &[u8]) -> String {
     let balance = eravon_standard::call::erc20_balance_of(&[0u8; 20]).expect("a balance");
     let consented = eravon_standard::call::consented(&[0u8; 20], &[0u8; 32]).expect("a consent");
     let asked = hex(data.get(16..36).unwrap_or(&[0; 20]));
+    if b.no_allowance && data.get(..4) == eravon_standard::call::erc20_allowance(&[0u8; 20], &[0u8; 20]).expect("an allowance").get(..4) {
+        return String::new();
+    }
     let funds = eravon_standard::call::funds(&[0u8; 20], &[0u8; 20]).expect("funds");
     if data.get(..4) == funds.get(..4) {
         return format!("{:064x}", u8::from(b.registered));
@@ -231,11 +237,13 @@ pub fn answer(body: &str, board: &Mutex<Board>) -> String {
             let data = params.first().and_then(|x| x.member("data").or_else(|| x.member("input"))).and_then(|v| v.as_str()).and_then(eravon::hexfmt::decode).unwrap_or_default();
             format!("\"0x{}\"", many(&b, &data).unwrap_or_else(|| view(&b, &data)))
         }
+        "eth_getBalance" if b.broke => "\"0x0\"".to_string(),
         "eth_getBalance" => "\"0xde0b6b3a7640000\"".to_string(),
+        "eth_getTransactionByHash" if b.posts.iter().any(|p| p.tx == first && b.unmined == Some(p.key)) => format!("{{\"blockNumber\":null,\"from\":\"{}\",\"hash\":\"{first}\",\"nonce\":\"0x1\",\"to\":\"{}\"}}", b.seller, eravon_literals::constants::BOARD),
         "eth_getTransactionCount" => format!("\"0x{:x}\"", b.sent.len()),
         "eth_estimateGas" => "\"0x186a0\"".to_string(),
         "eth_sendRawTransaction" => format!("\"{}\"", b.mined(&eravon::hexfmt::decode(&first).unwrap_or_default())),
-        "eth_getTransactionReceipt" if b.lost => "null".to_string(),
+        "eth_getTransactionReceipt" if b.lost || b.posts.iter().any(|p| p.tx == first && b.unmined == Some(p.key)) => "null".to_string(),
         "eth_getTransactionReceipt" => {
             let found = b.posts.iter().find(|p| p.tx == first).cloned();
             if found.is_none() && !b.sent.contains(&first) {

@@ -12,7 +12,7 @@ pub const DEPLOYMENTS: [Deployment; 7] = [
         chain_id: 42_161,
         registry: STANDARD_REGISTRY,
         from_block: 511_445_184,
-        nodes: &["https://arb1.arbitrum.io/rpc", "https://arbitrum.gateway.tenderly.co"],
+        nodes: &["https://arb1.arbitrum.io/rpc", "https://arbitrum.drpc.org", "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.gateway.tenderly.co"],
         log_indexes: &[],
         own: (),
     },
@@ -66,16 +66,25 @@ pub fn seed_nodes(c: &mut eravon_seal::ground::Chain) -> bool {
     if !eravon_chain::deploy::preset_registry(c.chain_id, &c.registry) {
         return false;
     }
-    let mut changed = false;
-    for a in eravon_literals::shipped::ADDED.iter().filter(|a| a.chain_id == c.chain_id) {
-        if c.nodes_seeded.iter().any(|x| x == a.node) || !a.shipped.iter().any(|s| c.nodes == *s) {
-            continue;
-        }
-        c.nodes.push(a.node.to_string());
-        c.nodes_seeded.push(a.node.to_string());
-        changed = true;
+    let Some(n) = eravon_literals::constants::network_of(c.chain_id) else { return false };
+    let now = eravon_literals::constants::factory_of(&n);
+    let taken_out = c.nodes_seeded.iter().any(|x| !c.nodes.contains(x));
+    let given = now.iter().all(|u| c.nodes_seeded.iter().any(|x| x == u));
+    if c.nodes == now && !given {
+        c.nodes_seeded = c.nodes.clone();
+        return true;
     }
-    changed
+    if now.is_empty() || taken_out || given || !eravon_literals::shipped::was(c.chain_id, &c.nodes) {
+        return false;
+    }
+    c.nodes = now.iter().map(|u| (*u).to_string()).collect();
+    c.nodes_seeded = c.nodes.clone();
+    true
+}
+
+pub fn as_shipped(c: &eravon_seal::ground::Chain) -> bool {
+    let Some(n) = eravon_literals::constants::network_of(c.chain_id) else { return false };
+    c.nodes.is_empty() || c.nodes == eravon_literals::constants::factory_of(&n) || eravon_literals::shipped::was(c.chain_id, &c.nodes)
 }
 
 pub fn same_index(chain: u64, a: &str, b: &str) -> bool {

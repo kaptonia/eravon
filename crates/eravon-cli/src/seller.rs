@@ -20,10 +20,10 @@ use crate::write;
 mod vault;
 use vault::*;
 mod terms;
-pub use terms::{decode_receipt_field, pasted_rows};
+pub use terms::{decode_receipt_field, pasted_rows, receipt_chain};
 use terms::*;
 mod watch;
-pub use watch::{E_OPEN_OPENED, Held, OpenIn, Opened, act_gate_of, act_refused, deploy, expire, expire_calls, held, held_of, kept_end, open_calls};
+pub use watch::{E_OPEN_OPENED, Held, OpenIn, Opened, act_gate_of, act_refused, deploy, expire, expire_calls, held, held_of, end_pen, kept_end, open_calls};
 pub use fund::{bind_path, company_bind, company_setup, former_free, CompanySetup, E_P7_AGAIN};
 pub(crate) use watch::two_calls;
 use watch::*;
@@ -100,7 +100,6 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "product-export-proposal" => Ok(one(f, product_export_proposal)?),
         "pending-bump" => Ok(one(f, pending_bump)?),
         "pending-void" => Ok(one(f, pending_void)?),
-        "order-label" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "deliver-save" => Ok(one(f, deliver_save)?),
         "advance" => Ok(one(f, advance)?),
         "redraw" => Ok(one(f, redraw)?),
@@ -114,14 +113,12 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "product-post" => Ok(one(f, product_post)?),
         "fund-check" => Ok(one(f, fund_check)?),
         "fund-setup" => Ok(one(f, fund_setup)?),
-        "wallet-send" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "wallet-former-move" => Ok(one(f, crate::buyer::wallet_former_move)?),
         "product-revoke" => Ok(one(f, product_revoke)?),
         "product-list" => Ok(one(f, |c, f| product_list(c, f))?),
         "product-show" => Ok(one(f, product_show)?),
         "product-left" => Ok(one(f, product_left)?),
         "product-autodeliver" => Ok(one(f, autodeliver::product_autodeliver)?),
-        "wallet-balance" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "wallet-tx" => Ok(one(f, |c, f| crate::buyer::wallet_tx_any(verb, c, f))?),
         "product-live" => Ok(one(f, product_live)?),
         "product-link" => Ok(one(f, product_link)?),
@@ -138,6 +135,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "candidate-remove" => Ok(one(f, candidate_remove)?),
         "order-list" => Ok(shared::read_per_chain(&mut shared::ctx(f, Seat::Seller)?, f, order_list)),
         "order-show" => Ok(one(f, order_show)?),
+        _ if crate::deskport::routed(SEAT, verb) => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         _ => Err(Misuse::verb(Some(verb))),
     }
 }

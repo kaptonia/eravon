@@ -324,7 +324,6 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let Some(d) = &os.open.detail else { return };
-        let ov = &d.overview;
         let order = os.order.clone();
         let co = os.company;
         let locked = past_locked(r);
@@ -337,11 +336,12 @@ impl Win {
         let disputed = face.is_some_and(|f| f.disputed) && live;
         let done = eravon_orders::table::done(r);
         let pending = os.order.as_ref().is_some_and(|o| o.pending_at().is_some());
-        let named = self.cand_label(&ov.judge.addr);
-        let judge = match (ov.judge.addr.is_empty(), d.chosen.as_deref()) {
+        let seat = eravon_orders::detail::judge_of(r);
+        let named = self.cand_label(&seat.addr);
+        let judge = match (seat.addr.is_empty(), d.chosen.as_deref()) {
             (true, Some(c)) => self.cand_label(c),
             (true, None) => t(crate::house::i18n::Key::OrdersFacePendingRedraw),
-            (false, _) => format!("{} · {}", named, crate::house::i18n::judge_state(lang, ov.judge.state)),
+            (false, _) => format!("{} · {}", named, crate::house::i18n::judge_state(lang, seat.state)),
         };
         #[derive(Clone, Copy, PartialEq)]
         enum Main {
@@ -428,11 +428,12 @@ impl Win {
                 Main::Advance => self.advance_asked(true),
                 Main::Evidence => self.step(Step::EvidenceOpen, &[]),
                 Main::Export => self.step(Step::OrderExport, &[]),
-                Main::Open => self.step(Step::OrderDeploy, &[]),
+                Main::Open => self.open_asked(true),
                 Main::Nothing => {}
             }
         }
         self.advance_sheet(ui.ctx(), os, r, can);
+        self.open_case_sheet(ui.ctx(), os, r, can);
         let explorer = eravon_literals::constants::explorer_of(r.chain_id, &r.instance);
         let (mut rename, mut goods_doc, mut bench, mut history, mut browse) = (false, false, false, false, false);
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
@@ -608,6 +609,9 @@ impl Win {
                 if case_open && main != Main::Evidence && f.go(ui, &t(crate::house::i18n::Key::OrdersEvidenceKey), "", free(Step::EvidenceOpen), &why).clicked() {
                     go = Some(Step::EvidenceOpen);
                 }
+                if has(eravon_orders::status::Act::Settle) && !disputed && f.go(ui, &t(crate::house::i18n::Key::OrdersSettleKey), "", os.order.is_some() && free(Step::SettleOpen), &why).clicked() {
+                    go = Some(Step::SettleOpen);
+                }
                 let signed = os.order.as_ref().filter(|_| os.open.co_err.is_none()).map(|_| Ok(os.open.co.clone()));
                 if crate::house::complaint::seller_may(r, signed).is_ok() && f.go(ui, &t(crate::house::i18n::Key::OrdersComplain), "", true, "").clicked() {
                     go = Some(Step::ComplaintOpen);
@@ -627,6 +631,7 @@ impl Win {
             Some(Step::ComplaintOpen) => self.complaint_start(),
             Some(Step::TermsExport) => {}
             Some(Step::OrderAdvance) => self.advance_asked(true),
+            Some(Step::OrderDeploy) => self.open_asked(true),
             Some(s) => self.step(s, &[]),
             None => {}
         }
@@ -635,6 +640,9 @@ impl Win {
             details_card(ui, "order-proposal", &[(&t(crate::house::i18n::Key::GoodsProposalAt), kv::Val::Mono(p.clone())), (&t(crate::house::i18n::Key::OrdersOriginals), kv::Val::Mono(os.open.originals.join("\n")))]);
         }
         if !os.open.detail.as_ref().is_some_and(|d| d.dispute.is_some()) {
+            if has(eravon_orders::status::Act::Settle) {
+                self.proposal_card(ui, os, can);
+            }
             self.entries_area(ui, os);
         }
         self.overview_tail(ui, os, r);
@@ -669,6 +677,38 @@ impl Win {
         }
         if go {
             self.step(Step::OrderAdvance, &[]);
+        }
+    }
+
+    fn open_asked(&mut self, on: bool) {
+        if let Some(x) = self.shell.desk.sh.seller.orders.as_mut() {
+            x.open_ask = on;
+        }
+    }
+
+    fn open_case_sheet(&mut self, ctx: &egui::Context, os: &crate::house::orders::Orders, r: &eravon_orders::table::Row, can: bool) {
+        if !os.open_ask {
+            return;
+        }
+        let lang = crate::lang::lang();
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let name = t(crate::house::i18n::Key::OrdersOpenKey);
+        let money = |x: &str| crate::house::coin::amount(r.chain_id, lang, x, r.decimals, &r.token, crate::house::coin::Form::Full);
+        let arrived = os.order.as_ref().map(|o| o.balance.clone()).filter(|b| !b.is_empty()).map(|b| money(&b));
+        let rows = crate::house::shown::order::open_rows(lang, crate::house::shown::order::product_name(r, lang), arrived, money(&r.amount), crate::house::shown::order::state_say(r, lang));
+        let (_, go, back) = Self::sheet_with(ctx, "orders-open", eravon_ui::metrics::MODAL_W, |ui, keys| {
+            Self::sheet_head(ui, &name, "");
+            let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), kv::Val::Text(v.clone()))).collect();
+            kv::kv(ui, &refs);
+            ui.add_space(eravon_ui::metrics::CARD_GAP);
+            states::banner(ui, states::Banner::Note, &t(crate::house::i18n::Key::OrdersOpenSay), |_| ());
+            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&name, Role::Commit, can)));
+        });
+        if go || back {
+            self.open_asked(false);
+        }
+        if go {
+            self.step(Step::OrderDeploy, &[]);
         }
     }
 
@@ -883,6 +923,60 @@ impl Win {
         }
     }
 
+    fn proposal_card(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders, can: bool) {
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::t(k);
+        let posted = os.open.posted_offers();
+        if let Some((bps, expiry)) = os.open.offer {
+            let at = posted.iter().find(|x| (x.buyer_bps, x.expiry) == (bps, expiry)).map_or(0, |x| x.at);
+            let mut sig = os.open.sig_settle.clone();
+            let mut sig_go = false;
+            card::section(ui, &t(crate::house::i18n::Key::OrdersProposal), "", |ui| {
+                card::form(ui, |ui, f| {
+                    f.info(ui, &t(crate::house::i18n::Key::PlToBuyer), card::Show::Text(&pct_of(bps)));
+                    if at != 0 {
+                        f.info(ui, &t(crate::house::i18n::Key::OrdersOfferAt), card::Show::Mono(&eravon_orders::when::minute(at)));
+                    }
+                    f.info(ui, &t(crate::house::i18n::Key::BoExpiry), card::Show::Mono(&day_or(expiry)));
+                    if let Some(l) = &os.open.offer_link {
+                        if f.go(ui, &t(crate::house::i18n::Key::GoodsCopyLink), "", true, "").clicked() {
+                            ui.ctx().copy_text(l.clone());
+                            tell_copied(ui.ctx(), Some(l.clone()));
+                        }
+                    }
+                    f.field(ui, &t(crate::house::i18n::Key::OrdersSigHint), None, None, |ui, _w| {
+                        let ready = can && (!sig.trim().is_empty() || eravon_dispute::settle::takes_empty(eravon_dispute::settle::Paste::Settle { buyer_bps: bps, expiry }));
+                        let (_typed, go) = width::line_then(ui, &mut sig, &t(crate::house::i18n::Key::OrdersSigHint), false, |ui| key::key(ui, &t(crate::house::i18n::Key::OrdersSigSettle), Role::Commit, ready).clicked());
+                        sig_go = go;
+                    });
+                });
+            });
+            if let Some(x) = self.shell.desk.sh.seller.orders.as_mut() {
+                if x.open.sig_settle != sig {
+                    x.open.sig_settle = sig.clone();
+                }
+            }
+            if sig_go {
+                let v = sig.clone();
+                self.step(Step::SigSettle, &[("v", &v)]);
+            }
+        }
+        for x in posted.iter().filter(|x| x.live && os.open.offer != Some((x.buyer_bps, x.expiry))) {
+            card::section(ui, &t(crate::house::i18n::Key::OrdersProposal), "", |ui| {
+                card::form(ui, |ui, f| {
+                    f.info(ui, &t(crate::house::i18n::Key::PlToBuyer), card::Show::Text(&pct_of(x.buyer_bps)));
+                    if x.at != 0 {
+                        f.info(ui, &t(crate::house::i18n::Key::OrdersOfferAt), card::Show::Mono(&eravon_orders::when::minute(x.at)));
+                    }
+                    f.info(ui, &t(crate::house::i18n::Key::BoExpiry), card::Show::Mono(&day_or(x.expiry)));
+                    if !x.link.is_empty() && f.go(ui, &t(crate::house::i18n::Key::GoodsCopyLink), "", true, "").clicked() {
+                        ui.ctx().copy_text(x.link.clone());
+                        tell_copied(ui.ctx(), Some(x.link.clone()));
+                    }
+                });
+            });
+        }
+    }
+
     pub(super) fn dispute_tab(&mut self, ui: &mut egui::Ui, os: &crate::house::orders::Orders) {
         let lang = crate::lang::lang();
         let past = os.row().is_some_and(past_locked);
@@ -955,35 +1049,8 @@ impl Win {
         if let Some(s) = go {
             self.step(s, &[]);
         }
-        if let Some((bps, expiry)) = os.open.offer.filter(|_| live) {
-            let mut sig = os.open.sig_settle.clone();
-            let mut sig_go = false;
-            card::section(ui, &t(crate::house::i18n::Key::OrdersProposal), "", |ui| {
-                card::form(ui, |ui, f| {
-                    f.info(ui, &t(crate::house::i18n::Key::PlToBuyer), card::Show::Text(&pct_of(bps)));
-                    f.info(ui, &t(crate::house::i18n::Key::BoExpiry), card::Show::Mono(&day_or(expiry)));
-                    if let Some(l) = &os.open.offer_link {
-                        if f.go(ui, &t(crate::house::i18n::Key::GoodsCopyLink), "", true, "").clicked() {
-                            ui.ctx().copy_text(l.clone());
-                            tell_copied(ui.ctx(), Some(l.clone()));
-                        }
-                    }
-                    f.field(ui, &t(crate::house::i18n::Key::OrdersSigHint), None, None, |ui, _w| {
-                        let ready = can && (!sig.trim().is_empty() || eravon_dispute::settle::takes_empty(eravon_dispute::settle::Paste::Settle { buyer_bps: bps, expiry }));
-                        let (_typed, go) = width::line_then(ui, &mut sig, &t(crate::house::i18n::Key::OrdersSigHint), false, |ui| key::key(ui, &t(crate::house::i18n::Key::OrdersSigSettle), Role::Commit, ready).clicked());
-                        sig_go = go;
-                    });
-                });
-            });
-            if let Some(x) = self.shell.desk.sh.seller.orders.as_mut() {
-                if x.open.sig_settle != sig {
-                    x.open.sig_settle = sig.clone();
-                }
-            }
-            if sig_go {
-                let v = sig.clone();
-                self.step(Step::SigSettle, &[("v", &v)]);
-            }
+        if live {
+            self.proposal_card(ui, os, can);
         }
         if let Some(n) = open_own {
             let url = self.shell.desk.sh.seller.orders.as_mut().and_then(|o| o.open_own(n));

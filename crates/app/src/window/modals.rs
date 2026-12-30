@@ -6,6 +6,7 @@ impl Win {
             || self.ux.bk.is_some()
             || self.ux.wiz_exit_ask
             || self.ux.cli_sheet
+            || self.ux.cli_off
             || self.net_sheet_open()
             || self.ux.dir_sheet.is_some()
             || self.ux.pick_which.is_some()
@@ -90,6 +91,7 @@ impl Win {
         self.dir_sheet(ctx, now);
         self.id_sheets(ctx, now);
         self.cli_sheet(ctx, now);
+        self.cli_off_sheet(ctx, now);
         self.pass_sheet(ctx, now);
         self.pass_drop_sheet(ctx, now);
         self.pick_which_sheet(ctx);

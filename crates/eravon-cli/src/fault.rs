@@ -17,6 +17,7 @@ pub enum Fault {
     SentVoid { tx_hash: String, nonce: u64 },
     Unheard { tx_hash: String, why: String },
     Refused { tx_hash: String, why: String, used: bool, busy: bool },
+    InTheWay { tx_hash: String, why: String },
     TxNotYet { tx_hash: String, waited: u64 },
     Named { name: &'static str, why: String },
     Group { stop: Box<Fault>, chains: Rows },
@@ -42,6 +43,7 @@ impl Fault {
             Fault::Unheard { .. } => "E_UNREACHABLE",
             Fault::Refused { busy: true, .. } => SEND_BUSY,
             Fault::Refused { .. } => SEND_REFUSED,
+            Fault::InTheWay { .. } => SEND_IN_THE_WAY,
             Fault::TxNotYet { .. } => "E_TX_NOT_YET",
             Fault::Named { name, .. } => name,
         }
@@ -69,6 +71,7 @@ impl Fault {
             Fault::Refused { tx_hash, why, used: true, .. } => format!("{tx_hash} 没有发出去:它的序号已被同一把钥的另一笔用掉,没有一家节点收下({why});再跑同一条命令即重新发出"),
             Fault::Refused { tx_hash, why, busy: true, .. } => format!("{tx_hash} 没有发出去:节点都在限流,等过几次仍没有一家收下({why});与手续费无关,过一两分钟原样再跑同一条命令"),
             Fault::Refused { tx_hash, why, .. } => format!("{tx_hash} 交给的每一家节点都拒了,没有一家收下:{why};改正之后(例如调高 --max-fee)再发"),
+            Fault::InTheWay { tx_hash, why } => format!("先前发出的 {tx_hash} 还占着位置,这次的出价不够顶替它({why});再跑同一条命令,每次都会加价"),
             Fault::TxNotYet { tx_hash, waited } => format!("{tx_hash} 发出去了,等了 {waited} 秒还没上块;别再发这一笔,再跑同一条命令即先按哈希问它"),
             Fault::Group { stop, .. } | Fault::Waits { stop, .. } => stop.detail(),
         }
@@ -95,7 +98,7 @@ impl Fault {
             }
             Fault::Reverted { tx_hash } | Fault::Unconfirmed { tx_hash, .. } => vec![("txHash", Out::S(tx_hash.clone()))],
             Fault::SentVoid { tx_hash, nonce } => vec![("nonce", Out::N(*nonce)), ("txHash", Out::S(tx_hash.clone()))],
-            Fault::Unheard { tx_hash, .. } | Fault::Refused { tx_hash, .. } => vec![("tx", Out::S(tx_hash.clone()))],
+            Fault::Unheard { tx_hash, .. } | Fault::Refused { tx_hash, .. } | Fault::InTheWay { tx_hash, .. } => vec![("tx", Out::S(tx_hash.clone()))],
             Fault::TxNotYet { tx_hash, waited } => vec![("count", Out::N(*waited)), ("tx", Out::S(tx_hash.clone()))],
             Fault::Group { stop, chains } => {
                 let mut m: Vec<(&'static str, Out)> = stop.extra().into_iter().filter(|(k, _)| *k != "chains").collect();
@@ -125,6 +128,7 @@ pub type R<T> = Result<T, Fault>;
 pub const E_SENT_VOID: &str = "E_V_SENT_VOID";
 pub const SEND_REFUSED: &str = eravon_watch::send::SEND_REFUSED;
 pub const SEND_BUSY: &str = eravon_watch::send::SEND_BUSY;
+pub const SEND_IN_THE_WAY: &str = eravon_watch::send::SEND_IN_THE_WAY;
 
 #[derive(Clone, Debug)]
 pub struct Rows(pub Vec<eravon_literals::json::Out>);

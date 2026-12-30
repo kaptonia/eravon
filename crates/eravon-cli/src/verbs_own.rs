@@ -354,6 +354,43 @@ fn musts(verb: &str) -> Vec<Need> {
     crate::shared::ctx_musts().iter().map(|f| f.trim_start_matches("--")).filter(|f| shared.contains(f)).map(Need::Flag).collect()
 }
 
+pub const ASKED: [(&str, &[Need]); 34] = [
+    ("seller-deploy", &[Need::Flag("id")]),
+    ("seller-expire", &[Need::Flag("id")]),
+    ("seller-claim", &[Need::Flag("case"), Need::Flag("instance")]),
+    ("seller-refund", &[Need::Flag("instance")]),
+    ("seller-settle-offer", &[Need::Flag("buyer-bps"), Need::Flag("expiry"), Need::Flag("instance")]),
+    ("seller-settle", &[Need::Flag("buyer-bps"), Need::Flag("expiry-word"), Need::Flag("instance"), Need::Flag("sig-buyer"), Need::Flag("sig-seller")]),
+    ("seller-confirm-bysig", &[Need::Flag("instance"), Need::Flag("sig")]),
+    ("seller-commit", &[Need::Flag("case")]),
+    ("seller-candidate-rename", &[Need::Flag("candidate"), Need::Flag("label")]),
+    ("seller-candidate-add", &[Need::Flag("candidate")]),
+    ("seller-candidate-remove", &[Need::Flag("candidate")]),
+    ("seller-product-listed", &[Need::Flag("id")]),
+    ("seller-product-delete", &[Need::Flag("id")]),
+    ("seller-product-left", &[Need::Flag("id"), Need::Flag("orders-left")]),
+    ("seller-pending-bump", &[Need::Flag("instance")]),
+    ("seller-pending-void", &[Need::Flag("instance")]),
+    ("seller-advance", &[Need::Flag("case"), Need::Flag("instance")]),
+    ("seller-redraw", &[Need::Flag("instance")]),
+    ("seller-product-import", &[Need::Flag("file")]),
+    ("buyer-cancel", &[Need::Flag("id")]),
+    ("buyer-expire", &[Need::Flag("id")]),
+    ("buyer-confirm", &[Need::Flag("instance")]),
+    ("buyer-dispute", &[Need::Flag("instance")]),
+    ("buyer-commit", &[Need::Flag("case")]),
+    ("buyer-advance", &[Need::Flag("case"), Need::Flag("instance")]),
+    ("buyer-redraw", &[Need::Flag("instance")]),
+    ("buyer-sweep", &[Need::Flag("instance")]),
+    ("buyer-settle", &[Need::Flag("settle")]),
+    ("buyer-settle-sign", &[Need::Flag("settle")]),
+    ("buyer-link-pay", &[Need::Flag("link")]),
+    ("buyer-choose", &[Need::Flag("candidate"), Need::Flag("link")]),
+    ("buyer-order-sign", &[Need::Flag("candidate"), Need::Flag("link")]),
+    ("buyer-import", &[Need::Flag("pack")]),
+    ("buyer-attach", &[Need::Flag("file"), Need::Flag("segment")]),
+];
+
 pub fn needed_told(verb: &str, homed: bool) -> Vec<Need> {
     if homed && at_home(verb) {
         return musts(verb).into_iter().filter(|n| !n.flags().contains(&DATA)).collect();

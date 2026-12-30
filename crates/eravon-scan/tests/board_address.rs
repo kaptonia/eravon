@@ -90,3 +90,22 @@ fn a_dossiers_posting_is_still_known_by_the_boards_code_wherever_it_stands() {
     let away = chain(vec![posted(ELSEWHERE, 5), posted(k7::BOARD, 5)]);
     assert_eq!(board::carried_by_tx(&away, &table(6), TX, &hash).expect("read").len(), 2, "eravon.dossier/1 5.1 knows the emitter by its code; victim: one whose exported dossier is refused by the reader's rule");
 }
+
+#[test]
+fn the_offers_of_many_orders_are_read_in_one_question_and_each_goes_to_its_own_order() {
+    let at = |n: u8| format!("0x{}", format!("{n:02x}").repeat(20));
+    let seller = at(0x51);
+    let sheet = |case: [u8; 32], instance: &str, bps: u64| {
+        let doc = format!(r#"{{"buyerBps":{bps},"chainId":1,"expiry":900,"instance":"{instance}","sig":"","v":"eravon.settle/1"}}"#).into_bytes();
+        let topics = [hex_of(&sol::POSTED.topic0()), format!("0x{}{}", "0".repeat(24), "a1".repeat(20)), hex_of(&case), hex_of(&eravon_galeed::hash::sha256(&doc))].map(|t| format!("\"{t}\"")).join(",");
+        (k7::BOARD.to_string(), format!(r#"{{"address":"{}","topics":[{topics}],"data":"{}","blockNumber":"0x5","logIndex":"0x{bps:x}","transactionHash":"{TX}","blockHash":"0x{}"}}"#, k7::BOARD.to_ascii_lowercase(), hex_of(&abi::encode(&[abi::Val::Bytes(doc)])), "bb".repeat(32)))
+    };
+    let (a, b, c) = ([0x0a; 32], [0x0b; 32], [0x0c; 32]);
+    let node = chain(vec![sheet(a, &at(1), 3000), sheet(b, &at(2), 500), sheet(b, &at(9), 700)]);
+    let of = |case_id: [u8; 32], n: u8| board::OfCase { case_id, instance: at(n), seller: seller.clone() };
+    let got = board::settles_by_cases(&node, &table(7), &[of(a, 1), of(b, 2), of(c, 3)], 1, 0).expect("read");
+    let bps: Vec<Vec<u64>> = got.iter().map(|v| v.iter().map(|(_, st)| st.buyer_bps).collect()).collect();
+    assert_eq!(bps, vec![vec![3000], vec![500], vec![]], "victim: a buyer shown another order's settlement");
+    assert_eq!(node.asked.lock().unwrap().iter().filter(|q| q.contains("eth_getLogs")).count(), 1, "one question however many orders are open");
+    assert!(board::settles_by_cases(&chain(Vec::new()), &table(8), &[], 1, 0).expect("nothing to ask").is_empty());
+}

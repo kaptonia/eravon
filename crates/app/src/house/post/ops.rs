@@ -63,16 +63,12 @@ pub fn set_of(data: &str) -> Option<PostSet> {
     eravon_vault::store::read_global(data).ok().and_then(|g| g.post)
 }
 
-pub fn stations() -> eravon_casepost::table::Stations {
-    eravon_dispute::outbox::table()
-}
-
 pub fn directory() -> Vec<String> {
-    stations().directory
+    post::directory()
 }
 
 pub fn defaults() -> PostSet {
-    let s = stations();
+    let s = eravon_casepost::table::stations();
     PostSet { on: true, inbox: s.inbox, files: s.files }
 }
 
@@ -97,7 +93,8 @@ pub fn line_of(word: &str, m: &Members, me: &str) -> Done<Line> {
 }
 
 pub fn members_of(data: &str, me: &str, c: &Case, inline: bool) -> Result<Members, Said> {
-    match super::facts::fact_of(data, me, c, 0, inline) {
+    let since = if inline { super::facts::run_start() } else { 0 };
+    match super::facts::fact_of(data, me, c, since, inline) {
         eravon_casepost::host::Known::Is(f) => Ok(f.value),
         eravon_casepost::host::Known::No(s) => Err(s),
         eravon_casepost::host::Known::NotYet => {
@@ -107,16 +104,11 @@ pub fn members_of(data: &str, me: &str, c: &Case, inline: bool) -> Result<Member
     }
 }
 
-pub fn members(data: &str, me: &str, c: &CaseRef) -> Done<Members> {
-    members_of(data, me, &c.case, false).map_err(said)
-}
-
 pub fn company(data: &str, me: &str) -> bool {
     crate::house::orders::company_mode(data, me).is_some()
 }
 
 pub fn laid<'a>(s: Option<&'a eravon_vault::session::Session>, data: &'a str, now: u64, inline: bool) -> Home<'a> {
-    let _ = stations();
     Home { s, data, now, inline, begun: None, read: None }
 }
 
@@ -202,6 +194,10 @@ impl Host for Home<'_> {
 
     fn locals(&self) -> Vec<(String, String)> {
         self.s.and_then(|s| s.vault().ok()).map(|v| v.identities.iter().map(|i| (i.address.to_ascii_lowercase(), seat_word(i.seat).to_string())).collect()).unwrap_or_default()
+    }
+
+    fn formers(&self, owner: &str) -> Vec<String> {
+        super::facts::keys(self.data, owner).into_iter().filter(|k| !k.eq_ignore_ascii_case(owner)).collect()
     }
 
     fn title(&self, case: &Case) -> String {
@@ -390,7 +386,20 @@ pub fn send(x: &Sending, c: &CaseRef, line_word: &str, text: &str, file: Option<
     }
 }
 
-pub fn publish_every(s: &eravon_vault::session::Session, data: &str, set: &PostSet, now: u64, force: bool) -> Vec<(String, bool)> {
+pub type Published = Vec<(String, Option<(String, String)>)>;
+
+pub fn published_out(p: &Published) -> eravon_literals::json::Out {
+    eravon_literals::json::Out::A(p.iter().map(|(u, why)| eravon_literals::json::Out::O(vec![("ok", eravon_literals::json::Out::B(why.is_none())), ("url", eravon_literals::json::Out::S(u.clone())), ("why", why.as_ref().map_or(eravon_literals::json::Out::Null, |(n, d)| eravon_literals::json::Out::O(vec![("detail", eravon_literals::json::Out::S(d.clone())), ("token", eravon_literals::json::Out::S(n.clone()))])))])).collect())
+}
+
+pub fn unpublished(p: &Published) -> Option<String> {
+    let (_, first) = p.first()?;
+    let (name, _) = first.as_ref()?;
+    let each: Vec<String> = p.iter().map(|(u, why)| why.as_ref().map(|(_, d)| if d.is_empty() || d == u { u.clone() } else { format!("{u} ({d})") })).collect::<Option<_>>()?;
+    Some(no(name, format!("no relay took it, so the others cannot see it yet: {}; it is kept on this machine, run the same command again to publish it", each.join(", "))))
+}
+
+pub fn publish_every(s: &eravon_vault::session::Session, data: &str, set: &PostSet, now: u64, force: bool) -> Published {
     let h = laid(Some(s), data, now, false);
     post::publish_every(&h, &Set { on: set.on, inbox: set.inbox.clone(), files: set.files.clone() }, force)
 }
@@ -399,6 +408,11 @@ pub fn pull_all(s: &eravon_vault::session::Session, data: &str, now: u64) -> Don
     let h = laid(Some(s), data, now, true);
     let ob = Evidence { data, now, inline: true };
     eravon_casepost::listen::round(&h, Some(&ob)).map_err(said)
+}
+
+pub fn pull_case(s: &eravon_vault::session::Session, data: &str, c: &CaseRef, now: u64) -> Done<post::Pulled> {
+    let h = laid(Some(s), data, now, true);
+    post::pull_case(&h, Some(&Evidence { data, now, inline: true }), &c.case).map_err(said)
 }
 
 pub fn outbox_marks(s: &eravon_vault::session::Session, data: &str) -> Vec<(String, String, String)> {
@@ -525,7 +539,7 @@ pub fn resend(x: &Sending, c: &CaseRef, id: &str, only: Option<&str>) -> Done<Re
 }
 
 pub fn evidence_again(s: &eravon_vault::session::Session, data: &str, me: &str, c: &CaseRef, id: &str, now: u64) -> Done<()> {
-    pull_all(s, data, now)?;
+    pull_case(s, data, c, now)?;
     let (name, why) = match id.starts_with("outbox-") {
         true => {
             let mine = super::facts::lineage(data, me);

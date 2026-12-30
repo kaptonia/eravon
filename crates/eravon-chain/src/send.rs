@@ -7,15 +7,13 @@ pub use zikaron_anchor::send::*;
 pub const GAS_LIMIT: u64 = 16_777_216;
 
 pub fn limit_for(estimate: u64) -> u64 {
-    plain_limit_for(estimate).min(GAS_LIMIT)
+    let whole = family::limit_for(estimate);
+    if estimate <= GAS_LIMIT { whole.min(GAS_LIMIT) } else { whole }
 }
 
 pub fn estimate_gas<E>(head: impl FnOnce() -> Result<u64, E>, ask: impl FnOnce(&Value) -> Result<Value, E>, call: Value, is_network: impl Fn(&E) -> bool) -> Result<u64, NoGas<E>> {
     crate::seam();
-    match family::estimate_plain_gas(head, ask, call, is_network) {
-        Ok(n) if n > GAS_LIMIT => Err(NoGas::OverCap(u128::from(n))),
-        other => other,
-    }
+    family::estimate_gas(head, ask, call, is_network)
 }
 
 pub fn fees_of(base_fee: Option<u64>, tip: Option<u64>) -> Fees {

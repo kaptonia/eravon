@@ -49,15 +49,96 @@ pub fn view(data: &str, me: &str, id: &str) -> Result<Settings, Said> {
     auto::load(data, me, &group_of(data, me, id)?).map_err(|e| e.said())
 }
 
-fn opened(data: &str, me: &str, group: &str) -> Vec<String> {
+fn opened(data: &str, me: &str, group: &str) -> Vec<eravon_watch::order::Order> {
     let docs = limit::docs(data, me).unwrap_or_default().into_iter().find(|(g, _)| g == group).map(|(_, d)| d).unwrap_or_default();
     eravon_watch::order::all(data, me)
         .unwrap_or_default()
         .into_iter()
         .filter(|o| o.state == eravon_watch::order::State::Deployed)
         .filter(|o| eravon_watch::limit::terms_of(data, me, o).is_some_and(|h| docs.contains(&h)))
-        .map(|o| o.id)
         .collect()
+}
+
+struct Book<'a> {
+    data: &'a str,
+    me: &'a str,
+    ended: eravon_orders::ended::Record,
+}
+
+impl<'a> Book<'a> {
+    fn of(data: &'a str, me: &'a str) -> Book<'a> {
+        Book { data, me, ended: eravon_orders::ended::known() }
+    }
+
+    fn over(&self, x: &Settings, o: &eravon_watch::order::Order) -> bool {
+        x.gone.contains(&o.id) || self.ended.contains_key(&(eravon_watch::poll::order_chain(self.data, self.me, o), o.instance.to_ascii_lowercase())) || eravon_deliver::deliver::delivery(self.data, self.me, o).is_some()
+    }
+
+    fn takes(&self, x: &Settings, o: &eravon_watch::order::Order) -> bool {
+        !x.units.iter().any(|u| u.order == o.id)
+            && !self.over(x, o)
+            && match auto::plan(self.data, self.me, &o.id) {
+                Ok(Some(p)) => !p.state.over() && !p.fixed(),
+                _ => !x.skip.contains(&o.id),
+            }
+    }
+
+    fn count(&self, x: &mut Settings, open: &[eravon_watch::order::Order]) -> Vec<String> {
+        let waits: Vec<String> = open.iter().filter(|o| self.takes(x, o)).map(|o| o.id.clone()).collect();
+        x.before = open.iter().filter(|o| !waits.contains(&o.id) && !x.units.iter().any(|u| u.order == o.id)).count() as u64;
+        waits
+    }
+}
+
+fn unwritten(data: &str, me: &str) -> Vec<Stood> {
+    let sets: Vec<Settings> = auto::on(data, me).unwrap_or_default().into_iter().filter(|x| x.mode == Mode::Each).collect();
+    if sets.is_empty() {
+        return Vec::new();
+    }
+    let missed = |p: &Plan| sets.iter().any(|x| x.group == p.group && !x.gone.contains(&p.order) && !x.units.iter().any(|u| u.order == p.order));
+    auto::plans(data, me).unwrap_or_default().into_iter().filter(|p| p.state == State::Closed && missed(p)).map(|p| Stood { group: p.group, order: p.order, over: true }).collect()
+}
+
+#[derive(Clone)]
+pub struct Stood {
+    pub group: String,
+    pub order: String,
+    pub over: bool,
+}
+
+pub fn stood(data: &str, writer: &str, me: &str, now: u64, seen: &[Stood]) {
+    let mut all = seen.to_vec();
+    all.extend(unwritten(data, me).into_iter().filter(|u| !seen.iter().any(|s| s.order == u.order)));
+    let mut groups: Vec<&str> = all.iter().map(|s| s.group.as_str()).collect();
+    groups.sort_unstable();
+    groups.dedup();
+    let book = Book::of(data, me);
+    for g in groups {
+        let mine: Vec<&Stood> = all.iter().filter(|s| s.group == g).collect();
+        let open = opened(data, me, g);
+        let settle = |x: &mut Settings| {
+            for s in &mine {
+                x.gone.retain(|o| *o != s.order);
+                if s.over && !x.units.iter().any(|u| u.order == s.order) {
+                    x.gone.push(s.order.clone());
+                }
+                x.ask.retain(|o| *o != s.order);
+            }
+            x.gone.sort();
+            if x.mode == Mode::Each {
+                book.count(x, &open);
+            }
+        };
+        let Ok(was) = auto::load(data, me, g) else { continue };
+        let mut next = was.clone();
+        settle(&mut next);
+        if was.mode != Mode::Off && next != was {
+            let _ = auto::change(data, writer, me, now, g, |x| {
+                settle(x);
+                Ok::<(), g1::Fault>(())
+            });
+        }
+    }
 }
 
 impl Desk<'_> {
@@ -78,9 +159,9 @@ impl Desk<'_> {
             if x.ready() && was != (true, x.mode) {
                 let open = opened(self.data, self.me, &x.group);
                 if !was.0 {
-                    x.skip = open.iter().filter(|o| !auto::plan(self.data, self.me, o).is_ok_and(|p| p.is_some_and(|p| p.fixed()))).cloned().collect();
+                    x.skip = open.iter().filter(|o| !auto::plan(self.data, self.me, &o.id).is_ok_and(|p| p.is_some_and(|p| p.fixed()))).map(|o| o.id.clone()).collect();
                 }
-                x.before = open.iter().filter(|o| !x.units.iter().any(|u| u.order == **o)).count() as u64;
+                x.ask = Book::of(self.data, self.me).count(x, &open);
             }
             Ok(())
         })

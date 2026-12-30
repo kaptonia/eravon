@@ -65,7 +65,7 @@ fn estimate_at<T: Transport>(t: &T, table: &Table, head: u64, tx: Vec<(&'static 
         crate::send::NoGas::Network(f) | crate::send::NoGas::Refused(f) => by_the_table(f),
         crate::send::NoGas::NotText(v) => Fault::Endpoint(format!("{} 该答一个数量串:{v:?}", seam::M_ESTIMATE_GAS)),
         crate::send::NoGas::Unreadable(x) => Fault::Endpoint(format!("{} 答的不是数量:{x}", seam::M_ESTIMATE_GAS)),
-        crate::send::NoGas::OverCap(n) => Fault::Execution(format!("估出的气 {n} 超过一笔交易的上限 {}", crate::send::GAS_LIMIT)),
+        crate::send::NoGas::OverCap(n) => Fault::Execution(format!("估出的气 {n} 大过一笔交易写得下的 {}", crate::send::GAS_MAX)),
     })?;
     let r = kept.ok_or_else(|| Fault::Endpoint(format!("{} 没有读数", seam::M_ESTIMATE_GAS)))?;
     Ok((n, r))
@@ -280,9 +280,9 @@ mod tests {
         let asked = n.1.lock().unwrap().clone();
         let q = asked.iter().find(|b| b.contains(seam::M_ESTIMATE_GAS)).expect("问了估气");
         assert!(q.contains("\"0x30\"") && q.contains("\"value\":\"0x1\"") && q.contains("\"data\":\"0xabcd\"") && q.contains(from), "{q}");
-        let over = estimate(&Est(r#""0x1000001""#, Default::default()), &table, None, to, None, None).unwrap_err();
-        assert!(over.name() == "E_CHAIN_EXECUTION" && over.detail().contains("16777217"), "{over:?}");
-        assert_eq!(estimate(&Est(r#""0x1000000""#, Default::default()), &table, None, to, None, None).unwrap().0, crate::send::GAS_LIMIT, "恰在上限照收");
+        assert_eq!(estimate(&Est(r#""0x1000001""#, Default::default()), &table, None, to, None, None).unwrap().0, 16_777_217, "victim: one on a chain that prices new state higher, refused here for a number written down once");
+        let over = estimate(&Est(r#""0xffffffffffffffff""#, Default::default()), &table, None, to, None, None).unwrap_err();
+        assert!(over.name() == "E_CHAIN_EXECUTION" && over.detail().contains(&u64::MAX.to_string()), "past what a transaction can carry: {over:?}");
         for bad in ["5", r#""0xzz""#] {
             assert!(estimate(&Est(bad, Default::default()), &table, None, to, None, None).is_err(), "{bad}");
         }

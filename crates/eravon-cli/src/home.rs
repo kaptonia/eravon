@@ -147,6 +147,10 @@ impl Ctx {
         Ok(store::open_write(&self.data, &self.writer, self.now)?)
     }
 
+    pub fn pen(&self) -> R<()> {
+        Ok(store::pen(&self.data, &self.writer, self.now)?)
+    }
+
     pub fn vault(&self) -> R<Vault> {
         h2::vault::read(&self.data).map_err(down)
     }

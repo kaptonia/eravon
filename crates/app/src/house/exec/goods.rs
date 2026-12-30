@@ -191,7 +191,7 @@ fn relist(sh: &mut Shell, a: &Act) -> Said {
             let key = crate::house::orders::Key::of(&sh.desk.session, &addr);
             let way = Way::of(sh);
             if !sh.spawn_goods_at(Site::Sheet("relist"), move |gd, data, addr, field, signer| {
-                if gd.whole() {
+                if gd.whole() || gd.able().is_empty() {
                     return gd.updates_send(data, addr, field, now, signer, &key, None);
                 }
                 let job = Job::Relist(gd.updates.as_ref().map(|u| u.sendable().iter().map(|i| (i.chain, i.id.clone())).collect()).unwrap_or_default());
@@ -294,8 +294,21 @@ pub(crate) fn resume(sh: &mut Shell) {
     if !sh.unlocked() || sh.desk.seat() != crate::house::shell::Seat::Seller || addr.is_empty() || sh.house_in_flight(crate::task::Kind::Goods) {
         return;
     }
-    let owed: Vec<eravon_store::settings::Flow> = sh.desk.sh.flows.as_ref().map(|f| f.mine(&addr).iter().map(|r| r.flow.clone()).collect::<Vec<_>>()).unwrap_or_default();
-    let owed: Vec<(eravon_store::settings::Flow, Job)> = owed.into_iter().filter(|f| !sh.desk.ahead_tried.contains(&f.id)).filter_map(|f| { let e = eravon_wallet::ahead::errand_of(&f)?; let j = Job::read(&e.kind, &e.body, f.from)?; Some((f, j)) }).collect();
+    let over = |s: &eravon_wallet::flows::State| *s == eravon_wallet::flows::State::Expired;
+    let mut owed: Vec<(eravon_store::settings::Flow, Job)> = Vec::new();
+    for (f, state) in ah::waiting(&sh.desk.data, sh.desk.sh.flows.as_ref(), &addr, &ah::SELLER) {
+        if !over(&state) && sh.desk.ahead_tried.contains(&f.id) {
+            continue;
+        }
+        match eravon_wallet::ahead::errand_of(&f).and_then(|e| Job::read(&e.kind, &e.body, f.from)) {
+            Some(j) => owed.push((f, j)),
+            None if over(&state) => {
+                super::paylink::say_expired(sh);
+                let _ = eravon_wallet::ahead::done(&sh.desk.data, &addr, &f.id);
+            }
+            None => {}
+        }
+    }
     if owed.is_empty() {
         return;
     }
@@ -420,7 +433,7 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
     let id = goods(sh)?.shown.as_ref().map(|s| s.id.clone()).ok_or_else(|| "先打开一件商品".to_string())?;
     let post = a.step == Step::PdPost;
     let asked = if post { chain_arg(a)? } else { None };
-    let lands = goods(sh)?.shown.as_ref().map(|s| crate::house::seller::goods::lands_on(s, post, a.opt("ask") == Some("true"), asked)).unwrap_or_default();
+    let lands = goods(sh)?.shown.as_ref().map(|s| crate::house::seller::goods::lands_on(s, post, a.opt("ask") == Some("true"), asked, a.opt("version"))).unwrap_or_default();
     let blocked: Vec<(u64, String)> = lands.iter().filter_map(|c| sh.write_why(crate::house::shell::Write::Chain(*c)).map(|w| (*c, w))).collect();
     if let Some((c, w)) = blocked.first().filter(|_| post || blocked.len() == lands.len()) {
         return Err(if lands.len() > 1 { format!("{} · {w}", crate::house::coin::chain_name(*c, sh.settings.chain(*c).and_then(|x| x.name.as_deref()))) } else { w.clone() });
@@ -444,10 +457,11 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
         sh.desk.tr.push(Step::PdPost, eravon_goods::mark::FEATURE, id.clone());
         return Ok(format!("上板 {id}"));
     }
+    let old = a.opt("version").map(str::to_string);
     if a.opt("ask") == Some("true") {
         goods(sh)?.revoke_gas = None;
         sh.spawn_goods_at(Site::Sheet("goods-confirm"), move |gd, data, addr, _field, _signer| {
-            gd.revoke_ask(data, addr, now);
+            gd.revoke_ask(data, addr, now, old.as_deref());
             gd.fuels_read(data, addr, None);
         });
         sh.desk.tr.push(Step::PdRevoke, eravon_goods::mark::FEATURE, id.clone());
@@ -466,10 +480,10 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
             None => crate::house::seam::downloads(&home, data),
         };
         if gd.whole() {
-            return gd.revoke(data, addr, now, &key, &live, &done, d, &at, &blocked, None);
+            return gd.revoke(data, addr, now, &key, &live, &done, d, &at, &blocked, None, old.as_deref());
         }
-        let job = Job::Revoke(gd.revoking());
-        way.go(data, addr, signer, |go| gd.ahead(go, &job, &mut |g, chain| g.revoke(data, addr, now, &key, &live, &done, d.clone(), &at, &blocked, Some(chain))));
+        let job = Job::Revoke(gd.revoking(old.as_deref()));
+        way.go(data, addr, signer, |go| gd.ahead(go, &job, &mut |g, chain| g.revoke(data, addr, now, &key, &live, &done, d.clone(), &at, &blocked, Some(chain), old.as_deref())));
         gd.revoke_gas = None;
     });
     sh.desk.tr.push(Step::PdRevoke, eravon_goods::mark::FEATURE, id.clone());

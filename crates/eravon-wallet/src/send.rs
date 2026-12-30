@@ -79,7 +79,7 @@ pub fn plan(token: Option<&str>, amount: &Amount, to: &str) -> R<()> {
 
 fn eth_room(w: &Wire, me: &str, call: &a1::call::Call, have: &U256, probe: &U256) -> R<U256> {
     let gas = gas_for(w, me, call, probe)?;
-    Ok(eravon_cli::former::eth_room(w, call, gas, have, None).map_err(crate::fault::lift)?.all(0))
+    Ok(eravon_cli::former::eth_room(w, call, gas, have, None).map_err(crate::fault::lift)?.all())
 }
 
 pub fn spendable(have: &U256, held: &U256) -> U256 {
@@ -132,21 +132,32 @@ impl Beside {
 }
 
 pub fn sendable(w: &Wire, me: &str, token: Option<&str>, to: &str, held: &U256) -> R<U256> {
+    room(w, me, token, to, held).map(|r| r.all)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    pub all: U256,
+    pub kept: U256,
+}
+
+pub fn room(w: &Wire, me: &str, token: Option<&str>, to: &str, held: &U256) -> R<Room> {
     crate::mark::mark(crate::mark::FEATURE);
     let to = if to.trim().is_empty() { me.to_string() } else { eravon_vault::payout::accept(to.trim())? };
-    match token {
+    let (have, all) = match token {
         Some(t) => {
             let token = eravon_vault::payout::accept(t.trim())?;
             let have = U256::from_be(&a1::chain::erc20_balance(&w.t, &w.table, &token, me)?.value);
-            all_beside(&have, held, |free| all_of(free, || decimals_for(w, &token).ok()))
+            (have, all_beside(&have, held, |free| all_of(free, || decimals_for(w, &token).ok()))?)
         }
         None => {
             let have = U256::from_dec(&eravon_chain::read::balance(&w.t, &w.table, me, "latest")?.0).unwrap_or(U256::ZERO);
             all_left(have, false)?;
             let call = a1::call::Call { to, data: Vec::new() };
-            all_left(eth_room(w, me, &call, &have, &have)?, false)
+            (have, all_left(eth_room(w, me, &call, &have, &have)?, false)?)
         }
-    }
+    };
+    Ok(Room { all, kept: have.overflowing_sub(&all).0 })
 }
 
 pub struct Done {
@@ -237,10 +248,10 @@ impl EthOut {
 }
 
 pub fn eth_out(w: &Wire, me: &str, f: &eravon_cli::shared::Flags, call: &a1::call::Call) -> eravon_cli::fault::R<EthOut> {
-    eth_out_at(w, me, f, call, 0, false)
+    eth_out_at(w, me, f, call, false)
 }
 
-fn eth_out_at(w: &Wire, me: &str, f: &eravon_cli::shared::Flags, call: &a1::call::Call, attempt: u32, all_shown: bool) -> eravon_cli::fault::R<EthOut> {
+fn eth_out_at(w: &Wire, me: &str, f: &eravon_cli::shared::Flags, call: &a1::call::Call, all_shown: bool) -> eravon_cli::fault::R<EthOut> {
     use eravon_cli::fault::Fault as Cf;
     use eravon_cli::shared;
     let have = U256::from_dec(&eravon_chain::read::balance(&w.t, &w.table, me, "latest")?.0).unwrap_or(U256::ZERO);
@@ -264,13 +275,13 @@ fn eth_out_at(w: &Wire, me: &str, f: &eravon_cli::shared::Flags, call: &a1::call
     let want = match typed {
         Some(t) if !all_shown => t,
         shown => {
-            let all = all_left(room.all(attempt), false).map_err(cli)?;
+            let all = all_left(room.all(), false).map_err(cli)?;
             shown.filter(|t| t.cmp_u(&all) == std::cmp::Ordering::Less).unwrap_or(all)
         }
     };
     let eravon_cli::former::Room { cap, tip, avail, source, l1 } = room;
     within(&want, &avail, me).map_err(cli)?;
-    let o = eravon_cli::send::Opts { gas_limit: Some(gas), fees: Some((cap, tip)), wait: base.wait, nonce: None, l1_fee: Some(l1), via: eravon_cli::send::Via::Table, about: None };
+    let o = eravon_cli::send::Opts { gas_limit: Some(gas), gas_source: Some(base.gas_from()), fees: Some((cap, tip)), wait: base.wait, nonce: None, l1_fee: Some(l1), via: eravon_cli::send::Via::Table, about: None, whole: false };
     Ok(EthOut { have, want, avail, o, source })
 }
 
@@ -315,7 +326,7 @@ pub fn send_out(k: &Keep<'_>, wire_of: &dyn Fn() -> eravon_cli::fault::R<Wire>, 
         None => {
             let to = shared::send_plan(None, None, &to).map_err(p7)?;
             let call = a1::call::Call { to: to.clone(), data: Vec::new() };
-            let e = eth_out_at(w, me, f, &call, 0, a.all_shown)?;
+            let e = eth_out_at(w, me, f, &call, a.all_shown)?;
             ours = Some(e.short());
             rows = e.rows(f);
             rows.push(("to", Out::S(to)));
@@ -337,25 +348,17 @@ pub fn send_out(k: &Keep<'_>, wire_of: &dyn Fn() -> eravon_cli::fault::R<Wire>, 
     if !still() {
         return Err(stale());
     }
-    let all_eth = token_of(f).is_none() && (a.all_shown || amount_asked(f).is_none());
-    let (mut rows, mut value, mut tag, mut amount, mut o) = (rows, value, tag, amount, o);
-    let mut attempt = 0;
-    let mut d = loop {
-        match eravon_cli::send::direct(&key, &tx::named(k, &o, &call, &tag), w, eravon_cli::send::Sender { data: k.data, who: me }, &call, &value) {
-            Ok(d) => break d,
-            Err(e) if all_eth && eravon_cli::former::lower_next(o.l1_fee.as_deref(), attempt, &e) => {
-                attempt += 1;
-                let next = eth_out_at(w, me, f, &call, attempt, a.all_shown)?;
-                ours = Some(next.short());
-                amount = next.want.to_dec();
-                rows.retain(|(k, _)| !next.rows(f).iter().any(|(n, _)| n == k) && *k != "tx");
-                rows.extend(next.rows(f));
-                rows.extend(shared::tx_rows(&call, &amount));
-                (value, tag, o) = (amount.clone(), Tag::moving(Kind::Send, "", "", &amount), next.o);
-            }
-            Err(e) => return Err(eravon_cli::former::short_said(w.chain_id, e, ours)),
-        }
-    };
+    let whole = token_of(f).is_none() && (a.all_shown || amount_asked(f).is_none());
+    let (o, mut tag, mut amount) = (eravon_cli::send::Opts { whole, ..o }, tag, amount);
+    let mut d = eravon_cli::send::direct(&key, &tx::named(k, &o, &call, &tag), w, eravon_cli::send::Sender { data: k.data, who: me }, &call, &value).map_err(|e| eravon_cli::former::short_said(w.chain_id, e, ours))?;
+    if whole && d.value != amount {
+        amount = d.value.clone();
+        tag = Tag::moving(Kind::Send, "", "", &amount);
+        let d18 = if shared::units_asked(f) { Some(eravon_literals::constants::NATIVE_DECIMALS) } else { None };
+        let now: Vec<(&'static str, Out)> = shared::units_rows(f, "amount", &amount, d18).into_iter().chain([("amount", Out::S(amount.clone()))]).chain(shared::tx_rows(&call, &amount)).collect();
+        rows.retain(|(k, _)| !now.iter().any(|(n, _)| n == k));
+        rows.extend(now);
+    }
     if let Some(x) = source {
         d.fee_source = x;
     }
@@ -391,7 +394,7 @@ pub fn move_former(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, f
     let mut post = |p: &eravon_cli::former::Post<'_>| {
         let who = p.from.to_string();
         let key = move || s.own_key(&who, &who).map_err(|e| eravon_cli::fault::Fault::Arg(format!("{}:{}", e.name(), e.detail())));
-        tx::post(k, w, p.from, &key, p.opts, p.call, p.value, &Tag::moving(Kind::Send, "", p.token, p.amount)).map_err(|f| eravon_cli::former::p7(&f.token, f.detail))
+        tx::went(k, w, p.from, &key, p.opts, p.call, p.value, &Tag::moving(Kind::Send, "", p.token, p.amount)).map_err(|f| eravon_cli::former::p7(&f.token, f.detail))
     };
     Ok(eravon_cli::former::run(w, from, me, &tokens, eth, &eravon_cli::send::Opts::default(), &mut post, still))
 }

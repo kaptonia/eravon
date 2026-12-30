@@ -610,6 +610,35 @@ mod tests {
     }
 
     #[test]
+    fn what_stays_on_the_old_key_is_said_whichever_way_the_key_is_changed() {
+        let (a, b) = (Node::start(1), Node::start(11_155_111));
+        let h = home(&[&a, &b]);
+        let milli = 10u128.pow(15);
+        a.on(|x| x.natives = [(h.seller.clone(), 1)].into());
+        b.on(|x| x.natives = [(h.seller.clone(), milli), (h.buyer.clone(), 2 * milli)].into());
+        let reach = Reach::default();
+        let i = In { data: &h.data, s: &h.s, reach: &reach, seat: Seat::Seller, old: &h.seller, now: NOW, let_expire: &[], coins: None, sends: &BOTH_SEATS };
+        let one = rotate::fresh(&i, WRITER).expect("a new key");
+        assert_eq!((one.unswept_chains(), one.unswept.len(), one.sent.len()), (vec![11_155_111], 0, 0), "victim: a seller who made a new key and was told nothing of the 0.001 ETH left on the old one: {:?} {:?}", one.stays, one.unswept_why);
+        let said = one.unswept_said();
+        assert!(said.len() == 1 && said[0].what == h.seller && said[0].chain == Some(11_155_111) && said[0].why() == format!("{}:0.001 ETH", rotate::E_ROTATE_HELD), "how much, and on which key; a wei no fee can move is not named: {said:?}");
+        assert!(a.on(|x| x.sent.is_empty()) && b.on(|x| x.sent.is_empty()), "said, not moved");
+
+        let h = home(&[&a, &b]);
+        b.on(|x| x.natives = [(h.buyer.clone(), 2 * milli)].into());
+        let two = asked(&h).expect("both seats change on this machine");
+        assert!(two.sent.is_empty() && two.stays.iter().any(|x| x.key == h.buyer && x.eth.as_deref() == Some("2000000000000000")), "victim: a buyer paid once, who never sent, and changes the key: {:?}", two.stays);
+        assert!(two.unswept.is_empty(), "nothing of it goes on by itself, so nothing says a run again moves it");
+
+        let h = home(&[&a, &b]);
+        b.on(|x| (x.natives, x.down) = ([(h.seller.clone(), milli)].into(), true));
+        eravon_chain::read::forget_checked();
+        let i = In { data: &h.data, s: &h.s, reach: &reach, seat: Seat::Seller, old: &h.seller, now: NOW, let_expire: &[], coins: None, sends: &BOTH_SEATS };
+        let three = rotate::fresh(&i, WRITER).expect("a chain not read holds up no new key");
+        assert!(three.unswept_said().iter().any(|l| l.chain == Some(11_155_111) && l.name != rotate::E_ROTATE_HELD), "a chain not read is said as not read, never as nothing left: {:?}", three.unswept_said());
+    }
+
+    #[test]
     fn a_seat_never_used_on_chain_takes_its_new_key_here_and_the_next_change_goes_through() {
         let a = Node::start(1);
         let h = home(&[&a]);
@@ -637,7 +666,7 @@ mod tests {
         let h = home(&[&a, &b]);
         b.on(|x| x.down = true);
         let f = asked(&h).expect_err("one chain cannot be read");
-        assert!(matches!(&f, crate::fault::Fault::Down { token, why, .. } if token == rotate::E_ROTATE_UNSURE && why.contains("11155111") && why.contains(&h.buyer)), "victim: one with a new identity and no ETH who is asked for a network fee and is not told which chain could not be read: {f:?}");
+        assert!(matches!(&f, crate::fault::Fault::Down { token, why, .. } if token == rotate::E_ROTATE_UNSURE && why.contains("11155111") && why.contains(&h.buyer) && why.contains("buyer-settings-endpoints --chain 11155111")), "victim: one with a new identity and no ETH who is asked for a network fee and is not told which chain could not be read: {f:?}");
         assert!(eravon_vault::accounts::next_of(&h.data, &h.buyer).is_none() && eravon_vault::accounts::next_of(&h.data, &h.seller).is_none(), "no key is made and no chain is left half way");
         b.on(|x| (x.down, x.limits) = (false, 4));
         let one = asked(&h).expect("read after waiting out the limit");

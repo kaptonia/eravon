@@ -49,7 +49,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             Ok(said)
         })(),
         Step::OrderPaste => {
-            let now = sh.desk.now();
+            let (now, shown) = (sh.desk.now(), !sh.desk.one_act);
             let opt = |n: &str| a.opt(n).map(str::to_string).filter(|v| !v.is_empty());
             let int = |n: &str| opt(n).map(|v| v.parse::<u64>().map_err(|_| format!("--{n} 要整数:{v}"))).transpose();
             let opts = (|| {
@@ -58,11 +58,11 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
                     (None, None) => None,
                     _ => return Err("--max-fee 与 --priority-fee 要两个一起给".to_string()),
                 };
-                Ok(eravon_cli::send::Opts { gas_limit: int("gas-limit")?, fees, wait: int("wait")?, nonce: None, l1_fee: None, via: eravon_cli::send::Via::Table, about: None })
+                Ok(eravon_cli::send::Opts { gas_limit: int("gas-limit")?, gas_source: None, fees, wait: int("wait")?, nonce: None, l1_fee: None, via: eravon_cli::send::Via::Table, about: None, whole: false })
             })();
             let ask = opts.and_then(|opts| a.arg("v").and_then(|text| match (opt("listing"), opt("terms")) {
-                (Some(l), Some(t)) => Ok(crate::house::orders::PasteAsk { text, docs: Some((l, t)), id: opt("id"), opts }),
-                (None, None) => Ok(crate::house::orders::PasteAsk { text, docs: None, id: opt("id"), opts }),
+                (Some(l), Some(t)) => Ok(crate::house::orders::PasteAsk { text, docs: Some((l, t)), id: opt("id"), opts, shown }),
+                (None, None) => Ok(crate::house::orders::PasteAsk { text, docs: None, id: opt("id"), opts, shown }),
                 _ => Err("清单与条款要一起给".to_string()),
             }));
             ask.and_then(|ask| {
@@ -186,8 +186,8 @@ fn local(sh: &mut Shell, a: &Act) -> Said {
                 o.open.inner = None;
             }
         }
-        Step::OrderPasteOpen => o.paste_open = true,
-        Step::OrderPasteClose => o.paste_open = false,
+        Step::OrderPasteOpen => o.paste.open = true,
+        Step::OrderPasteClose => o.paste.open = false,
         Step::DeliverNote => o.deliver_note(&addr, &a.arg("v")?),
         Step::DeliverMethod => {
             let v = a.arg("v")?;

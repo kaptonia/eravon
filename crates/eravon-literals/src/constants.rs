@@ -390,7 +390,7 @@ pub const NETWORK_SEPOLIA: Network = Network {
     kind: PresetKind::Test,
     chain_id: 11_155_111,
     past: &[FIRST_SEPOLIA, TRIAL_SEPOLIA],
-    factory: &["https://sepolia.gateway.tenderly.co", "https://sepolia.drpc.org", "https://rpc.sepolia.ethpandaops.io"],
+    factory: &["https://rpc.sepolia.ethpandaops.io", "https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.drpc.org", "https://sepolia.gateway.tenderly.co"],
     registries: Slot::Fixed(JUDGE_REGISTRIES_SEPOLIA),
     tokens: SETTLEMENT_TOKENS_SEPOLIA,
     block_ms: 12_000,
@@ -410,7 +410,7 @@ pub const NETWORK_OP_SEPOLIA: Network = Network {
     kind: PresetKind::Test,
     chain_id: 11_155_420,
     past: &[FIRST_OP_SEPOLIA],
-    factory: &["https://sepolia.optimism.io", "https://optimism-sepolia.gateway.tenderly.co", "https://optimism-sepolia.drpc.org"],
+    factory: &["https://sepolia.optimism.io", "https://optimism-sepolia-rpc.publicnode.com", "https://optimism-sepolia.drpc.org", "https://optimism-sepolia.gateway.tenderly.co"],
     registries: Slot::Fixed(JUDGE_REGISTRIES_OP_SEPOLIA),
     tokens: SETTLEMENT_TOKENS_OP_SEPOLIA,
     block_ms: 2_000,
@@ -434,7 +434,7 @@ pub const NETWORK_BASE_SEPOLIA: Network = Network {
     kind: PresetKind::Test,
     chain_id: 84_532,
     past: &[FIRST_BASE_SEPOLIA],
-    factory: &["https://sepolia.base.org", "https://base-sepolia.gateway.tenderly.co"],
+    factory: &["https://sepolia.base.org", "https://base-sepolia-rpc.publicnode.com", "https://84532.rpc.thirdweb.com", "https://base-sepolia.gateway.tenderly.co"],
     registries: Slot::Fixed(JUDGE_REGISTRIES_BASE_SEPOLIA),
     tokens: SETTLEMENT_TOKENS_BASE_SEPOLIA,
     block_ms: 200,
@@ -1489,7 +1489,7 @@ mod tests {
     fn the_op_sepolia_row_is_the_one_read_off_its_chain_and_no_floor_is_above_a_deployment() {
         let n = network_of(11_155_420).expect("OP Sepolia is a preset");
         assert_eq!((n.name, n.kind, n.chain_id, n.block_ms, n.guild_lane, n.native), ("op-sepolia", PresetKind::Test, 11_155_420, 2_000, true, NATIVE_SYMBOL));
-        assert_eq!(n.factory, &["https://sepolia.optimism.io", "https://optimism-sepolia.gateway.tenderly.co", "https://optimism-sepolia.drpc.org"]);
+        assert_eq!(n.factory, &["https://sepolia.optimism.io", "https://optimism-sepolia-rpc.publicnode.com", "https://optimism-sepolia.drpc.org", "https://optimism-sepolia.gateway.tenderly.co"]);
         assert!(n.past.iter().all(|r| r.shape != Shape::Trial), "no trial generation was ever deployed on OP Sepolia");
         let deployed: [(&str, u64); 6] = [
             (SUCCESSION_BOOK, 52_436_766),
@@ -1522,7 +1522,7 @@ mod tests {
     fn the_base_sepolia_row_reads_off_the_official_nodes_and_coins() {
         let n = network_of(84_532).expect("Base Sepolia is a preset");
         assert_eq!((n.name, n.kind, n.chain_id, n.block_ms, n.guild_lane, n.native), ("base-sepolia", PresetKind::Test, 84_532, 200, true, NATIVE_SYMBOL));
-        assert_eq!(n.factory, &["https://sepolia.base.org", "https://base-sepolia.gateway.tenderly.co"]);
+        assert_eq!(n.factory, &["https://sepolia.base.org", "https://base-sepolia-rpc.publicnode.com", "https://84532.rpc.thirdweb.com", "https://base-sepolia.gateway.tenderly.co"]);
         let tokens: Vec<(&str, &str, u8)> = n.tokens.iter().map(|t| (t.symbol, t.address, t.decimals)).collect();
         assert_eq!(tokens, vec![("USDC", "0x036CbD53842c5426634e7929541eC2318f3dCF7e", 6), ("WETH", "0x4200000000000000000000000000000000000006", 18)]);
         assert_eq!(order_chain(84_532).map(|c| (c.prefix, c.explorer)), Some(("Base Sepolia", "sepolia.basescan.org")));
@@ -1627,7 +1627,7 @@ mod tests {
     fn the_op_mainnet_row_is_the_one_read_off_its_chain_and_no_floor_is_above_a_deployment() {
         let op = network_of(10).expect("OP Mainnet is a preset");
         assert_eq!((op.name, op.kind, op.chain_id, op.block_ms, op.guild_lane), ("op-mainnet", PresetKind::Factory, 10, 2_000, true));
-        assert_eq!(op.factory, &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism.drpc.org"]);
+        assert_eq!(op.factory, &["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com", "https://1rpc.io/op", "https://optimism.gateway.tenderly.co"]);
         assert_eq!(op.records_first_block, 159_372_716);
         assert_eq!(op.registry_from(judge_registry()), Some(160_086_536));
         assert_eq!(op.lowest_block(), 159_372_716);

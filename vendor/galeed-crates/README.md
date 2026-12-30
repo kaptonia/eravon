@@ -4,4 +4,4 @@
 
 重建夹具:`cargo build --release -p galeed -p galeed-roster -p galeed-evidence`,得 `target/release/gl1`、`gro`、`gev2`(HARNESS.md、HARNESS-ROSTER.md、HARNESS-EVIDENCE2.md 契约)。
 
-入锁闸:`gl1`、`gro` 对 ../galeed-conformance 的 corpus、roster-corpus seed 1 至 4,`gev2` 对 evidence-corpus2 seed 1 至 4,零分歧零预测偏差,结果见 BASE-LOCK.json 的 galeedCrates 节。
+入锁闸:`gl1`、`gro` 对 ../galeed-conformance 的 corpus、roster-corpus seed 1 至 4,`gev2` 对 evidence-corpus2 seed 1 至 4,零分歧零预测偏差,结果见 VENDOR-LOCK.json 的 galeedCrates 节。

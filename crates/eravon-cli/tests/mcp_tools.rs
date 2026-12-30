@@ -387,7 +387,7 @@ fn no_tool_takes_a_secret() {
 #[test]
 fn the_senders_are_the_tools_that_send() {
     for (verb, _) in tools() {
-        let sends = verbwire::split(verb).is_some_and(|(seat, v)| schema::sends(seat, v));
+        let sends = verbwire::split(verb).is_some_and(|(seat, v)| schema::sends(seat, v)) || verb == "seller-receipt-paste";
         assert_eq!(T.sends.contains(&verb), sends, "{verb}");
     }
     for v in T.sends {
@@ -409,9 +409,68 @@ fn the_paths_are_the_flags_of_type_path() {
 }
 
 #[test]
+fn every_tool_requires_only_parameters_it_has_and_each_of_them_once() {
+    use eravon::json::Value;
+    let list = eravon_cli::mcp::listed(&T);
+    let listed = list.member("tools").and_then(Value::as_arr).expect("tools");
+    assert_eq!(listed.len(), AT_RELEASE.len());
+    let mut held = 0;
+    for tool in listed {
+        let name = tool.member("name").and_then(Value::as_str).expect("a name");
+        let input = tool.member("inputSchema").expect("an input schema");
+        let Some(Value::Obj(props)) = input.member("properties") else { panic!("properties of {name}") };
+        let required: Vec<&str> = match input.member("required") {
+            Some(r) => r.as_arr().expect("a list").iter().map(|x| x.as_str().expect("a name")).collect(),
+            None => continue,
+        };
+        for (i, p) in required.iter().enumerate() {
+            assert!(props.iter().any(|(k, _)| k == p), "{name} requires {p}, which it does not take");
+            assert!(!required[..i].contains(p), "{name} requires {p} twice; victim: a user whose AI client drops the whole tool, as the schema is refused");
+        }
+        held += 1;
+    }
+    assert!(held > 200, "the tools that require something are looked at: {held}");
+}
+
+#[test]
 fn every_tool_says_its_sentence() {
     for (v, _) in tools() {
         assert!(!(T.told)(v).is_empty(), "{v} says its sentence");
+    }
+}
+
+#[test]
+fn the_tools_of_buying_and_selling_say_each_parameter_they_cannot_go_without() {
+    let must: [(&str, &[&str]); 19] = [
+        ("seller-receipt-paste", &["receipt", "sentFor"]),
+        ("seller-watch", &["id", "scan"]),
+        ("seller-deploy", &["id"]),
+        ("seller-expire", &["id", "seller-advance"]),
+        ("seller-claim", &["instance", "case", "manifest-dir", "note", "seller-message-send"]),
+        ("seller-refund", &["instance"]),
+        ("seller-advance", &["instance", "case", "seat"]),
+        ("seller-redraw", &["instance"]),
+        ("seller-order-show", &["instance"]),
+        ("buyer-show", &["instance", "detail.shipTo", "detail.delivery"]),
+        ("buyer-open", &["link"]),
+        ("buyer-link-pay", &["link", "candidate", "payout", "count", "gasless"]),
+        ("buyer-confirm", &["instance"]),
+        ("buyer-cancel", &["id"]),
+        ("buyer-dispute", &["instance"]),
+        ("buyer-advance", &["instance", "case", "seat"]),
+        ("buyer-expire", &["id", "buyer-advance"]),
+        ("buyer-shipto-auto", &["on true", "send true"]),
+        ("buyer-shipto-send", &["instance", "label"]),
+    ];
+    let listed: Vec<(&str, Vec<&str>)> = tools();
+    for (tool, words) in must {
+        let of_params: String = listed.iter().find(|(v, _)| *v == tool).map(|(_, ps)| ps.iter().map(|p| format!("{p}: {} ", (T.says)(tool, p).map(|(_, zh, en)| eravon_cli::out::say(zh, en)).unwrap_or_default())).collect()).unwrap_or_default();
+        let said = &format!("{} {of_params}", (T.told)(tool));
+        let (_, params) = listed.iter().find(|(v, _)| *v == tool).unwrap_or_else(|| panic!("{tool} is a tool"));
+        assert!(words.iter().all(|w| said.contains(w)), "victim: an agent that learns what {tool} needs one refusal at a time: {said}");
+        for w in words.iter().filter(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-') && !w.starts_with("seller-") && !w.starts_with("buyer-")) {
+            assert!(params.contains(w), "{tool} is told of {w}, which it does not take: {params:?}");
+        }
     }
 }
 
@@ -434,14 +493,18 @@ fn a_parameter_says_it_takes_a_path_exactly_where_a_relative_path_is_refused() {
             }
             let refused = matches!(eravon_cli::mcp::argv_of(&T, name, &call, false), Some(Err(e)) if e.contains(eravon_cli::out::Said::McpAbsolute.text()));
             let said = schema.member("description").and_then(Value::as_str);
-            assert_eq!(said.is_some(), refused, "{name} {param}: {schema:?}");
-            described += usize::from(said.is_some());
+            let path_said = said.is_some_and(|x| x.contains("本机上的绝对路径;") || x.to_lowercase().contains("absolute path on this machine;"));
+            assert_eq!(path_said, refused, "{name} {param}: {schema:?}");
+            let says = eravon_cli::flagsays::says(name, param);
+            assert_eq!(says.map(|(k, _, _)| k == eravon_cli::verbs::Takes::Path), Some(refused), "{name} {param}: the flag table says so too");
+            assert!(says.is_some_and(|(_, zh, en)| !zh.is_empty() && !en.is_empty()), "{name} {param} says what it is in both languages");
+            described += usize::from(path_said);
             let mut kept: Vec<&String> = match schema {
-                Value::Obj(m) => m.iter().map(|(k, _)| k).filter(|k| k.as_str() != "description").collect(),
+                Value::Obj(m) => m.iter().map(|(k, _)| k).filter(|k| !["description", "enum"].contains(&k.as_str())).collect(),
                 _ => Vec::new(),
             };
             kept.sort();
-            assert!(kept == ["type"] || kept == ["items", "type"], "{name} {param}: the type is as before");
+            assert!(kept == ["type"] || kept == ["items", "type"], "{name} {param}: one type, or a list of one");
         }
     }
     assert!(described > 0, "some parameter takes a path");

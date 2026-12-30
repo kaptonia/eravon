@@ -123,10 +123,13 @@ pub fn checked(w: &Wire, me: &str) -> CR<()> {
 }
 
 
-fn hook(usdc: &str, me: &str, relayer: &str, amount: &U256, deadline: u64, sig: Vec<u8>) -> CR<String> {
+fn permit_call(usdc: &str, me: &str, relayer: &str, amount: &U256, deadline: u64, sig: Vec<u8>) -> CR<a1::call::Call> {
     let p = a1::call::Permit { owner: me.to_string(), spender: relayer.to_string(), value: amount.to_be(), deadline, sig };
-    let c = a1::call::erc20_permit(usdc, &p)?;
-    Ok(a1::cow::app_data(k7::COW_APP_CODE, &c.to, &c.hex(), k7::COW_HOOK_GAS))
+    Ok(a1::call::erc20_permit(usdc, &p)?)
+}
+
+fn hook(c: &a1::call::Call, gas: u64) -> String {
+    a1::cow::app_data(k7::COW_APP_CODE, &c.to, &c.hex(), gas)
 }
 
 fn app_hash(app: &str) -> String {
@@ -144,7 +147,7 @@ pub fn quote(w: &Wire, me: &str, amount: &U256, slippage: u32) -> CR<Offer> {
         return Err(eravon_cli::former::p7(eravon_cli::former::AMOUNT, "the amount to sell is zero"));
     }
     let valid_to = a1::precheck::chain_now(&w.t, &w.table)?.saturating_add(k7::COW_VALID_SECS);
-    let dummy = hook(usdc, me, relayer, amount, valid_to, vec![0u8; 65])?;
+    let dummy = hook(&permit_call(usdc, me, relayer, amount, valid_to, vec![0u8; 65])?, k7::COW_HOOK_GAS);
     let ask = api::QuoteAsk { sell_token: usdc.to_ascii_lowercase(), buy_token: k7::COW_BUY_ETH.to_string(), from: me.to_ascii_lowercase(), sell_amount: amount.to_dec(), app_data: dummy.clone(), app_data_hash: app_hash(&dummy), valid_to };
     let q = said(api::quote(&k7::cow_host(&at), at.net, &ask))?;
     let (sell, buy, fee) = (U256::from_dec(&q.sell).unwrap_or(U256::ZERO), U256::from_dec(&q.buy).unwrap_or(U256::ZERO), U256::from_dec(&q.fee).unwrap_or(U256::ZERO));
@@ -256,7 +259,8 @@ pub fn order_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me:
         return Err(eravon_cli::former::p7(eravon_cli::former::STALE, "the state changed; nothing was signed"));
     }
     let permit = a1::call::permit_digest(&token_domain, me, relayer, &a.amount.to_be(), &nonce, offer.valid_to)?;
-    let app = hook(usdc, me, relayer, &a.amount, offer.valid_to, sign(s, me, &permit)?)?;
+    let permitted = permit_call(usdc, me, relayer, &a.amount, offer.valid_to, sign(s, me, &permit)?)?;
+    let app = hook(&permitted, eravon_cli::send::limit(w, me, &permitted, "0")?);
     let app_word: [u8; 32] = eravon_terms::derive::keccak(app.as_bytes());
     let valid_to = u32::try_from(offer.valid_to).map_err(|_| p9(E_GL_CHECK, "the expiry does not fit an order"))?;
     let order = a1::cow::Order { sell_token: usdc.to_string(), buy_token: k7::COW_BUY_ETH.to_string(), receiver: me.to_string(), sell_amount: a.amount.to_be(), buy_amount: offer.least.to_be(), valid_to, app_data: app_word };
@@ -345,6 +349,10 @@ fn traded(w: &Wire, f: &Flow, uid: &[u8]) -> Result<Traded, (String, String)> {
     })
 }
 
+pub fn filled(f: &Flow) -> bool {
+    f.kept(KEEP_ENDED) == Some(ENDED_FILLED)
+}
+
 fn ended(data: &str, me: &str, f: &mut Flow, how: &str) {
     f.put(KEEP_ENDED, how);
     let _ = fl::change(data, me, &f.id, |x| x.put(KEEP_ENDED, how));
@@ -360,10 +368,11 @@ pub fn judge(data: &str, me: &str, wires: Wires<'_>, now: u64, mut f: Flow) -> O
         let explorer = f.kept(KEEP_FILL_TX).and_then(|tx| k7::explorer_tx(f.from, tx));
         Some(Row { flow: f, state, explorer, unread, resume: false })
     };
-    if f.kept(KEEP_ENDED) == Some(ENDED_FILLED) && f.kept(crate::ahead::KEEP_FOR).is_some() {
-        return row(f, State::Filled, None);
-    }
-    if f.kept(KEEP_ENDED).is_some() {
+    if let Some(how) = f.kept(KEEP_ENDED) {
+        if f.kept(crate::ahead::KEEP_FOR).is_some() {
+            let state = if how == ENDED_EXPIRED { State::Expired } else { State::Filled };
+            return row(f, state, None);
+        }
         let _ = fl::done(data, me, &f.id);
         return None;
     }
@@ -403,10 +412,9 @@ pub fn judge(data: &str, me: &str, wires: Wires<'_>, now: u64, mut f: Flow) -> O
             x.put(KEEP_BOUGHT, &b);
             x.put(KEEP_FILL_TX, &t);
         });
-        if !tx.is_empty() {
-            let _ = crate::tx::write_gasless(data, me, &w, &tx, &f, &solver);
+        if tx.is_empty() || crate::tx::write_gasless(data, me, &w, &tx, &f, &solver).is_ok() {
+            ended(data, me, &mut f, ENDED_FILLED);
         }
-        ended(data, me, &mut f, ENDED_FILLED);
         return row(f, State::Filled, None);
     }
     let _ = now;
@@ -450,7 +458,7 @@ fn waits(token: &str, why: impl Into<String>, r: &Row) -> Cf {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn next_out(k: &Keep<'_>, wires: Wires<'_>, _s: &eravon_vault::session::Session, me: &str, _signer: &str, row: &Row, _f: &eravon_cli::shared::Flags, _now: u64, still: &dyn Fn() -> bool) -> CR<Done> {
+pub fn next_out(k: &Keep<'_>, wires: Wires<'_>, _s: &eravon_vault::session::Session, me: &str, _signer: &str, row: &Row, _f: &eravon_cli::shared::Flags, now: u64, still: &dyn Fn() -> bool) -> CR<Done> {
     if row.state != State::Unsubmitted || row.flow.kept(KEEP_CANCEL_ASKED).is_some() {
         return Err(waits(crate::cross::E_FLOW_NOTHING_NEXT, format!("this order is {}; nothing waits for a hand", row.state.word()), row));
     }
@@ -458,6 +466,7 @@ pub fn next_out(k: &Keep<'_>, wires: Wires<'_>, _s: &eravon_vault::session::Sess
     if !still() {
         return Err(eravon_cli::former::p7(eravon_cli::former::STALE, "the state changed; nothing was sent"));
     }
+    eravon_vault::store::pen(k.data, k.writer, now)?;
     let uid = submit(&w, k.data, me, &row.flow)?;
     let mut rows: Vec<(&'static str, Out)> = vec![("action", Out::S("gasless".into())), ("flow", Out::S(row.flow.id.clone())), ("sent", Out::B(true)), ("uid", Out::S(uid))];
     rows.extend(w.rows());
@@ -465,7 +474,7 @@ pub fn next_out(k: &Keep<'_>, wires: Wires<'_>, _s: &eravon_vault::session::Sess
 }
 
 pub fn cancel_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Session, me: &str, id: &str, send: bool, now: u64) -> CR<Done> {
-    let row = fl::judge_id(k.data, me, wires, &fl::ask_circle, now, id).map_err(|(n, d)| p9(&n, d))?.ok_or_else(|| p9(crate::cross::E_FLOW_NO_FLOW, format!("no order {id} in flight")))?;
+    let row = fl::look_id(k.data, me, wires, &fl::ask_circle, now, id).map_err(|(n, d)| p9(&n, d))?.ok_or_else(|| p9(crate::cross::E_FLOW_NO_FLOW, format!("no order {id} in flight")))?;
     if k7::FlowKind::of(&row.flow.kind) != Some(k7::FlowKind::Gasless) {
         return Err(p9(crate::cross::E_FLOW_NO_FLOW, format!("{id} is not a gasless order")));
     }
@@ -483,6 +492,7 @@ pub fn cancel_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Ses
         rows.extend(w.rows());
         return Ok(Done { rows, sent: None, unkept: None });
     }
+    eravon_vault::store::pen(k.data, k.writer, now)?;
     let digest = a1::cow::cancel_digest(&a1::cow::settlement_domain(row.flow.from, settlement)?, &[a1::order::bytes_of("uid", &uid)?]);
     let sig = a1::order::hex_of(&sign(s, me, &digest)?);
     match api::cancel(&k7::cow_host(&at), at.net, &uid, &sig) {
@@ -494,7 +504,7 @@ pub fn cancel_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Ses
             Ok(Done { rows, sent: None, unkept: None })
         }
         _ => {
-            let now_row = fl::judge_id(k.data, me, wires, &fl::ask_circle, now, id).ok().flatten();
+            let now_row = fl::look_id(k.data, me, wires, &fl::ask_circle, now, id).ok().flatten();
             if now_row.as_ref().is_some_and(|r| r.state == State::Filled) {
                 return Err(p9(E_GL_FILLED, "the order was filled before the cancel went through"));
             }
@@ -516,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn a_filled_order_with_a_payment_still_to_make_stays_until_it_is_made() {
+    fn an_order_with_a_step_waiting_on_it_stays_until_the_step_is_made_or_its_end_is_told() {
         let me = "0x1111111111111111111111111111111111111111";
         let dir = std::env::temp_dir().join(format!("gasless-kept-{}", std::process::id()));
         let wires = |_: u64| -> Result<Wire, String> { Err("no node in this test".into()) };
@@ -527,7 +537,12 @@ mod tests {
         let r = judge(&dir.to_string_lossy(), me, &wires, 0, f.clone()).expect("victim: a buyer whose app was closed right after the fill and who is never paid on");
         assert_eq!(r.state, State::Filled);
         f.put(KEEP_ENDED, ENDED_EXPIRED);
-        assert!(judge(&dir.to_string_lossy(), me, &wires, 0, f).is_none(), "one that lapsed holds nothing back");
+        for _ in 0..2 {
+            let r = judge(&dir.to_string_lossy(), me, &wires, 0, f.clone()).expect("victim: a buyer whose exchange lapsed and whose list forgot it before anyone was told");
+            assert_eq!(r.state, State::Expired);
+        }
+        f.keep.retain(|(k, _)| k != crate::ahead::KEEP_FOR);
+        assert!(judge(&dir.to_string_lossy(), me, &wires, 0, f).is_none(), "a plain one that lapsed is over");
     }
 
     #[test]

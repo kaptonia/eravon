@@ -294,6 +294,7 @@ pub fn said_of(w: &Why) -> String {
         Why::BalanceNotQty(s) => filln(Key::Tail100, &[s]),
         Why::Funds { need, have } => funds_tail(*need, *have),
         Why::GasNotText(_) | Why::GasNotQty(_) | Why::NoAddress | Why::OnChain { .. } | Why::TooEarly { .. } | Why::NonceUnread { .. } | Why::NonceGap { .. } => eravon_send::said(w),
+        Why::InTheWay { tx, why } => format!("{} · {tx}", said_of(why)),
         Why::NoNodes => t(Key::Tail084).to_string(),
         Why::Scan { unanswered, .. } => unanswered.iter().map(said_of).collect::<Vec<_>>().join(" · "),
     }

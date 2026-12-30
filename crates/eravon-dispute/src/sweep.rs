@@ -56,6 +56,7 @@ pub fn judge(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &Ord
         Due::Done(s) => return Ok(s),
         Due::Call(c) => c,
     };
+    eravon_watch::send::pen(data, writer, now)?;
     let tx = post.post(&call)?;
     let mut o2 = order::load(data, me, &o.id)?;
     o2.set_extra("sweepTx", &tx);

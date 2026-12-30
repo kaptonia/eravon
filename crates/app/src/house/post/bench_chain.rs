@@ -26,6 +26,7 @@ pub(crate) mod stub {
         pub logs: Vec<String>,
         pub opened: Option<u64>,
         pub phase: Option<u64>,
+        pub window: Option<u64>,
         pub placed: Option<String>,
         pub former: Option<String>,
         pub trial: Option<String>,
@@ -86,7 +87,7 @@ pub(crate) mod stub {
             let (judge, state, accepted) = t.seats.get(at(data, 4 + 32)).cloned().unwrap_or_else(|| (p.seller.clone(), 0, 1));
             let buyer = t.party.as_ref().unwrap_or(&p.buyer);
             let parties = [buyer, &p.seller, &p.seller, buyer, &p.seller];
-            let mut s = vec![word(0x20), addr(&judge), word(0), word(0), word(0), word(1), word(AT + 1_000_000), word(accepted), word(u64::from(state))];
+            let mut s = vec![word(0x20), addr(&judge), word(0), word(0), word(0), word(1), word(t.window.unwrap_or(AT + 1_000_000)), word(accepted), word(u64::from(state))];
             s.extend((8..15).map(|_| word(0)));
             s.push(word(16 * 32));
             s.push(word(parties.len() as u64));

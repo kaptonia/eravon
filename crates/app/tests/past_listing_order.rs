@@ -179,6 +179,17 @@ fn an_order_signed_and_not_opened_is_shown_without_asking_its_logs() {
     let r = h.run(&["buyer-show", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", common::PIN, "--endpoint", &n.url, "--log-index", &idx.url, "--chain", SEPOLIA, "--instance", &instance], |_| {});
     assert_eq!(r.code, 0, "{} {}", r.text, r.err);
     assert_eq!((r.out.member("status"), r.out.member("history")), (Some(&eravon::json::Value::Null), Some(&eravon::json::Value::Arr(Vec::new()))), "shown as an order not opened yet: {}", r.text);
+    let detail = r.out.member("detail").cloned().unwrap_or(eravon::json::Value::Null);
+    let ship = detail.member("shipTo").cloned().unwrap_or(eravon::json::Value::Null);
+    assert_eq!((ship.member("state").and_then(|v| v.as_str()), detail.member("delivery").and_then(|d| d.member("inMessages"))), (Some("later"), Some(&eravon::json::Value::Bool(false))), "victim: a buyer with no desktop whose agent cannot tell the address is still owed: {}", r.text);
+    let text = |v: &eravon::json::Value, k: &str| v.member(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let receipt = detail.member("receipt").cloned().unwrap_or(eravon::json::Value::Null);
+    assert!(text(&receipt, "text").starts_with("eravon-receipt:"), "victim: a buyer whose agent lost the talk after paying and has no receipt to hand the seller: {}", r.text);
+    assert_eq!(detail.member("payment"), Some(&eravon::json::Value::Null), "an order still under way says nothing of money returned");
+    let l = h.run(&["buyer-list", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", common::PIN, "--endpoint", &n.url, "--log-index", &idx.url, "--chain", SEPOLIA], |_| {});
+    let rows = l.out.member("rows").and_then(|r| r.member("list")).and_then(|x| x.as_arr()).cloned().unwrap_or_default();
+    let mine = rows.iter().find(|x| text(x, "instance").eq_ignore_ascii_case(&instance)).unwrap_or_else(|| panic!("listed: {} {}", l.text, l.err));
+    assert_eq!(mine.member("shipTo").map(|s| text(s, "state")).as_deref(), Some("later"), "victim: a buyer whose agent reads the list alone and says there is nothing left to do: {}", l.text);
     let asked = |n: &Node| n.questions.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(m, q)| m == "eth_getLogs" && q.to_ascii_lowercase().contains(&instance)).count();
     assert_eq!((asked(&n), asked(&idx)), (0, 0), "victim: a buyer opening one signed order not opened yet, waiting minutes while public nodes are read from the chain's first block");
 }

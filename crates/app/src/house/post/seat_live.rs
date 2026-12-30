@@ -106,6 +106,43 @@ fn a_new_judge_is_followed_by_the_sellers_window_without_a_letter_sent() {
     }
 }
 
+#[test]
+fn a_command_run_with_the_desktop_closed_names_the_judge_who_sits_now_or_says_it_could_not_read() {
+    if !alone(&name("a_command_run_with_the_desktop_closed_names_the_judge_who_sits_now_or_says_it_could_not_read"), FLAG) {
+        return;
+    }
+    let mut s = opened("seat-one-act", Seat::Buyer);
+    s.sh.post_unlisten();
+    replaced(&s, 0);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    facts::run_again();
+    let case = kept(&s).case().expect("a case");
+    let sits = |s: &Door, inline: bool| super::ops::members_of(&s.d.b.data, &s.d.b.me, &case, inline).map(|m| m.judges.into_iter().map(|j| (j.address, j.accepted)).collect::<Vec<_>>());
+    assert_eq!(sits(&s, false).expect("as kept")[0].0, s.d.b.chain.judge, "nothing has read the chain since");
+    assert_eq!(sits(&s, true), Ok(vec![(next_judge(), false)]), "victim: a party whose agent writes to the judge who resigned, or names that address in the book");
+    let read = kept(&s).read;
+    assert!(sits(&s, true).is_ok() && kept(&s).read == read, "read once in a run");
+    let c = super::case_ref(&s.d.b.data, &s.d.b.me, Seat::Buyer, case_at()).expect("the case");
+    let session = s.sh.desk.session.fork().expect("open");
+    let hide = |s: &Door| {
+        let x = super::ops::Sending { s: &session, data: &s.d.b.data, me: &s.d.b.me, now: NOW, inline: true };
+        super::ops::enter(&x, &c, "all", "仅给卖家", None, super::hidden::Hiding::As(eravon_casepost::hidden::Of::Message))
+    };
+    let e = hide(&s).err().expect("victim: a buyer whose words are hidden from a judge who has gone while nobody who sits is told of it");
+    assert!(e.starts_with(eravon_casepost::refuse::HIDDEN_NO_JUDGE), "{e}");
+    replaced(&s, NOW);
+    let id = hide(&s).expect("the judge who sits accepted").id;
+    let book = super::ops::book_of(&s.d.b.data, &s.d.b.me, &c).expect("the book");
+    let mark = book.entries.iter().rev().map(|e| e.letter.id_hex()).find(|x| *x != id).expect("the mark beside the words");
+    assert_eq!(book.entries.len(), 2, "the words and the mark");
+    assert!(book.deliveries(&id).iter().all(|d| d.seat != "judge"), "the words go to no judge, old or new");
+    assert_eq!(book.deliveries(&mark).iter().filter(|d| d.seat == "judge").map(|d| d.address.clone()).collect::<Vec<_>>(), [next_judge()], "the mark goes to the judge who sits");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    facts::run_again();
+    s.d.chain.on(|t| t.down = true);
+    assert_eq!(sits(&s, true).map_err(|e| e.0), Err(facts::E_CHAIN_UNREAD.to_string()), "victim: a party told an old judge still sits because the chain could not be read");
+}
+
 fn names(s: &Door) -> Vec<(String, String)> {
     let mut all: Vec<(String, String)> = eravon_orders::label::all(&s.d.b.data, &s.d.b.me).expect("the book").into_iter().map(|e| (e.address.to_ascii_lowercase(), e.label)).collect();
     all.sort();
@@ -334,21 +371,78 @@ fn a_key_handed_over_elsewhere_twice_is_told_so_on_the_judges_line_too() {
         t.party = Some(first.clone());
         t.rekeyed = vec![(first.clone(), last.clone()), (me.clone(), last)];
     });
-    for line in ["judge", "all"] {
-        facts::keep_case(&s.d.b.data, &me, &f).expect("the case read while this key was in office");
+    for (line, again) in [("judge", false), ("all", false), ("judge", true), ("all", true)] {
+        if again {
+            facts::read_case(&s.d.b.data, &me, 1, case_at(), None, false).expect("the case read again after both changes");
+        } else {
+            facts::keep_case(&s.d.b.data, &me, &f).expect("the case read while this key was in office");
+        }
         let v = s.ask("message-send", &[("instance", case_at()), ("line", line), ("text", "旧钥还想发")]);
-        assert_eq!((flag(&v, "ok"), word(&v, "downToken")), (Some(false), post::E_NOT_CURRENT.into()), "victim: a person whose key was handed over on another machine and who is told the line is wrong: {line} {v:?}");
+        assert_eq!((flag(&v, "ok"), word(&v, "downToken")), (Some(false), post::E_NOT_CURRENT.into()), "victim: a person whose key was handed over on another machine and who is told the order is not theirs: {line} {again} {v:?}");
         assert!(v.member("id").is_none() && s.d.b.book_here().entries.is_empty(), "victim: one whose machine keeps a letter that never stood: {line} {v:?}");
     }
+}
+
+#[test]
+fn a_reading_begun_earlier_that_lands_later_does_not_take_the_place_of_the_newer_one() {
+    if !alone(&name("a_reading_begun_earlier_that_lands_later_does_not_take_the_place_of_the_newer_one"), FLAG) {
+        return;
+    }
+    let mut s = opened("seat-late", Seat::Buyer);
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    s.sh.post_unlisten();
+    let first = kept(&s).read;
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let at = |phase: u64, read: u64| facts::CaseFacts { phase, read, ..kept(&s) };
+    for f in [at(1, first + 1), at(3, first + 3), at(1, first + 2)] {
+        facts::keep_case(&data, &me, &f).expect("kept");
+    }
+    assert_eq!((kept(&s).phase, kept(&s).read), (3, first + 3), "victim: a buyer whose order was refunded, whose machine goes back to an older reading and looks up the chain for it again");
+    facts::keep_case(&data, &me, &at(4, first + 3)).expect("kept");
+    assert_eq!(kept(&s).phase, 4, "one as new takes its place");
+    facts::keep_case(&data, &me, &at(3, u64::MAX)).expect("kept");
+    facts::keep_case(&data, &me, &at(5, first + 4)).expect("kept");
+    assert_eq!(kept(&s).phase, 5, "victim: one whose clock once ran ahead, whose every later reading is thrown away");
+}
+
+#[test]
+fn a_reading_with_events_and_one_without_keep_the_newest_of_each_whatever_order_they_land_in() {
+    if !alone(&name("a_reading_with_events_and_one_without_keep_the_newest_of_each_whatever_order_they_land_in"), FLAG) {
+        return;
+    }
+    let mut s = opened("seat-halves", Seat::Buyer);
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    s.sh.post_unlisten();
+    let had = kept(&s);
+    let done = |f: &facts::CaseFacts| f.events.iter().any(|e| e.name == "DeliveryClaimed");
+    assert!(!done(&had) && had.ev_read > 0);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    for (scan_began, scan_first) in [(1, true), (1, false), (2, true), (2, false)] {
+        facts::forget_case(&data, &me, had.chain, &had.venue);
+        facts::keep_case(&data, &me, &had).expect("kept");
+        let plain_began = 3 - scan_began;
+        let plain = facts::CaseFacts { phase: 10 + plain_began, read: had.read + plain_began, ..had.clone() };
+        let mut scan = facts::CaseFacts { phase: 10 + scan_began, read: had.read + scan_began, ev_read: had.read.max(had.ev_read) + scan_began, block: had.block + 2, ..had.clone() };
+        scan.events.push(facts::Ev { name: "DeliveryClaimed".into(), block: had.block + 1, at: NOW, tx: format!("0x{}", "d9".repeat(32)), log: 0, args: Vec::new() });
+        let both = if scan_first { [&scan, &plain] } else { [&plain, &scan] };
+        both.iter().for_each(|f| facts::keep_case(&data, &me, f).expect("kept"));
+        let k = kept(&s);
+        assert_eq!((k.phase, k.read), (12, had.read + 2), "the case is what the later reading saw (scan began {scan_began}, landed first {scan_first})");
+        assert!(done(&k) && (k.block, k.ev_read) == (scan.block, scan.ev_read), "victim: a buyer waiting for the delivery that was just found and thrown away (scan began {scan_began}, landed first {scan_first})");
+    }
+    let mut near = facts::CaseFacts { ev_read: kept(&s).ev_read + 1, block: kept(&s).block - 2, ..had.clone() };
+    near.events = had.events.clone();
+    facts::keep_case(&data, &me, &near).expect("kept");
+    assert!(done(&kept(&s)), "victim: the same buyer, when a node one block behind answers the next look");
 }
 
 fn left_by_a_move_out(s: &Door, former: &str, had: u128) -> u128 {
     let w = crate::house::orders::wire_on(&s.d.b.data, &s.d.b.me, 1).expect("a wire");
     s.d.chain.on(|t| t.natives = vec![(former.to_string(), had)]);
     let mut sent = 0u128;
-    let mut post = |p: &eravon_cli::former::Post<'_>| -> eravon_cli::fault::R<String> {
+    let mut post = |p: &eravon_cli::former::Post<'_>| -> eravon_cli::fault::R<eravon_cli::former::Went> {
         sent = p.value.parse().expect("an amount");
-        Ok(format!("0x{:064x}", 1))
+        Ok(eravon_cli::former::Went { tx: format!("0x{:064x}", 1), value: p.value.to_string() })
     };
     let _a = eravon_chain::action::open(None);
     let m = eravon_cli::former::run(&w, former, &s.d.b.me, &[], true, &eravon_cli::send::Opts::default(), &mut post, &|| true);

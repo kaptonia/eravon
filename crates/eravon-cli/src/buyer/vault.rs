@@ -36,7 +36,11 @@ pub(super) fn vault_init(c: &Ctx, f: &Flags) -> R<Out> {
     s.init(&g)?;
     s.init_identity(&born.address, c.now)?;
     h2::firstseat::mark(&c.data, &born.address).map_err(home::down)?;
-    h2::store::change_home(&c.data, &born.address, |h| h2::store::found_on(h, landed.ground, landed.testing))?;
+    if landed.testing {
+        h2::onboard::found_row(&c.data, &born.address, landed.ground, true, None).map_err(home::down)?;
+    } else {
+        h2::store::change_home(&c.data, &born.address, |h| h2::store::found_on(h, landed.ground, false))?;
+    }
     let (params, ms) = born.sealed_at;
     Ok(ok(vec![
         ("address", Out::S(born.address.clone())),

@@ -95,6 +95,10 @@ impl First {
     }
 }
 
+pub fn test_held(sh: &crate::shell::Shell) -> bool {
+    sh.home.is_some() && (sh.settings.test_mode() || h2::onboard::testing_first(&sh.desk.data, &sh.desk.addr))
+}
+
 pub fn ground_on(chosen: Option<h2::chains::Ground>, home: Option<&eravon_vault::settings::Settings>) -> h2::chains::Ground {
     chosen.or_else(|| home.filter(|h| !h.chains.is_empty()).map(|h| h2::chains::Ground::On(eravon_vault::store::chain_of(h)))).unwrap_or(h2::chains::Ground::Factory)
 }

@@ -166,22 +166,29 @@ pub fn state<T: Transport>(t: &T, table: &Table, logic: &str, seller: &str, fund
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Former {
     pub logic: String,
-    pub bound: bool,
-    pub allowance: U256,
+    pub bound: Option<bool>,
+    pub allowance: Option<U256>,
+}
+
+impl Former {
+    pub fn given(&self) -> bool {
+        self.allowance.is_none_or(|a| !a.is_zero())
+    }
+}
+
+pub fn former<T: Transport>(t: &T, table: &Table, logic: &str, seller: &str, fund: &str, token: &str) -> Former {
+    let bound = if fund.eq_ignore_ascii_case(seller) { Some(false) } else { registered(t, table, logic, seller, fund) };
+    let allowance = a1::chain::erc20_allowance(t, table, token, fund, logic).ok().map(|r| U256::from_be(&r.value));
+    Former { logic: logic.to_ascii_lowercase(), bound, allowance }
 }
 
 pub fn formers<T: Transport>(t: &T, table: &Table, seller: &str, fund: &str, token: &str) -> Vec<Former> {
     let rows = eravon_literals::constants::past_rows(table.on).iter().filter(|r| r.shape.reads_as_current());
-    rows.filter_map(|r| {
-        let bound = !fund.eq_ignore_ascii_case(seller) && registered(t, table, r.logic, seller, fund)?;
-        let allowance = U256::from_be(&a1::chain::erc20_allowance(t, table, token, fund, r.logic).ok()?.value);
-        (bound || !allowance.is_zero()).then(|| Former { logic: r.logic.to_ascii_lowercase(), bound, allowance })
-    })
-    .collect()
+    rows.map(|r| former(t, table, r.logic, seller, fund, token)).filter(|f| f.bound != Some(false) || f.given()).collect()
 }
 
 pub fn on_former(s: &State, formers: &[Former]) -> bool {
-    formers.iter().any(|f| f.bound && !s.bound || s.allowance.is_zero() && !f.allowance.is_zero())
+    formers.iter().any(|f| f.bound == Some(true) && !s.bound || s.allowance.is_zero() && f.allowance.is_some_and(|a| !a.is_zero()))
 }
 
 pub fn elsewhere(data: &str, seller: &str) -> Option<String> {
@@ -303,7 +310,7 @@ mod tests {
 
     #[test]
     fn a_vault_approved_for_the_last_contract_alone_is_told_the_standard_moved() {
-        let former = |bound: bool, n: u64| Former { logic: LOGIC.into(), bound, allowance: U256::from_u64(n) };
+        let former = |bound: bool, n: u64| Former { logic: LOGIC.into(), bound: Some(bound), allowance: Some(U256::from_u64(n)) };
         let need = U256::from_u64(300);
         let told = |s: State, f: Vec<Former>| match judged(need, TOKEN.into(), Some(6), Ok(Some(s)), |s| on_former(s, &f)) {
             Some(Cover::Short { lacks, .. }) => lacks.words(),

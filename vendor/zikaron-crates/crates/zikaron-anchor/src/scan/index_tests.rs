@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 const CHAIN: u64 = 1;
 const REGISTRY: [u8; 20] = [0x11; 20];
 const OTHER: [u8; 20] = [0x12; 20];
-const INDEX_URL: &str = "https://logs.vouch.test/index";
+const INDEX_URL: &str = "https://logs.given.test/index";
 
 fn log(at: &[u8; 20], b: u64) -> String {
     format!(r#"{{"address":"{}","blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","data":"0x","logIndex":"0x0","topics":[],"transactionHash":"0x{b:064x}","transactionIndex":"0x0"}}"#, hex20(at))
@@ -16,32 +16,20 @@ struct Node {
     head: Arc<std::sync::atomic::AtomicU64>,
     blocks: Arc<Mutex<Vec<u64>>>,
     refuses_for: Option<[u8; 20]>,
-    tx_less: bool,
+    headless: bool,
     rises: u64,
     widest: Option<u64>,
     says: Option<&'static str>,
-    prunes: bool,
-    tampers: bool,
-    early: Arc<std::sync::atomic::AtomicUsize>,
     spans: Arc<Mutex<Vec<(u64, u64)>>>,
     asked: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Node {
     fn new(place: &str, blocks: &[u64]) -> Node {
-        Node { place: place.to_string(), head: Arc::new(std::sync::atomic::AtomicU64::new(1_000)), blocks: Arc::new(Mutex::new(blocks.to_vec())), refuses_for: None, tx_less: false, rises: 0, widest: None, says: None, prunes: false, tampers: false, early: Default::default(), spans: Default::default(), asked: Default::default() }
-    }
-    fn receipts(&self) -> Vec<String> {
-        let mut r: Vec<String> = self.asked.lock().unwrap().iter().filter(|(m, _)| m == "eth_getTransactionReceipt").map(|(_, p)| p.clone()).collect();
-        r.sort();
-        r.dedup();
-        r
+        Node { place: place.to_string(), head: Arc::new(std::sync::atomic::AtomicU64::new(1_000)), blocks: Arc::new(Mutex::new(blocks.to_vec())), refuses_for: None, headless: false, rises: 0, widest: None, says: None, spans: Default::default(), asked: Default::default() }
     }
     fn asked(&self, method: &str) -> usize {
         self.asked.lock().unwrap().iter().filter(|(m, _)| m == method).count()
-    }
-    fn forget(&self) {
-        self.asked.lock().unwrap().clear();
     }
 }
 
@@ -53,6 +41,7 @@ impl Endpoint for Node {
         let blocks = self.blocks.lock().unwrap().clone();
         let text = match method {
             "eth_chainId" => "\"0x1\"".to_string(),
+            "eth_blockNumber" if self.headless => return Err(Trouble::Node(r#"{"code":-32000,"message":"internal error"}"#.into())),
             "eth_blockNumber" => format!("\"0x{:x}\"", self.head.fetch_add(self.rises, std::sync::atomic::Ordering::SeqCst)),
             "eth_getLogs" => {
                 let at = first.member("address").and_then(Value::as_arr).and_then(|a| a.first()).and_then(Value::as_str).and_then(zikaron::hexfmt::decode).and_then(|b| <[u8; 20]>::try_from(b).ok()).unwrap_or(REGISTRY);
@@ -67,28 +56,15 @@ impl Endpoint for Node {
                         None => format!(r#"{{"code":-32005,"message":"at most {w} blocks per request"}}"#),
                     }));
                 }
-                let shown = |b: u64| if self.tampers { log(&at, b).replace(r#""data":"0x""#, r#""data":"0x01""#) } else if self.tx_less { log(&at, b).replace(&format!(r#","transactionHash":"0x{b:064x}""#), "") } else { log(&at, b) };
-                format!("[{}]", blocks.iter().filter(|b| (from..=to).contains(*b)).map(|b| shown(*b)).collect::<Vec<_>>().join(","))
-            }
-            "eth_getTransactionReceipt" => {
-                let b = n(Some(&first));
-                if blocks.contains(&b) && self.early.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
-                    let early = format!("0x{:064x}", 0xeeee_0000 + b);
-                    let of = format!(r#""blockHash":"0x{b:064x}""#);
-                    format!(r#"{{"blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","logs":[{}],"status":"0x1","transactionHash":"0x{b:064x}"}}"#, log(&REGISTRY, b)).replace(&of, &format!(r#""blockHash":"{early}""#))
-                } else if blocks.contains(&b) && !self.prunes {
-                    format!(r#"{{"blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","logs":[{}],"status":"0x1","transactionHash":"0x{b:064x}"}}"#, log(&REGISTRY, b))
-                } else {
-                    "null".to_string()
-                }
+                let head = self.head.load(std::sync::atomic::Ordering::SeqCst);
+                format!("[{}]", blocks.iter().filter(|b| **b <= head && (from..=to).contains(*b)).map(|b| log(&at, *b)).collect::<Vec<_>>().join(","))
             }
             "eth_getBlockByNumber" => {
                 let b = n(Some(&first));
                 if b > self.head.load(std::sync::atomic::Ordering::SeqCst) {
                     "null".to_string()
                 } else {
-                    let txs = if blocks.contains(&b) { format!("\"0x{b:064x}\"") } else { String::new() };
-                    format!(r#"{{"hash":"0x{b:064x}","number":"0x{b:x}","transactions":[{txs}]}}"#)
+                    format!(r#"{{"hash":"0x{b:064x}","number":"0x{b:x}"}}"#)
                 }
             }
             _ => "null".to_string(),
@@ -141,189 +117,126 @@ fn raise(nodes: &[&Node], to: u64) {
     }
 }
 
-fn tx(b: u64) -> String {
-    format!("0x{b:064x}")
+fn numbers(logs: &[W]) -> Vec<u64> {
+    logs.iter().filter_map(crate::settled::block_of).collect()
 }
 
 #[test]
-fn logs_the_log_index_gives_count_on_a_node_only_once_its_receipt_holds_them() {
+fn logs_the_log_index_gives_are_used_as_given_and_no_node_is_asked_a_receipt_for_them() {
     crate::patience::set_waits(Some(std::time::Duration::ZERO));
-    let _action = crate::action::open(None);
-    let index = Node::new(INDEX_URL, &[7, 300]);
-    indexed_by(&index);
-    let a = Node::new("vouch-a", &[7, 300]);
-    let b = Node::new("vouch-b", &[7, 300]);
-    let got = agreed(&[&a, &b]);
-    assert!(got.agreed && got.logs.len() == 2, "both nodes hold the index's logs in their receipts: {got:?}");
-    assert_eq!((a.receipts(), b.receipts()), (vec![tx(7), tx(300)], vec![tx(7), tx(300)]), "each node is asked the receipts");
-    assert_eq!((a.asked("eth_getLogs"), b.asked("eth_getLogs")), (0, 0), "no node is asked the range of logs");
-    assert_eq!(index.asked("eth_getTransactionReceipt"), 0, "the log index is asked logs alone");
+    let keep: Arc<Held> = Arc::new(Held::default());
+    let (index, a, b) = (Node::new(INDEX_URL, &[7, 300]), Node::new("given-a", &[7, 300]), Node::new("given-b", &[7, 300]));
+    let read = |to: u64| {
+        raise(&[&index, &a, &b], to);
+        let _action = crate::action::open(Some(keep.clone()));
+        indexed_by(&index);
+        let got = logs_agreed(vec![Box::new(a.clone()), Box::new(b.clone())], CHAIN, &filter(REGISTRY), 0, to);
+        assert!(got.agreed && got.by_index && got.answered == 2, "read by the index on both nodes: {:?}", got.refused);
+        assert!(crate::action::index_misses(CHAIN).is_empty());
+        for n in [&a, &b] {
+            assert_eq!((n.asked("eth_getTransactionReceipt"), n.asked("eth_getLogs")), (0, 0), "victim: one whose read of a contract asks each node a receipt for every log anybody wrote");
+        }
+        numbers(&got.logs)
+    };
+    assert_eq!(read(1_000), [7, 300]);
+    index.spans.lock().unwrap().clear();
+    index.blocks.lock().unwrap().push(1_001);
+    assert_eq!(read(1_001), [7, 300, 1_001], "read again: each log once");
+    assert_eq!(*index.spans.lock().unwrap(), [(1_000 - crate::settled::MARGIN + 1, 1_001)], "the index is asked only what came after the kept record");
 }
 
 #[test]
-fn a_node_checks_the_logs_it_keeps_once_and_another_node_checks_them_all() {
+fn an_entry_kept_with_the_nodes_that_had_checked_it_reads_on_and_is_written_without_them() {
     crate::patience::set_waits(Some(std::time::Duration::ZERO));
     let keep: Arc<Held> = Arc::new(Held::default());
     let index = Node::new(INDEX_URL, &[7, 300]);
-    let a = Node::new("kept-vouch-a", &[7, 300, 1_500]);
-    let b = Node::new("kept-vouch-b", &[7, 300, 1_500]);
-    {
+    let a = Node::new("old-entry-a", &[7, 300]);
+    let read = |to: u64| {
+        raise(&[&index, &a], to);
         let _action = crate::action::open(Some(keep.clone()));
         indexed_by(&index);
-        assert_eq!(alone(&a, 1_000).len(), 2);
+        numbers(&alone(&a, to))
+    };
+    assert_eq!(read(1_000), [7, 300]);
+    let entry = || keep.0.lock().unwrap().iter().find(|(_, b)| crate::settled::parse_entry(b).is_some()).map(|(p, b)| (p.clone(), String::from_utf8(b.clone()).unwrap())).expect("an entry kept");
+    for old in [r#","vouched":[{"node":"old-entry-a","to":936}]}"#, r#","vouched":"of another shape"}"#] {
+        let (part, text) = entry();
+        assert!(!text.contains("vouched"), "{text}");
+        keep.0.lock().unwrap().insert(part, format!("{}{old}", text.strip_suffix('}').unwrap()).into_bytes());
+        index.spans.lock().unwrap().clear();
+        assert_eq!(read(1_000), [7, 300]);
+        assert_eq!(*index.spans.lock().unwrap(), [(937, 1_000)], "read on from what was kept; victim: one whose whole record is read over after an update");
+        assert_eq!(read(1_100), [7, 300]);
+        let (part, text) = entry();
+        assert!(!text.contains("vouched"), "written on without it: {text}");
+        keep.0.lock().unwrap().insert(part, text.replace(r#""settled":1036"#, r#""settled":936"#).into_bytes());
     }
-    assert_eq!(a.receipts(), vec![tx(7), tx(300)], "the first read checks every log on the node");
-    a.forget();
-    index.blocks.lock().unwrap().push(1_500);
-    raise(&[&index, &a, &b], 2_000);
-    {
-        let _action = crate::action::open(Some(keep.clone()));
-        indexed_by(&index);
-        assert_eq!(alone(&a, 2_000).len(), 3);
-    }
-    assert_eq!(a.receipts(), vec![tx(1_500)], "the same node, the same record: only the new one is checked");
-    a.forget();
-    {
-        let _action = crate::action::open(Some(keep.clone()));
-        indexed_by(&index);
-        assert_eq!(alone(&a, 2_000).len(), 3);
-    }
-    assert!(a.receipts().is_empty(), "read again with nothing new: no receipt asked");
-    {
-        let _action = crate::action::open(Some(keep.clone()));
-        indexed_by(&index);
-        assert_eq!(alone(&b, 2_000).len(), 3);
-    }
-    assert_eq!(b.receipts(), vec![tx(7), tx(300), tx(1_500)], "a node that checked none of them checks them all");
-}
-
-#[test]
-fn a_log_no_node_holds_makes_each_node_read_its_own_and_the_index_is_named() {
-    crate::patience::set_waits(Some(std::time::Duration::ZERO));
-    let _action = crate::action::open(None);
-    let index = Node::new(INDEX_URL, &[7, 300]);
-    indexed_by(&index);
-    let a = Node::new("unvouched-a", &[7]);
-    let b = Node::new("unvouched-b", &[7]);
-    let got = agreed(&[&a, &b]);
-    assert!(got.agreed && got.refused.is_empty(), "each node read its own, alike: {got:?}");
-    assert_eq!(got.logs.len(), 1, "the log no node holds is not in the answer: {got:?}");
-    assert!(a.asked("eth_getLogs") > 0 && b.asked("eth_getLogs") > 0, "each node read the range itself");
-    let said: Vec<String> = crate::action::index_misses(CHAIN).iter().map(IndexMiss::evidence).collect();
-    assert!(said.iter().any(|s| s.contains("NO_RECEIPT") && s.contains(&tx(300))), "the miss names the node, the transaction and what lacked: {said:?}");
-}
-
-#[test]
-fn a_node_that_no_longer_keeps_a_receipt_leaves_the_read_and_the_index_is_not_doubted() {
-    crate::patience::set_waits(Some(std::time::Duration::ZERO));
-    for first in [true, false] {
-        let _action = crate::action::open(None);
-        let index = Node::new(INDEX_URL, &[7, 300]);
-        indexed_by(&index);
-        let keeps = Node::new("keeps-a", &[7, 300]);
-        let mut prunes = Node::new("prunes-b", &[7, 300]);
-        prunes.prunes = true;
-        let got = if first { agreed(&[&prunes, &keeps]) } else { agreed(&[&keeps, &prunes]) };
-        assert_eq!(got.logs.len(), 2, "victim: a reader whose anchors are not read for one node that keeps no old receipts: {got:?}");
-        assert!(got.refused.iter().any(|(p, r)| p == &prunes.place && matches!(r, Refusal::Unanswered { asked: Asked::NoReceipt(_), .. })), "that node is named, and what it lacked: {got:?}");
-        assert!(got.refused.iter().all(|(p, _)| p != &keeps.place) && !got.agreed, "one node alone gives it: {got:?}");
-        assert_eq!((keeps.asked("eth_getLogs"), prunes.asked("eth_getLogs")), (0, 0), "an empty answer is no evidence against the index: no node reads the range itself");
-        assert!(crate::action::index_misses(CHAIN).is_empty(), "the index is not said to lack anything");
-        assert_eq!(alone(&keeps, 1_000).len(), 2);
-        assert_eq!(keeps.asked("eth_getLogs"), 0, "read again in the same task, still through the index");
-    }
-}
-
-#[test]
-fn an_index_doubted_on_one_node_still_serves_another() {
-    crate::patience::set_waits(Some(std::time::Duration::ZERO));
-    let _action = crate::action::open(None);
-    let index = Node::new(INDEX_URL, &[7, 300]);
-    indexed_by(&index);
-    let lacks = Node::new("doubts-a", &[7]);
-    let holds = Node::new("trusts-b", &[7, 300]);
-    assert_eq!(alone(&lacks, 1_000).len(), 1, "its own block does not list the transaction: it reads its own");
-    assert!(lacks.asked("eth_getLogs") > 0);
-    assert_eq!(alone(&holds, 1_000).len(), 2);
-    assert_eq!(holds.asked("eth_getLogs"), 0, "the other node's receipts hold the index's logs");
-}
-
-#[test]
-fn a_node_a_block_behind_the_index_reads_its_own_and_is_not_said_to_refuse() {
-    crate::patience::set_waits(Some(std::time::Duration::ZERO));
-    let _action = crate::action::open(None);
-    let index = Node::new(INDEX_URL, &[7, 300]);
-    indexed_by(&index);
-    let a = Node::new("ahead-a", &[7, 300]);
-    let behind = Node::new("behind-b", &[7]);
-    behind.head.store(299, std::sync::atomic::Ordering::SeqCst);
-    let got = agreed(&[&a, &behind]);
-    assert!(got.refused.iter().all(|(p, _)| p != &behind.place), "the node behind is not said to refuse: {:?}", got.refused);
-    let spans = behind.spans.lock().unwrap().clone();
-    assert!(!spans.is_empty() && spans.iter().all(|(from, _)| *from == 300), "it is asked from the block it could not check, never the range over again: {spans:?}");
-    assert!(crate::action::index_misses(CHAIN).is_empty(), "and the index is not said to lack anything");
 }
 
 fn remembered(n: &Node) -> Box<dyn Endpoint + Send> {
     crate::endpoints::remembering(&n.place, Box::new(n.clone()))
 }
 
-fn receipt_of(n: &Node, b: u64) -> W {
-    remembered(n).call("eth_getTransactionReceipt", &Value::Arr(vec![Value::Str(tx(b))])).expect("a receipt")
-}
-
 #[test]
-fn a_receipt_taken_before_its_block_was_sealed_is_asked_anew_before_the_index_is_doubted() {
+fn an_index_ahead_of_a_node_is_read_to_that_nodes_latest_block_and_the_rest_from_the_node() {
     crate::patience::set_waits(Some(std::time::Duration::ZERO));
-    let _action = crate::action::open(None);
-    let index = Node::new(INDEX_URL, &[7, 300]);
-    indexed_by(&index);
-    let (a, b) = (Node::new("early-a", &[7, 300]), Node::new("early-b", &[7, 300]));
-    for n in [&a, &b] {
-        n.early.store(1, std::sync::atomic::Ordering::SeqCst);
-        assert_ne!(receipt_of(n, 300).member("blockHash").and_then(W::as_str), Some(tx(300).as_str()), "a hash of a block not sealed yet");
+    let at = |place: &str, head: u64, rises: u64| {
+        let mut n = Node::new(place, &[7, 300, 998]);
+        raise(&[&n], head);
+        n.rises = rises;
+        n
+    };
+    let index = at(INDEX_URL, 1_000, 0);
+    {
+        let _action = crate::action::open(None);
+        indexed_by(&index);
+        let late = at("late-alone", 997, 3);
+        let read = |f: &LogFilter| numbers(&logs_over_window(&mut *remembered(&late), CHAIN, f, 0, 1_000).expect("read"));
+        assert_eq!(read(&filter(REGISTRY)), [7, 300, 998], "none missed, none twice; victim: one whose last entry is on chain and whose node cannot yet say when");
+        assert_eq!(*late.spans.lock().unwrap(), [(998, 1_000)], "the node is asked only the blocks past its own");
+        assert_eq!((late.asked("eth_blockNumber"), late.asked("eth_getTransactionReceipt")), (1, 0));
+        let other = LogFilter { addresses: vec![REGISTRY], topics: vec![Topic::One([5; 32])] };
+        assert_eq!(read(&other), [7, 300, 998]);
+        assert_eq!(late.asked("eth_blockNumber"), 1, "a latest block heard in this action is not asked again");
     }
-    b.early.store(2, std::sync::atomic::Ordering::SeqCst);
-    let read = |n: &Node| logs_over_window(&mut *remembered(n), CHAIN, &filter(REGISTRY), 0, 1_000).expect("read").len();
-    assert_eq!(read(&a), 2, "victim: one who sends and reads the ledger in one action");
-    assert_eq!(a.asked("eth_getLogs"), 0, "the index gave it all");
-    assert_eq!(receipt_of(&a, 300).member("blockHash").and_then(W::as_str), Some(tx(300).as_str()), "the action keeps the receipt of the sealed block");
-    let refused = logs_over_window(&mut *remembered(&b), CHAIN, &filter(REGISTRY), 0, 1_000);
-    assert!(matches!(refused, Err(Refusal::Unanswered { asked: Asked::NoReceipt(_), .. })), "a receipt that does not fit the node's own block is that node's: {refused:?}");
-    assert_eq!(read(&b), 2, "and once it has turned, that node reads through the index too");
-    assert!(crate::action::index_misses(CHAIN).is_empty(), "the index was never doubted");
+    {
+        let _action = crate::action::open(None);
+        indexed_by(&index);
+        let (a, b, late) = (at("up-a", 1_000, 0), at("up-b", 1_000, 0), at("late-c", 997, 0));
+        let got = agreed(&[&late, &a, &b]);
+        assert!(got.agreed && got.by_index && got.refused.is_empty(), "{got:?}");
+        assert_eq!(numbers(&got.logs), [7, 300, 998], "two nodes are up to it");
+        assert!([&a, &b, &late].iter().all(|n| n.asked("eth_blockNumber") <= 1));
+        assert!(crate::action::index_misses(CHAIN).is_empty());
+    }
+    {
+        let _action = crate::action::open(None);
+        indexed_by(&index);
+        let (a, late) = (at("wide-a", 1_000, 0), at("wide-late", 997, 3));
+        let got = logs_agreed(vec![Box::new(a.clone()), Box::new(late.clone())], CHAIN, &topic_only(), 0, 1_000);
+        assert!(got.agreed, "a question with no address waits for the node a beat: {got:?}");
+        assert_eq!(numbers(&got.logs), [7, 300, 998]);
+        assert_eq!((late.asked("eth_getLogs"), late.asked("eth_blockNumber")), (0, 2));
+    }
+    let _action = crate::action::open(None);
+    indexed_by(&index);
+    let quiet = at("nothing-late", 5, 0);
+    assert_eq!(numbers(&alone(&quiet, 5)), Vec::<u64>::new());
+    assert!(quiet.asked.lock().unwrap().is_empty(), "nothing given, nothing to line up with the node: it is asked nothing");
 }
 
 #[test]
-fn a_receipt_whose_block_the_node_has_not_sealed_leaves_only_the_tail_to_the_node() {
+fn a_node_that_does_not_say_its_latest_block_is_named_and_not_counted() {
     crate::patience::set_waits(Some(std::time::Duration::ZERO));
     let _action = crate::action::open(None);
     let index = Node::new(INDEX_URL, &[7, 300]);
     indexed_by(&index);
-    let a = Node::new("unsealed-a", &[7, 300]);
-    a.early.store(9, std::sync::atomic::Ordering::SeqCst);
-    a.head.store(299, std::sync::atomic::Ordering::SeqCst);
-    index.blocks.lock().unwrap().retain(|b| *b != 7);
-    a.blocks.lock().unwrap().retain(|b| *b != 7);
-    let _ = logs_over_window(&mut *remembered(&a), CHAIN, &filter(REGISTRY), 0, 1_000).expect("read");
-    let spans = a.spans.lock().unwrap().clone();
-    assert!(!spans.is_empty() && spans.iter().all(|(from, _)| *from == 300), "{spans:?}");
-    assert!(crate::action::index_misses(CHAIN).is_empty());
-}
-
-#[test]
-fn a_log_the_receipt_of_a_sealed_block_does_not_hold_still_doubts_the_index() {
-    crate::patience::set_waits(Some(std::time::Duration::ZERO));
-    let _action = crate::action::open(None);
-    let mut index = Node::new(INDEX_URL, &[7, 300]);
-    index.tampers = true;
-    indexed_by(&index);
-    let a = Node::new("sealed-a", &[7, 300]);
-    let logs = logs_over_window(&mut *remembered(&a), CHAIN, &filter(REGISTRY), 0, 1_000).expect("read");
-    assert!(logs.len() == 2 && logs.iter().all(|l| l.member("data").and_then(W::as_str) == Some("0x")), "the node's own logs, not the index's: {logs:?}");
-    assert!(a.spans.lock().unwrap().iter().any(|(from, _)| *from == 0), "on proof, the whole range is read again");
-    let said: Vec<String> = crate::action::index_misses(CHAIN).iter().map(IndexMiss::evidence).collect();
-    assert!(said.iter().any(|s| s.contains("LOG_NOT_IN_RECEIPT")), "{said:?}");
+    let a = Node::new("says-a", &[7, 300]);
+    let mut dumb = Node::new("says-nothing", &[7, 300]);
+    dumb.headless = true;
+    let got = agreed(&[&a, &dumb]);
+    assert!(!got.agreed && got.answered == 1 && got.logs.len() == 2, "{got:?}");
+    assert!(got.refused.iter().any(|(p, r)| p == &dumb.place && r.detail().contains("eth_blockNumber")), "victim: one told two nodes gave it while one was down: {got:?}");
 }
 
 #[test]
@@ -350,14 +263,13 @@ fn topic_only() -> LogFilter {
 #[test]
 fn a_question_with_no_address_falls_back_to_no_node_and_names_the_log_index() {
     crate::patience::set_waits(Some(std::time::Duration::ZERO));
-    for form in ["refuses", "unvouched", "behind"] {
+    for form in ["refuses", "behind"] {
         let refusing = form;
         let _action = crate::action::open(None);
         let mut index = Node::new(INDEX_URL, &[7, 300]);
         match form {
             "refuses" => index.refuses_for = Some(REGISTRY),
-            "behind" => index.head = Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            _ => {}
+            _ => index.head = Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
         indexed_by(&index);
         let a = Node::new("no-address-a", &[7]);
@@ -376,22 +288,6 @@ fn a_question_with_no_address_falls_back_to_no_node_and_names_the_log_index() {
     let b = Node::new("with-address-b", &[7]);
     let got = agreed(&[&a, &b]);
     assert!(got.agreed && got.logs.len() == 1 && a.asked("eth_getLogs") > 0, "a question with an address falls back to the nodes as before: {got:?}");
-}
-
-#[test]
-fn an_index_log_with_no_transaction_hash_is_named_as_such_and_no_hash_of_zeros() {
-    crate::patience::set_waits(Some(std::time::Duration::ZERO));
-    let _action = crate::action::open(None);
-    let mut index = Node::new(INDEX_URL, &[7]);
-    index.tx_less = true;
-    indexed_by(&index);
-    let a = Node::new("tx-less-a", &[7]);
-    let b = Node::new("tx-less-b", &[7]);
-    let got = agreed(&[&a, &b]);
-    assert!(got.agreed, "each node read its own: {got:?}");
-    let said: Vec<String> = crate::action::index_misses(CHAIN).iter().map(IndexMiss::evidence).collect();
-    assert!(said.iter().any(|s| s.contains("NO_TX_HASH")), "its own word: {said:?}");
-    assert!(said.iter().all(|s| !s.contains(&format!("0x{}", "0".repeat(64))) && !s.contains("LOG_NOT_IN_RECEIPT")), "victim: a reader told of a transaction of all zeros: {said:?}");
 }
 
 #[test]
@@ -447,8 +343,8 @@ fn a_question_with_no_address_waits_for_the_log_index_to_reach_the_window_and_ne
         let eps: Vec<Box<dyn Endpoint + Send>> = [&a, &b].iter().map(|n| Box::new((*n).clone()) as Box<dyn Endpoint + Send>).collect();
         let got = logs_agreed(eps, CHAIN, &topic_only(), 0, 1_000);
         assert!(got.agreed && got.logs.len() == 2, "the index caught up a block later: read whole, the tail from the index; victim: a host reading by event whose tail went to a node refusing it: {got:?}");
-        assert_eq!((a.asked("eth_getLogs"), b.asked("eth_getLogs")), (0, 0), "no node asked for logs; only receipts");
-        assert!(a.asked("eth_getTransactionReceipt") > 0, "the tail's logs checked against the nodes' receipts");
+        assert_eq!((a.asked("eth_getLogs"), b.asked("eth_getLogs")), (0, 0), "no node asked for logs");
+        assert_eq!((a.asked("eth_getTransactionReceipt"), b.asked("eth_getTransactionReceipt")), (0, 0), "nor for a receipt");
     }
     {
         let _action = crate::action::open(None);

@@ -31,7 +31,7 @@ impl Updates {
     }
 }
 
-pub(crate) struct HouseChains<'a> {
+pub struct HouseChains<'a> {
     pub data: &'a str,
     pub addr: &'a str,
     pub key: &'a crate::house::orders::Key,
@@ -49,7 +49,7 @@ impl rl::Chains for HouseChains<'_> {
     }
 
     fn ready(&self) -> Result<(), (String, String)> {
-        if self.key.is_open() { Ok(()) } else { Err(("E_VAULT_LOCKED".into(), crate::house::i18n::t(crate::house::i18n::Key::OrdersLockedFirst))) }
+        if self.key.is_open() { crate::house::orders::pen(self.data) } else { Err(("E_VAULT_LOCKED".into(), crate::house::i18n::t(crate::house::i18n::Key::OrdersLockedFirst))) }
     }
 }
 
@@ -69,21 +69,43 @@ pub fn note_rows(items: &[rl::Item], expiring: usize, cands: &[(String, String, 
             let tail = if l.waiting > 0 { crate::house::i18n::filln_in(lang, crate::house::i18n::Key::RelistWaitN, &[&l.waiting.to_string()]) } else { crate::house::i18n::filln_in(lang, crate::house::i18n::Key::RelistAutoDoneN, &[&l.done.to_string()]) };
             let of_line: Vec<&rl::Item> = items.iter().filter(|i| i.has(&l.reason) && l.cand.as_ref().is_none_or(|c| i.cands().iter().any(|x| rl::tail(x) == *c))).collect();
             let marker = of_line.iter().map(|i| i.version).max().unwrap_or(0);
-            let faults: Vec<String> = of_line.iter().filter_map(|i| i.fault.as_ref().map(|(n, _)| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::RelistFaultN, &[&i.name, &crate::house::refusal::what(lang, n).unwrap_or_else(|| n.clone())]))).collect();
+            let faults: Vec<String> = of_line.iter().filter_map(|i| i.unrenewed().map(|f| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::RelistFaultN, &[&i.name, &not_renewed(lang, f)]))).collect();
+            let mut causes: Vec<String> = of_line.iter().filter_map(|i| i.unrenewed().map(cause)).collect();
+            causes.sort();
+            causes.dedup();
             let name = if faults.is_empty() { format!("{head} · {tail}") } else { format!("{head} · {tail} · {}", faults.join(" · ")) };
-            eravon_home::notes::Goods { id: subject_of(&l.reason, l.cand.as_deref()), name, why: eravon_home::notes::RELIST.into(), expiry: marker.max(l.at) }
+            eravon_home::notes::Goods { id: subject_of(&l.reason, l.cand.as_deref(), &causes.concat()), name, why: eravon_home::notes::RELIST.into(), expiry: marker.max(l.at) }
         })
         .collect()
 }
 
-pub fn subject_of(reason: &str, cand: Option<&str>) -> String {
-    match cand {
+fn why_not_renewed(lang: crate::lang::Lang, fault: &(String, String)) -> Option<String> {
+    let name = if fault.0 == "E_CHAIN_UNREAD" { "E_GOODS_CHAIN" } else { &fault.0 };
+    crate::house::refusal::first(lang, name, &fault.1)
+}
+
+pub fn not_renewed(lang: crate::lang::Lang, fault: &(String, String)) -> String {
+    let head = crate::house::i18n::get(lang, crate::house::i18n::Key::GoodsNotRenewed).0;
+    why_not_renewed(lang, fault).map_or_else(|| head.clone(), |w| format!("{head} · {w}"))
+}
+
+fn cause(fault: &(String, String)) -> String {
+    let said: String = why_not_renewed(crate::lang::Lang::En, fault).unwrap_or_else(|| fault.0.clone()).chars().filter(|c| c.is_alphabetic()).collect();
+    eravon_galeed::hash::hex_encode(&eravon_galeed::hash::sha256(said.as_bytes())).trim_start_matches("0x").chars().take(8).collect()
+}
+
+const CAUSE: char = '#';
+
+pub fn subject_of(reason: &str, cand: Option<&str>, causes: &str) -> String {
+    let what = match cand {
         Some(c) => format!("{reason}:{c}"),
         None => reason.to_string(),
-    }
+    };
+    if causes.is_empty() { what } else { format!("{what}{CAUSE}{causes}") }
 }
 
 pub fn subject_parts(subject: &str) -> (String, Option<String>) {
+    let subject = subject.split_once(CAUSE).map_or(subject, |(what, _)| what);
     match subject.split_once(':') {
         Some((r, c)) => (r.to_string(), Some(c.to_string())),
         None => (subject.to_string(), None),
@@ -114,7 +136,7 @@ pub fn period(data: &str, addr: &str, now: u64, f: &Field, signer: &eravon_goods
     let chains = HouseChains { data, addr, key, live: &live };
     let held = rl::held_by_orders(data, addr);
     let rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &[], held: &held, named: &[] }, &picked);
-    if rep.all_done() { Some(done_said(crate::house::i18n::Key::RelistAutoDoneN, &rep, &picked)) } else { first_bad(&rep) }
+    rep.all_done().then(|| done_said(crate::house::i18n::Key::RelistAutoDoneN, &rep, &picked))
 }
 
 pub fn sweep_wanted(data: &str, addr: &str) -> bool {
@@ -282,5 +304,29 @@ mod left_tests {
         let lang = crate::lang::Lang::Zh;
         assert_eq!(state_said(lang, &u.items[1]), crate::house::i18n::get(lang, crate::house::i18n::Key::GoodsUnrevoked).0, "it stays on the page and says why");
         assert_ne!(state_said(lang, &u.items[0]), state_said(lang, &u.items[1]));
+    }
+
+    #[test]
+    fn a_notice_of_what_was_not_updated_comes_once_for_each_reason_and_says_it_without_codes() {
+        use crate::lang::Lang;
+        let item = |fault: Option<(&str, &str)>, state: rl::State| rl::Item { id: "a".into(), chain: 1, group: "a".into(), name: "poster".into(), version: 2, reasons: vec!["payout".into()], state, fees_old: Vec::new(), fees_new: Vec::new(), auto: true, stage: None, done_at: None, fault: fault.map(|(n, d)| (n.to_string(), d.to_string())), take_down_failed: false };
+        let note = |fault: Option<(&str, &str)>, lang: Lang| note_rows(&[item(fault, rl::State::Unsigned)], 0, &[], lang).pop().expect("one line");
+        let gas = |need: &str| note(Some(("E_RELIST_GAS", need)), Lang::Zh);
+        let (quiet, first) = (note(None, Lang::Zh), gas("chain 1: 2 sends need 9 and the key holds 1"));
+        assert_ne!(quiet.id, first.id, "victim: a seller who marked the update handled and is not told that it then failed");
+        assert_eq!(first.id, gas("chain 1: 3 sends need 11 and the key holds 1").id, "victim: a seller told of the same failure again at every round");
+        let unread = |lang| note(Some(("E_CHAIN_UNREAD", "0xab: the nodes did not answer alike")), lang);
+        assert_ne!(first.id, unread(Lang::Zh).id, "another reason is told");
+        assert_eq!(unread(Lang::Zh).id, unread(Lang::En).id, "the same reason read in another language is not news");
+        for (lang, said) in [(Lang::Zh, "「poster」更新未成功 · 读取链上数据失败"), (Lang::En, "\"poster\": Update failed · Failed to read on-chain data")] {
+            let n = unread(lang).name;
+            assert!(n.contains(said) && !n.contains("E_") && !n.contains("nodes"), "{n}");
+        }
+        let nameless = note(Some(("E_NO_WORDS_FOR_THIS", "raw words")), Lang::Zh).name;
+        assert!(nameless.ends_with("更新未成功") && !nameless.contains("raw"), "{nameless}");
+        assert_eq!(subject_parts(&first.id), ("payout".to_string(), None), "the notice still opens what it is about");
+        assert_eq!(subject_parts(&subject_of("candidate", Some("0xj"), "ab12")), ("candidate".to_string(), Some("0xj".to_string())));
+        let done = note_rows(&[item(Some(("E_RELIST_GAS", "x")), rl::State::Done)], 0, &[], Lang::Zh).pop().expect("one line");
+        assert!(!done.name.contains("更新未成功"), "{}", done.name);
     }
 }

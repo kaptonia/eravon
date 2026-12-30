@@ -244,12 +244,18 @@ pub fn post(
     value: &str,
     tag: &Tag,
 ) -> R<String> {
+    went(k, w, from, key_of, o, call, value, tag).map(|x| x.tx)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn went(k: &Keep<'_>, w: &Wire, from: &str, key_of: &dyn Fn() -> eravon_cli::fault::R<[u8; 32]>, o: &eravon_cli::send::Opts, call: &a1::call::Call, value: &str, tag: &Tag) -> R<eravon_cli::former::Went> {
     crate::mark::mark(crate::mark::FEATURE);
     eravon_store::mirror::need_writable(k.data)?;
     let d = eravon_cli::send::deliver_key(key_of, &named(k, o, call, tag), w, eravon_cli::send::Sender { data: k.data, who: from }, call, value)?;
-    let kept = keep(k, w, from, call, &d.tx_hash, tag);
+    let tag = if o.whole { Tag { amount: d.value.clone(), ..tag.clone() } } else { tag.clone() };
+    let kept = keep(k, w, from, call, &d.tx_hash, &tag);
     match (d.outcome(), kept) {
-        (Ok(tx), Ok(())) => Ok(tx),
+        (Ok(tx), Ok(())) => Ok(eravon_cli::former::Went { tx, value: d.value }),
         (Ok(tx), Err(e)) => Err(Fault::new("E_P7_KEEP", format!("{tx} 已上链,本机交易回执没记下:{}:{}", e.token, e.detail))),
         (Err((n, why)), _) => Err(Fault::new(n, why)),
     }
@@ -385,6 +391,18 @@ fn write(k: &Keep<'_>, w: &Wire, r: &Row<'_>) -> R<()> {
     Ok(())
 }
 
+const FLOW: &str = "flow";
+
+pub fn bought_by(data: &str, owner: &str, flow: &str) -> R<Option<(String, String)>> {
+    let s = eravon_vault::store::open_read(data)?;
+    let rows = match s.list(owner, eravon_store::seam::Box_::Orders) {
+        Err(eravon_store::fault::Fault::Missing(_)) => return Ok(None),
+        r => r?,
+    };
+    let get = |r: &eravon_store::record::Record, k: &str| r.field(k).unwrap_or_default().to_string();
+    Ok(rows.iter().find(|r| r.kind == K::TxReceipt && r.field(FLOW) == Some(flow)).map(|r| (get(r, "hash"), get(r, "bought"))))
+}
+
 pub fn write_gasless(data: &str, owner: &str, w: &Wire, tx: &str, f: &eravon_store::settings::Flow, solver: &str) -> R<()> {
     let kept = |k: &str| f.kept(k).unwrap_or_default().to_string();
     let now = eravon_chain::clock::now(&w.t, &w.table).map(|(c, _)| c.timestamp).unwrap_or(f.began);
@@ -396,6 +414,7 @@ pub fn write_gasless(data: &str, owner: &str, w: &Wire, tx: &str, f: &eravon_sto
         (s("bought"), kept(crate::gasless::KEEP_BOUGHT)),
         (s("fee"), s("0")),
         (s(eravon_cli::deskops::receipts::FEE_WHOLE), s("true")),
+        (s(FLOW), f.id.clone()),
         (s("from"), solver.to_ascii_lowercase()),
         (s("hash"), tx.to_ascii_lowercase()),
         (s("kind"), s(Kind::Gasless.word())),

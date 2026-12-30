@@ -3,7 +3,16 @@ use crate::fault::{Fault, Known};
 use crate::shell::Shell;
 use eravon_cli::door::{Reply, Request};
 
+pub struct Card {
+    pub id: u64,
+    pub verb: String,
+    pub about: Vec<(String, String)>,
+    pub said: Option<crate::house::shell::Toast>,
+    pub why: String,
+}
+
 pub struct Held {
+    pub id: u64,
     pub asked: Asked,
     pub open_until: Option<u64>,
     pub home: Option<std::path::PathBuf>,
@@ -12,6 +21,7 @@ pub struct Held {
 }
 
 pub struct Told {
+    pub id: u64,
     pub verb: String,
     pub serial: Option<u64>,
     pub answer: std::sync::mpsc::Receiver<Reply>,
@@ -63,7 +73,8 @@ fn queue(shell: &mut Shell, a: Asked) {
     let home = home_of(shell);
     let ask = card_quote(&a.req);
     let about = about(shell, &a.req);
-    shell.desk.door_held.push_back(Held { asked: a, open_until, home, approved: false, about });
+    shell.desk.door_seq += 1;
+    shell.desk.door_held.push_back(Held { id: shell.desk.door_seq, asked: a, open_until, home, approved: false, about });
     if let Some(ask) = ask {
         let _ = crate::house::exec::run(shell, &ask);
     }
@@ -143,6 +154,20 @@ pub fn approve(shell: &mut Shell) {
     run_approved(shell);
 }
 
+pub fn card_first(shell: &mut Shell) {
+    let Some(i) = front(shell) else { return };
+    let h = &shell.desk.door_held[i];
+    shell.desk.door_card = Some(Card { id: h.id, verb: h.asked.req.verb.clone(), about: h.about.clone(), said: None, why: String::new() });
+}
+
+pub fn card(shell: &Shell) -> Option<&Card> {
+    shell.desk.door_card.as_ref().filter(|_| shell.unlocked())
+}
+
+pub fn card_close(shell: &mut Shell) {
+    shell.desk.door_card = None;
+}
+
 fn run_approved(shell: &mut Shell) {
     if !shell.unlocked() || busy(shell) {
         return;
@@ -160,7 +185,7 @@ fn run_approved(shell: &mut Shell) {
         Some(crate::door::Doing::Verb { serial, .. }) => Some(*serial),
         None => None,
     };
-    shell.desk.door_told.push(Told { verb: req.verb.clone(), serial, answer: rx, req, home: h.home, about: h.about, waited: back.is_some(), back, asker });
+    shell.desk.door_told.push(Told { id: h.id, verb: req.verb.clone(), serial, answer: rx, req, home: h.home, about: h.about, waited: back.is_some(), back, asker });
 }
 
 pub fn told(shell: &mut Shell, landed: &[crate::task::Outcome]) {
@@ -172,7 +197,7 @@ pub fn told(shell: &mut Shell, landed: &[crate::task::Outcome]) {
                     Ok(crate::task::Done::Door(r)) => r.clone(),
                     Err(f) if !t.waited && f.which() == Some(Known::VaultLocked) && !shell.unlocked() => {
                         let (answer, _) = std::sync::mpsc::channel();
-                        shell.desk.door_held.push_front(Held { asked: Asked { req: t.req, answer, asker: t.asker }, open_until: None, home: t.home, approved: true, about: t.about });
+                        shell.desk.door_held.push_front(Held { id: t.id, asked: Asked { req: t.req, answer, asker: t.asker }, open_until: None, home: t.home, approved: true, about: t.about });
                         continue;
                     }
                     Err(f) => crate::door::refused(f),
@@ -196,7 +221,11 @@ pub fn told(shell: &mut Shell, landed: &[crate::task::Outcome]) {
                 }
                 crate::house::remeasure(shell);
                 let (tone, head, detail) = outcome(&t.verb, &r);
-                shell.desk.door_lines.push_back(crate::house::shell::Toast { tone, head, next: String::new(), detail });
+                let line = crate::house::shell::Toast { tone, head, next: String::new(), detail };
+                match shell.desk.door_card.as_mut().filter(|c| c.id == t.id) {
+                    Some(c) => (c.said, c.why) = (Some(line), why(&r)),
+                    None => shell.desk.door_lines.push_back(line),
+                }
             }
             None => kept.push(t),
         }
@@ -206,6 +235,29 @@ pub fn told(shell: &mut Shell, landed: &[crate::task::Outcome]) {
         if let Some(line) = shell.desk.door_lines.pop_front() {
             shell.desk.sh.toast(line);
         }
+    }
+}
+
+fn bare(detail: &str) -> &str {
+    let code = |x: &str| x.starts_with("E_") && x.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    let mut d = eravon_cli::fault::down_of(detail).map_or(detail, |(_, _, why)| why).trim();
+    while let Some((_, rest)) = d.split_once(':').filter(|(n, _)| code(n)) {
+        d = rest.trim();
+    }
+    d
+}
+
+fn why(r: &Reply) -> String {
+    let lang = crate::lang::lang();
+    match r {
+        Reply::Answered { body } => {
+            let read = eravon_literals::json::read(body.as_bytes()).ok();
+            let of = |k: &str| read.as_ref().and_then(|v| v.get(k)).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+            let name = [of("downToken"), of("reason")].into_iter().find(|n| !n.is_empty()).unwrap_or_default();
+            if name.is_empty() { String::new() } else { crate::house::refusal::line(lang, &name, bare(&of("detail"))) }
+        }
+        Reply::Refused { zh, en, .. } => if lang == crate::lang::Lang::Zh { zh.clone() } else { en.clone() },
+        _ => String::new(),
     }
 }
 
@@ -256,6 +308,9 @@ pub fn expire(shell: &mut Shell, landed: &[crate::task::Outcome]) {
         }
     }
     shell.desk.door_held = kept;
+    if shell.desk.door_card.as_ref().is_some_and(|c| gone.iter().any(|h| h.id == c.id)) {
+        shell.desk.door_card = None;
+    }
     for h in &gone {
         if h.open_until.is_some() {
             shell.door_send(&h.asked.answer, Reply::Closed);
@@ -316,6 +371,15 @@ mod outcome_tests {
     use crate::house::i18n::{filln, Key};
     use crate::house::seller::Tone;
     use eravon_cli::door::Reply;
+
+    #[test]
+    fn a_reason_is_said_without_the_codes_it_came_under() {
+        let refused = |detail: &str| Reply::Answered { body: format!(r#"{{"ok":false,"reason":"E_V_DOWN","downToken":"E_BOOK_NOT_IN","detail":"{detail}"}}"#) };
+        for detail in ["desk 说 E_BOOK_NOT_IN:E_BOOK_NOT_IN: 地址簿中没有此地址", "E_BOOK_NOT_IN: 地址簿中没有此地址", "地址簿中没有此地址"] {
+            assert_eq!(super::why(&refused(detail)), "地址簿中没有此地址", "victim: a person who agreed to a request and reads two error codes for a reason");
+        }
+        assert!(super::why(&Reply::Closed).is_empty());
+    }
 
     #[test]
     fn done_only_when_the_verbs_own_answer_says_ok() {

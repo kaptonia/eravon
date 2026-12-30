@@ -125,16 +125,10 @@ impl Win {
                 if key::key(ui, &t(crate::house::i18n::Key::OrdersPasteKey), Role::Secondary, true).clicked() {
                     self.step(Step::OrderPasteOpen, &[]);
                 }
-                let (mut active, mut done) = (0usize, 0usize);
-                if let Some(Ok(rows)) = &os.table {
-                    for r in rows {
-                        if eravon_orders::table::done(r) {
-                            done += 1;
-                        } else {
-                            active += 1;
-                        }
-                    }
-                }
+                let (active, done) = match &os.table {
+                    Some(Ok(rows)) => eravon_orders::table::counts(rows),
+                    _ => (0, 0),
+                };
                 let (a_word, d_word) = (t(crate::house::i18n::Key::OrdersActive), t(crate::house::i18n::Key::Done));
                 let cells = [seg::Cell { text: &a_word, count: Some(active) }, seg::Cell { text: &d_word, count: Some(done) }];
                 if let Some(i) = seg::seg(ui, "orders-seg", &cells, usize::from(os.done_tab)) {

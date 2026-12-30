@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use app::fault::Known;
-use eravon_chain::settled::{Keep, Lack, Unkept};
+use eravon_chain::settled::{Keep, Unkept, Width};
 
 struct Refusing(Unkept);
 
@@ -16,7 +16,7 @@ impl Keep for Refusing {
 
 fn settle_through(keeper: Refusing) {
     let _a = eravon_chain::action::open(Some(Arc::new(keeper)));
-    eravon_chain::settled::keep_lack("http://127.0.0.1:1", "eth_getRawTransactionByHash", Lack { said: "method not found".into(), at: 1 }, 0);
+    eravon_chain::settled::keep_width("http://127.0.0.1:1", Width { blocks: 9, at: 1 }, 1);
 }
 
 fn told(shell: &app::shell::Shell) -> Vec<String> {

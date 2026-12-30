@@ -208,13 +208,14 @@ impl Status {
 
 fn seller_acts(word: Word, ran_out: Option<Clock>) -> &'static [Act] {
     match (word, ran_out) {
-        (Word::AwaitDelivery, _) => &[Act::Deliver],
-        (Word::AwaitConfirm, _) => &[Act::PasteConfirm],
+        (Word::AwaitDelivery, _) => &[Act::Deliver, Act::Settle],
+        (Word::AwaitConfirm, _) => &[Act::PasteConfirm, Act::Settle],
         (Word::ConfirmHanded, Some(Clock::Confirm)) => &[Act::PasteConfirm, Act::Advance, Act::Refund, Act::Settle],
-        (Word::ConfirmHanded, _) => &[Act::PasteConfirm],
+        (Word::ConfirmHanded, _) => &[Act::PasteConfirm, Act::Settle],
         (Word::DeliveryOverdue, _) => &[Act::Refund, Act::Advance, Act::Settle],
         (Word::AcceptOverdue | Word::JudgeOverdue, _) | (Word::AwaitRedraw, Some(Clock::Draw)) => &[Act::Advance, Act::Refund, Act::Settle],
         (Word::ConfirmPassed, _) => &[Act::Advance, Act::PasteConfirm, Act::Refund, Act::Settle],
+        (Word::AwaitAccept | Word::Disputed | Word::AwaitRedraw, _) => &[Act::Settle],
         _ => &[],
     }
 }
@@ -229,6 +230,10 @@ mod evidence_tests {
         for w in [Reading, AwaitPay, Opening, PaidAwaitOpen, AwaitDeploy, AwaitAccept, AwaitDelivery, AwaitConfirm, ConfirmHanded, Disputed, AwaitRedraw, DeliveryOverdue, AcceptOverdue, ConfirmPassed, JudgeOverdue, Completed, Ruled, Settled, Refunded, Lapsed, Expired, Cancelled, Revoked] {
             for company in [false, true] {
                 assert_eq!(buyer_acts(w, None, company).contains(&"commit"), w.case_open(), "{w:?}: victim: a buyer with proof in hand and no key to submit it until a dispute is raised");
+                assert_eq!(buyer_acts(w, None, company).contains(&"settle"), w.case_open(), "{w:?}: victim: a buyer who agreed on a part of the money and must raise a dispute to take it");
+            }
+            for clock in [None, Some(Clock::Offer), Some(Clock::Confirm), Some(Clock::Draw)] {
+                assert_eq!(seller_acts(w, clock).contains(&Act::Settle), w.case_open(), "{w:?} {clock:?}: victim: a seller who agreed on a part of the money and has no key to offer it");
             }
         }
         assert!(AwaitConfirm.case_open() && Disputed.case_open() && !AwaitPay.case_open() && !Refunded.case_open() && !Revoked.case_open());
@@ -237,13 +242,13 @@ mod evidence_tests {
 
 fn buyer_acts(word: Word, _ran_out: Option<Clock>, company: bool) -> &'static [&'static str] {
     match word {
-        Word::AwaitAccept | Word::AwaitRedraw | Word::AwaitDelivery | Word::AcceptOverdue | Word::DeliveryOverdue => &["commit", "advance"],
-        Word::AwaitConfirm if company => &["confirm", "dispute", "commit", "advance"],
-        Word::AwaitConfirm => &["confirm", "confirmHand", "dispute", "commit", "advance"],
-        Word::ConfirmPassed if company => &["confirm", "commit", "advance"],
-        Word::ConfirmPassed => &["confirm", "confirmHand", "commit", "advance"],
-        Word::ConfirmHanded if company => &["confirm", "commit", "advance"],
-        Word::ConfirmHanded => &["confirm", "confirmHand", "commit", "advance"],
+        Word::AwaitAccept | Word::AwaitRedraw | Word::AwaitDelivery | Word::AcceptOverdue | Word::DeliveryOverdue => &["settle", "commit", "advance"],
+        Word::AwaitConfirm if company => &["confirm", "settle", "dispute", "commit", "advance"],
+        Word::AwaitConfirm => &["confirm", "settle", "confirmHand", "dispute", "commit", "advance"],
+        Word::ConfirmPassed if company => &["confirm", "settle", "commit", "advance"],
+        Word::ConfirmPassed => &["confirm", "settle", "confirmHand", "commit", "advance"],
+        Word::ConfirmHanded if company => &["confirm", "settle", "commit", "advance"],
+        Word::ConfirmHanded => &["confirm", "settle", "confirmHand", "commit", "advance"],
         Word::Disputed => &["commit", "settle", "advance"],
         Word::JudgeOverdue => &["commit", "settle", "advance"],
         w if w.done() => &["sweep"],
@@ -633,13 +638,13 @@ mod ended_tests {
         assert_eq!(at(1, false, 7, 0, false, end).buyer_lead(false), None, "inside a window the page picks its own keys");
         assert!(late_seller(2, false, 7, 0, true).contains(&Act::Advance), "a handed confirm past T2 adds the clock's exit");
         assert!(late_seller(1, true, 0, 5, false).contains(&Act::Advance), "past the draw deadline only advance moves the case");
-        assert!(at(1, true, 0, 5, false, end).acts().is_empty(), "inside the draw deadline the desk draws, nothing to press");
+        assert_eq!(at(1, true, 0, 5, false, end).acts(), &[Act::Settle], "inside the draw deadline the desk draws; the two sides may still settle");
         let late_buyer = |phase, accepted, state| at(phase, false, accepted, state, false, end + 1).buyer_acts(false);
         assert!(!late_buyer(2, 7, 0).contains(&"dispute"), "victim: an agent offered a dispute past T2");
         assert!(at(2, false, 7, 0, false, end).buyer_acts(false).contains(&"dispute"));
-        assert_eq!(late_buyer(1, 7, 0), &["commit", "advance"]);
-        assert_eq!(late_buyer(1, 0, 0), &["commit", "advance"]);
-        assert_eq!(at(1, false, 7, 0, false, end).buyer_acts(false), &["commit", "advance"], "inside T1 the advance stays listed, the window stamps it with its due time");
+        assert_eq!(late_buyer(1, 7, 0), &["settle", "commit", "advance"]);
+        assert_eq!(late_buyer(1, 0, 0), &["settle", "commit", "advance"]);
+        assert_eq!(at(1, false, 7, 0, false, end).buyer_acts(false), &["settle", "commit", "advance"], "inside T1 the advance stays listed, the window stamps it with its due time");
         assert!(late_buyer(3, 7, 1).contains(&"advance"));
         let unread: Result<u64, Why> = Err(("E_CHAIN_UNREAD".into(), "head".into()));
         let v = view(1, vec![]);

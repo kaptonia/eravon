@@ -87,14 +87,10 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "advance" => Ok(one(f, advance)?),
         "redraw" => Ok(one(f, redraw)?),
         "sweep" => Ok(one(f, sweep)?),
-        "withdraw-to" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
-        "link-pay" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
-        "shipto-list" | "shipto-show" | "shipto-add" | "shipto-edit" | "shipto-remove" | "shipto-auto" | "shipto-send" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
-        "wallet-balance" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
-        "wallet-send" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "wallet-former-move" => Ok(one(f, wallet_former_move)?),
         "wallet-tx" => Ok(one(f, |c, f| wallet_tx_any(verb, c, f))?),
         "expire" => Ok(one(f, expire)?),
+        _ if crate::deskport::routed(SEAT, verb) => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         _ => Err(Misuse::verb(Some(verb))),
     }
 }

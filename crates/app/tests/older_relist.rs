@@ -39,10 +39,40 @@ fn with_auto_update_on_the_round_moves_a_product_off_the_last_contract_by_itself
     let waiting = eravon_cli::deskops::relist::items(&data, &me).expect("the list");
     assert!(waiting.iter().any(|i| i.id == "p1" && i.owes()), "off: it is listed as one to update: {waiting:?}");
 
+    let nodes = |url: &str| {
+        eravon_vault::store::change_home(&data, &me, |h| {
+            eravon_vault::chains::only(h, eravon_seal::ground::Chain { nodes: vec![url.to_string()], log_indexes: vec![url.to_string()], ..eravon_seal::ground::Chain::new(1, eravon_seal::ground::Standing::Earlier, [0x11; 20], 0) });
+        })
+        .expect("the chain");
+        eravon_store::writer::let_go(&data);
+    };
+    let behind = || app::house::seller::Goods::local(&data, &me).unrenewed;
     set(true);
+    nodes("http://127.0.0.1:9");
+    for _ in 0..2 {
+        assert!(round().is_none() && posts() == 0, "victim: a seller shown the same red notice at every round");
+        assert_eq!(behind().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["p1"], "the product carries it");
+    }
+    nodes(&s.url);
     let said = round();
+    assert!(behind().is_empty(), "updated, it says nothing more");
     assert_eq!((posts(), s.next_posts().len(), gone()), (1, 1, vec![1]), "victim: a seller who left auto update on and whose products stay on the last contract, or whose old links lead nowhere: {said:?}");
     let next = String::from_utf8(s.next_posts()[0].doc.clone()).expect("utf-8");
     assert!(next.contains(&v1.terms_hash[2..]) && next.contains(&v2.terms_hash[2..]), "from the old listing to the new one: {next}");
     assert!(round().is_none() && posts() == 1, "done once");
+
+    use eravon_cli::deskops::relist as rl;
+    let signed = eravon_goods::goods::terms_of(&data, &me, "p1").expect("read").expect("signed");
+    let t = eravon_terms::doc::terms(&signed).expect("terms");
+    let other = format!("0x{}", "0d".repeat(20));
+    let moved = |fund: &str, payout: &str| rl::moved_if(&data, &me, Some(fund), Some(payout));
+    assert!(moved(&t.seller_fund.to_uppercase().replacen("0X", "0x", 1), &t.seller_payout).is_empty() && moved("", "").is_empty(), "nothing changes for what is on sale: no question is asked");
+    let one = vec![(1, "p1".to_string())];
+    assert_eq!((moved(&other, &t.seller_payout), moved(&t.seller_fund, &other)), (one.clone(), one.clone()), "victim: a seller who turns a switch, not told that every product goes up again at their cost");
+    let live = || true;
+    let key = Key::of(&open, &me);
+    let gas = rl::gas_ahead(&data, &me, &one, &relist::HouseChains { data: &data, addr: &me, key: &key, live: &live });
+    assert_eq!(gas.iter().map(|g| (g.chain, g.posts, g.revokes, g.next)).collect::<Vec<_>>(), [(1, 1, 1, true)], "what the round then sends: the listing, the old one taken down, the successor record");
+    set(false);
+    assert!(moved(&other, &other).is_empty(), "a product that does not relist itself costs nothing by the switch");
 }

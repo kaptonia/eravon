@@ -486,7 +486,7 @@ impl Win {
         };
         let can = w.all.as_ref().filter(|(c, tok, _)| *c == on && *tok == token).map(|(_, _, got)| got.clone());
         if self.shell.desk.wl_all_fill && !all_busy {
-            if let (Some(Ok(raw)), Some(d)) = (&can, decimals.and_then(|d| u8::try_from(d).ok())) {
+            if let (Some(Ok(crate::house::wallet::AllOut { all: raw, .. })), Some(d)) = (&can, decimals.and_then(|d| u8::try_from(d).ok())) {
                 amount = eravon_literals::units::units_text(raw, d, false);
             }
             self.shell.desk.wl_all_fill = false;
@@ -562,7 +562,7 @@ impl Win {
                 rows.extend(crate::house::shown::wallet::kept_rows(&crate::house::shown::swap::kept_on(w, on, tok), w, on, lang).into_iter().map(|(k, v)| (k, kv::Val::Amount(v))));
             }
             if token.is_none() {
-                if let Some(kept) = crate::house::shown::wallet::sheet_kept(have.as_deref(), can.as_ref().and_then(|r| r.as_ref().ok()).map(String::as_str)) {
+                if let Some(kept) = can.as_ref().and_then(|r| r.as_ref().ok()).map(|a| a.kept.clone()) {
                     rows.push((t(crate::house::i18n::Key::WlFeeKept), kv::Val::Amount(crate::house::gasusd::fee(on, lang, &kept))));
                 }
             }

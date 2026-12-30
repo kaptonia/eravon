@@ -267,7 +267,7 @@ impl Orders {
     }
 
     pub(super) fn pick(&mut self, instance: &str) {
-        self.advance_ask = false;
+        (self.advance_ask, self.open_ask) = (false, false);
         open_for(&mut self.open, instance);
     }
 
@@ -453,15 +453,16 @@ impl Orders {
         };
         let chain = eravon_watch::poll::order_chain(data, addr, &o);
         let took = Said::ok(crate::fill!(crate::house::i18n::Key::OrdersReceiptIn; eravon_literals::constants::order_number(chain, &o.instance)));
-        self.paste.clear();
-        self.paste_open = false;
+        self.paste = super::PasteBox::default();
         self.sel = Some(o.instance.to_ascii_lowercase());
         self.sel_chain = Some(chain);
         self.order = Some(o.clone());
-        self.list(data, addr);
+        if ask.shown {
+            self.list(data, addr);
+        }
         part(self);
         let opens = if key.get().is_some() { super::opens() } else { eravon_watch::send::Opens::Read };
-        let sent = self.round_sent(data, addr, now, key, opens, true, &ask.opts);
+        let sent = self.round_sent(data, addr, now, key, opens, true, ask.shown, &ask.opts);
         let fresh = order::load(data, addr, &o.id).unwrap_or(o);
         let why = match fresh.state {
             State::Ready if fresh.note == eravon_watch::send::OPEN_OFF_NOTE => Some(crate::house::i18n::Key::OrdersWhyOpenOff),
@@ -591,11 +592,11 @@ impl Orders {
     }
 
     fn round(&mut self, data: &str, addr: &str, now: u64, key: &Key, opens: eravon_watch::send::Opens, quiet: bool) {
-        let _ = self.round_sent(data, addr, now, key, opens, quiet, &eravon_cli::send::Opts::default());
+        let _ = self.round_sent(data, addr, now, key, opens, quiet, true, &eravon_cli::send::Opts::default());
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn round_sent(&mut self, data: &str, addr: &str, now: u64, key: &Key, opens: eravon_watch::send::Opens, quiet: bool, opts: &eravon_cli::send::Opts) -> Option<String> {
+    fn round_sent(&mut self, data: &str, addr: &str, now: u64, key: &Key, opens: eravon_watch::send::Opens, quiet: bool, shown: bool, opts: &eravon_cli::send::Opts) -> Option<(&'static str, String)> {
         let Some(id) = self.order.as_ref().map(|o| o.id.clone()) else {
             self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersPasteFirst)));
             return None;
@@ -610,14 +611,14 @@ impl Orders {
         let got = match key.get() {
             Some(k) => {
                 let moved = || self.landed_now(data, addr);
-                let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: opts.clone(), moved: Some(&moved) };
+                let mut p = ShellPost { data, key: k, addr, w: &w, sent: None, opts: opts.clone(), moved: shown.then_some(&moved as &dyn Fn()) };
                 eravon_watch::send::tick(data, seam::WRITER, now, addr, &sw(&w), &id, opens, Some(&mut p))
             }
             None => eravon_watch::send::tick(data, seam::WRITER, now, addr, &sw(&w), &id, opens, None),
         };
         match got {
             Ok(t) => {
-                let sent = t.sent.as_ref().map(|(_, tx)| tx.clone());
+                let sent = t.sent.clone();
                 self.said = Some(match (&t.sent, &t.refused) {
                     (Some((what, tx)), _) => Said::ok(format!("{} · {tx}", sent_say(what))),
                     (None, Some((name, detail))) => Said::bad(name, detail.clone()),
@@ -636,7 +637,9 @@ impl Orders {
                 }
                 let fresh = order::load(data, addr, &o.id).unwrap_or(o);
                 self.show(data, addr, fresh);
-                self.list(data, addr);
+                if shown {
+                    self.list(data, addr);
+                }
                 sent
             }
             Err(e) => {
@@ -657,7 +660,7 @@ impl Orders {
     }
 
     pub fn rows(&self) -> Out {
-        let mut m: Vec<(&'static str, Out)> = vec![("paste", Out::S(self.paste.clone()))];
+        let mut m: Vec<(&'static str, Out)> = vec![("paste", Out::S(self.paste.text.clone()))];
         match &self.open.exported {
             Some(Ok(p)) => m.push(("exported", Out::S(p.clone()))),
             Some(Err(e)) => m.push(("exported", e.out())),
@@ -774,6 +777,7 @@ mod reread_tests {
             chosen: None,
             advance: None,
             auto: None,
+            offers: None,
             party_now: None,
         };
         let on = |row: &super::Row, dispute: Option<d::Dispute>| super::Orders { sel: Some(row.instance.clone()), table: Some(Ok(vec![row.clone()])), open: super::Open { detail: Some(detail(dispute)), ..Default::default() }, ..Default::default() };

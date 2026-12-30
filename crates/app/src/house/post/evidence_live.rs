@@ -175,6 +175,32 @@ fn a_relay_that_takes_no_binding_makes_no_second_submission_and_only_it_is_tried
 }
 
 #[test]
+fn a_record_no_judge_could_check_is_refused_before_anything_is_sent_or_kept() {
+    if !alone("house::post::evidence_live::a_record_no_judge_could_check_is_refused_before_anything_is_sent_or_kept", FLAG) {
+        return;
+    }
+    let d = Desk::new("unchecked", Seat::Buyer);
+    let id = d.say("交付包缺授权书");
+    let there = eravon_casepost::table::stations();
+    let kept = || eravon_dispute::papers::all(&d.b.data, std::slice::from_ref(&d.b.me), 1, case_at()).expect("read").len();
+    let at = |url: &str| eravon_casepost::table::set_stations(Some(eravon_casepost::table::Stations { directory: vec![url.to_string()], ..there.clone() }));
+    let bare = super::bench::stand::start(&super::bench::stand::Knobs::default()).expect("a relay that keeps no binding");
+    for (url, name) in [("ws://127.0.0.1:9", eravon_casepost::refuse::RELAY_DOWN), (bare.relay.as_str(), eravon_casepost::refuse::TRANSCRIPT_UNBOUND)] {
+        at(url);
+        for more in [&[][..], &[("send", "true")][..]] {
+            let no = d.give(NOW + 10, &[&id], more).expect_err("refused");
+            assert!(no.starts_with(name), "{no}");
+        }
+        assert_eq!((d.chain.sent(), kept()), (0, 0), "victim: a party who pays for evidence the judge cannot check, and is told it was submitted: {name}");
+    }
+    eravon_casepost::table::set_stations(Some(there));
+    let one = d.first(NOW + 20, &[&id]);
+    let p = eravon_dispute::papers::all(&d.b.data, std::slice::from_ref(&d.b.me), 1, case_at()).expect("read").remove(0);
+    let html = String::from_utf8(eravon_dispute::papers::file(&d.b.data, &p, super::rows::TRANSCRIPT).expect("kept")).expect("text");
+    assert!(eravon_casepost::transcript::verify(&html, None).is_ok(), "{}", said(&one));
+}
+
+#[test]
 fn a_submission_sent_and_not_yet_in_a_block_is_answered_and_not_sent_again() {
     if !alone("house::post::evidence_live::a_submission_sent_and_not_yet_in_a_block_is_answered_and_not_sent_again", FLAG) {
         return;
@@ -387,4 +413,60 @@ fn the_files_of_the_other_party_in_the_copy_put_out_are_marked_as_from_outside_a
         }
     }
     d.again(NOW + 5, &[&sent.id], &one, "from the sealed copy");
+}
+
+#[test]
+fn stations_named_for_this_run_stand_before_its_first_question_however_it_starts() {
+    const HERE: &str = "directory=ws://127.0.0.1:1;inbox=ws://127.0.0.1:2;files=http://127.0.0.1:3";
+    const NAME: &str = "house::post::evidence_live::stations_named_for_this_run_stand_before_its_first_question_however_it_starts";
+    use eravon_literals::constants::POST_STATIONS_VAR;
+    if std::env::var(POST_STATIONS_VAR).as_deref() != Ok(HERE) {
+        let out = std::process::Command::new(std::env::current_exe().expect("this test binary")).args([NAME, "--exact", "--test-threads=1"]).env(POST_STATIONS_VAR, HERE).output().expect("the child runs");
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+    let ways: [(&str, &mut dyn FnMut()); 2] = [("a command", &mut || crate::cli_port::install()), ("a window, a phone, a command that opens the home", &mut || drop(crate::action::start(&mut sh)))];
+    for (how, start) in ways {
+        eravon_casepost::table::set_stations(None);
+        start();
+        assert_eq!(post::directory(), vec!["ws://127.0.0.1:1"], "victim: one testing on this machine whose first question goes to the public relays: {how}");
+    }
+}
+
+#[test]
+fn asking_about_one_order_reads_the_chain_as_many_times_with_a_dozen_other_orders_as_with_none() {
+    if !alone("house::post::evidence_live::asking_about_one_order_reads_the_chain_as_many_times_with_a_dozen_other_orders_as_with_none", FLAG) {
+        return;
+    }
+    let d = Desk::new("one-order", Seat::Seller);
+    let ask = |all: bool| {
+        let before = d.chain.on(|t| t.asked);
+        let x = super::page::Ask { s: d.b.session.fork().expect("open"), data: d.b.data.clone(), me: d.b.me.clone(), seat: Seat::Seller, now: NOW + 60, one_act: true, live: false, pulled_once: std::sync::OnceLock::new() };
+        let c = super::ops::CaseRef { seat: Seat::Seller, ..d.b.case() };
+        if all {
+            super::page::inbox(&x).expect("the inbox");
+        } else {
+            super::page::list(&x, &c, "all", 0, 200, false, None).expect("the messages of one order");
+            super::page::lines(&x, &c, true).expect("its lines");
+        }
+        d.chain.on(|t| t.asked) - before
+    };
+    ask(false);
+    let none = ask(false);
+    let drop = d.b.root.join("drop");
+    std::fs::create_dir_all(&drop).expect("a folder");
+    std::fs::write(drop.join("delivery.txt"), b"delivered").expect("a file");
+    let mine = &d.b.me;
+    for n in 1..=12u64 {
+        let instance = format!("0x{n:040x}");
+        let (items, origins) = eravon_dispute::evidence::items("", None, None, Some(&drop.display().to_string())).expect("the files");
+        let ev = eravon_dispute::evidence::sheet_for(items, origins, mine, &instance, &format!("0x{n:064x}"), 1, &format!("0x{}", "ee".repeat(20)), None).expect("a manifest");
+        let held = eravon_dispute::seal::held(&ev.origins, &ev.bytes).expect("the originals");
+        eravon_dispute::outbox::submit(&d.b.data, crate::house::seam::WRITER, NOW, mine, &instance, 1, &format!("0x{n:x}"), &held, None).expect("evidence on another order");
+    }
+    let dozen = ask(false);
+    assert_eq!(dozen, none, "victim: a seller on the command line or an agent, who asks about one order and waits longer with every other order the seat holds");
+    let all = ask(true);
+    assert!(all >= none + 12, "asked about them all, each of them is read: {all} against {none}");
 }

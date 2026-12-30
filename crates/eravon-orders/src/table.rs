@@ -789,6 +789,11 @@ pub fn done_in(rows: &[Row], r: &Row) -> bool {
     }
 }
 
+pub fn counts(rows: &[Row]) -> (usize, usize) {
+    let done = rows.iter().filter(|r| done_in(rows, r)).count();
+    (rows.len() - done, done)
+}
+
 pub fn group(rows: Vec<Row>) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::with_capacity(rows.len());
     let mut taken = vec![false; rows.len()];
@@ -1047,6 +1052,8 @@ mod tests {
         let rows = vec![a.clone(), fin(s1.clone()), s2.clone(), s3.clone()];
         assert!(done_in(&rows, &rows[0]));
         assert!(!done_in(&rows, &rows[1]), "前段已结、后段在途:整个系列仍在进行中");
+        let listed = |rows: &[Row], done: bool| rows.iter().filter(|r| done_in(rows, r) == done).count();
+        assert_eq!(counts(&rows), (listed(&rows, false), listed(&rows, true)), "victim: a seller whose tab says one number and whose list holds another");
         let all = vec![fin(s1), fin(s2), fin(s3)];
         assert!(done_in(&all, &all[0]));
     }

@@ -451,6 +451,7 @@ impl Win {
             State::NotSent => card::Show::Empty(&words),
             State::Sending => card::Show::Mark(Mark::Busy, &words),
             State::Sent => card::Show::Mark(Mark::Ok, &words),
+            State::Elsewhere => card::Show::Text(&words),
             State::Failed => card::Show::Mark(Mark::Bad, &words),
         };
         f.go_show(ui, &title, show).clicked()

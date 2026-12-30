@@ -1,6 +1,7 @@
 use super::*;
 
 pub fn start(shell: &mut Shell) -> String {
+    eravon_dispute::outbox::take_named();
     if !shell.unlocked() {
         return String::new();
     }

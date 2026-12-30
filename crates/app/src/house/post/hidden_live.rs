@@ -184,10 +184,10 @@ fn words_that_come_back_keep_whether_they_were_hidden_and_never_join_words_that_
     s.sh.desk.post.instance = case_at().into();
     let here = crate::house::handset::shown_out(&s.sh, "post");
     assert_eq!((super::rows::text(&shown, "unsent"), super::rows::text(&here, "unsent"), super::rows::flag(&here, "unsentHidden")), (String::new(), "乙".to_string(), false));
-    s.sh.desk.post.line = "judge".into();
+    s.sh.desk.post.stand_on(case_at(), "judge");
     let judge = crate::house::handset::shown_out(&s.sh, "post");
     assert_eq!((super::rows::text(&judge, "unsent"), super::rows::text(&judge, "unsentSaid")), (String::new(), String::new()), "victim: a buyer on the phone whose hidden words stand in the judge's own box");
-    s.sh.desk.post.line = "all".into();
+    s.sh.desk.post.stand_on(case_at(), "all");
     s.quiet();
     s.d.chain.on(|t| t.down = true);
     let again = |s: &mut Door, more: &[(&str, &str)]| {
@@ -213,6 +213,7 @@ fn a_file_goes_public_only_when_the_order_was_read_and_no_first_miss_on_the_chai
     let at = at.display().to_string();
     let with = [("instance", case_at()), ("line", "all"), ("file", at.as_str()), ("text", "成品在这里")];
     s.quiet();
+    s.sh.post_unlisten();
     s.d.chain.on(|t| (t.down, t.asked) = (true, 0));
     assert!(super::facts::read_case(&s.d.b.data, &s.d.b.me, 1, case_at(), None, false).is_err());
     s.d.chain.on(|t| (t.down, t.misses) = (false, t.asked));

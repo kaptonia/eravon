@@ -187,12 +187,6 @@ pub fn all_refused(lang: Lang, e: &crate::house::seller::Said) -> (String, Strin
     (crate::house::refusal::line(lang, &e.name, &e.detail), crate::house::refusal::next(lang, &e.name).unwrap_or_default())
 }
 
-pub fn sheet_kept(have: Option<&str>, all: Option<&str>) -> Option<String> {
-    let a = eravon_terms::u256::U256::from_dec(have?)?;
-    let b = eravon_terms::u256::U256::from_dec(all?)?;
-    Some(a.overflowing_sub(&b).0.to_dec())
-}
-
 fn chain_said(sh: &crate::shell::Shell, chain: u64) -> String {
     crate::house::coin::chain_name(chain, sh.settings.chain(chain).and_then(|c| c.name.as_deref()))
 }
@@ -350,14 +344,14 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
             rows.extend(kept_rows(&super::swap::kept_on(wl, on, t), wl, on, lang).into_iter().map(|(k, v)| Out::A(vec![s(k), s(v.shown)])));
         }
         if token.is_none() {
-            if let Some(k) = sheet_kept(have.as_deref(), all.as_ref().and_then(|r| r.as_ref().ok()).map(String::as_str)) {
+            if let Some(k) = all.as_ref().and_then(|r| r.as_ref().ok()).map(|a| a.kept.clone()) {
                 let mut row = vec![s(w(lang, Key::WlFeeKept)), s(crate::house::gasusd::fee(on, lang, &k).shown)];
                 row.extend(crate::house::gasusd::raw_when_folded(on, lang, &k).map(s));
                 rows.push(Out::A(row));
             }
         }
         let all_out = match &all {
-            Some(Ok(raw)) => obj(vec![("fill", Out::B(sh.desk.wl_all_fill)), ("text", s(decimals.and_then(|d| u8::try_from(d).ok()).map(|d| eravon_literals::units::units_text(raw, d, false)).unwrap_or_default()))]),
+            Some(Ok(crate::house::wallet::AllOut { all: raw, .. })) => obj(vec![("fill", Out::B(sh.desk.wl_all_fill)), ("text", s(decimals.and_then(|d| u8::try_from(d).ok()).map(|d| eravon_literals::units::units_text(raw, d, false)).unwrap_or_default()))]),
             Some(Err(e)) => {
                 let (said, next) = all_refused(lang, e);
                 obj(vec![("next", s(next)), ("said", s(said))])

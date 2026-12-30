@@ -31,6 +31,11 @@ pub struct Post<'a> {
     pub amount: &'a str,
 }
 
+pub struct Went {
+    pub tx: String,
+    pub value: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leg {
     pub token: String,
@@ -107,7 +112,7 @@ pub fn quote(w: &Wire, from: &str, to: &str, tokens: &[Take], base: &Opts) -> R<
             None => crate::send::limit(w, from, &call, &eth.to_dec())?,
         };
         let room = eth_room(w, &call, gas, &eth, base.fees.as_ref())?;
-        let amount = room.all(0);
+        let amount = room.all();
         if !amount.is_zero() {
             fee = fee.overflowing_add(&eth.overflowing_sub(&amount).0).0;
             legs.push((String::new(), amount.to_dec()));
@@ -128,10 +133,20 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn all(&self, attempt: u32) -> U256 {
-        let slack = slack(&self.l1, attempt);
+    pub fn all(&self) -> U256 {
+        let slack = room_beside(&self.l1);
         if self.avail.cmp_u(&slack) == Ordering::Greater { self.avail.overflowing_sub(&slack).0 } else { U256::ZERO }
     }
+}
+
+pub fn room_beside(l1: &str) -> U256 {
+    let l1 = l1.parse::<u128>().unwrap_or(0);
+    let f = eravon_chain::send::Fees { max_fee: 0, priority: 0, gas_limit: 0, from_chain: true, data: l1 };
+    U256::from_dec(&f.emptying().data.saturating_sub(l1).to_string()).unwrap_or(U256::ZERO)
+}
+
+pub fn data_room(o: &Opts) -> U256 {
+    room_beside(o.l1_fee.as_deref().unwrap_or("0"))
 }
 
 pub fn eth_room(w: &Wire, call: &a1::call::Call, gas: u64, have: &U256, given: Option<&(String, String)>) -> R<Room> {
@@ -151,7 +166,7 @@ pub fn eth_room(w: &Wire, call: &a1::call::Call, gas: u64, have: &U256, given: O
     Ok(Room { cap, tip, avail, source, l1: l1.to_dec() })
 }
 
-pub fn run(w: &Wire, from: &str, to: &str, tokens: &[Take], eth: bool, base: &Opts, post: &mut dyn FnMut(&Post<'_>) -> R<String>, still: &dyn Fn() -> bool) -> Moved {
+pub fn run(w: &Wire, from: &str, to: &str, tokens: &[Take], eth: bool, base: &Opts, post: &mut dyn FnMut(&Post<'_>) -> R<Went>, still: &dyn Fn() -> bool) -> Moved {
     let mut m = Moved::default();
     for t in tokens {
         match token(w, from, t, to, base, &mut m, post, still) {
@@ -181,7 +196,7 @@ fn accept(a: &str) -> R<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn token(w: &Wire, from: &str, take: &Take, to: &str, base: &Opts, m: &mut Moved, post: &mut dyn FnMut(&Post<'_>) -> R<String>, still: &dyn Fn() -> bool) -> R<Option<Leg>> {
+fn token(w: &Wire, from: &str, take: &Take, to: &str, base: &Opts, m: &mut Moved, post: &mut dyn FnMut(&Post<'_>) -> R<Went>, still: &dyn Fn() -> bool) -> R<Option<Leg>> {
     let token = accept(&take.token)?;
     let dest = accept(to)?;
     let have = U256::from_be(&a1::chain::erc20_balance(&w.t, &w.table, &token, from)?.value);
@@ -197,13 +212,13 @@ fn token(w: &Wire, from: &str, take: &Take, to: &str, base: &Opts, m: &mut Moved
     let need = U256::from_dec(&most).ok_or_else(|| p7(AMOUNT, format!("最多要花的费 {most} 读不成整数")))?;
     let eth = U256::from_dec(&eravon_chain::read::balance(&w.t, &w.table, from, "latest")?.0).unwrap_or(U256::ZERO);
     if need.cmp_u(&eth) == Ordering::Greater {
-        let lack = need.overflowing_sub(&eth).0.to_dec();
+        let lack = need.overflowing_sub(&eth).0.overflowing_add(&data_room(&terms)).0.to_dec();
         if !still() {
             return Err(stale());
         }
         let fee = a1::call::Call { to: from.to_ascii_lowercase(), data: Vec::new() };
         let o = Opts { wait: base.wait, ..Opts::default() };
-        let tx = post(&Post { from: to, opts: &o, call: &fee, value: &lack, token: "", amount: &lack })?;
+        let tx = post(&Post { from: to, opts: &o, call: &fee, value: &lack, token: "", amount: &lack })?.tx;
         m.sent.push(tx.clone());
         m.paid.push(Leg { token: String::new(), amount: lack, tx });
     }
@@ -211,26 +226,9 @@ fn token(w: &Wire, from: &str, take: &Take, to: &str, base: &Opts, m: &mut Moved
         return Err(stale());
     }
     let amount = have.to_dec();
-    let tx = post(&Post { from, opts: &terms, call: &call, value: "0", token: &token, amount: &amount })?;
+    let tx = post(&Post { from, opts: &terms, call: &call, value: "0", token: &token, amount: &amount })?.tx;
     m.sent.push(tx.clone());
     Ok(Some(Leg { token, amount, tx }))
-}
-
-pub const TRIES: u32 = 3;
-
-pub fn slack(l1: &str, attempt: u32) -> U256 {
-    let l1 = l1.parse::<u128>().unwrap_or(0);
-    let part = match attempt {
-        0 => l1 / 10,
-        1 => l1 / 2,
-        _ => l1,
-    };
-    U256::from_dec(&part.to_string()).unwrap_or(U256::ZERO)
-}
-
-pub fn lower_next(l1: Option<&str>, attempt: u32, f: &Fault) -> bool {
-    let l1 = l1.unwrap_or("0");
-    attempt + 1 < TRIES && short_of_fee(f) && slack(l1, attempt + 1).cmp_u(&slack(l1, attempt)) == Ordering::Greater
 }
 
 pub fn short_said(chain: u64, f: Fault, ours: Option<(String, String)>) -> Fault {
@@ -248,7 +246,7 @@ pub fn short_of_fee(f: &Fault) -> bool {
     crate::send::fee_gap(&said).is_some() || crate::send::have_want(&said).is_some() || said.to_ascii_lowercase().contains("insufficient funds")
 }
 
-fn ether(w: &Wire, from: &str, to: &str, base: &Opts, m: &mut Moved, post: &mut dyn FnMut(&Post<'_>) -> R<String>, still: &dyn Fn() -> bool) -> R<Leg> {
+fn ether(w: &Wire, from: &str, to: &str, base: &Opts, m: &mut Moved, post: &mut dyn FnMut(&Post<'_>) -> R<Went>, still: &dyn Fn() -> bool) -> R<Leg> {
     let dest = accept(to)?;
     let have = U256::from_dec(&eravon_chain::read::balance(&w.t, &w.table, from, "latest")?.0).unwrap_or(U256::ZERO);
     if have.is_zero() {
@@ -259,28 +257,20 @@ fn ether(w: &Wire, from: &str, to: &str, base: &Opts, m: &mut Moved, post: &mut 
         Some(g) => g,
         None => crate::send::limit(w, from, &call, &have.to_dec())?,
     };
-    let mut attempt = 0;
-    loop {
-        let room = eth_room(w, &call, gas, &have, base.fees.as_ref())?;
-        let amount = room.all(attempt);
-        if amount.is_zero() {
-            return Err(p7(FEE, "留足手续费之后没有可转的 ETH"));
-        }
-        let Room { cap, tip, l1, .. } = room;
-        let o = Opts { gas_limit: Some(gas), fees: Some((cap, tip)), wait: base.wait, nonce: None, l1_fee: Some(l1), via: base.via.clone(), about: None };
-        if !still() {
-            return Err(stale());
-        }
-        let amount = amount.to_dec();
-        match post(&Post { from, opts: &o, call: &call, value: &amount, token: "", amount: &amount }) {
-            Ok(tx) => {
-                m.sent.push(tx.clone());
-                return Ok(Leg { token: String::new(), amount, tx });
-            }
-            Err(e) if lower_next(o.l1_fee.as_deref(), attempt, &e) => attempt += 1,
-            Err(e) => return Err(e),
-        }
+    let room = eth_room(w, &call, gas, &have, base.fees.as_ref())?;
+    let amount = room.all();
+    if amount.is_zero() {
+        return Err(p7(FEE, "留足手续费之后没有可转的 ETH"));
     }
+    let Room { cap, tip, l1, .. } = room;
+    let o = Opts { gas_limit: Some(gas), gas_source: Some(base.gas_from()), fees: Some((cap, tip)), wait: base.wait, nonce: None, l1_fee: Some(l1), via: base.via.clone(), about: None, whole: true };
+    if !still() {
+        return Err(stale());
+    }
+    let amount = amount.to_dec();
+    let Went { tx, value } = post(&Post { from, opts: &o, call: &call, value: &amount, token: "", amount: &amount })?;
+    m.sent.push(tx.clone());
+    Ok(Leg { token: String::new(), amount: value, tx })
 }
 
 #[cfg(test)]

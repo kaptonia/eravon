@@ -91,6 +91,13 @@ fn carried_on(seat: Seat) {
     assert!(off.is_empty(), "victim: a script that names a node for one command, answered in part by the node it meant to leave: {off:#?}");
 }
 
+#[test]
+fn a_status_that_tries_the_stations_is_not_one_that_goes_out_nowhere() {
+    let asks = |v: Option<&str>| eravon_cli::deskport::asks_nodes("message-status", &v.map(|v| ("check".to_string(), v.to_string())).into_iter().collect::<Vec<_>>());
+    assert!(asks(Some("true")), "victim: a person trying a proxy, told the stations answer by it while the desktop used its own");
+    assert!(!asks(None) && !asks(Some("false")));
+}
+
 fn quiet_args(verb: &str, more: &Quiet) -> Vec<(&'static str, String)> {
     let of = |v: &[(&'static str, &str)]| v.iter().map(|(k, x)| (*k, x.to_string())).collect::<Vec<_>>();
     match verb {

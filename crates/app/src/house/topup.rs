@@ -140,7 +140,8 @@ impl<T: Till> Filler<T> {
         let f = match &self.agreed {
             Some(f) if before == 0 && f.chain == s.chain => Fuel { need: dec(&s.need), have: dec(&s.have), goods: need_of(s, U256::ZERO).goods, ..f.clone() },
             Some(_) => return Err(s.fault()),
-            None if before >= ROUNDS || gl::usdc_on(s.chain).is_none() => return Err(s.fault()),
+            None if gl::usdc_on(s.chain).is_none() => return Err(Cf::Down { layer: "P9", token: gl::E_GL_CHAIN.into(), why: format!("--gasless works on Ethereum and Base only, not on chain {}: this step needs up to {} wei of its native coin for the fee and the key has {}; send some there first, nothing was signed", s.chain, s.need, s.have) }),
+            None if before >= ROUNDS => return Err(s.fault()),
             None => {
                 let first = self.till.quote(w, s, None);
                 match before {
@@ -183,7 +184,7 @@ impl<T: Till> tu::Fill for Filler<T> {
                         _ => "open",
                     });
                     self.stage.store(ah::STAGE_NONE, SeqCst);
-                    return Err(cf(e));
+                    return Err(cf(if e.name == wa::E_AHEAD_STOPPED { Said::bad(wa::E_AHEAD_LEFT, String::new()) } else { e }));
                 }
             }
         }
@@ -498,6 +499,17 @@ mod tests {
     }
 
     #[test]
+    fn asked_to_pay_the_fee_in_usdc_on_a_chain_without_it_the_answer_says_so_and_not_only_that_eth_is_short() {
+        use eravon_cli::topup::Fill;
+        let w = wire();
+        let f = filler(1_000, None, vec![]);
+        let refused = f.fill(&w, &Short { chain: 84_532, ..short(1_039_329_264_904, 0) }).expect_err("no such swap on Base Sepolia");
+        assert_eq!(names(Err(refused.clone())), gl::E_GL_CHAIN, "victim: a buyer who asked to pay gas-free and is told they have no ETH");
+        assert!(refused.detail().contains("Ethereum and Base only") && refused.detail().contains("1039329264904"), "{}", refused.detail());
+        assert!(f.till.log.borrow().is_empty(), "nothing asked of the third party");
+    }
+
+    #[test]
     fn the_usdc_the_step_itself_moves_is_kept_for_it() {
         use eravon_cli::topup::Fill;
         let w = wire();
@@ -512,9 +524,9 @@ mod tests {
     fn a_swap_that_does_not_fill_refuses_the_step_by_its_own_name() {
         use eravon_cli::topup::Fill;
         let w = wire();
-        for (name, state) in [(wa::E_AHEAD_EXPIRED, "expired"), (gl::E_GL_REFUSED, "refused"), (wa::E_AHEAD_STOPPED, "open")] {
+        for (name, said, state) in [(wa::E_AHEAD_EXPIRED, wa::E_AHEAD_EXPIRED, "expired"), (gl::E_GL_REFUSED, gl::E_GL_REFUSED, "refused"), (wa::E_AHEAD_STOPPED, wa::E_AHEAD_LEFT, "open")] {
             let f = filler(1_000, None, vec![Err(Said::bad(name, String::new()))]);
-            assert_eq!(names(f.fill(&w, &short(40, 0))), name);
+            assert_eq!(names(f.fill(&w, &short(40, 0))), said, "victim: a buyer told a dispute goes on by itself once unlocked, whose time to open it runs out");
             assert_eq!(f.done.lock().expect("held")[0].state, state);
             assert_eq!(f.stage.load(SeqCst), ah::STAGE_NONE);
         }

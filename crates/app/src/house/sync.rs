@@ -173,6 +173,8 @@ pub fn unreached(sh: &Shell, data: &str, key: &str, chain: u64) -> Option<a2::fa
 }
 
 fn head(sh: &mut Shell, data: &str, chain: u64, t: Tick) {
+    let whole = t.pass.as_ref().is_none_or(|p| p.only.is_none());
+    let read_at = if whole { Some(t.at) } else { sh.on(chain).and_then(|o| o.sync.read_at) };
     sh.on_mut(chain).sync = Sync {
         table: crate::house::shell::Table::Ready,
         configured: true,
@@ -180,7 +182,7 @@ fn head(sh: &mut Shell, data: &str, chain: u64, t: Tick) {
         block: Some(t.block),
         chain_time: Some(t.chain_time),
         agreement: Some(t.agreement),
-        read_at: Some(t.at),
+        read_at,
     };
     if let Some(p) = t.pass {
         crate::house::refresh::land(sh, chain, data, *p);
@@ -737,8 +739,10 @@ mod whole_tests {
         assert_eq!(name(&sh), Some(unread.clone()), "victim: one shown what an earlier run kept as what the chain holds now");
         land(&mut sh, "", 10, "", Some(pass(Some("0xb"), 9)), None);
         assert_eq!(name(&sh), Some(unread.clone()), "a pass over one order reads no balance");
+        let last = |sh: &Shell| sh.on(10).and_then(|o| o.sync.read_at);
+        assert_eq!(last(&sh), None, "victim: a buyer told everything was just synced while one order was read and the others were not");
         land(&mut sh, "", 10, "", Some(pass(None, 9)), None);
-        assert_eq!(name(&sh), None);
+        assert_eq!((name(&sh), last(&sh)), (None, Some(1)));
         let down = a2::fault::Fault::Transport("down".into());
         land(&mut sh, "", 10, "", None, Some(&down));
         assert_eq!(name(&sh), Some(down.name().to_string()), "victim: one whose node went away after the page was read");

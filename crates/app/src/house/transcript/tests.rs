@@ -174,10 +174,20 @@ fn the_statement_prints_each_rows_own_amount_and_the_fiat_value_from_that_row() 
         let lines: Vec<&str> = csv.trim_start_matches('\u{feff}').split("\r\n").filter(|l| !l.is_empty()).collect();
         assert_eq!(lines.len(), read.rows.len() + 1, "one line per transaction row and a head");
         assert!(lines[2].contains(",120.000000,USDC,26215917,") && lines[2].ends_with(",USDC,0.9998,119.97,Priced@0x622b076b538fe6532d966c47a744c05f4a6d0cf3#26215917"), "{}", lines[2]);
+        assert!(lines[2].contains(&format!(",{},", w(lang, Key::ExKindInitDeposit))), "{}", lines[2]);
         assert!(lines[1].contains(",,,26210418,"), "a row without an amount leaves amount and token empty: {}", lines[1]);
         assert!(lines[3].contains(",1380.000000,USDC,"), "full decimals, no thousands separator: {}", lines[3]);
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_row_is_named_as_the_order_record_names_it() {
+    for lang in [Lang::Zh, Lang::En] {
+        for (kind, event) in [("commit", "Committed"), ("dispute", "Disputed"), ("delivery", "DeliveryClaimed"), ("settle", "Settled"), ("rule", "Ruled")] {
+            assert_eq!(super::kind_word(lang, kind), crate::house::i18n::event_word(lang, event), "victim: a seller whose accountant reads a ruling on an order nobody disputed: {kind}");
+        }
+    }
 }
 
 #[test]

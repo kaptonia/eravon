@@ -69,6 +69,10 @@ impl Item {
         self.owes() && (!self.take_down_failed || self.named_in(named))
     }
 
+    pub fn unrenewed(&self) -> Option<&(String, String)> {
+        self.fault.as_ref().filter(|_| self.goes(&[]) && !self.fees_moved())
+    }
+
     fn named_in(&self, ids: &[String]) -> bool {
         ids.iter().any(|x| *x == self.id || *x == self.group)
     }
@@ -167,7 +171,11 @@ pub struct Old {
     pub id: String,
     pub name: String,
     pub version: u64,
+    pub tid: String,
     pub terms_hash: String,
+    pub amount: String,
+    pub decimals: Option<u64>,
+    pub token: String,
     pub until: u64,
     pub bundle: Option<String>,
 }
@@ -178,18 +186,24 @@ impl Old {
     }
 }
 
-pub fn old_on_sale(data: &str, me: &str, only: Option<&str>, now: u64) -> Result<Vec<Old>, super::No> {
+pub fn old_on_sale(data: &str, me: &str, only: Option<&[&str]>, now: u64) -> Result<Vec<Old>, super::No> {
     let goods = |e: g1::Fault| super::No::new(e.name(), vec![e.detail()]);
     let recs = g1::records(data, me).map_err(goods)?;
     let mut out = Vec::new();
-    for r in g1::list(data, me, "").map_err(goods)?.iter().filter(|r| !r.draft && !r.revoked && only.is_none_or(|id| r.id == id)) {
+    for r in g1::list(data, me, "").map_err(goods)?.iter().filter(|r| !r.draft && !r.revoked && only.is_none_or(|ids| ids.contains(&r.id.as_str()))) {
         let rec = recs.iter().map(|(_, x)| x).find(|x| x.id == r.id);
         if rec.is_some_and(g1::of_company) {
             continue;
         }
         let bundle = rec.and_then(eravon_goods::goods::origin::swap_bundle).map(str::to_string);
-        for v in g1::payable(data, me, &r.id, now).map_err(goods)?.into_iter().filter(|v| v.version < r.version) {
-            out.push(Old { chain: r.chain, id: r.id.clone(), name: r.name.clone(), version: v.version, terms_hash: v.terms_hash, until: v.outside.unwrap_or(0), bundle: bundle.clone() });
+        let all = relist::versions(data, me, &r.id).map_err(goods)?;
+        let selling = relist::selling(&all, r.version);
+        for v in all.into_iter().filter(|v| v.version < r.version && selling.contains(&v.version) && v.outside.is_some_and(|until| until >= now)) {
+            let Ok(t) = eravon_terms::doc::terms(&v.terms) else { continue };
+            if !t.seller_key.eq_ignore_ascii_case(me) {
+                continue;
+            }
+            out.push(Old { chain: r.chain, id: r.id.clone(), name: r.name.clone(), version: v.version, tid: v.tid, terms_hash: v.terms_hash, amount: t.amount.to_dec(), decimals: v.decimals, token: t.token, until: v.outside.unwrap_or(0), bundle: bundle.clone() });
         }
     }
     Ok(out)
@@ -458,9 +472,10 @@ fn on_chain(r: &Run<'_>, chain: u64, on: &[&Item]) -> Vec<Done> {
         Err(why) => return on.iter().map(|i| Done { id: i.id.clone(), chain, got: Err(why.clone()) }).collect(),
     };
     let mut send = Through { chains: r.chains, chain, w: &w, last: None };
-    if on.iter().any(|i| i.state == State::Unsigned) {
-        let _ = g1::sweep_by_hand(&c, &on.iter().filter(|i| i.named_in(r.named)).map(|i| i.id.as_str()).collect::<Vec<_>>());
-    }
+    let signed = match on.iter().any(|i| i.state == State::Unsigned) {
+        true => g1::sweep_by_hand(&c, &on.iter().filter(|i| i.named_in(r.named)).map(|i| i.id.as_str()).collect::<Vec<_>>()),
+        false => Ok(Vec::new()),
+    };
     let mut order: Vec<&Item> = on.to_vec();
     order.sort_by_key(|i| i.stage.as_ref().map_or(0, |(_, s)| *s));
     let mut got: Vec<(String, Result<Moved, (String, String)>)> = Vec::new();
@@ -473,7 +488,7 @@ fn on_chain(r: &Run<'_>, chain: u64, on: &[&Item]) -> Vec<Done> {
             got.push((i.id.clone(), Err((E_RELIST_PREV_STAGE.into(), format!("an earlier stage of {} did not go on the board", i.name)))));
             continue;
         }
-        let step = post_one(r, &c, i, &mut send);
+        let step = post_one(r, &c, i, &signed, &mut send);
         if step.is_err()
             && let Some((series, _)) = &i.stage
         {
@@ -527,16 +542,35 @@ pub(super) fn owes(owed: &Result<Vec<(String, Vec<eravon_goods::next::Row>)>, g1
     owed.as_ref().map_or(true, |o| o.iter().any(|(x, _)| x == id))
 }
 
-fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, send: &mut dyn g1::Sender) -> Result<Moved, (String, String)> {
-    let now = g1::list(r.data, r.me, "").ok().and_then(|rows| rows.into_iter().find(|x| x.id == i.id)).ok_or_else(|| (E_RELIST_NONE.to_string(), i.id.clone()))?;
+fn row_now(r: &Run<'_>, i: &Item) -> Result<g1::Row, (String, String)> {
+    let rows = g1::list(r.data, r.me, "").map_err(said)?;
+    rows.into_iter().find(|x| x.id == i.id).ok_or_else(|| said(g1::Fault::Missing(i.id.clone())))
+}
+
+fn not_signed(i: &Item, signed: &Result<Vec<g1::Swept>, g1::Fault>) -> (String, String) {
+    let (name, why) = match signed {
+        Err(e) => said(e.clone()),
+        Ok(rows) => match rows.iter().find(|x| x.id == i.id).map(|x| &x.got) {
+            Some(Err(w)) => w.clone(),
+            Some(Ok(())) => return (E_RELIST_NONE.into(), format!("{}: its new terms are the ones already on sale", i.name)),
+            None => said(g1::Fault::Nothing("an update came due while this run was under way; run it again".into())),
+        },
+    };
+    (name, format!("{}: not signed again, the version on sale is kept; {why}", i.name))
+}
+
+fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, signed: &Result<Vec<g1::Swept>, g1::Fault>, send: &mut dyn g1::Sender) -> Result<Moved, (String, String)> {
+    let now = row_now(r, i)?;
     if now.pending.iter().any(|p| p == g1::FEES_DUE) {
-        let fresh = items(r.data, r.me).ok().and_then(|all| all.into_iter().find(|x| x.id == i.id));
+        let fresh = items(r.data, r.me).map_err(|e| (e.name.clone(), e.detail()))?.into_iter().find(|x| x.id == i.id);
         if !fresh.is_some_and(|x| r.fees_seen.contains(&fee_line(&x))) {
             return Err((E_RELIST_FEES_UNSEEN.into(), format!("{}: the fees to sign are not the ones shown", i.name)));
         }
-        g1::confirm_fees(c, &i.id).map_err(said)?;
+        if let Some((name, why)) = g1::confirm_fees(c, &i.id).map_err(said)?.unsigned() {
+            return Err((name, format!("{}: not signed again, the version on sale is kept; {why}", i.name)));
+        }
     }
-    let now = g1::list(r.data, r.me, "").ok().and_then(|rows| rows.into_iter().find(|x| x.id == i.id)).ok_or_else(|| (E_RELIST_NONE.to_string(), i.id.clone()))?;
+    let now = row_now(r, i)?;
     if now.revoked {
         return Err(said(g1::Fault::Revoked(i.id.clone())));
     }
@@ -549,8 +583,7 @@ fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, send: &mut dyn g1::Sender) -> Re
         m.link = Some(p.link);
         m.max = g1::load(r.data, r.me, &i.id).ok().and_then(|d| d.max_count);
     } else if now.pending.iter().any(|p| p != g1::POST) {
-        let why = g1::view(r.data, r.me, &i.id, c.now).map(|v| v.link_state).unwrap_or_default();
-        return Err((if why.is_empty() { E_RELIST_NONE.to_string() } else { why }, format!("{}: not signed again; the version on sale is kept", i.name)));
+        return Err(not_signed(i, signed));
     }
     relist::after_post(c, &i.id).map_err(said)?;
     Ok(m)
@@ -600,6 +633,36 @@ pub fn moved_by(data: &str, me: &str, reason: eravon_goods::resign::Reason, now:
         }
     }
     m
+}
+
+pub fn renewed_by_itself(data: &str, me: &str) -> Vec<g1::Row> {
+    let rows = g1::list(data, me, "").unwrap_or_default();
+    rows.into_iter().filter(|r| g1::row_on_sale(r) && !r.take_down_failed() && eravon_goods::opening::auto_relist_for(data, me, &r.id)).collect()
+}
+
+pub fn moved_if(data: &str, me: &str, fund: Option<&str>, payout: Option<&str>) -> Vec<(u64, String)> {
+    let other = |to: Option<&str>, signed: &str| to.is_some_and(|x| !x.is_empty() && !x.eq_ignore_ascii_case(signed));
+    let moves = |r: &g1::Row| -> bool {
+        let Ok(Some(bytes)) = g1::terms_of(data, me, &r.id) else { return false };
+        eravon_terms::doc::terms(&bytes).is_ok_and(|t| other(fund, &t.seller_fund) || other(payout, &t.seller_payout))
+    };
+    renewed_by_itself(data, me).into_iter().filter(moves).map(|r| (r.chain, r.id)).collect()
+}
+
+pub fn gas_ahead(data: &str, me: &str, moved: &[(u64, String)], ch: &dyn Chains) -> Vec<Gas> {
+    let mut chains: Vec<u64> = moved.iter().map(|(c, _)| *c).collect();
+    chains.sort_unstable();
+    chains.dedup();
+    let on = |c: u64| moved.iter().filter(|(x, _)| *x == c).map(|(_, id)| id.as_str()).collect::<Vec<_>>();
+    let standing = |id: &str| relist::versions(data, me, id).is_ok_and(|v| v.iter().any(|x| x.posted.is_some() && !x.revoked));
+    chains
+        .into_iter()
+        .map(|c| {
+            let ids = on(c);
+            let revokes = ids.iter().filter(|id| standing(id)).count() as u64;
+            gas_of(data, me, c, (ids.len() as u64, revokes, true), &ids, ch)
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

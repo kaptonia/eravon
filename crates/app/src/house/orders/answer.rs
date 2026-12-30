@@ -24,7 +24,7 @@ impl Orders {
             "search",
             Out::O(vec![("from", s(&self.search.from)), ("on", Out::B(self.search.on)), ("q", s(&self.search.q)), ("to", s(&self.search.to))]),
         ));
-        m.push(("pasteOpen", Out::B(self.paste_open)));
+        m.push(("pasteOpen", Out::B(self.paste.open)));
         if let Some(sel) = &self.sel {
             m.push(("sel", s(sel)));
             m.push(("tab", s(self.open.tab.word())));

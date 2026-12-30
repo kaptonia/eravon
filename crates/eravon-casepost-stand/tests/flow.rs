@@ -74,6 +74,39 @@ fn a_letter_kept_unsent_before_a_key_was_handed_over_is_never_sent_after_it_unde
 }
 
 #[test]
+fn a_letter_sealed_to_the_key_before_and_never_fetched_is_read_after_the_key_was_changed() {
+    let sc = Scene::new(stand::Knobs::default());
+    let (buyer, seller, c) = (sc.host(BUYER), sc.host(SELLER), sc.cref());
+    for h in [&buyer, &seller] {
+        post::publish(h, &h.me, &h.set.borrow(), true);
+    }
+    let before = post::send(&buyer, &buyer.me, &c, "all", "收货地址在这里", None).expect("sent");
+    assert!(before.to.iter().any(|d| d.seat == "seller" && d.state == post::DELIVERED), "it stands at the station: {:?}", before.to);
+
+    let rotated = sc.host(SELLER2);
+    let moved: Vec<((String, String, String), Rec)> = seller.kept.borrow().iter().map(|((_, s, i), r)| ((rotated.me.clone(), s.clone(), i.clone()), r.clone())).collect();
+    rotated.kept.borrow_mut().extend(moved);
+    let after = Reading { current: vec![(stand::keys::address(&SELLER), stand::keys::address(&SELLER2))], ..sc.reading.clone() };
+    *rotated.reading.borrow_mut() = after.clone();
+    *buyer.reading.borrow_mut() = after;
+    rotated.now.set(NOW + 30 * 86_400);
+    post::pull_all(&rotated, None).expect("a pull with the new key alone, as a version before made it");
+    assert!(!ids(&rotated, &c).contains(&before.id), "the new key does not open it");
+
+    *rotated.formers.borrow_mut() = vec![SELLER];
+    let got = post::pull_all(&rotated, None).expect("the seller pulls after the change");
+    assert!(got.kept == 1 && ids(&rotated, &c).contains(&before.id), "victim: a seller who changed the key before fetching and never sees where to ship, while the buyer reads delivered");
+    assert_eq!(post::pull_all(&rotated, None).expect("again").kept, 0, "once, not every round");
+    let stood = post::since(&rotated, &rotated.me, &sc.st.relay);
+    assert_eq!(stood, NOW + 30 * 86_400, "the key before is caught up too and is not asked from the start again");
+
+    let late = post::send(&seller, &seller.me, &c, "all", "旧钥签的", None);
+    let _ = late;
+    post::pull_all(&rotated, None).expect("pulls");
+    assert_eq!(ids(&rotated, &c).len(), 1, "what a handed-over key signs is still not taken as this seat's word");
+}
+
+#[test]
 fn a_letter_waits_for_facts_read_after_it_was_pressed_and_a_handed_over_key_sends_nothing() {
     let sc = Scene::new(stand::Knobs::default());
     let (buyer, seller) = (sc.host(BUYER), sc.host(SELLER));

@@ -153,7 +153,7 @@ pub fn went_out(o: Out, label: &str, replaces: Option<&str>) -> Out {
 }
 
 pub fn quote(a: &super::page::Ask, c: &CaseRef, label: &str) -> Done<Out> {
-    a.pulled();
+    a.pulled(Some(c));
     let l = letter_of(&a.data, &a.me, c, label)?;
     let f = match super::facts::case_since(&a.data, &a.me, &c.case, super::facts::stamp(), true) {
         eravon_casepost::host::Known::Is(f) => f,
@@ -190,7 +190,7 @@ pub struct Seen {
     pub auto: bool,
     pub label: Option<String>,
     pub on: bool,
-    pub sent: Option<(String, u64, String)>,
+    pub sent: Option<(String, u64, Option<String>)>,
 }
 
 fn look(data: &str, me: &str, record: (&str, &str), instance: &str) -> Seen {
@@ -198,8 +198,8 @@ fn look(data: &str, me: &str, record: (&str, &str), instance: &str) -> Seen {
     let f = super::facts::load_case(data, me, None, instance);
     let sent = match super::case_known(data, me, eravon_store::vault::Seat::Buyer, instance) {
         Ok(super::Found::Here(c)) => last_sent(data, me, &c).ok().flatten().map(|h| {
-            let state = to_seller(data, me, &c, &h.id).map(|d| d.state).unwrap_or_default();
-            (h.id, h.at, state)
+            let told = to_seller(data, me, &c, &h.id).map(|d| d.state);
+            (h.id, h.at, told)
         }),
         _ => None,
     };
@@ -257,6 +257,7 @@ pub enum State {
     NotSent,
     Sending,
     Sent,
+    Elsewhere,
     Failed,
 }
 
@@ -269,6 +270,7 @@ impl State {
             State::NotSent => "notSent",
             State::Sending => "sending",
             State::Sent => "sent",
+            State::Elsewhere => "elsewhere",
             State::Failed => "failed",
         }
     }
@@ -289,10 +291,11 @@ pub fn stand_of(s: &Seen, held: Option<&str>, over: bool) -> Option<Stand> {
     let asked = s.ship.is_some_and(|x| x.wanted);
     let row = |state, go| Stand { state, go, asked, will: false, label: String::new(), at: 0, id: String::new() };
     if let Some((id, at, state)) = &s.sent {
-        let (st, go) = match state.as_str() {
-            post::DELIVERED | "received" => (State::Sent, Go::Send),
-            post::SENDING | "" => (State::Sending, Go::Send),
-            _ => (State::Failed, Go::Messages),
+        let (st, go) = match state.as_deref() {
+            None => (State::Elsewhere, Go::Send),
+            Some(post::DELIVERED | post::RECEIVED) => (State::Sent, Go::Send),
+            Some(post::SENDING) => (State::Sending, Go::Send),
+            Some(_) => (State::Failed, Go::Messages),
         };
         return Some(Stand { at: *at, id: id.clone(), ..row(st, go) });
     }
@@ -314,8 +317,23 @@ pub fn stand_of(s: &Seen, held: Option<&str>, over: bool) -> Option<Stand> {
     })
 }
 
+pub fn on_row(s: Seen, r: &eravon_orders::table::Row) -> Seen {
+    use eravon_orders::status;
+    match r.chain.as_ref().filter(|v| status::opened(Some(v))) {
+        Some(v) => Seen { accepted: status::seat(v) == status::Seat::Accepted, phase: s.phase.max(Some(v.phase)), ..s },
+        None => s,
+    }
+}
+
+pub fn stand_now(data: &str, me: &str, r: &eravon_cli::deskops::buyerpage::BRow) -> Option<Stand> {
+    stood(on_row(look(data, me, (&r.owner, &r.record), &r.row.instance), &r.row), data, me, r)
+}
+
 pub fn stand(data: &str, me: &str, r: &eravon_cli::deskops::buyerpage::BRow) -> Option<Stand> {
-    let s = seen(data, me, (&r.owner, &r.record), &r.row.instance);
+    stood(on_row(seen(data, me, (&r.owner, &r.record), &r.row.instance), &r.row), data, me, r)
+}
+
+fn stood(s: Seen, data: &str, me: &str, r: &eravon_cli::deskops::buyerpage::BRow) -> Option<Stand> {
     stand_of(&s, super::autoship::held(data, me, &r.row.instance).as_deref(), eravon_orders::table::done(&r.row))
 }
 

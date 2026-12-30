@@ -631,7 +631,9 @@ impl Shell {
         if matches!(cause, crate::house::refresh::Cause::Endpoints | crate::house::refresh::Cause::Switch) {
             self.desk.chased.clear();
         }
-        self.desk.sh.refresh_at = Some(self.desk.pace_now());
+        if only.is_none() {
+            self.desk.sh.refresh_at = Some(self.desk.pace_now());
+        }
         let quiet = cause == crate::house::refresh::Cause::Period;
         if !self.unlocked() {
             self.desk.refresh_again = None;
@@ -2220,6 +2222,20 @@ mod relist_after_sweep_tests {
         assert_eq!((sh.desk.sh.refresh_at, sh.desk.period_at), (Some(1_045), Some(1_000)), "victim: a seller whose script asks every fifteen seconds and whose products are never updated by themselves");
         sh.desk.clock = Some(1_060);
         assert!(crate::house::refresh::due(sh.desk.period_at, 1_060, 60) && !crate::house::refresh::due(sh.desk.sh.refresh_at, 1_060, 60));
+    }
+
+    #[test]
+    fn reads_of_the_open_order_alone_do_not_put_the_read_of_the_whole_seat_off() {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.sh.refresh_every = 60;
+        sh.desk.clock = Some(1_000);
+        sh.refresh_for(crate::house::refresh::Cause::Key, None);
+        for at in (1_015..=1_060).step_by(15) {
+            sh.desk.clock = Some(at);
+            sh.refresh_for(crate::house::refresh::Cause::Landed, Some("0x00000000000000000000000000000000000000ab".into()));
+        }
+        assert_eq!(sh.desk.sh.refresh_at, Some(1_000), "victim: a buyer who stays on one order's page while another order is delivered and its deadline runs");
+        assert!(crate::house::refresh::due(sh.desk.sh.refresh_at, 1_060, 60), "the whole seat is read a minute after it was last read");
     }
 
     #[test]

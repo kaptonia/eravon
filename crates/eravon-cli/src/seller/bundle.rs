@@ -147,7 +147,26 @@ pub(super) fn product_import(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(rows))
 }
 
+const PRODUCT_CELLS: [&str; 22] = [
+    "--auto-open", "--auto-relist", "--chain-token", "--draft-file", "--every-chain", "--id", "--limit-orders", "--max-count", "--max-orders", "--note", "--price", "--publish-chain", "--series-id", "--stage", "--stages", "--t1", "--t1h", "--t1m",
+    "--t2", "--t2h", "--t2m", "--title",
+];
+
+fn bundle_alone(f: &Flags) -> R<()> {
+    let given: Vec<&str> = PRODUCT_CELLS.into_iter().filter(|k| f.opt(k).is_some()).collect();
+    if given.is_empty() {
+        return Ok(());
+    }
+    let list = given.join(" ");
+    Err(Fault::Arg(if crate::out::lang() == crate::out::Lang::Zh {
+        format!("--bundle 照包里写的发布,不收 {list}:在包里那件商品的格子里改(每单件数是 drafts[].maxCount)再导入一次,或发布之后用 seller-product-save --id 逐件改")
+    } else {
+        format!("--bundle publishes what the bundle says and takes no {list}: change that product's own cell in the bundle (the quantity per order is drafts[].maxCount) and import it again, or publish first and change each product with seller-product-save --id")
+    }))
+}
+
 pub(super) fn bundle_publish(c: &Ctx, f: &Flags, fingerprint: &str) -> R<Out> {
+    bundle_alone(f)?;
     let who = c.who(f.one("--address"))?;
     let session = c.session(f.one("--passcode"))?;
     let signer = eravon_goods::sign::Signer::of(Some(&session), &who);
@@ -264,4 +283,17 @@ pub fn went_out(w: &restock::Went) -> Out {
         m.push(("why", Out::O(vec![("at", Out::S(at.word().into())), ("detail", Out::S(d.clone())), ("token", Out::S(n.clone()))])));
     }
     sorted(m)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_bundle_is_published_as_it_stands_and_a_products_own_cell_beside_it_is_refused_by_name() {
+        for (cell, v) in [("max-count", "5"), ("price", "12.5"), ("title", "x"), ("id", "p1")] {
+            let f = super::Flags::named(&[("bundle", "0xab"), (cell, v)]);
+            let said = super::bundle_alone(&f).expect_err("refused").detail();
+            assert!(said.contains(&format!("--{cell}")) && said.contains("maxCount"), "victim: a seller who limits an order to 5 and whose buyers are offered 10, not a word said: {said}");
+        }
+        assert!(super::bundle_alone(&super::Flags::named(&[("bundle", "0xab"), ("send", "true"), ("chain", "1")])).is_ok(), "nothing of the product beside it: as before");
+    }
 }

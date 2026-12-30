@@ -168,6 +168,63 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn kept(instance: &str) -> eravon_watch::order::Order {
+        let none = String::new;
+        eravon_watch::order::Order { id: "o1".into(), case_id: format!("0x{:0>64}", "7"), instance: instance.into(), buyer_key: none(), buyer_payout: none(), verdict: none(), token: none(), need: "1200000".into(), open_by: 0, candidate: 0, expiry: 0, state: eravon_watch::order::State::Deployed, balance: none(), gap: none(), note: none(), notice: none(), notice_at: 0, deploy_tx: none(), expire_tx: none(), source: "paste".into(), opened: 0, extra: Vec::new() }
+    }
+
+    #[test]
+    fn a_seller_offers_a_settlement_from_the_overview_while_the_case_is_open_and_no_dispute_is_needed() {
+        if !alone("a_seller_offers_a_settlement_from_the_overview_while_the_case_is_open_and_no_dispute_is_needed", "ERAVON_WEB_LIVE_OFFER") {
+            return;
+        }
+        use eravon_orders::status::Word;
+        let (root, mut sh, k) = home("offer");
+        let data = standing(&mut sh, &k.seller);
+        let wire = crate::house::orders::wire_on(&data, &k.seller, 1).expect("a wire");
+        let orders = |word: Word, offer: Option<(u64, u64)>| {
+            let mut row = crate::house::shown::bo::tests::row(word, 1).row;
+            row.decimals = Some(6);
+            let (detail, _) = eravon_cli::deskops::orderpage::read_detail(&data, &k.seller, &crate::house::orders::sw(&wire), &row);
+            let mut os = crate::house::orders::Orders { me: k.seller.clone(), table: Some(Ok(vec![row.clone()])), sel: Some(row.instance.clone()), sel_chain: Some(1), ..Default::default() };
+            (os.open.detail, os.open.offer) = (Some(detail), offer);
+            os.order = Some(kept(&row.instance));
+            os
+        };
+        let cases = [(orders(Word::AwaitConfirm, None), true, false), (orders(Word::AwaitConfirm, Some((3_000, NOW + 9))), true, true), (orders(Word::ConfirmPassed, None), true, false), (orders(Word::Settled, None), false, false)];
+        let mut d = WinDrive::start(sh, None).expect("the window starts");
+        d.shell_mut().desk.addr = k.seller.clone();
+        d.shell_mut().desk.sh.set_seat(Seat::Seller);
+        d.shell_mut().go_page_now(Some(crate::house::seller::Page::Orders));
+        d.size = egui::vec2(1180.0, 1500.0);
+        for (n, (os, key, sent)) in cases.into_iter().enumerate() {
+            for _ in 0..40 {
+                d.shell_mut().desk.sh.set_seat(Seat::Seller);
+                d.shell_mut().desk.sh.seller.orders = Some(os.clone());
+                d.frames(1);
+            }
+            let page = d.texts();
+            assert_eq!((page.contains("达成和解"), page.contains("和解提议")), (key, sent), "victim: a seller who agreed on a part of the money and must wait for a dispute to offer it: {n} | {page}");
+        }
+        let mut os = orders(Word::AwaitConfirm, None);
+        let sent = |bps: u64, live: bool| eravon_cli::deskops::settle::Sent { buyer_bps: bps, expiry: NOW + 9, at: NOW, tx: "0x1".into(), link: "eravon://open?e=S".into(), live };
+        if let Some(v) = os.open.detail.as_mut() {
+            v.offers = Some(Ok(vec![sent(4_000, true), sent(3_000, false)]));
+        }
+        for sheet in [false, true] {
+            os.open.settle = sheet.then(Default::default);
+            for _ in 0..40 {
+                d.shell_mut().desk.sh.set_seat(Seat::Seller);
+                d.shell_mut().desk.sh.seller.orders = Some(os.clone());
+                d.frames(1);
+            }
+            let page = d.texts();
+            assert!(page.contains("和解提议") && page.contains("40") && page.contains(&t(Key::OrdersOfferAt)) && !page.contains("30%"), "victim: a seller on another computer whose offer is on the board and nowhere on the page: {page}");
+            assert_eq!(page.contains(&t(Key::OrdersOfferStands)), sheet, "victim: a seller who sends a second offer believing it replaces the first: {page}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn an_update_posted_for_a_vault_that_has_not_registered_the_key_says_so_on_its_page() {
         if !alone("an_update_posted_for_a_vault_that_has_not_registered_the_key_says_so_on_its_page", "ERAVON_WEB_LIVE_VAULT") {
@@ -446,7 +503,7 @@ pub(crate) mod tests {
             assert!(sh.desk.web.is_none() && opened().is_empty() && sh.desk.addr == k.buyer && sh.desk.seat() == Seat::Buyer, "{name}: the seat and the identity stay");
         }
         let trace = format!("{:?}", d.shell_mut().desk.tr);
-        assert!(trace.contains(&format!("0x{}", "e0".repeat(32))) && !trace.contains("market.example"), "the two ids and the transaction, not the site: {trace}");
+        assert!(trace.contains(&eravon::hexfmt::encode(&[0xe0; 32])) && !trace.contains("market.example"), "the two ids and the transaction, not the site: {trace}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

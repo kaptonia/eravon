@@ -413,7 +413,7 @@ impl Said {
             Said::KeyFileOpen => ("该密钥文件可被其他账户读取(只允许本人可读)", "other accounts can read this key file (it must be readable by its owner only)"),
             Said::NotWithHome => ("带 --desktop 时不收这一旗(桌面那一侧用它自己开着的金库)", "not taken together with --desktop (the desktop uses its own open vault)"),
             Said::DesktopLocked => ("桌面锁着、没有运行、没有以写者开着这个数据目录,或「经桌面 App 操作」关着;解锁桌面、在设置里打开「经桌面 App 操作」,或把 --desktop 改成桌面开着的那个数据目录", "The desktop is locked, not running, not holding this data folder as its writer, or has “Through the desktop app” off; unlock it, turn that switch on in Settings, or give --desktop the data folder the desktop holds"),
-            Said::DoorAlone => ("纯命令行写入开着,桌面不收 --desktop;去掉 --desktop 直写", "Writing alone is on, so the desktop takes no --desktop; write without --desktop"),
+            Said::DoorAlone => of_table().alone,
             Said::DesktopClosed => ("桌面在响应之前已锁定、关闭此数据目录或退出", "The desktop locked, closed this data folder or quit before it responded"),
             Said::DoorPathLong => ("本机数据所在文件夹的路径太长,无法连接桌面", "The path of this machine's data folder is too long to reach the desktop"),
             Said::DoorNotYou => ("桌面一端不是本机当前用户", "The desktop at the other end is another user's"),
@@ -441,9 +441,9 @@ impl Said {
             Said::McpNotTexts => ("需要一列文字", "a list of texts is needed"),
             Said::McpNoProgram => ("无法启动命令行程序", "the command line program could not be started"),
             Said::McpNotThroughDesktop => ("经由桌面时不接受此参数", "the way through the desktop does not take this parameter"),
-            Said::CredentialExpired => ("命令行凭据已过期;到桌面重新打开纯命令行写入", "The command-line credential has expired; turn writing alone on again on the desktop"),
-            Said::CredentialMissing => ("本机没有命令行凭据;到桌面打开纯命令行写入", "This machine has no command-line credential; turn writing alone on in the desktop"),
-            Said::CredentialShape => ("命令行凭据无效;到桌面关掉再打开纯命令行写入", "The command-line credential is not valid; turn writing alone off and on again on the desktop"),
+            Said::CredentialExpired => of_table().expired,
+            Said::CredentialMissing => of_table().missing,
+            Said::CredentialShape => of_table().shape,
             Said::CredentialPassMissing => ("未提供程序钥:请把程序钥放入 ERAVON_CLI_PASS", "No program key brought: put it in ERAVON_CLI_PASS"),
             Said::CredentialPassUnknown => ("该程序钥无法打开凭据:请在桌面添加新的程序钥", "This program key opens nothing: add a new one on the desktop"),
         }
@@ -456,6 +456,34 @@ impl Said {
             Lang::En => en,
         }
     }
+}
+
+type Pair = (&'static str, &'static str);
+
+struct OfTable {
+    alone: Pair,
+    expired: Pair,
+    missing: Pair,
+    shape: Pair,
+}
+
+fn of_table() -> &'static OfTable {
+    use eravon_vault::lang::{Key, TABLE};
+    static AT: std::sync::OnceLock<OfTable> = std::sync::OnceLock::new();
+    let row = |k: Key| TABLE.iter().find(|r| r.0 == k).map(|r| (r.1, r.2)).unwrap_or_default();
+    let both = |what: Key, next: Key| -> Pair {
+        let (w, n) = (row(what), row(next));
+        (format!("{}{}", w.0, n.0).leak(), format!("{} {}", w.1, n.1).leak())
+    };
+    AT.get_or_init(|| {
+        let name = row(Key::SetCliAlone);
+        OfTable {
+            alone: (format!("「{}」开着,桌面不收 --desktop;去掉 --desktop 直写", name.0).leak(), format!("“{}” is on, so the desktop takes no --desktop; write without --desktop", name.1).leak()),
+            expired: both(Key::FaultWhatCredentialExpired, Key::FaultNextCredentialExpired),
+            missing: both(Key::FaultWhatCredentialMissing, Key::FaultNextCredentialMissing),
+            shape: both(Key::FaultWhatCredentialShape, Key::FaultNextCredentialShape),
+        }
+    })
 }
 
 pub fn body_line(member: &str, (zh, en): (&str, &str)) -> String {

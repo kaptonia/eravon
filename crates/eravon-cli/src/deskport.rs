@@ -80,6 +80,7 @@ pub fn asks_nodes(verb: &str, args: &[(String, String)]) -> bool {
     let given = |k: &str| args.iter().any(|(x, v)| x == k && !v.trim().is_empty());
     match verb {
         "book-add" => given("instance"),
+        "message-status" => args.iter().any(|(k, v)| k == "check" && v == "true"),
         v => !QUIET.contains(&v),
     }
 }
@@ -115,6 +116,32 @@ mod tests {
         for v in super::LOCAL {
             assert!(super::local(v) && !super::local("settings-network"), "{v}");
         }
+    }
+
+    #[test]
+    fn a_refusal_names_the_switch_as_the_desktop_does() {
+        use crate::out::Said;
+        use eravon_vault::fault::{translate, Known};
+        use eravon_vault::lang::{Key, TABLE};
+        let (_, zh, en) = TABLE.iter().find(|r| r.0 == Key::SetCliAlone).copied().expect("the switch has a name");
+        let said = [Said::DoorAlone, Said::CredentialExpired, Said::CredentialMissing, Said::CredentialShape].map(Said::words).into_iter().chain([Known::CliAloneOn, Known::CliAloneDropped, Known::CredentialReclaimed].map(translate));
+        for (z, e) in said {
+            assert!(z.contains(&format!("「{zh}」")) && e.contains(&format!("“{en}”")), "victim: a person told to turn on a switch that is nowhere in Settings: {z} / {e}");
+        }
+    }
+
+    #[test]
+    fn every_verb_a_seat_is_said_to_have_is_answered_on_that_seat() {
+        let none = crate::shared::Flags::read(&[]).expect("no flags");
+        let mut lost = Vec::new();
+        for verb in crate::verbs::VERBS.iter() {
+            let Some((seat, v)) = crate::verbwire::split(verb) else { continue };
+            let got = if seat == crate::seam::SEAT_BUYER { crate::buyer::run(v, &none) } else { crate::seller::run(v, &none) };
+            if got.is_err_and(|m| m == eravon_literals::misuse::Misuse::verb(Some(v))) {
+                lost.push(verb.to_string());
+            }
+        }
+        assert!(lost.is_empty(), "victim: a buyer who names a judge from the command line with the desktop closed, by a verb the contract lists, and is told there is no such verb: {lost:?}");
     }
 
     #[test]

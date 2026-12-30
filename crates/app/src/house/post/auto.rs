@@ -19,7 +19,10 @@ pub fn round(r: &Round<'_>) -> Vec<Row> {
     if ops::company(r.data, r.me) {
         return Vec::new();
     }
-    ad::due(r.data, r.me).into_iter().filter_map(|(o, s)| one(r, &o, &s)).collect()
+    let mut all = Vec::new();
+    let rows = ad::due(r.data, r.me).into_iter().filter_map(|(o, s)| one(r, &o, &s, &mut |over| all.push(ad::Stood { group: s.group.clone(), order: o.id.clone(), over }))).collect();
+    ad::stood(r.data, r.writer, r.me, r.now, &all);
+    rows
 }
 
 struct Going<'a> {
@@ -51,7 +54,7 @@ impl Going<'_> {
     }
 }
 
-fn one(r: &Round<'_>, o: &Order, s: &Settings) -> Option<Row> {
+fn one(r: &Round<'_>, o: &Order, s: &Settings, stood: &mut dyn FnMut(bool)) -> Option<Row> {
     let was = auto::plan(r.data, r.me, &o.id).ok()?;
     let known = was.is_some();
     let mut g = Going { r, p: was.unwrap_or_else(|| Plan { order: o.id.clone(), group: s.group.clone(), ..Plan::default() }) };
@@ -69,13 +72,22 @@ fn one(r: &Round<'_>, o: &Order, s: &Settings) -> Option<Row> {
         Err(e) => return known.then(|| g.row(&ops::said(e))),
     };
     if stand.live.phase != deliver::FUNDED {
+        if stand.live.phase > deliver::FUNDED {
+            stood(true);
+        }
         let ours = !g.p.tx.is_empty();
         return known.then(|| g.at(if ours { State::Claimed } else { State::Closed }, ""));
     }
     match deliver::gate(&stand) {
-        Ok(()) => {}
-        Err((n, _)) if n == deliver::E_DELIVER_LATE => return known.then(|| g.at(g.p.state, LATE)),
-        Err(_) => return None,
+        Ok(()) => stood(false),
+        Err((n, _)) if n == deliver::E_DELIVER_LATE => {
+            stood(true);
+            return known.then(|| g.at(g.p.state, LATE));
+        }
+        Err(_) => {
+            stood(false);
+            return None;
+        }
     }
     g.p.by = stand.live.seat.map_or(0, |x| x.window_end);
     Some(deliver_one(&mut g, o, &w).unwrap_or_else(|why| {

@@ -15,6 +15,7 @@ impl Win {
         let syncing = self.shell.house_in_flight(crate::task::Kind::Sync);
         let (mut set_vault, mut adjust): (bool, Option<(u64, String)>) = (false, None);
         let mut withdraw: Option<(u64, String, String)> = None;
+        let mut adjust_former: Option<(u64, String, String)> = None;
         let mut flip: Option<bool> = None;
         let (mut own_in, mut own_out): (bool, Option<(u64, Option<String>)>) = (false, None);
         let open: Vec<u64> = self.shell.chains_open(&w.chains());
@@ -112,8 +113,10 @@ impl Win {
                             }
                         }
                         waiting_card(ui, chain, v);
-                        if let Some((token, logic)) = former_card(ui, chain, v, pressable && !vault_busy) {
-                            withdraw = Some((chain, token, logic));
+                        match former_card(ui, chain, v, pressable && !vault_busy) {
+                            Some(FormerHit::Revoke(token, logic)) => withdraw = Some((chain, token, logic)),
+                            Some(FormerHit::Adjust(token, logic)) => adjust_former = Some((chain, token, logic)),
+                            None => {}
                         }
                         vault_hints(ui, v);
                     }
@@ -133,15 +136,20 @@ impl Win {
             self.company_vaults(ui, &w, &mut set_vault, &mut adjust, vault_busy, syncing);
         }
         if set_vault {
+            self.shell.desk.relist_n = self.renewed_n();
             self.shell.desk.vault_fund = Some(String::new());
         }
         if let Some((chain, token, logic)) = withdraw {
             self.step(Step::WlVaultClose, &[]);
-            self.step(Step::WlVaultSetup, &[("token", &token), ("amount", "0"), ("former", &logic), ("chain", &chain.to_string())]);
+            self.vault_revoke(&w, chain, token, logic);
+        }
+        if let Some((chain, token, logic)) = adjust_former {
+            self.shell.desk.vault_adjust = Some(crate::house::wallet::VaultAsk { chain, token, former: logic, ..Default::default() });
+            self.step(Step::WlVaultClose, &[]);
         }
         if let Some((chain, token)) = adjust {
             let bind = token.is_empty();
-            self.shell.desk.vault_adjust = Some((chain, token, String::new()));
+            self.shell.desk.vault_adjust = Some(crate::house::wallet::VaultAsk { chain, token, ..Default::default() });
             self.step(Step::WlVaultClose, &[]);
             if bind {
                 self.step(Step::WlVaultSetup, &[("token", ""), ("chain", &chain.to_string())]);
@@ -181,15 +189,19 @@ impl Win {
             tell_copied(ui.ctx(), copied);
         });
         if let Some(on) = flip {
-            self.step(Step::WlFundOwn, &[("on", if on { "true" } else { "false" })]);
+            let act = crate::house::act::Act::with(Step::WlFundOwn, &[("on", if on { "true" } else { "false" })]);
+            if !crate::house::exec::wallet::relist_first(&mut self.shell, Key::WlOwnSwitch, act.clone()) {
+                self.setting_go(&act);
+            }
         }
         if change {
+            self.shell.desk.relist_n = self.renewed_n();
             self.shell.desk.pay_payout = Some((String::new(), String::new()));
         }
         if let Some(on) = own_flip {
-            self.step(Step::SetPayout, &[("own", if on { "on" } else { "off" })]);
-            if let Some(s) = self.shell.desk.sh.seller.pay.as_mut().and_then(|p| p.said.take()).filter(|s| s.tone == crate::house::seller::Tone::Bad) {
-                self.shell.desk.sh.toast(crate::house::shell::Toast { tone: s.tone, head: s.detail.clone(), next: t(Key::SaidNext), detail: Some(s.name.clone()) });
+            let act = crate::house::act::Act::with(Step::SetPayout, &[("own", if on { "on" } else { "off" })]);
+            if !crate::house::exec::wallet::relist_first(&mut self.shell, Key::WlPayoutOwn, act.clone()) {
+                self.setting_go(&act);
             }
         }
         if !solo {
@@ -212,6 +224,51 @@ impl Win {
         self.payout_card(ui.ctx());
         self.vault_fund_card(ui.ctx(), vault_busy);
         self.vault_adjust_card(ui.ctx(), &w, vault_busy);
+        self.relist_ahead_card(ui.ctx(), &w);
+    }
+
+    fn renewed_n(&self) -> usize {
+        eravon_cli::deskops::relist::renewed_by_itself(&self.shell.desk.data, &self.shell.desk.addr).len()
+    }
+
+    fn setting_go(&mut self, a: &crate::house::act::Act) {
+        let args: Vec<(&str, &str)> = a.args.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        self.step(a.step, &args);
+        if a.step != Step::SetPayout {
+            return;
+        }
+        if let Some(s) = self.shell.desk.sh.seller.pay.as_mut().and_then(|p| p.said.take()).filter(|s| s.tone == crate::house::seller::Tone::Bad) {
+            self.shell.desk.sh.toast(crate::house::shell::Toast { tone: s.tone, head: s.detail.clone(), next: crate::house::i18n::t(Key::SaidNext), detail: Some(s.name.clone()) });
+        }
+    }
+
+    fn relist_ahead_card(&mut self, ctx: &egui::Context, w: &crate::house::wallet::Wallet) {
+        let Some(a) = self.shell.desk.relist_ahead.clone() else { return };
+        let lang = crate::lang::lang();
+        let t = |k: Key| crate::house::i18n::get(lang, k).0;
+        let gas = w.relist_gas.as_ref().filter(|(moved, _)| *moved == a.moved).map(|(_, g)| g.clone());
+        let (_, go, back) = Self::sheet_with(ctx, "relist-ahead", eravon_ui::metrics::MODAL_W, |ui, keys| {
+            Self::sheet_head(ui, &t(a.title), "");
+            states::hint(ui, &crate::house::i18n::filln(Key::RelistAheadN, &[&a.moved.len().to_string()]));
+            match &gas {
+                Some(g) => super::relist::gas_form(ui, lang, g, false, &mut |_, _| ()),
+                None => eravon_ui::states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO),
+            }
+            Self::sheet_keys(keys, &t(Key::CfBack), Some((&t(Key::RelistAheadGo), Role::Commit, gas.is_some())));
+        });
+        if go || back {
+            self.shell.desk.relist_ahead = None;
+        }
+        if go {
+            self.setting_go(&a.act);
+        }
+    }
+
+    pub(super) fn relist_note(&self, ui: &mut egui::Ui) {
+        let n = self.shell.desk.relist_n;
+        if n > 0 {
+            states::hint(ui, &crate::house::i18n::filln(Key::RelistAheadN, &[&n.to_string()]));
+        }
     }
 
     fn company_vaults(&mut self, ui: &mut egui::Ui, w: &crate::house::wallet::Wallet, set_vault: &mut bool, adjust: &mut Option<(u64, String)>, vault_busy: bool, syncing: bool) {
@@ -255,7 +312,7 @@ impl Win {
                             Ok(s) => {
                                 let decimals = v.decimals.get(token).copied().flatten();
                                 let tip = |raw: &eravon_terms::u256::U256| crate::house::coin::amount_tip(chain, lang, &raw.to_dec(), decimals, token);
-                                let stands = v.stands(token, &s.available);
+                                let stands = v.stands(token, &s.balance, &s.allowance);
                                 let (state, tint) = if !s.bound {
                                     (t(Key::GoodsRegNotHeld), card::Tint::Warn)
                                 } else if s.allowance.is_zero() {
@@ -360,12 +417,14 @@ impl Win {
 
     fn vault_fund_card(&mut self, ctx: &egui::Context, busy: bool) {
         let Some(mut a) = self.shell.desk.vault_fund.take() else { return };
+        let me = &*self;
         let t = |k: Key| crate::house::i18n::get(crate::lang::lang(), k).0;
         let (_, save, cancel) = Self::sheet_with(ctx, "wl-fund", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, &t(Key::WlVaultSetKey), "");
             field(ui, &t(Key::WlVaultAddr), None, |ui| {
                 let _ = input::field(ui, &mut a, "0x…", ui.available_width(), input::Look { mono: true, ..input::Look::default() });
             });
+            me.relist_note(ui);
             Self::sheet_keys(keys, &t(Key::CfBack), Some((&t(Key::ReadNetSave), Role::Primary, !busy && !a.trim().is_empty())));
         });
         if cancel {
@@ -378,22 +437,30 @@ impl Win {
         self.shell.desk.vault_fund = Some(a);
     }
 
+    pub(in crate::window) fn vault_revoke(&mut self, w: &crate::house::wallet::Wallet, chain: u64, token: String, former: String) {
+        let own = w.vault_on(chain).and_then(|v| v.as_ref().ok()).is_some_and(|v| v.own);
+        self.step(Step::WlVaultSetup, &[("token", &token), ("amount", "0"), ("former", &former), ("chain", &chain.to_string())]);
+        if !own {
+            self.shell.desk.vault_adjust = Some(crate::house::wallet::VaultAsk { chain, token, amount: "0".into(), former, revoke: true });
+        }
+    }
+
     fn vault_adjust_card(&mut self, ctx: &egui::Context, w: &crate::house::wallet::Wallet, busy: bool) {
-        let Some((chain, token, mut amount)) = self.shell.desk.vault_adjust.take() else { return };
+        let Some(crate::house::wallet::VaultAsk { chain, token, mut amount, former, revoke }) = self.shell.desk.vault_adjust.take() else { return };
         let lang = crate::lang::lang();
         let t = |k: Key| crate::house::i18n::get(lang, k).0;
         let bind = token.is_empty();
         let on_chain = crate::house::coin::chain_name(chain, self.shell.settings.chains.iter().find(|c| c.chain_id == chain).and_then(|c| c.name.as_deref()));
-        let set = w.vault_set.as_ref().filter(|s| s.chain == chain && s.token.eq_ignore_ascii_case(&token) && s.amount == amount.trim()).cloned();
+        let set = w.vault_set.as_ref().filter(|s| s.chain == chain && s.token.eq_ignore_ascii_case(&token) && s.amount == amount.trim() && s.former.eq_ignore_ascii_case(&former)).cloned();
         let mut open_uri: Option<String> = None;
         let fund = w.vault_on(chain).and_then(|v| v.as_ref().ok()).map(|v| v.fund.clone()).unwrap_or_default();
         let own = w.vault_on(chain).and_then(|v| v.as_ref().ok()).is_some_and(|v| v.own && v.company.is_empty());
         let (hit, back) = {
             let (_, hit, back) = Self::sheet_pick(ctx, "wl-vault", eravon_ui::metrics::MODAL_WIDE_W, |ui, keys| {
-                Self::sheet_head(ui, &t(if bind { Key::WlRegister } else { Key::WlAdjust }), "");
+                Self::sheet_head(ui, &t(if bind { Key::WlRegister } else if revoke { Key::WlRevoke } else { Key::WlAdjust }), "");
                 let coin = crate::house::coin::name(chain, lang, &token);
-                let (on, vault, tokens, allowance) = (t(Key::SetChain), t(Key::WlVault), t(Key::SetSecTokens), t(Key::WlAllowance));
-                let key_w = kv::key_width([&on, &vault, &tokens, &allowance].iter().map(|k| ui.painter().layout_no_wrap(k.to_string(), Type::Body.font(), ui.visuals().text_color()).size().x).fold(0.0, f32::max));
+                let (on, vault, tokens, allowance, past) = (t(Key::SetChain), t(Key::WlVault), t(Key::SetSecTokens), t(Key::WlAllowance), t(Key::OrdersPastPill));
+                let key_w = kv::key_width([&on, &vault, &tokens, &allowance, &past].iter().map(|k| ui.painter().layout_no_wrap(k.to_string(), Type::Body.font(), ui.visuals().text_color()).size().x).fold(0.0, f32::max));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = eravon_ui::tokens::KV_ROW_GAP;
                     for (k, v) in [(&on, kv::Val::Text(on_chain.clone())), (&vault, kv::Val::Mono(short(&fund))), (&tokens, kv::Val::Text(coin.clone()))].into_iter().take(if bind { 2 } else { 3 }) {
@@ -403,8 +470,15 @@ impl Win {
                             kv::value(ui, &v);
                         });
                     }
-                    if bind {
+                    if bind || revoke {
                         return;
+                    }
+                    if !former.is_empty() {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = eravon_ui::tokens::KV_COL_GAP;
+                            kv_label(ui, &past, key_w);
+                            kv::value(ui, &kv::Val::Mono(short(&former)));
+                        });
                     }
                     ui.horizontal(|ui| {
                         ui.set_min_height(eravon_ui::tokens::INPUT_H);
@@ -457,7 +531,7 @@ impl Win {
                 } else if formed || bind {
                     Self::sheet_keys_n(keys, &t(Key::CfBack), &[(&t(Key::WlVaultReread), Role::Primary, !busy && formed)]);
                 } else {
-                    Self::sheet_keys_n(keys, &t(Key::CfBack), &[(&t(Key::WlAdjust), Role::Primary, !busy && !amount.trim().is_empty())]);
+                    Self::sheet_keys_n(keys, &t(Key::CfBack), &[(&t(if revoke { Key::WlRevoke } else { Key::WlAdjust }), Role::Primary, !busy && !amount.trim().is_empty())]);
                 }
             });
             (hit, back)
@@ -478,9 +552,9 @@ impl Win {
                 self.step(Step::WlReload, &[]);
                 return;
             }
-            self.step(Step::WlVaultSetup, &[("token", &token), ("amount", amount.trim()), ("chain", &chain.to_string())]);
+            self.step(Step::WlVaultSetup, &[("token", &token), ("amount", amount.trim()), ("former", &former), ("chain", &chain.to_string())]);
         }
-        self.shell.desk.vault_adjust = Some((chain, token, amount));
+        self.shell.desk.vault_adjust = Some(crate::house::wallet::VaultAsk { chain, token, amount, former, revoke });
     }
 }
 
@@ -608,7 +682,7 @@ fn waiting_card(ui: &mut egui::Ui, chain: u64, v: &crate::house::wallet::Vault) 
         let mut copied = None;
         for (token, s) in rows {
             let decimals = v.decimals.get(token).copied().flatten();
-            let stands = v.stands(token, &s.available);
+            let stands = v.stands(token, &s.balance, &s.allowance);
             let (mark, said) = (if stands.all() { Mark::Ok } else { Mark::Warn }, stands.said(lang));
             let coin = crate::house::coin::name(chain, lang, token);
             f.info(ui, &coin, card::Show::Mark(mark, &said));
@@ -715,10 +789,15 @@ fn vault_hints(ui: &mut egui::Ui, v: &crate::house::wallet::Vault) {
     }
 }
 
-fn former_card(ui: &mut egui::Ui, chain: u64, v: &crate::house::wallet::Vault, pressable: bool) -> Option<(String, String)> {
+enum FormerHit {
+    Adjust(String, String),
+    Revoke(String, String),
+}
+
+fn former_card(ui: &mut egui::Ui, chain: u64, v: &crate::house::wallet::Vault, pressable: bool) -> Option<FormerHit> {
     let lang = crate::lang::lang();
     let t = |k: Key| crate::house::i18n::get(lang, k).0;
-    let left: Vec<&(String, eravon_goods::fund::Former)> = v.former.iter().filter(|(_, f)| !f.allowance.is_zero()).collect();
+    let left: Vec<&(String, eravon_goods::fund::Former)> = v.former.iter().filter(|(t, f)| f.given() || v.former_waits(t, &f.logic)).collect();
     if left.is_empty() {
         return None;
     }
@@ -729,15 +808,22 @@ fn former_card(ui: &mut egui::Ui, chain: u64, v: &crate::house::wallet::Vault, p
     card::form(ui, |ui, f| {
         for (token, x) in left {
             let title = format!("{} \u{b7} {} \u{b7} {}", t(Key::OrdersPastPill), t(Key::WlAllowance), crate::house::coin::name(chain, lang, token));
-            let a = crate::house::coin::figure_tip(lang, &x.allowance.to_dec(), v.decimals.get(token).copied().flatten());
-            let (_, off) = f.line(ui, None, &title, held.as_deref().unwrap_or_default(), false, false, c(C::Ink), |ui| {
-                let off = key::key(ui, &t(Key::WlRevoke), Role::Secondary, pressable && held.is_none()).clicked();
+            let a = match &x.allowance {
+                Some(n) => crate::house::coin::figure_tip(lang, &n.to_dec(), v.decimals.get(token).copied().flatten()),
+                None => eravon_ui::layer::Amount::new(t(Key::WlAllowanceUnread), t(Key::WlAllowanceUnread)),
+            };
+            let (waits, some) = (v.former_waits(token, &x.logic), x.allowance.is_some_and(|n| !n.is_zero()));
+            let (_, (more, off)) = f.line(ui, None, &title, held.as_deref().filter(|_| some).unwrap_or_default(), false, false, c(C::Ink), |ui| {
+                let off = some && key::key(ui, &t(Key::WlRevoke), Role::Secondary, pressable && held.is_none()).clicked();
+                let more = waits && key::key(ui, &t(Key::WlAdjust), Role::Secondary, pressable).clicked();
                 let r = ui.label(egui::RichText::new(&a.shown).font(Type::Mono.font()).color(c(C::Ink)));
                 let _ = eravon_ui::layer::amount_tip(r, &a);
-                off
+                (more, off)
             });
             if off {
-                hit = Some((token.clone(), x.logic.clone()));
+                hit = Some(FormerHit::Revoke(token.clone(), x.logic.clone()));
+            } else if more {
+                hit = Some(FormerHit::Adjust(token.clone(), x.logic.clone()));
             }
         }
     });
@@ -824,10 +910,24 @@ mod limit_card_tests {
         for chain in [1u64, 8_453] {
             let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::find(), missing: Vec::new() });
             let usdc = eravon_vault::tokens::on_chain(&crate::house::coin::rows(), chain).into_iter().find(|t| t.label == "USDC").expect("its USDC").address;
-            sh.desk.vault_adjust = Some((chain, usdc, String::new()));
+            sh.desk.vault_adjust = Some(crate::house::wallet::VaultAsk { chain, token: usdc, ..Default::default() });
             let said = super::super::order_cards::drawn_tests::drawn(sh, |w, ctx| w.vault_adjust_card(ctx, &crate::house::wallet::Wallet::default(), false));
             let name = crate::house::coin::chain_name(chain, None);
             assert!(said.contains(&name), "victim: a seller with USDC on three chains who cannot tell which one this signature is for ({name}): {said}");
         }
+    }
+
+    #[test]
+    fn a_nought_typed_into_the_older_allowance_is_still_an_adjustment_and_taking_back_has_no_field() {
+        use crate::house::i18n::{t, Key};
+        let old = eravon_literals::constants::FIRST_MAINNET.logic;
+        let card = |revoke: bool| {
+            let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::find(), missing: Vec::new() });
+            sh.desk.vault_adjust = Some(crate::house::wallet::VaultAsk { chain: 1, token: format!("0x{}", "a4".repeat(20)), amount: "0".into(), former: old.into(), revoke });
+            super::super::order_cards::drawn_tests::drawn(sh, |w, ctx| w.vault_adjust_card(ctx, &crate::house::wallet::Wallet::default(), false))
+        };
+        let (adjust, take) = (card(false), card(true));
+        assert!(adjust.contains(&t(Key::WlAdjust)) && adjust.contains(&t(Key::OrdersPastPill)) && !adjust.contains(&t(Key::WlRevoke)), "victim: a seller typing 0.5 whose card turns into taking the allowance back at the first digit: {adjust}");
+        assert!(take.contains(&t(Key::WlRevoke)) && !take.contains(&t(Key::WlAdjust)), "{take}");
     }
 }

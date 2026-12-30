@@ -219,8 +219,8 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
         ("usedOnChain", judged(&d.judged)),
         ("owed", owed(&d.owed)),
         ("owedOther", Out::N(d.owed_other as u64)),
-        ("unswept", Out::A(d.unswept.iter().map(|c| Out::N(*c)).collect())),
-        ("unsweptWhy", Out::A(d.unswept_why.iter().map(|l| Out::O(l.chain.map(|c| ("chainId", Out::N(c))).into_iter().chain([("id", Out::S(l.what.clone())), ("why", Out::S(l.why()))]).collect())).collect())),
+        ("unswept", Out::A(d.unswept_chains().into_iter().map(Out::N).collect())),
+        ("unsweptWhy", Out::A(d.unswept_said().iter().map(|l| Out::O(l.chain.map(|c| ("chainId", Out::N(c))).into_iter().chain([("id", Out::S(l.what.clone())), ("why", Out::S(l.why()))]).collect())).collect())),
     ];
     if let Some(p) = d.phrase {
         rows.push(("phrase", Out::S(p)));

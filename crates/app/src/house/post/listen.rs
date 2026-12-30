@@ -97,7 +97,7 @@ fn station(c: Arc<Ctx>, url: String) {
             c.rest(retry);
             continue;
         }
-        let since = owners.iter().map(|(o, _)| eravon_casepost::post::mine_of(&h, o).mark_of(&url)).min().unwrap_or(0);
+        let since = owners.iter().map(|(o, _)| eravon_casepost::post::since(&h, o, &url)).min().unwrap_or(0);
         let filter = eravon_casepost::post::live_filter(&comms, since);
         let mut live = match eravon_casepost::relay::Live::open(&url, filter, comms.clone(), (c.clock)()) {
             Ok(l) => l,
@@ -161,7 +161,7 @@ fn station(c: Arc<Ctx>, url: String) {
 
 pub(crate) fn keys_here(h: &super::ops::Home) -> Vec<[u8; 32]> {
     use eravon_casepost::host::Host as _;
-    let mut v: Vec<[u8; 32]> = h.locals().iter().filter_map(|(o, _)| eravon_casepost::book::Me::of(h, o).ok().map(|m| m.comm)).collect();
+    let mut v: Vec<[u8; 32]> = h.locals().iter().filter_map(|(o, _)| eravon_casepost::post::Ring::of(h, o).ok().map(|r| r.comms())).flatten().collect();
     v.sort();
     v.dedup();
     v

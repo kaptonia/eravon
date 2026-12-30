@@ -234,7 +234,7 @@ fun HomePage(host: Host) {
 @Composable
 fun OrderLine(host: Host, o: JSONObject, home: Boolean) {
     val sub = if (home) listOf(o.optString("deadline"), o.optString("turn")).filter { it.isNotEmpty() }.joinToString(" · ")
-    else listOf(o.optString("number"), listOf(o.optString("seller"), o.optString("deadline")).filter { it.isNotEmpty() }.joinToString(" · ")).filter { it.isNotEmpty() }.joinToString("\n")
+    else listOf(o.text("offer") ?: "", o.optString("number"), listOf(o.optString("seller"), o.optString("deadline")).filter { it.isNotEmpty() }.joinToString(" · ")).filter { it.isNotEmpty() }.joinToString("\n")
     val name = o.optString("name") + if (home && o.optBoolean("readOnly")) " · ${w("BoReadOnly")}" else ""
     Item(
         name,

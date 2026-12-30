@@ -61,6 +61,26 @@ fn known(name: &str) -> bool {
     ALL_FLAGS.contains(&name) || MORE_FLAGS.contains(&name)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Takes {
+    Text,
+    Path,
+    Whole,
+    Moment { by_clock: bool },
+    OnOff,
+    Words(&'static [&'static str]),
+    Address,
+    Hash,
+}
+
+pub fn asked(verb: &str) -> &'static [Need] {
+    crate::verbs_own::ASKED.iter().find(|(name, _)| *name == verb).map(|(_, need)| *need).unwrap_or(&[])
+}
+
+pub(crate) fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 pub fn run(a: &Args) -> Answer {
     crate::seam();
     if let Err(eravon_os::NoData::NotAbsolute(_)) = eravon_os::data_named() {

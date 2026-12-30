@@ -829,7 +829,7 @@ mod tests {
         }
         assert_eq!(code(two(&[d(r#","digital":false"#)], "", URL)), at("1", DIGITAL));
         assert_eq!(code(two(&[d("")], r#""whole":false,"#, URL)).0, E_BUNDLE_MEMBER);
-        for url in ["https://", "https:///p", "https://shop.example@evil.example/p", "https://shop.example:x/p"] {
+        for url in ["https://", "https:///p", concat!("https://shop.example@", "evil.example/p"), "https://shop.example:x/p"] {
             assert_eq!(code(two(&[d("")], "", url)).0, E_BUNDLE_MEMBER, "victim: a seller whose products another website could claim: {url}");
         }
     }

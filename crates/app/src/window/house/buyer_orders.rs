@@ -24,6 +24,20 @@ pub(super) fn buyer_list_cols(heads: &[String; 7], no: table::Col, co_col: bool)
     cols.push(table::CHEV);
     cols
 }
+fn takes_lines(ui: &mut egui::Ui, x: &crate::house::shown::bo::Takes) {
+    let line = |ui: &mut egui::Ui, s: &str, t: Type, ink: C| ui.add(egui::Label::new(egui::RichText::new(s).font(t.font()).color(c(ink)).line_height(Some(t.line()))).wrap());
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for s in &x.lead {
+            line(ui, s, Type::Page, C::Ink);
+        }
+        for (s, shade) in &x.after {
+            ui.add_space(eravon_ui::metrics::S2);
+            line(ui, s, Type::Body, if *shade == crate::house::shown::Shade::Warn { C::WarnInk } else { C::Ink });
+        }
+    });
+}
+
 impl Win {
     pub(super) fn buyer_orders_page(&mut self, ui: &mut egui::Ui) {
         let lang = crate::lang::lang();
@@ -83,7 +97,10 @@ impl Win {
                         let mut cells = vec![
                             table::Cell::Mono(super::no_shown(lean, &r.row.number)),
                             super::party_cell(&r.row.label, &r.seller),
-                            table::Cell::Text(name),
+                            match crate::house::shown::bo::offer_here(r, lang) {
+                                Some(x) => table::Cell::Two(name, x),
+                                None => table::Cell::Text(name),
+                            },
                             table::Cell::Mono(super::day_or(r.row.deadline)),
                             table::Cell::Pill(say, tone),
                             table::Cell::Amount(tip(&r.row.amount, r)),
@@ -148,9 +165,8 @@ impl Win {
                 }
             }
             Tab::Delivery => {
-                let (done, more) = crate::house::shown::bo::delivery_rows(&d, lang);
-                let mut rows = vec![(t(crate::house::i18n::Key::SetZkState), if done { kv::Val::Mark(mark::Mark::Ok, t(crate::house::i18n::Key::BoDelivered)) } else { kv::Val::Mark(mark::Mark::Todo, t(crate::house::i18n::Key::BoNotDelivered)) })];
-                rows.extend(more.into_iter().map(|(k, v)| (k, kv::Val::Text(v))));
+                let done = crate::house::shown::bo::delivered(&d);
+                let rows = [(t(crate::house::i18n::Key::SetZkState), if done { kv::Val::Mark(mark::Mark::Ok, t(crate::house::i18n::Key::BoDelivered)) } else { kv::Val::Mark(mark::Mark::Todo, t(crate::house::i18n::Key::BoNotDelivered)) })];
                 let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
                 let there = crate::house::shown::bo::in_messages(&self.shell, row.as_ref(), done, lang);
                 let mut go = false;
@@ -326,13 +342,20 @@ impl Win {
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 match &o.offer {
                     Some(Ok(of)) => {
-                        let v = crate::house::shown::bo::offer_rows(of, lang);
-                        kv::kv(ui, &v.iter().enumerate().map(|(i, (k, x))| (k.as_str(), if i == 1 { kv::Val::Mono(x.clone()) } else { kv::Val::Text(x.clone()) })).collect::<Vec<_>>());
+                        let lapsed = crate::house::shown::bo::offer_lapsed(of, self.shell.desk.now(), lang);
+                        if let Some(x) = &lapsed {
+                            eravon_ui::states::banner(ui, eravon_ui::states::Banner::Bad, x, |_| ());
+                        } else if let Some(x) = row.as_ref().and_then(|r| crate::house::shown::bo::takes(r, of, lang)) {
+                            takes_lines(ui, &x);
+                        }
+                        ui.add_space(eravon_ui::metrics::CARD_GAP);
+                        let v = crate::house::shown::bo::offer_rows(row.as_ref(), of, lang);
+                        kv::kv(ui, &v.iter().map(|(k, x)| (k.as_str(), kv::Val::Text(x.clone()))).collect::<Vec<_>>());
                         if co {
-                            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::OrdersCompanyExportKey), Role::Commit, true)));
+                            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::OrdersCompanyExportKey), Role::Commit, lapsed.is_none())));
                             tags = (vec!["settleCall"], Some("offer"));
                         } else {
-                            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::BoActSettle), Role::Commit, true)));
+                            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::BoActSettle), Role::Commit, lapsed.is_none())));
                             tags = (vec!["settleCall"], Some("offer"));
                         }
                     }
@@ -545,7 +568,7 @@ impl Win {
         let why = super::orders::past_why(locked, lang);
         let judge = pick(d, &["overview", "judge"]);
         let opened = r.row.chain.as_ref().is_some_and(|v| v.phase != 0);
-        let judge_say = crate::house::shown::bo::judge_say(r, d, named, lang);
+        let judge_say = crate::house::shown::bo::judge_say(r, named, lang);
         let crate::house::shown::bo::Acts { all: acts, main, .. } = crate::house::shown::bo::overview_acts(r, advance, sweepable);
         let amount = crate::house::coin::pair(r.row.chain_id, lang, &r.row.amount, r.row.decimals, &r.row.token).0;
         let mut used: Vec<&'static str> = Vec::new();

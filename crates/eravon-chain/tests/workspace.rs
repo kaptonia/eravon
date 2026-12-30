@@ -139,7 +139,7 @@ fn every_wait_in_the_reading_and_sending_crates_goes_through_one_of_the_two_name
         }
         found.extend(here.into_iter().map(|(n, k)| (f.display().to_string(), n, k)));
     }
-    assert!(tests.iter().any(|t| t.ends_with("scan/vouch_tests.rs")), "the test files are told apart: {tests:?}");
+    assert!(tests.iter().any(|t| t.ends_with("scan/index_tests.rs")), "the test files are told apart: {tests:?}");
     let at_doors: Vec<&(String, String, usize)> = found.iter().filter(|(f, n, _)| holds_the_doors(f) && DOORS.contains(&n.as_str())).collect();
     let elsewhere: Vec<&(String, String, usize)> = found.iter().filter(|(f, n, _)| !(holds_the_doors(f) && DOORS.contains(&n.as_str()))).collect();
     assert!(elsewhere.is_empty(), "a wait outside the two doors; wait for the world through `after_a_beat`, make way through `step_aside`; victim: a wait that keeps a moving answer it should ask again, or drops one it should keep: {elsewhere:?}");

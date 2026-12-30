@@ -689,6 +689,8 @@ mod tests {
         let e = hand_over(&data, &new).expect_err("said by name");
         assert_eq!(e.name(), E_V_ROTATE_WORDS_GONE, "{}", e.detail());
         assert_eq!(active(&data, Seat::Seller).expect("read").as_deref(), Some(new.to_ascii_lowercase().as_str()), "the new key took office");
+        let shown = vault::open_phrase(&data, &new).expect_err("its words are not on this machine");
+        assert!(shown.detail().contains(&crate::places::seed_next_slot(&row.id)), "victim: a seller handed the words of the key before as if they were this one's: {}", shown.detail());
         assert!(recovers(&data, PHRASE), "the seal is the words before");
     }
 
@@ -739,6 +741,39 @@ mod tests {
         assert!(settle_words(&data, &new).expect("the words settle"));
         assert!(!rotation_left(&data, &new).expect("read") && !rotation_left(&data, &old).expect("read"), "done");
         assert!(!rotation_left(&data, "0x00000000000000000000000000000000000000a1").expect("read"), "no row here");
+    }
+
+    #[test]
+    fn a_key_in_office_on_words_nobody_wrote_down_is_not_backed_up_and_its_own_words_are_the_ones_shown() {
+        let data = crate::testing::fresh();
+        let old = crate::onboard::land(&data, crate::onboard::Mode::First, Seat::Seller, "主钥", false, crate::onboard::Source::Words(PHRASE), PIN, None, None, 900).expect("首启").address;
+        let mut s = Session::locked(&data);
+        s.unlock(PIN).expect("opens");
+        let (new, phrase) = next_words(&s, &old).expect("new words made ready");
+        let phrase = phrase.expect("a row of words gets new words");
+        let (row, _) = records::seat_of(&new).expect("the row");
+        let buyer = row.current(crate::roles::Role::Grantee).expect("the buyer's key").hex();
+        let now = || crate::register::read().expect("read").expect("register").find(&row.id).expect("row").clone();
+        assert!(now().backed_words && vault::open_phrase(&data, &old).expect("words") == PHRASE, "words made ready and not in office change nothing");
+
+        hand_over_but(&data, &new, &[Seat::Buyer]).expect("the seller's seat only");
+        assert!(!now().backed(), "victim: a seller whose machine dies and whose key in office no copy they hold brings back, told all along that the words are written down");
+        assert_eq!(vault::open_phrase(&data, &new).expect("words"), phrase, "victim: a seller who writes down what is shown and holds the words of the key before");
+        assert_eq!(vault::open_phrase(&data, &buyer).expect("words"), PHRASE, "the buyer's key is still of the words before");
+
+        let mut before = crate::register::read().expect("read").expect("register");
+        before.rows.iter_mut().for_each(|r| r.backed_words = true);
+        let read = crate::identity::Registry::parse(&before.to_bytes()).expect("reads");
+        assert!(!read.find(&row.id).expect("row").backed_words, "a register left so by a version before says so too");
+
+        hand_over(&data, &new).expect("the other seat");
+        assert!(!now().backed());
+        let buyer = now().current(crate::roles::Role::Grantee).expect("the buyer's key").hex();
+        assert_eq!([&new, &buyer].map(|k| vault::open_phrase(&data, k).expect("words")), [phrase.clone(), phrase.clone()], "one set of words again");
+
+        let (data, id, new, phrase, _s) = taken_office_on_new_words();
+        assert!(!crate::register::read().expect("read").expect("register").find(&id).expect("row").backed_words, "both in office, the words not settled yet");
+        assert_eq!(vault::open_phrase(&data, &new).expect("words"), phrase);
     }
 
     const FILE_PIN: &str = "file-pass-0451";

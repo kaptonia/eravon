@@ -403,10 +403,15 @@ pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me:
 }
 
 pub fn tick_all(h: &dyn Host, ob: &dyn Outbox, me: &str, set: &Set) {
+    tick_of(h, ob, me, set, None)
+}
+
+pub(crate) fn tick_of(h: &dyn Host, ob: &dyn Outbox, me: &str, set: &Set, only: Option<&Case>) {
     let Ok(staged) = list(h, me) else { return };
     let at = stations(set.inbox.clone(), set.files.clone());
     let now = h.now();
-    for mut s in staged.into_iter().filter(|s| s.state != ENDED) {
+    let asked = |s: &Staged| only.is_none_or(|c| Case::new(s.chain, &s.instance, &s.case_id).is_some_and(|x| x == *c));
+    for mut s in staged.into_iter().filter(|s| s.state != ENDED && asked(s)) {
         if crate::halt::on() {
             return;
         }

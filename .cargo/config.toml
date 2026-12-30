@@ -7,7 +7,7 @@ ERAVON_TRACE_CAP_BYTES = "8388608"
 # The GALEED snapshot's `galeed` (vendor/galeed-crates, galeed-desk 52d7a97b) reads this build variable with `env!`; its value
 # is the snapshot's own `.cargo/config.toml`. Cargo reads only this workspace root's configuration when it builds vendor/.
 GALEED_DESK_TRACE_CAP_BYTES = "8388608"
-# The ZIKARON snapshot's `zikaron` (vendor/zikaron-crates, zikaron-main 84019c62) reads this build variable with `env!`; its
+# The ZIKARON snapshot's `zikaron` (vendor/zikaron-crates, zikaron-main 79849f3f) reads this build variable with `env!`; its
 # value is the snapshot's own `.cargo/config.toml`.
 ZIKARON_TRACE_CAP_BYTES = "8388608"
 ERAVON_DATA = { value = "", force = true }

@@ -176,9 +176,9 @@ pub fn open_key(data: &str, address: &str) -> R<[u8; 32]> {
 
 pub fn open_phrase(data: &str, address: &str) -> R<String> {
     records::bind(data)?;
-    let (row, _) = records::seat_of(address)?;
+    let (row, role) = records::seat_of(address)?;
     let reg = crate::register::read()?.unwrap_or_default();
-    Ok(crate::identity::words_of(&reg, &row.id)?.iter().map(|w| w.expose().to_string()).collect::<Vec<_>>().join(" "))
+    Ok(crate::identity::words_of(&reg, &row.id, role)?.iter().map(|w| w.expose().to_string()).collect::<Vec<_>>().join(" "))
 }
 
 pub fn exists(data: &str) -> bool {

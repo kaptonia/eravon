@@ -89,6 +89,19 @@ fn local_verbs_open_the_vault_by_the_program_key_and_while_the_desktop_holds_the
             let got = local(w, pass);
             assert_eq!(named(&got), want, "victim: a script that branches on the exit and the name gets one answer for one situation: {w:?} {}", got.text);
         }
+        let bob = "0x00000000000000000000000000000000000000b0";
+        let wallet: [&[&str]; 3] = [
+            &["buyer-wallet-send", "--chain", "1", "--to", bob, "--amount", "1", "--send", "true"],
+            &["buyer-wallet-wrap", "--chain", "1", "--amount", "1", "--send", "true"],
+            &["buyer-wallet-swap", "--chain", "1", "--to-token", "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "--amount", "1", "--send", "true"],
+        ];
+        for w in wallet {
+            let mut v = w.to_vec();
+            v.extend(["--endpoint", "http://127.0.0.1:1"]);
+            let got = local(&v, pass);
+            let want = if pass.is_some() { want.clone() } else { (1, want.1.clone(), "E_APP_WRITE".to_string()) };
+            assert_eq!(named(&got), want, "victim: one whose AI app sends from the wallet while the desktop is open, told only that it is read-only and not what to do: {w:?} {} {}", got.text, got.err);
+        }
         let list = local(&["buyer-chain-list"], pass);
         assert_eq!(list.code, 0, "a local read answers while held: {}", list.text);
     }

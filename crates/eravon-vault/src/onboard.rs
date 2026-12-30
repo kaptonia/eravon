@@ -156,11 +156,55 @@ pub fn new_defaults(data: &str, address: &str) -> R<()> {
     payout::set_own(data, &seller, true).map(|_| ())
 }
 
+type Laid = (bool, Vec<(u64, Vec<String>, Vec<String>)>);
+
+fn laid_as(h: &crate::settings::Settings) -> Laid {
+    (h.testing, h.chains.iter().map(|c| (c.chain_id, c.nodes.clone(), c.log_indexes.clone())).collect())
+}
+
+fn table_of(data: &str, address: &str) -> R<Option<crate::settings::Settings>> {
+    Ok(crate::store::written_settings(data, address).map_err(Fault::from)?.filter(crate::store::own_table))
+}
+
+pub fn table_here(data: &str, address: &str) -> Option<crate::settings::Settings> {
+    table_of(data, address).ok().flatten()
+}
+
+pub fn table_to_keep(data: &str, address: &str) -> Option<crate::settings::Settings> {
+    if table_of(data, address).ok()?.is_some() {
+        return None;
+    }
+    accounts::other_seat(data, address).and_then(|o| table_of(data, &o).ok().flatten())
+}
+
+pub fn keep_table(data: &str, address: &str) -> R<bool> {
+    let Some(from) = table_to_keep(data, address) else { return Ok(false) };
+    crate::store::change_home(data, address, |s| {
+        crate::chains::copy_from(s, &from);
+        (s.testing, s.rest_on, s.log_asks) = (from.testing, from.rest_on, from.log_asks);
+    })
+    .map_err(Fault::from)?;
+    Ok(true)
+}
+
 pub fn found_row(data: &str, address: &str, ground: crate::chains::Ground, testing: bool, custom: Option<(eravon_seal::ground::Chain, crate::chains::Measured)>) -> R<()> {
+    let was = table_of(data, address)?;
+    found_row_from(data, address, was.as_ref(), ground, testing, custom)
+}
+
+pub fn found_row_from(data: &str, address: &str, was: Option<&crate::settings::Settings>, ground: crate::chains::Ground, testing: bool, custom: Option<(eravon_seal::ground::Chain, crate::chains::Measured)>) -> R<()> {
     crate::records::bind(data)?;
-    let (row, _) = crate::records::seat_of(address)?;
+    let (row, mine) = crate::records::seat_of(address)?;
+    let ready = |r: crate::roles::Role, unread: bool| seat_ready(data, crate::vault::seat_of(r)).unwrap_or(unread);
     for r in row.seats() {
         let Some(a) = row.current(r).map(|a| a.hex()) else { continue };
+        if r != mine
+            && let Some(theirs) = table_of(data, &a)?
+            && crate::chains::set_by_hand(&theirs)
+            && (ready(r, true) && !ready(mine, false) || was.map(laid_as) != Some(laid_as(&theirs)))
+        {
+            continue;
+        }
         let held = crate::store::home_settings(data, &a).map_err(Fault::from)?;
         if custom.is_none() && held.as_ref().is_some_and(|h| stands_on(h, ground, testing)) {
             continue;
@@ -197,6 +241,13 @@ pub struct Landing {
 
 pub fn testing_of(data: &str, address: &str) -> bool {
     crate::store::home_settings(data, address).ok().flatten().is_some_and(|h| h.test_mode())
+}
+
+pub fn testing_first(data: &str, address: &str) -> bool {
+    match crate::store::written_settings(data, address) {
+        Ok(Some(h)) if h.test_mode() || crate::store::own_table(&h) => h.test_mode(),
+        _ => accounts::other_seat(data, address).is_some_and(|o| testing_of(data, &o)),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -717,6 +768,58 @@ mod tests {
             let h = crate::store::home_settings(&d, &a).unwrap().expect("the seat's home");
             assert!(!h.testing && crate::chains::home_chain(&h) == main, "out of test mode on both seats alike: {a}");
         }
+    }
+
+    #[test]
+    fn a_seat_set_up_later_never_writes_over_the_networks_the_other_seat_was_given() {
+        let d = home("keep-table");
+        land(&d, Mode::First, Seat::Seller, "主钥", false, Source::Words(PHRASE), PIN, None, None, 900).unwrap();
+        let mut open = Session::locked(&d);
+        open.unlock(PIN).unwrap();
+        let (row, _) = crate::records::seat_of(SELLER).unwrap();
+        let buyer = row.address(crate::vault::role_of(Seat::Buyer)).unwrap().hex();
+        crate::store::change_home(&d, &buyer, crate::chains::none).unwrap();
+        crate::store::change_home(&d, SELLER, |s| crate::chains::only(s, eravon_seal::ground::Chain { nodes: vec!["http://127.0.0.1:8545".into()], log_indexes: Vec::new(), ..crate::chains::factory(&eravon_literals::constants::default_network()) })).unwrap();
+        let table = |a: &str| crate::store::written_settings(&d, a).unwrap().map(|h| laid_as(&h)).unwrap_or_default();
+        let sellers = table(SELLER);
+        found_row(&d, &buyer, crate::chains::Ground::Factory, false, None).unwrap();
+        assert_eq!(table(SELLER), sellers, "victim: a seller whose own node is swapped for public ones the first time the buyer seat is opened, whose chains no longer read and whose questions go to strangers");
+        assert_ne!(table(&buyer), sellers, "the seat that chose has what it chose");
+        let own = crate::chains::custom(4_242, 1);
+        found_row(&d, &buyer, crate::chains::Ground::Factory, false, Some((own, Default::default()))).unwrap();
+        assert_eq!((table(SELLER), table(&buyer).1.iter().map(|c| c.0).collect::<Vec<_>>()), (sellers.clone(), vec![4_242]), "the same when the chain is one's own");
+
+        crate::store::change_home(&d, &buyer, crate::chains::none).unwrap();
+        assert!(table_to_keep(&d, &buyer).is_some() && table_to_keep(&d, SELLER).is_none());
+        crate::store::change_home(&d, &buyer, |s| crate::chains::only(s, eravon_seal::ground::Chain { nodes: Vec::new(), log_indexes: Vec::new(), ..crate::chains::factory(&eravon_literals::constants::default_network()) })).unwrap();
+        assert!(table_to_keep(&d, &buyer).is_some(), "a chain with no node, as the window writes down when it opens a seat never set up, is no table");
+        assert!(keep_table(&d, &buyer).unwrap());
+        assert_eq!((table(&buyer), table(SELLER)), (sellers.clone(), sellers.clone()), "kept: the same nodes on both, no index added");
+        assert!(!keep_table(&d, &buyer).unwrap() && table_to_keep(&d, &buyer).is_none(), "a seat with its own keeps its own");
+        for testing in [true, false] {
+            found_row(&d, &buyer, crate::chains::Ground::Factory, testing, None).unwrap();
+            assert!(table(SELLER) == sellers && table(&buyer) != sellers, "kept first, another picked after: the seller's stay (test mode {testing})");
+        }
+        let own = crate::chains::custom(4_242, 1);
+        found_row(&d, SELLER, crate::chains::Ground::Factory, false, Some((own, Default::default()))).unwrap();
+        assert_eq!(table(&buyer), table(SELLER), "a seat still on what it was given goes along");
+        found_row(&d, SELLER, crate::chains::Ground::Factory, false, None).unwrap();
+        assert_eq!(table(&buyer), table(SELLER), "victim: a new user who goes back and picks again, left with one seat on the first choice");
+    }
+
+    #[test]
+    fn a_seat_never_set_up_starts_where_the_other_seat_of_its_identity_stands() {
+        let d = home("testing-first");
+        land(&d, Mode::First, Seat::Seller, "主钥", false, Source::Words(PHRASE), PIN, None, None, 900).unwrap();
+        let mut open = Session::locked(&d);
+        open.unlock(PIN).unwrap();
+        let (row, _) = crate::records::seat_of(SELLER).unwrap();
+        let buyer = row.address(crate::vault::role_of(Seat::Buyer)).unwrap().hex();
+        crate::store::change_home(&d, SELLER, |s| crate::store::found_on(s, crate::chains::Ground::Factory, true)).unwrap();
+        crate::store::home_born_of(&d, &buyer, crate::vault::role_of(Seat::Buyer)).unwrap();
+        assert!(testing_first(&d, &buyer), "victim: a person whose test seller was made by an earlier version and whose buyer seat is offered the main networks");
+        crate::store::change_home(&d, &buyer, |s| crate::store::found_on(s, crate::chains::Ground::Factory, false)).unwrap();
+        assert!(!testing_first(&d, &buyer), "a seat that has chosen keeps what it chose");
     }
 
     #[test]

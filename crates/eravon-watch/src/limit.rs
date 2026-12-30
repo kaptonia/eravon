@@ -46,12 +46,15 @@ pub fn tally_of(rows: &[(Order, Option<String>)], docs: &[String]) -> Tally {
     t
 }
 
-pub fn tally(data: &str, me: &str, l: &Limit) -> Tally {
-    let rows: Vec<(Order, Option<String>)> = order::all(data, me).unwrap_or_default().into_iter().filter(|o| o.state == State::Deployed || flying(o)).map(|o| {
+fn counted(data: &str, me: &str) -> Result<Vec<(Order, Option<String>)>, Why> {
+    Ok(order::all(data, me)?.into_iter().filter(|o| o.state == State::Deployed || flying(o)).map(|o| {
         let doc = terms_of(data, me, &o);
         (o, doc)
-    }).collect();
-    tally_of(&rows, &l.ever)
+    }).collect())
+}
+
+pub fn tally(data: &str, me: &str, l: &Limit) -> Tally {
+    tally_of(&counted(data, me).unwrap_or_default(), &l.ever)
 }
 
 pub fn paid(o: &Order) -> bool {
@@ -153,8 +156,27 @@ pub fn full(data: &str, me: &str, terms_hash: &str) -> Option<(&'static str, &'s
 }
 
 
+fn unlooked(data: &str, me: &str, x: &eravon_goods::goods::auto::Settings, id: &str) -> bool {
+    use eravon_goods::goods::{auto, Fault};
+    if x.gone.iter().any(|g| g == id) || x.units.iter().any(|u| u.order == id) {
+        return false;
+    }
+    match auto::plan(data, me, id) {
+        Ok(p) => p.is_none_or(|p| !p.state.over()),
+        Err(e) => !matches!(e, Fault::Form(_)),
+    }
+}
+
 pub fn due(data: &str, me: &str, l: &Limit) -> bool {
-    due_of(tally(data, me, l), l.cap, !l.revocable().is_empty())
+    let Ok(rows) = counted(data, me) else { return false };
+    if !due_of(tally_of(&rows, &l.ever), l.cap, !l.revocable().is_empty()) {
+        return false;
+    }
+    if !l.short {
+        return true;
+    }
+    let open = |id: &str| rows.iter().any(|(o, doc)| o.id == id && o.state == State::Deployed && doc.as_ref().is_some_and(|h| l.ever.contains(h)));
+    eravon_goods::goods::auto::load(data, me, &l.group).is_ok_and(|x| !x.ask.iter().any(|id| open(id) && unlooked(data, me, &x, id)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

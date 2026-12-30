@@ -254,6 +254,7 @@ pub fn stand_words(s: &Stand) -> String {
         State::NotSent => t(Key::ShipNotSent),
         State::Sending => t(Key::MsgSending),
         State::Sent => crate::fill!(Key::ShipSentAt; crate::house::shown::figure::short_at(s.at)),
+        State::Elsewhere => t(Key::ShipElsewhere),
         State::Failed => t(Key::MsgNotDelivered),
     }
 }

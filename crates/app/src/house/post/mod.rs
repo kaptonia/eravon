@@ -38,6 +38,8 @@ mod nodes_live;
 mod hidden_live;
 #[cfg(test)]
 mod ship_live;
+#[cfg(test)]
+mod gone_on_live;
 
 use eravon_casepost::letter::Case;
 use eravon_store::vault::Seat;
@@ -107,6 +109,25 @@ pub fn case_on_chain(data: &str, owner: &str, seat: Seat, instance: &str) -> Res
     }
 }
 
+fn seller_wrote_now(data: &str, owner: &str, instance: &str, seller: &str) -> bool {
+    let Ok(Found::Here(c)) = case_known(data, owner, Seat::Buyer, instance) else { return false };
+    let f = facts::load_case(data, owner, Some(c.case.chain), instance);
+    let is_seller = |a: &str| a.eq_ignore_ascii_case(seller) || f.as_ref().is_some_and(|f| f.seat_of(a) == "seller");
+    use eravon_casepost::letter::{read, Line, Type};
+    ops::book_of(data, owner, &c).is_ok_and(|b| {
+        let pairs = hidden::pairs(data, owner, &b);
+        b.entries.iter().any(|e| !e.mine && e.line == Line::Group && is_seller(&e.from) && pairs.stand(&e.letter.id_hex()).is_none() && read(&e.letter).is_some_and(|l| matches!(l.kind, Type::Note | Type::File)))
+    })
+}
+
+pub fn beside(data: &str, me: &str, r: &eravon_cli::deskops::buyerpage::BRow, done: bool) -> eravon_cli::deskops::buyerpage::Beheld {
+    use eravon_cli::deskops::buyerpage::{Beheld, ShipStand};
+    Beheld {
+        in_messages: done && seller_wrote_now(data, me, &r.row.instance, &r.seller),
+        ship: ship::stand_now(data, me, r).map(|x| ShipStand { state: x.state.word().into(), asked: x.asked, at: x.at, id: x.id.clone(), say: crate::house::shipto::stand_words(&x) }),
+    }
+}
+
 pub fn seller_wrote(data: &str, owner: &str, instance: &str, seller: &str) -> bool {
     type Seen = (String, u64, bool);
     static LAST: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
@@ -114,16 +135,7 @@ pub fn seller_wrote(data: &str, owner: &str, instance: &str, seller: &str) -> bo
     if let Some((_, _, said)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, g, _)| *k == key && *g == now) {
         return *said;
     }
-    let said = (|| {
-        let Ok(Found::Here(c)) = case_known(data, owner, Seat::Buyer, instance) else { return false };
-        let f = facts::load_case(data, owner, Some(c.case.chain), instance);
-        let is_seller = |a: &str| a.eq_ignore_ascii_case(seller) || f.as_ref().is_some_and(|f| f.seat_of(a) == "seller");
-        use eravon_casepost::letter::{read, Line, Type};
-        ops::book_of(data, owner, &c).is_ok_and(|b| {
-            let pairs = hidden::pairs(data, owner, &b);
-            b.entries.iter().any(|e| !e.mine && e.line == Line::Group && is_seller(&e.from) && pairs.stand(&e.letter.id_hex()).is_none() && read(&e.letter).is_some_and(|l| matches!(l.kind, Type::Note | Type::File)))
-        })
-    })();
+    let said = seller_wrote_now(data, owner, instance, seller);
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, now, said));
     said
 }

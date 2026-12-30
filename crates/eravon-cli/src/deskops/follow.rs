@@ -2,7 +2,7 @@ use eravon_goods::next;
 use eravon_link as k3;
 use eravon_literals::json::Out;
 
-use super::paypage::{Opened, State, PL_STEP_EXPIRY, PL_STEP_REVOKED};
+use super::paypage::{Opened, State, PL_STEP_EXPIRY, PL_STEP_REVOKED, PL_STEP_STANDARD};
 
 pub const E_FOLLOW_UNREAD: &str = "E_FOLLOW_UNREAD";
 pub const MOVED: [&str; 3] = [eravon_cands::act::E_JUDGE_AMANAH, eravon_cands::act::E_GUILD_AMANAH, eravon_watch::act::E_QUOTE];
@@ -33,7 +33,11 @@ pub fn stale(o: &Opened, now: u64) -> bool {
     let failed = |step: &str| o.steps.iter().any(|(n, s)| *n == step && matches!(s, State::Fail(..)));
     let expired = failed(PL_STEP_EXPIRY) || (o.expiry != 0 && o.expiry <= now);
     let moved = o.cands.iter().any(|c| MOVED.contains(&c.refusal.as_str()));
-    failed(PL_STEP_REVOKED) || expired || moved
+    failed(PL_STEP_REVOKED) || expired || moved || past(o)
+}
+
+fn past(o: &Opened) -> bool {
+    o.steps.iter().any(|(n, s)| *n == PL_STEP_STANDARD && matches!(s, State::Fail(..))) && eravon_literals::constants::generation_of_logic(o.chain_id, &o.logic).is_some_and(|g| g.is_past())
 }
 
 
@@ -65,7 +69,7 @@ pub fn after(o: &Opened, w: &crate::shared::Wire, listing: &[u8], at: u64, now: 
 
 pub fn payable(o: &Opened, now: u64) -> bool {
     let short = |step: &str| o.steps.iter().any(|(n, s)| *n == step && *s != State::Pass);
-    !short(PL_STEP_REVOKED) && !short(PL_STEP_EXPIRY) && !(o.expiry != 0 && o.expiry <= now) && o.cands.iter().any(|c| c.choosable)
+    !past(o) && !short(PL_STEP_REVOKED) && !short(PL_STEP_EXPIRY) && !(o.expiry != 0 && o.expiry <= now) && o.cands.iter().any(|c| c.choosable)
 }
 
 pub fn chosen<'a>(old: &'a Opened, tried: &'a [Opened], now: u64) -> Option<usize> {

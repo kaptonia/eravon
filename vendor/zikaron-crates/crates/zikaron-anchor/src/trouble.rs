@@ -222,6 +222,7 @@ pub enum Why {
     NoNodes,
     NonceUnread { node: String },
     NonceGap { next: u64, nonce: u64 },
+    InTheWay { tx: String, why: Box<Why> },
     Scan { unanswered: Vec<Why>, refused: Vec<scan::Refusal> },
 }
 
@@ -288,6 +289,7 @@ pub fn said(w: &Why) -> String {
         Why::NoNodes => "no nodes".to_string(),
         Why::NonceUnread { node } => format!("{node}: nonce unreadable"),
         Why::NonceGap { next, nonce } => format!("nextNonce={next} nonce={nonce}"),
+        Why::InTheWay { tx, why } => format!("{} tx={tx}", said(why)),
         Why::Scan { unanswered, refused } => {
             let mut parts: Vec<String> = unanswered.iter().map(said).collect();
             parts.extend(refused.iter().map(scan_tail));

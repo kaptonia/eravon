@@ -124,6 +124,7 @@ impl BOrders {
     }
 
     pub fn offer_paste(&mut self, data: &str, me: &str, text: &str) {
+        let in_dispute = self.open_disputed();
         self.judge_named_read(data, me);
         let c = self.with_open(data, me, |w, r| (act::offer(w, &r.case(), text).map_err(bad), r.clone(), eravon_standard::precheck::chain_now(&w.t, &w.table)));
         let Some((c, r, now)) = c else { return };
@@ -134,12 +135,19 @@ impl BOrders {
             }
         }
         if let Some(o) = self.open.as_mut() {
-            o.tab = Tab::Dispute;
+            if in_dispute {
+                o.tab = Tab::Dispute;
+            }
             o.offer = Some(c);
         }
     }
 
+    fn open_disputed(&self) -> bool {
+        self.open.as_ref().and_then(|o| self.find(&o.instance)).is_some_and(crate::house::shown::bo::disputed)
+    }
+
     pub fn offers_scan(&mut self, data: &str, me: &str) {
+        let in_dispute = self.open_disputed();
         self.judge_named_read(data, me);
         let c = self.with_open(data, me, |w, r| {
             let case = r.case();
@@ -154,7 +162,9 @@ impl BOrders {
             Err(last.unwrap_or_else(|| Said::bad("E_APP_SETTLE_NONE", crate::house::i18n::t(crate::house::i18n::Key::BoSettleNone))))
         });
         if let (Some(o), Some(c)) = (self.open.as_mut(), c) {
-            o.tab = Tab::Dispute;
+            if in_dispute {
+                o.tab = Tab::Dispute;
+            }
             o.offer = Some(c);
         }
     }

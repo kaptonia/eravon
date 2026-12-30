@@ -273,12 +273,31 @@ struct Over {
 
 impl Over {
     fn said(&self) -> String {
-        let rows = eravon_vault::tokens::current();
-        let dp = eravon_vault::tokens::decimals_of(&rows, self.chain, &self.token, None);
-        let much = dp.map_or_else(|| self.more.to_dec(), |d| eravon_literals::units::units_text(&self.more.to_dec(), d, false));
-        let coin = eravon_vault::tokens::label_of(&rows, self.chain, &self.token).unwrap_or_else(|| self.token.clone());
-        format!("链 {} {much} {coin}{}", self.chain, if self.kept { "(为已付款订单保留的押金之外)" } else { "" })
+        format!("链 {} {}{}", self.chain, coin_said(self.chain, &self.token, &self.more.to_dec()), if self.kept { "(为已付款订单保留的押金之外)" } else { "" })
     }
+}
+
+fn coin_said(chain: u64, token: &str, amount: &str) -> String {
+    let rows = eravon_vault::tokens::current();
+    let dp = eravon_vault::tokens::decimals_of(&rows, chain, token, None);
+    let much = dp.map_or_else(|| amount.to_string(), |d| eravon_literals::units::units_text(amount, d, false));
+    format!("{much} {}", eravon_vault::tokens::label_of(&rows, chain, token).unwrap_or_else(|| token.to_string()))
+}
+
+fn order_coins(data: &str, key: &str) -> Vec<String> {
+    let mut coins: Vec<String> = eravon_watch::order::all(data, key).map(|v| v.into_iter().map(|o| o.token.to_ascii_lowercase()).collect()).unwrap_or_default();
+    coins.retain(|t| eravon_chain::seam::address_ok(t));
+    coins
+}
+
+fn coins_to_ask(chain: u64, ordered: &[String]) -> Vec<String> {
+    let mut coins: Vec<String> = eravon_vault::tokens::on_chain(&eravon_vault::tokens::current(), chain).into_iter().map(|r| r.address.to_ascii_lowercase()).collect();
+    for t in ordered {
+        if !coins.contains(t) {
+            coins.push(t.clone());
+        }
+    }
+    coins
 }
 
 fn coins_on_chain(i: &In<'_>, seller: &str) -> Vec<String> {
@@ -292,18 +311,11 @@ fn coins_on_chain(i: &In<'_>, seller: &str) -> Vec<String> {
 }
 
 fn coins_over(i: &In<'_>, seller: &str) -> Vec<Over> {
-    let rows = eravon_vault::tokens::current();
-    let mut orders: Vec<String> = eravon_watch::order::all(i.data, seller).map(|v| v.into_iter().map(|o| o.token.to_ascii_lowercase()).collect()).unwrap_or_default();
-    orders.retain(|t| eravon_chain::seam::address_ok(t));
+    let orders = order_coins(i.data, seller);
     let mut out: Vec<Over> = Vec::new();
     for (chain, _) in nets_of(i.data, seller) {
         let Ok(Some(w)) = wire_on(i.reach, i.data, seller, chain) else { continue };
-        let mut tokens: Vec<String> = eravon_vault::tokens::on_chain(&rows, chain).into_iter().map(|r| r.address.to_ascii_lowercase()).collect();
-        for t in &orders {
-            if !tokens.contains(t) {
-                tokens.push(t.clone());
-            }
-        }
+        let tokens = coins_to_ask(chain, &orders);
         a1::chain::ahead_erc20_balances(&w.t, &w.table, &tokens.iter().map(|t| (t.clone(), seller.to_string())).collect::<Vec<_>>());
         let kept = kept_on(i, &w, seller).unwrap_or_default();
         for t in tokens {
@@ -629,8 +641,25 @@ fn way_of(i: &In<'_>, new: Option<&str>) -> R<Way> {
     match used_on_chain(i, i.seat, i.old) {
         Trace::Unused => Ok(Way::Here),
         Trace::Used(why) => Ok(Way::Chains(why)),
-        Trace::Unread(why) => Err(named(E_ROTATE_UNSURE, format!("{} {} · {why}", i.seat.word(), i.old.to_ascii_lowercase()))),
+        Trace::Unread(why) => Err(named(E_ROTATE_UNSURE, unsure_said(i, &why))),
     }
+}
+
+fn unsure_said(i: &In<'_>, why: &str) -> String {
+    let said = format!("{} {} · {why}", i.seat.word(), i.old.to_ascii_lowercase());
+    let Some((seat, chain)) = unsure_of(&said) else { return said };
+    let seat = seat.word();
+    let who = if seat == "seller" { "卖家" } else { "买家" };
+    let zh = format!("给{who}席的链 {chain} 多配几个节点(两席各存一份):{seat}-settings-endpoints --chain {chain} --nodes");
+    let en = format!("give the {seat} seat more nodes on chain {chain} (each seat keeps its own): {seat}-settings-endpoints --chain {chain} --nodes");
+    format!("{said} · {}", if crate::out::lang() == crate::out::Lang::Zh { zh } else { en })
+}
+
+pub fn unsure_of(detail: &str) -> Option<(Seat, u64)> {
+    let seat = BOTH_SEATS.into_iter().find(|s| detail.split_whitespace().next() == Some(s.word()))?;
+    let (_, rest) = detail.split_once("链 ")?;
+    let chain: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    Some((seat, chain.parse().ok()?))
 }
 
 fn way_in(ways: &Ways, i: &In<'_>, new: &str) -> R<Way> {
@@ -1069,9 +1098,88 @@ pub struct Done {
     pub owed_other: usize,
     pub unswept: Vec<u64>,
     pub unswept_why: Vec<Left>,
+    pub stays: Vec<Stays>,
     pub used: Vec<String>,
     pub judged: Vec<(Seat, String)>,
     pub backup_again: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stays {
+    pub chain: u64,
+    pub key: String,
+    pub eth: Option<String>,
+    pub coins: Vec<(String, String)>,
+}
+
+impl Stays {
+    pub fn left(&self) -> Left {
+        let eth = self.eth.iter().map(|wei| format!("{} {}", eravon_literals::units::units_text(wei, eravon_literals::constants::NATIVE_DECIMALS, false), eravon_literals::constants::NATIVE_SYMBOL));
+        let held: Vec<String> = eth.chain(self.coins.iter().map(|(t, n)| coin_said(self.chain, t, n))).collect();
+        Left { what: self.key.clone(), chain: Some(self.chain), name: E_ROTATE_HELD.to_string(), detail: held.join(" · ") }
+    }
+}
+
+impl Done {
+    pub fn unswept_chains(&self) -> Vec<u64> {
+        let mut on: Vec<u64> = self.unswept.iter().copied().chain(self.stays.iter().map(|x| x.chain)).collect();
+        on.sort_unstable();
+        on.dedup();
+        on
+    }
+
+    pub fn unswept_said(&self) -> Vec<Left> {
+        self.stays.iter().map(Stays::left).chain(self.unswept_why.iter().cloned()).collect()
+    }
+}
+
+fn stays_behind(i: &In<'_>, to: &str, done: &mut Done) {
+    let old = i.old.to_ascii_lowercase();
+    let nodes = nodes_of(i);
+    let Ok(Some(s)) = eravon_vault::store::home_settings(i.data, &nodes) else { return };
+    let mut wires = Vec::new();
+    for chain in eravon_vault::chains::all_chains(&s) {
+        match wire_on(i.reach, i.data, &nodes, chain) {
+            Ok(Some(w)) => wires.push((chain, w)),
+            Ok(None) => {}
+            Err(f) => done.unswept_why.push(Left::of(&old, Some(chain), &f)),
+        }
+    }
+    let ordered = order_coins(i.data, &old);
+    let read = eravon_chain::endpoints::each_chain_here(wires, |chain, w| Ok::<_, ()>(held_now(&w, &old, to, &coins_to_ask(chain, &ordered))), |_, _| ());
+    for (chain, got) in read {
+        let eravon_chain::endpoints::Got::Read((eth, coins, unread)) = got else {
+            done.unswept_why.push(Left::of(&old, Some(chain), &Fault::State("没有读完".into())));
+            continue;
+        };
+        if let Some(f) = unread {
+            done.unswept_why.push(Left::of(&old, Some(chain), &f));
+        }
+        if eth.is_some() || !coins.is_empty() {
+            done.stays.push(Stays { chain, key: old.clone(), eth, coins });
+        }
+    }
+}
+
+fn held_now(w: &Wire, old: &str, to: &str, tokens: &[String]) -> (Option<String>, Vec<(String, String)>, Option<Fault>) {
+    a1::chain::ahead_erc20_balances(&w.t, &w.table, &tokens.iter().map(|t| (t.clone(), old.to_string())).collect::<Vec<_>>());
+    let wei = eravon_chain::read::balance(&w.t, &w.table, old, "latest").map(|(n, _)| n);
+    let moves = crate::shared::former_leaves(w, old, to, None, &wei) != crate::shared::Leaves::Cannot;
+    let (eth, mut unread) = match wei {
+        Ok(n) => (Some(n).filter(|_| moves), None),
+        Err(f) => (None, Some(Fault::from(f))),
+    };
+    let mut coins = Vec::new();
+    for t in tokens {
+        match a1::chain::erc20_balance(&w.t, &w.table, t, old) {
+            Ok(b) if b.value == [0u8; 32] => {}
+            Ok(b) => coins.push((t.clone(), k2::u256::U256::from_be(&b.value).to_dec())),
+            Err(f) => {
+                unread.get_or_insert_with(|| Fault::from(f));
+            }
+        }
+    }
+    (eth, coins, unread)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1111,21 +1219,15 @@ fn sweep(w: &Wire, i: &In<'_>, (old, old_key): (&str, &[u8; 32]), new: &str, don
     let got = (|| -> R<Sweep> {
         let balance = k2::u256::U256::from_dec(&eravon_chain::read::balance(&w.t, &w.table, old, "latest")?.0).ok_or_else(|| Fault::State(format!("{old} 的余额读不成整数")))?;
         let to = a1::call::Call { to: new.to_string(), data: Vec::new() };
-        let mut attempt = 0;
-        loop {
-            let (terms, fee) = crate::send::pinned(&i.reach.opts, w, old, &to)?;
-            let fee_n = k2::u256::U256::from_dec(&fee).ok_or_else(|| Fault::State(format!("转账费 {fee:?} 读不成整数")))?;
-            let kept = fee_n.overflowing_add(&crate::former::slack(terms.l1_fee.as_deref().unwrap_or("0"), attempt)).0;
-            if balance.cmp_u(&kept) != std::cmp::Ordering::Greater {
-                return Ok(Sweep::Short { balance: balance.to_dec(), fee });
-            }
-            let amount = balance.overflowing_sub(&kept).0.to_dec();
-            match send(w, &terms, i.data, old, old_key, &to, &amount) {
-                Ok(tx) => return Ok(Sweep::Moved { tx, amount }),
-                Err(e) if attempt + 1 < crate::former::TRIES && crate::former::short_of_fee(&e) => attempt += 1,
-                Err(e) => return Err(e),
-            }
+        let (terms, fee) = crate::send::pinned(&i.reach.opts, w, old, &to)?;
+        let fee_n = k2::u256::U256::from_dec(&fee).ok_or_else(|| Fault::State(format!("转账费 {fee:?} 读不成整数")))?;
+        let kept = fee_n.overflowing_add(&crate::former::data_room(&terms)).0;
+        if balance.cmp_u(&kept) != std::cmp::Ordering::Greater {
+            return Ok(Sweep::Short { balance: balance.to_dec(), fee: kept.to_dec() });
         }
+        let amount = balance.overflowing_sub(&kept).0.to_dec();
+        let d = sent_out(w, &crate::send::Opts { whole: true, ..terms }, i.data, old, old_key, &to, &amount)?;
+        Ok(Sweep::Moved { tx: d.tx_hash, amount: d.value })
     })();
     match got {
         Ok(how) => {
@@ -1814,11 +1916,15 @@ mod tests {
 }
 
 fn send(w: &Wire, o: &crate::send::Opts, data: &str, from: &str, key: &[u8; 32], call: &a1::call::Call, value: &str) -> R<String> {
+    sent_out(w, o, data, from, key, call, value).map(|d| d.tx_hash)
+}
+
+fn sent_out(w: &Wire, o: &crate::send::Opts, data: &str, from: &str, key: &[u8; 32], call: &a1::call::Call, value: &str) -> R<crate::send::Delivered> {
     let k = *key;
     let key_of = move || -> R<[u8; 32]> { Ok(k) };
     let d = crate::send::deliver_key(&key_of, o, w, crate::send::Sender { data, who: from }, call, value).map_err(|f| fee_named(w, from, f))?;
     match d.receipt {
-        Ok(Some(r)) if r.status == 1 => Ok(d.tx_hash),
+        Ok(Some(ref r)) if r.status == 1 => Ok(d),
         Ok(Some(_)) => Err(Fault::Reverted { tx_hash: d.tx_hash }),
         Ok(None) => Err(Fault::Unconfirmed { tx_hash: d.tx_hash, why: "没有等到回执".into() }),
         Err(f) => Err(f),
@@ -1852,7 +1958,7 @@ fn paid_by_old(w: &Wire, o: &crate::send::Opts, data: &str, (old, old_key): (&st
         let need = k2::u256::U256::from_dec(&most).ok_or_else(|| Fault::State(format!("最多要花的费 {most:?} 读不成整数")))?;
         let have = k2::u256::U256::from_dec(&eravon_chain::read::balance(&w.t, &w.table, new, "latest")?.0).unwrap_or(k2::u256::U256::ZERO);
         if need.cmp_u(&have) == std::cmp::Ordering::Greater {
-            let room = terms.l1_fee.as_deref().and_then(k2::u256::U256::from_dec).unwrap_or(k2::u256::U256::ZERO);
+            let room = crate::former::data_room(&terms);
             let lack = need.overflowing_sub(&have).0.overflowing_add(&room).0;
             let to = a1::call::Call { to: new.to_string(), data: Vec::new() };
             sent.push(("fee", w.chain_id, send(w, o, data, old, old_key, &to, &lack.to_dec())?));
@@ -1877,6 +1983,7 @@ pub fn in_office(data: &str, key: &str) -> String {
 }
 
 pub fn continue_on(i: &In<'_>, writer: &str) -> R<Done> {
+    eravon_vault::store::pen(i.data, writer, i.now)?;
     let me = in_office(i.data, i.old);
     let i = &In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: &me, now: i.now, let_expire: i.let_expire, coins: i.coins, sends: i.sends };
     on_home(i)?;
@@ -2087,6 +2194,7 @@ fn hand_on(i: &In<'_>, new: String, (phrase, left): Words, writer: &str, ways: W
                 landed |= took == Took::Landed;
             }
             unlanded |= took == Took::Unlanded;
+            stays_behind(&j, newk, &mut done);
             if let Some(f) = stop {
                 first.get_or_insert(f);
             }
@@ -2556,9 +2664,12 @@ fn register(w: &Wire, i: &In<'_>, list: &Checklist, (new, new_key): (&str, &[u8;
 }
 
 pub fn fresh(i: &In<'_>, writer: &str) -> R<Done> {
+    eravon_vault::store::pen(i.data, writer, i.now)?;
     let (new, phrase, left) = add_new(i, writer)?;
     eravon_vault::accounts::switch(i.data, i.seat, &new).map_err(|e| Fault::State(e.detail()))?;
-    Ok(Done { new, phrase: Some(phrase), left, ..Done::default() })
+    let mut done = Done { new: new.clone(), phrase: Some(phrase), left, ..Done::default() };
+    stays_behind(i, &new, &mut done);
+    Ok(done)
 }
 
 pub fn former_on_ask(data: &str, me: &str, chain: u64, nodes: Option<&[String]>) -> R<Vec<String>> {

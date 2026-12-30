@@ -184,9 +184,6 @@ fn vault_setup(sh: &mut Shell, a: &Act) -> Said {
     let amount = if token.is_empty() { String::new() } else { a.arg("amount")?.trim().to_string() };
     let chain = chain_asked(sh, a)?;
     let former = a.opt("former").unwrap_or_default().to_string();
-    if !former.is_empty() && amount != "0" {
-        return Err("E_ARG:former takes amount 0".to_string());
-    }
     let say = format!("{token} · {amount}");
     let mut dir = String::new();
     let mut why = None;
@@ -275,6 +272,34 @@ fn fund_own(sh: &mut Shell, a: &Act) -> Said {
     }
     sh.desk.tr.push(Step::WlFundOwn, eravon_payways::mark::FEATURE, on.to_string());
     Ok(head)
+}
+
+pub(crate) fn relist_first(sh: &mut Shell, title: crate::house::i18n::Key, act: Act) -> bool {
+    use eravon_cli::deskops::relist as rl;
+    let (data, me) = (sh.desk.data.clone(), sh.desk.addr.clone());
+    let on = |k: &str, yes: &str| act.opt(k) == Some(yes);
+    let moved = match act.step {
+        Step::WlFundOwn => {
+            let to = if on("on", "true") { me.clone() } else { eravon_payways::ways::read(&data, &me).map(|w| w.kept).unwrap_or_default() };
+            rl::moved_if(&data, &me, Some(&to), None)
+        }
+        Step::SetPayout if act.opt("own").is_some() => rl::moved_if(&data, &me, None, Some(&eravon_vault::payout::effective_if(&data, &me, on("own", "on")).unwrap_or_default())),
+        _ => Vec::new(),
+    };
+    if moved.is_empty() {
+        return false;
+    }
+    let ask = moved.clone();
+    let went = sh.spawn_wallet_at(Site::Sheet(crate::house::wallet::RELIST_AHEAD), crate::house::flow::Ask::Asked, move |s, data, me, mut w, _t| {
+        let (key, live) = (crate::house::orders::Key::of(s, me), || true);
+        let gas = rl::gas_ahead(data, me, &ask, &crate::house::seller::relist::HouseChains { data, addr: me, key: &key, live: &live });
+        w.relist_gas = Some((ask, gas));
+        w
+    });
+    if went {
+        sh.desk.relist_ahead = Some(crate::house::wallet::RelistAhead { title, act, moved });
+    }
+    true
 }
 
 fn former_move(sh: &mut Shell, a: &Act) -> Said {

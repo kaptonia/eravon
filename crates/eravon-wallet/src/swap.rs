@@ -172,6 +172,7 @@ pub struct Quote {
     pub allowance: U256,
     pub private: Option<Private>,
     pub fee_need: Result<U256, (String, String)>,
+    pub gas_source: &'static str,
     pub agreement: &'static str,
 }
 
@@ -210,6 +211,7 @@ impl Quote {
             ("feeTier", Out::N(u64::from(self.fee))),
             ("from", s(coin_key(self.pay.as_deref()))),
             ("gasEstimate", Out::N(self.gas)),
+            ("gasSource", s(self.gas_source.to_string())),
             ("impactBps", self.impact_bps.map_or(Out::Null, |b| Out::N(u64::from(b)))),
             ("legs", Out::N(self.legs() as u64)),
             ("minOut", s(self.min_out(bps).to_dec())),
@@ -348,7 +350,7 @@ pub fn quote(w: &Wire, me: &str, pay: Option<&str>, get: Option<&str>, amount: &
             _ => format!("链 {chain} 没有预置的兑换合约"),
         }));
     }
-    let base = Quote { chain, route: r, pay: pay.map(str::to_ascii_lowercase), get: get.map(str::to_ascii_lowercase), amount: *amount, fee: 0, out: *amount, gas: 0, impact_bps: None, way: Way::None, spender: String::new(), allowance: U256::ZERO, private: None, fee_need: Err((String::new(), String::new())), agreement: "agreed" };
+    let base = Quote { chain, route: r, pay: pay.map(str::to_ascii_lowercase), get: get.map(str::to_ascii_lowercase), amount: *amount, fee: 0, out: *amount, gas: 0, impact_bps: None, way: Way::None, spender: String::new(), allowance: U256::ZERO, private: None, fee_need: Err((String::new(), String::new())), gas_source: eravon_cli::send::GAS_ESTIMATE, agreement: "agreed" };
     if r != Route::Pool {
         let weth = pool_token(chain, None)?;
         let call = match r {
@@ -377,9 +379,14 @@ pub fn quote(w: &Wire, me: &str, pay: Option<&str>, get: Option<&str>, amount: &
     let q = Quote { fee: best.fee, out: best.out, gas: best.gas, impact_bps: impact, way, spender: router, allowance, private: private_of(w), agreement, ..base };
     let (call, value) = swap_call(w, me, &q, &min_out(&q.out, k7::SLIPPAGE_DEFAULT_BPS), u64::MAX >> 1, None)?;
     let legs = q.legs() as u64;
+    if q.way == Way::None
+        && let Ok(need) = fee_of(w, me, &call, &value, None)
+    {
+        return Ok(Quote { fee_need: Ok(need), ..q });
+    }
     let gas = swap_cap(q.gas, q.get.is_none()).saturating_add(legs.saturating_sub(1).saturating_mul(k7::SWAP_APPROVE_GAS));
     let fee_need = fee_of(w, me, &call, &value, Some(gas));
-    Ok(Quote { fee_need, ..q })
+    Ok(Quote { fee_need, gas_source: eravon_cli::send::GAS_FALLBACK, ..q })
 }
 
 
@@ -585,13 +592,15 @@ pub fn swap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
         let p = eravon_cli::send::plan(w, me, &legs, &base)?;
         p.afford(w.chain_id)?;
         (0..calls.len()).map(|i| p.leg(i)).collect()
-    } else if resumed && !matches!(q.way, Way::None) {
-        vec![Opts { gas_limit: Some(swap_cap(q.gas, q.get.is_none())), ..base.clone() }]
     } else {
         vec![base.clone()]
     };
     let mut txs: Vec<Out> = Vec::new();
     let mut last = String::new();
+    let mut after: Option<u64> = resume.as_ref().and_then(|f| crate::flows::step(f, crate::flows::STEP_APPROVE)).filter(|x| !x.tx.is_empty()).and_then(|x| eravon_chain::sending::receipt(&w.t, &w.table, &x.tx).ok().flatten()).map(|r| {
+        eravon_cli::send::landed(w, r.block);
+        r.block
+    });
     for (i, (name, c)) in calls.iter().enumerate() {
         let step = *name;
         let o = Opts { via: if step == crate::flows::STEP_SWAP { via.clone() } else { Via::Table }, ..opts.get(i).cloned().unwrap_or_default() };
@@ -600,7 +609,7 @@ pub fn swap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
         let amount_tag = if step == crate::flows::STEP_RESET { "0".to_string() } else { amount.to_dec() };
         let tag = Tag::moving(kind, "", &token, &amount_tag);
         let note = |tx: &str| crate::flows::change(k.data, me, &id, |x| crate::flows::step_sent(x, step, tx)).map_err(|why| Cf::Io(format!("兑换的记录没记下这一笔:{why}")));
-        let d = match post(k, w, me, &key, &o, c, &v, &tag, &note) {
+        let d = match crate::cross::next_leg(w, me, c, &v, o, after.filter(|_| base.gas_limit.is_none())).and_then(|o| post(k, w, me, &key, &o, c, &v, &tag, &note)) {
             Ok(d) => d,
             Err(err) => {
                 let unsent = crate::flows::read(k.data, me).ok().and_then(|l| l.into_iter().find(|x| x.id == id)).is_some_and(|x| x.steps.iter().all(|s| s.tx.is_empty()));
@@ -629,8 +638,9 @@ pub fn swap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
                 if let Err(e) = &d.receipt {
                     return Err(e.clone());
                 }
-                if matches!(d.receipt, Ok(Some(_))) {
+                if let Ok(Some(r)) = &d.receipt {
                     let _ = crate::flows::change(k.data, me, &id, |x| crate::flows::step_landed(x, step, true));
+                    after = Some(r.block);
                 }
             }
         }
@@ -781,6 +791,7 @@ pub fn revoke_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me
     }
     eravon_vault::session::need_open(s).map_err(eravon_cli::home::down)?;
     eravon_store::mirror::need_writable(k.data)?;
+    eravon_vault::store::pen(k.data, k.writer, eravon_chain::clock::now(&w.t, &w.table)?.0.timestamp)?;
     if !still() {
         return Err(eravon_cli::former::p7(eravon_cli::former::STALE, "状态已变化,操作未执行"));
     }
@@ -824,7 +835,7 @@ pub fn all_of(w: &Wire, me: &str, pay: Option<&str>, get: Option<&str>, held: &U
             (call, gas)
         }
     };
-    Ok(eravon_cli::former::eth_room(w, &call, gas, &have, None)?.all(0))
+    Ok(eravon_cli::former::eth_room(w, &call, gas, &have, None)?.all())
 }
 
 pub fn lift(f: Cf) -> Fault {
@@ -909,6 +920,6 @@ mod tests {
     fn the_capped_leg_never_falls_under_the_floor_nor_over_the_block() {
         assert_eq!(swap_cap(0, false), k7::SWAP_GAS_FLOOR);
         assert!(swap_cap(200_000, true) > swap_cap(200_000, false));
-        assert_eq!(swap_cap(u64::MAX, false), eravon_chain::send::GAS_LIMIT);
+        assert_eq!(swap_cap(u64::MAX, false), u64::MAX);
     }
 }

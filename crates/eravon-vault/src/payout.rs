@@ -96,19 +96,27 @@ pub fn own(data: &str, who: &str) -> R<bool> {
     Ok(own_of(&identity_or_blank(data, who)?, who))
 }
 
+pub fn effective_if(data: &str, who: &str, own: bool) -> R<String> {
+    let mut t = identity_or_blank(data, who)?;
+    turn(&mut t, who, own);
+    Ok(effective_of(&t, who))
+}
+
+fn turn(t: &mut eravon_store::settings::Identity, who: &str, on: bool) {
+    t.extra.retain(|(n, _)| n != OWN);
+    t.extra.push((OWN.to_string(), eravon_literals::json::In::Bool(on)));
+    if !on && ours(t, who, &t.payout) {
+        t.payout = String::new();
+    }
+}
+
 pub fn effective(data: &str, who: &str) -> R<String> {
     Ok(effective_of(&identity_or_blank(data, who)?, who))
 }
 
 pub fn set_own(data: &str, who: &str, on: bool) -> R<String> {
-    crate::store::change_identity(data, who, |t| {
-        t.extra.retain(|(n, _)| n != OWN);
-        t.extra.push((OWN.to_string(), eravon_literals::json::In::Bool(on)));
-        if !on && ours(t, who, &t.payout) {
-            t.payout = String::new();
-        }
-    })
-    .map_err(Fault::from)?;
+    crate::store::change_identity(data, who, |t| turn(t, who, on))
+        .map_err(Fault::from)?;
     effective(data, who)
 }
 
@@ -176,7 +184,7 @@ mod tests {
     #[test]
     fn a_payout_that_is_the_sellers_own_key_follows_a_key_change() {
         let k = |n: &str| format!("0x{n:0>40}");
-        let (one, two, three, other) = (k("a1"), k("b2"), k("c3"), k("d4"));
+        let (one, two, three, other) = (k("a1"), k("bb"), k("c3"), k("d4"));
         let after = |mut old: eravon_store::settings::Identity, from: &str| {
             let mut next = eravon_store::settings::Identity::default();
             next.take_over(from, &old);

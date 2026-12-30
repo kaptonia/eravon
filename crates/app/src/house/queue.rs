@@ -93,6 +93,9 @@ pub fn direct_resend(data: &str, me: &str, key: &[u8; 32], d: &Direct) -> crate:
         Ok((w, _)) => w,
         Err(s) => return s,
     };
+    if let Err((name, why)) = crate::house::orders::pen(data) {
+        return crate::house::seller::Said::bad(&name, why);
+    }
     let sole = d.chain.is_some() || crate::house::sync::chains_of(data, me, crate::house::sync::ALL).len() < 2;
     said_of(eravon_cli::deskops::direct::resend(data, me, &w, d, key, sole))
 }

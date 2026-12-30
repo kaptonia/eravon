@@ -248,8 +248,7 @@ impl BHome {
             }
         }
         h.activity = Some(activity(&sw, data, &bo.owners, &rows));
-        let offered: Vec<(String, Result<Vec<(String, u64)>, Said>)> = rows.as_ref().map(|v| v.iter().filter(|r| r.row.status.as_ref().is_ok_and(|s| s.word == Word::Disputed)).map(|r| (r.row.instance.to_ascii_lowercase(), posted(&wire, r))).collect()).unwrap_or_default();
-        let ns = rows.as_ref().map_err(Clone::clone).and_then(|v| now.clone().and_then(|t| gather(&wire, (data, me), v, t, &offered)));
+        let ns = rows.as_ref().map_err(Clone::clone).and_then(|v| now.clone().and_then(|t| gather(&wire, (data, me), v, t)));
         let others = if eravon_vault::store::others_on(data) { others_pending(s, data, me, chain, &wire, now.as_ref().ok().copied()) } else { Others::default() };
         h.others = others.pending;
         let ns = ns.map(|v| crate::house::refresh::with_unread(v, chain));
@@ -262,7 +261,7 @@ impl BHome {
         if let Ok(v) = &rows {
             let all: Vec<table::Row> = v.iter().map(|r| r.row.clone()).collect();
             let live: Vec<&BRow> = v.iter().filter(|r| !table::done_in(&all, &r.row)).collect();
-            h.watched = v.iter().map(|r| watched_of(r, offered.iter().find(|(i, _)| i.eq_ignore_ascii_case(&r.row.instance)).and_then(|(_, o)| o.as_ref().ok()), live.iter().any(|l| l.row.instance == r.row.instance))).map(|x| match &others.me_name { Some(n) => named_watch(x, n), None => x }).chain(others.watched).collect();
+            h.watched = v.iter().map(|r| watched_of(r, live.iter().any(|l| l.row.instance == r.row.instance))).map(|x| match &others.me_name { Some(n) => named_watch(x, n), None => x }).chain(others.watched).collect();
             let (nodes, facts) = eravon_vault::store::reach(data, me, chain).unwrap_or_else(|_| (Vec::new(), eravon_literals::constants::Facts::known(chain)));
             let indexes = eravon_vault::store::indexes(data, me);
             let on = |l: &[(u64, String)]| l.iter().filter(|(c, _)| *c == chain).map(|(_, u)| u.clone()).collect::<Vec<String>>();
@@ -447,12 +446,7 @@ fn sent_of(txs: &[eravon_wallet::tx::Tx], rows: &[BRow]) -> Vec<(String, String)
     txs.iter().filter_map(|t| rows.iter().find(|r| r.row.instance.eq_ignore_ascii_case(&t.order)).map(|r| (r.row.instance.to_ascii_lowercase(), t.hash.clone()))).collect()
 }
 
-fn posted(w: &eravon_cli::shared::Wire, r: &BRow) -> Result<Vec<(String, u64)>, Said> {
-    let posted = eravon_after::act::offers(w, &r.case()).map_err(|f| Said::bad(&f.token, f.detail))?;
-    Ok(posted.into_iter().map(|(tx, st, _)| (tx, st.expiry)).collect())
-}
-
-fn watched_of(r: &BRow, offers: Option<&Vec<(String, u64)>>, live: bool) -> crate::house::lookout::Seen {
+fn watched_of(r: &BRow, live: bool) -> crate::house::lookout::Seen {
     use crate::house::lookout::{tail_cut, Entry, Now, Seen};
     let v = r.row.chain.as_ref();
     let name = if product_of(r).is_empty() { crate::house::i18n::t(crate::house::i18n::Key::PlGoodsPrivate) } else { product_of(r).to_string() };
@@ -467,7 +461,7 @@ fn watched_of(r: &BRow, offers: Option<&Vec<(String, u64)>>, live: bool) -> crat
         acts: acts_on(),
         ..Entry::default()
     };
-    let now = Now { logs: v.map(|v| v.events.clone()).unwrap_or_default(), phase: v.map(|v| v.phase), seat: v.filter(|v| v.seats > 0).map(|v| (v.seats, v.accepted)), offers: offers.cloned().unwrap_or_default() };
+    let now = Now { logs: v.map(|v| v.events.clone()).unwrap_or_default(), phase: v.map(|v| v.phase), seat: v.filter(|v| v.seats > 0).map(|v| (v.seats, v.accepted)), offers: r.offers.posted.clone() };
     Seen { entry, now, live }
 }
 
@@ -503,8 +497,8 @@ fn others_pending(s: &eravon_vault::session::Session, data: &str, me: &str, chai
         let rows: Vec<BRow> = rows.into_iter().filter(|r| r.row.chain_id == chain).collect();
         let name = identity_name(i);
         let all: Vec<table::Row> = rows.iter().map(|r| r.row.clone()).collect();
-        out.watched.extend(rows.iter().map(|r| named_watch(watched_of(r, None, !table::done_in(&all, &r.row)), &name)));
-        let Some(Ok(ns)) = now.map(|t| gather(w, (data, &i.address), &rows, t, &[])) else { continue };
+        out.watched.extend(rows.iter().map(|r| named_watch(watched_of(r, !table::done_in(&all, &r.row)), &name)));
+        let Some(Ok(ns)) = now.map(|t| gather(w, (data, &i.address), &rows, t)) else { continue };
         let marks = notes::marks(data, &eravon_vault::keyset::root_of(s, &i.address)).unwrap_or_default();
         let n = notes::badge(&ns, &marks);
         if n > 0 {
@@ -537,19 +531,17 @@ fn overdue_note(w: Word, name: &str, r: &BRow) -> Note {
     Note { ring_at: None, ..notes::note_on(r.row.chain_id, Kind::Overdue, name, &r.row.instance, crate::fill!(key; name.to_string()), r.row.deadline) }
 }
 
-fn gather(w: &eravon_cli::shared::Wire, (data, me): (&str, &str), rows: &[BRow], now: u64, offered: &[(String, Result<Vec<(String, u64)>, Said>)]) -> Result<Vec<Note>, Said> {
+fn gather(w: &eravon_cli::shared::Wire, (data, me): (&str, &str), rows: &[BRow], now: u64) -> Result<Vec<Note>, Said> {
     let mut out = Vec::new();
     let a1s = |e: eravon_standard::fault::Fault| Said::bad(&e.name(), e.detail());
     for r in rows {
         let name = name_of(r);
         let day = eravon_orders::when::day;
         out.extend(ship_note(&name, r, crate::house::post::ship::stand(data, me, r)));
+        out.extend(offer_notes(&name, r));
         match r.row.status.as_ref().ok().map(|s| s.word) {
             Some(Word::AwaitConfirm) => confirm(&mut out, &name, r),
-            Some(Word::Disputed) => {
-                out.push(notes::note(Kind::Disputed, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteDisputed; name, day(r.row.deadline).to_string()), r.row.deadline).waiting());
-                out.extend(row_notes(&name, &r.row.instance, offer_until(offered, r, now).map(|o| o.map(|o| notes::note(Kind::Offer, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteOffer; name, day(o).to_string()), o)).into_iter().collect())));
-            }
+            Some(Word::Disputed) => out.push(notes::note(Kind::Disputed, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteDisputed; name, day(r.row.deadline).to_string()), r.row.deadline).waiting()),
             Some(Word::AwaitRedraw) => out.push(notes::note(Kind::Redraw, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteRedraw; name, day(r.row.deadline).to_string()), r.row.deadline).waiting()),
             Some(w) if lapsed(w) => out.push(overdue_note(w, &name, r)),
             Some(Word::AwaitDeploy | Word::AwaitPay) => out.extend(row_notes(&name, &r.row.instance, (|| {
@@ -611,13 +603,10 @@ fn row_notes(name: &str, instance: &str, r: Result<Vec<Note>, Said>) -> Vec<Note
     }
 }
 
-fn offer_until(offered: &[(String, Result<Vec<(String, u64)>, Said>)], r: &BRow, now: u64) -> Result<Option<u64>, Said> {
-    let posted = offered.iter().find(|(i, _)| i.eq_ignore_ascii_case(&r.row.instance)).map(|(_, p)| p.clone()).unwrap_or_else(|| Ok(Vec::new()))?;
-    Ok(open_offer(posted.iter().map(|(_, e)| *e), now))
-}
-
-fn open_offer(expiries: impl Iterator<Item = u64>, now: u64) -> Option<u64> {
-    expiries.filter(|x| *x > now).max()
+fn offer_notes(name: &str, r: &BRow) -> Vec<Note> {
+    let until = r.offers.until.map(|u| notes::note(Kind::Offer, name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteOffer; name, eravon_orders::when::day(u).to_string()), u));
+    let disputed = r.row.status.as_ref().is_ok_and(|s| s.word == Word::Disputed);
+    until.into_iter().chain(r.offers.unread.as_ref().filter(|_| disputed).map(|e| notes::unread(0, name, &r.row.instance, &e.name, &e.detail, crate::house::i18n::filln))).collect()
 }
 
 #[cfg(test)]
@@ -662,9 +651,15 @@ mod tests {
 
     #[test]
     fn an_offer_on_the_board_still_open_is_a_note_and_a_lapsed_one_is_not() {
-        assert_eq!(open_offer([5, 30, 20].into_iter(), 10), Some(30), "victim: a buyer in a dispute who never saw the seller's offer and lets it lapse");
-        assert_eq!(open_offer([5, 10].into_iter(), 10), None, "an offer past its expiry asks nothing");
-        assert_eq!(open_offer(std::iter::empty(), 10), None);
+        let with = |word: Word, ends: &[u64]| {
+            let mut r = crate::house::shown::bo::tests::row(word, 1);
+            r.offers = eravon_cli::deskops::buyerpage::Offers::read(ends.iter().map(|e| (format!("0x{e}"), *e)).collect(), 10);
+            offer_notes("钢笔", &r).into_iter().map(|n| (n.kind == Kind::Offer, n.deadline)).collect::<Vec<_>>()
+        };
+        for word in [Word::AwaitConfirm, Word::ConfirmPassed, Word::Disputed] {
+            assert_eq!(with(word, &[5, 30, 20]), vec![(true, 30)], "victim: a buyer who agreed on a part of the money and is never told the seller's offer came: {word:?}");
+            assert!(with(word, &[5, 10]).is_empty() && with(word, &[]).is_empty(), "an offer past its expiry asks nothing");
+        }
     }
 
     #[test]

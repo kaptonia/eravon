@@ -410,6 +410,10 @@ pub(super) fn watch(c: &Ctx, f: &Flags) -> R<Out> {
         shared::open_by_flag(f)?,
         a1::order::NO_PREV,
     )?;
+    let w = match (f.opt("--logic"), k2::doc::terms(&terms).map_err(Fault::from)?.logic) {
+        (None, logic) => w.listed(&logic),
+        _ => w,
+    };
     let (case_id, instance, _) = shared::derive_rows(&o, w.chain_id, &w.logic)?;
     let got = a1::chain::erc20_balance(&w.t, &w.table, &o.offer.token, &instance)?;
     let want = o.offer.amount.to_dec();
@@ -524,6 +528,11 @@ pub(crate) fn two_calls(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str, first: 
 }
 
 pub fn expire_calls(w: &shared::Wire, o: &a1::order::Order, logic: &str, now: u64) -> R<(k2::derive::Order, Option<a1::call::Call>, a1::call::Call)> {
+    let d = o.derive(w.chain_id, logic)?;
+    let (code, _) = eravon_chain::read::code(&w.t, &w.table, &d.instance, eravon_chain::seam::TAG_LATEST)?;
+    if !code.is_empty() {
+        never_opened(w, logic, &d.instance, &d.salt, |phase| format!("{} 开过案(阶段 {phase}):过期退回只用在没开过案的单。开过案、期满要收款或推进的,用 seller-advance(买家用 buyer-advance)", d.instance))?;
+    }
     let until = o.offer.expiry.min(o.open_by);
     let revoked = a1::chain::revoked(&w.t, &w.table, logic, &o.offer.seller_key, &o.offer.terms_hash)?.value;
     if !revoked && a1::precheck::in_window(until, now).is_ok() {
@@ -532,11 +541,15 @@ pub fn expire_calls(w: &shared::Wire, o: &a1::order::Order, logic: &str, now: u6
             why: format!("这一单到 {until} 前还能开案(min(expiry, openBy)),也没下架;现在是 {now}"),
         });
     }
-    let d = o.derive(w.chain_id, logic)?;
-    let (code, _) = eravon_chain::read::code(&w.t, &w.table, &d.instance, eravon_chain::seam::TAG_LATEST)?;
     let deploy_call = if code.is_empty() { Some(a1::call::deploy_instance(&d.salt, logic)?) } else { None };
     let init_call = a1::call::expire_init_at(o, &d.instance, logic)?;
     Ok((d, deploy_call, init_call))
+}
+
+fn never_opened(w: &shared::Wire, logic: &str, instance: &str, salt: &[u8; 32], said: impl FnOnce(u64) -> String) -> R<()> {
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic, registries: &w.registries };
+    let (phase, _) = eravon_watch::poll::phase(&sw, instance, a1::chain::CaseOf::Id(salt)).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?;
+    if phase == 0 { Ok(()) } else { Err(Fault::Down { layer: "S4", token: E_OPEN_OPENED.into(), why: said(phase) }) }
 }
 
 pub fn expire(c: &Ctx, f: &Flags) -> R<Out> {
@@ -551,14 +564,23 @@ pub fn expire(c: &Ctx, f: &Flags) -> R<Out> {
         ("instance", Out::S(d.instance.clone())),
         ("openBy", Out::N(h.o.open_by)),
     ];
+    end_pen(c, f)?;
     rows.extend(two_calls(c, f, &w, &who, deploy_call.as_ref(), &init_call, None)?);
     rows.extend(kept_end(c, f, &h, crate::deskops::buyerpage::taken_as(&h.o, c.now).end()));
     rows.extend(w.rows());
     Ok(ok(rows))
 }
 
+fn ends(c: &Ctx, f: &Flags) -> Option<String> {
+    f.opt("--id").filter(|_| c.seat == Seat::Buyer)
+}
+
+pub fn end_pen(c: &Ctx, f: &Flags) -> R<()> {
+    if crate::send::asked(f) && ends(c, f).is_some() { c.pen() } else { Ok(()) }
+}
+
 pub fn kept_end(c: &Ctx, f: &Flags, h: &Held, state: eravon_watch::order::State) -> Vec<(&'static str, Out)> {
-    let Some(id) = f.opt("--id").filter(|_| c.seat == Seat::Buyer) else { return Vec::new() };
+    let Some(id) = ends(c, f) else { return Vec::new() };
     match eravon_orders::table::keep_ended(&c.data, &c.writer, &h.owner, &id, state, c.now) {
         Ok(()) => Vec::new(),
         Err(e) => vec![("notKept", Out::S(format!("{}:{}", e.name(), e.detail())))],
@@ -590,10 +612,7 @@ pub fn open_calls(i: &OpenIn<'_>) -> R<Opened> {
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let (code, _) = eravon_chain::read::code(&w.t, &w.table, &d.instance, eravon_chain::seam::TAG_LATEST)?;
     if !code.is_empty() {
-        let (phase, _) = eravon_watch::poll::phase(&sw, &d.instance, a1::chain::CaseOf::Id(&d.salt)).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?;
-        if phase != 0 {
-            return Err(Fault::Down { layer: "S4", token: E_OPEN_OPENED.into(), why: format!("{} 的案已开(阶段 {phase}),不必再开", d.instance) });
-        }
+        never_opened(w, &w.logic, &d.instance, &d.salt, |phase| format!("{} 的案已开(阶段 {phase}),不必再开", d.instance))?;
     }
     let (sig_seller, sig_buyer) = eravon_watch::act::opening_slots(&sw, i.o, i.sig_seller, i.sig_buyer)?;
     let (sig_seller, sig_buyer) = (sig_seller.as_slice(), sig_buyer.as_slice());
@@ -645,6 +664,9 @@ fn one_send(c: &Ctx, f: &Flags, w: &crate::shared::Wire, who: &str, call: &a1::c
         At::Lost(b) => crate::send::deliver_lost(c, f, w, who, call, &crate::send::pending_of(b), land),
         At::New => crate::send::deliver_with(c, f, w, who, call, "0", land),
     };
+    if let Err(e) = c.pen() {
+        return (None, Err(e));
+    }
     let mut landed = None;
     let got = match land {
         Some(l) => {

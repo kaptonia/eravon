@@ -2,6 +2,187 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.7
+
+In this version: the ERAVON standard contract has a new version, on which every order from now on opens, and orders in progress are finished as before; the buyer and the seller can settle without a dispute first; a buyer can keep the shipping addresses in use and send one to the seller, and what is said in a conversation can be hidden from the judge; delivering, refunding, cancelling and the other steps can pay their fees in USDC without ETH; when a transfer of all your ETH does not go on chain, transferring again raises the price and replaces it; every preset chain has four nodes.
+
+**Both the buyer and the seller need this version**: 0.1.6 and earlier do not know the new contract; a payment link on it opens with **The logic contract is not the standard contract** and cannot be paid.
+
+**Sellers approve the deposit again after updating**: on the wallet page, approve it for the new contract, and register the deposit vault again when it is an external address. Until then new orders cannot be opened.
+
+**Please check your delivery notes**: if you delivered an order from the command line while the desktop was open, without going through the desktop, the note of that order may not have been kept. Open those orders and look; where the note is missing, write it down again and keep it. From this version on, what cannot be kept is not sent.
+
+This version has every change up to preview 0.1.6.1 and the fixes made after it.
+
+### The standard contract is updated
+
+The ERAVON standard contract has a new version; every new order from now on opens on the new contract.
+
+- **Orders in progress are not affected**: orders placed before the update stay in the orders table and on the phone, marked **Older contract**, and are paid, opened, delivered, confirmed, cancelled, refunded, drawn, disputed and paid out on the contract they were made on; nothing needs to be moved. An order paid only in part takes no further payment and what was paid can be taken back; an installment whose previous one is paid in full or open can still be paid. A key change registers the orders on the older contract too.
+- **What the seller does**: approve the deposit for the new contract, and register the deposit vault again when it is an external address; the wallet page reminds of it. Once the judge has declared a quote under the new contract, products on sale are listed in **Update products** with the reason **The standard contract was updated**, and those with automatic updates are updated by themselves.
+- **The allowance left on the older contract** is listed on the wallet page. When an order there still waits to open and the allowance is short, **Adjust allowance** raises it; once its orders are finished, **Revoke approval** takes it back.
+- **Old payment links**: a link on the older contract takes no new order. Once the seller has updated the product, the old link opens the new version; until then it says why, and the buyer asks the seller for a new link. For installments under way, the old links of the later ones stay up until the series is done.
+- **Candidates**: a judge with no quote declared under the new contract says **This judge has not declared a quote under the new standard contract yet**, and a guild that has not engaged there shows **Not engaged** and is no longer choosable.
+- **Consents and revocations registered by call** stay on the original contract; register them again on the new contract for new orders.
+- **Show older versions**: this switch in Settings › Network has a new name and covers only the cases on the earliest test contract on Sepolia; it does not appear in a home without such cases.
+- An installment that does not follow on from the previous one of its series says so on the order.
+
+### Settling without a dispute first
+
+- **The seller**: while the case is open and not closed yet, **Settle** is among the **Actions** of the order's overview; give the buyer's share and how long the offer runs, and send it. In a dispute it is on the dispute tab as before.
+- **The buyer**: the home page and the order list say **Settlement offer received**, and the order has **Accept settlement**, on the desktop and on Android. It first says how much you receive, how much the seller keeps, and that accepting cannot be undone; in a dispute it also says that the dispute ends at once and the litigation fee you put up is returned. An offer past its time cannot be accepted.
+- **Offers sent can be looked up**: **Settle proposal** shows the share, when the offer was sent and how long it runs, for offers sent from another computer too. An offer cannot be taken back and only lapses with time; if you send another, the buyer can accept either one until it expires.
+
+### Shipping addresses, and messages hidden from the judge
+
+- **Shipping addresses**: the address book has a **Shipping addresses** tab (buyer seat, desktop and Android) for the addresses you use; the fields follow the country or region chosen. They are encrypted and kept only on this machine. Send one to the seller from the order's overview or from the conversation: the seller sees it whole and can copy each line; the judge sees only that address information was sent. Send again and the new one stands.
+- **Send shipping address automatically** (off by default): once on, for an order whose payment link says the goods ship, the default address goes to the seller when the judge accepts, once per order; the payment sheet says which one will go.
+- **Hide from the judge**: text and files in the conversation can be for the buyer and the seller only; the judge gets what kind of thing was sent and a fingerprint. In a dispute either party can submit it as evidence, and the judge checks by the fingerprint that nothing was changed. A file the seller sends while delivery is due is hidden by default; what automatic delivery sends is no longer shown to the judge, and arrives with the delivery files if there is a dispute.
+- **Submitted evidence is kept encrypted**: the copy kept in the data folder of evidence submitted from a conversation is now encrypted. Folders kept before the update are left as they are.
+- **Checked before it is submitted**: when the judge could not verify a record of messages, for example because the sender's message key is not found in public, the reason is shown at once; nothing is submitted and no gas is spent.
+- **Messages not fetched before a key change** still arrive after it.
+- **The content is in Messages**: the buyer's **Delivery** tab says so only once what the seller sent has arrived.
+- **For websites**: the call form can carry `&ship=1` or `&ship=0`, saying whether the goods ship; see section 5.13 of the user manual.
+- **With older versions**: 0.1.6 and earlier do not know `&ship=`; the link opens as usual and only whether the goods ship is not shown. The stand-in for a hidden message reads there as a piece of text (what kind of thing was sent, and its fingerprint); no message is lost and no error is shown.
+- A backup with shipping addresses needs 0.1.6.1 or later to restore; 0.1.6 and earlier refuse it.
+
+### A whole order without ETH
+
+- **Every step can pay its fee in USDC**: on Ethereum or Base, when confirming receipt, asking for a refund, cancelling, changing keys, paying an old order, delivering, refunding, settling, funding the deposit and so on lack the ETH for the fee, **Not enough ETH for fees** opens with the USDC used and the least ETH you get; **Get ETH and continue** finishes the step by itself once the ETH arrives. On desktop and Android. Command-line verbs that send take `--gasless true`, and the answer lists each swap.
+- **Leaving midway**: when you go back or lock during the exchange, it says that the step was not sent and to do it again once the ETH arrives. Paying and publishing go on after you unlock, as before.
+- **Open on payment**: when the ETH will not cover the next automatic opening, the home page says so and leads to the swap; it never swaps by itself.
+- **No more false "not enough ETH" after a swap**: a node that lags no longer makes you press again.
+
+### Transfers and sending
+
+- **Transferring all your ETH**: on OP Mainnet and Base, when such a transfer does not go on chain, transferring **All** once more raises the price and replaces it instead of being refused every time; a little less goes out. Moving what is left on an old key to the current key after a key change works the same way. A transfer of everything sets aside twice the L1 data fee, and the little left over, usually far below a cent, stays where it is. Sending again from the transaction list still uses the original amount; moving all your ETH between chains, back to mainnet or into WETH does not replace itself yet.
+- **The gas limit is estimated on chain**: every transaction takes one and a half times the chain's estimate instead of a fixed number, and is no longer refused because the estimate is large. A later step of a swap or a move between chains is estimated once the step before is on chain; one the chain says would fail stops there, and no fee is spent on it.
+- **Nonces**: two nodes that agree are enough to pick the next one, and the others are no longer waited for; a transaction sent from this machine that only one node counts holds its nonce and is not replaced by the next one. Before a transaction is sent again this is checked first: with an earlier nonce empty nothing is sent, and the reason and the way out are shown (send any transaction from the same account on this chain first).
+- **"Failed", said by one node, does not count**: when only one node says a transaction was reverted and the others do not answer, it is no longer taken as failed; it reads **The transaction was sent; the result is unknown**. Check it first and do not send it again. Running the same command again, the next check of an order, pressing Pay again and automatic delivery all go by this and send nothing a second time. Two nodes saying so, or a chain with a single node, are as before.
+- **"Not there", said by one node, does not count either**: when the others do not answer, nothing is paid again, given up or taken off the record on that word. Records read from a log index node are not part of this; its answer still counts.
+  - *Swaps, moves between chains and the transaction list*: one that only one node says was reverted is no longer shown as failed. It stays **In transit**, and no new swap starts until it is settled.
+  - *Giving up a transaction on its way*: not while a node still holds it, or when only one node cannot find it; it is not said to have missed the chain either.
+  - *Paying again*: paying the same order kept on this machine again, or signing the same installment again, checks first that that order was not paid; when only one node says it was not, nothing is paid or signed. An order paid from an outside wallet, with no record on this machine, is not recognised: check it before paying again. The first payment of a new order is not affected.
+  - *Key changes, updating products and the deposit allowance*: when only one node says a seat was never used, its key is not changed yet; when only one node says an order was not paid, that product version is not taken down and the allowance given to the old contract is not taken back.
+  - *Settling for the whole amount*: when it cannot be read whether the order can be refunded, an offer giving the buyer 100% is no longer signed. It used to go out, and the seller paid the judge's fee on top.
+- **One node refuses and the others do not answer**: this is no longer called a refusal by the chain; the reason shown is that of the node that did not answer. The order is no longer marked **The checks before opening the case did not pass** for it and is checked again next time.
+- **Consenting to a new payout statement**: waiting for the result no longer goes through sending, so it cannot send a second transaction; the record is kept even if you lock right after sending.
+- **An automatic payment is made once**: a list of transfers under way that finishes reading after the payment is done no longer makes the same link pay again.
+
+### Key changes and identities
+
+- **When a key was not changed, it says where to go**: for a seat whose nodes did not all answer, the preview and the result both name the seat, the chain and where to add a node.
+- **What is still on the old key**: after a key change it says on which chain the old key still holds something and how much, and which chains could not be read. The same goes for a change that does not keep the identity.
+- **When only one seat changed**: the backup status goes back to **Not backed up**, and **Show recovery phrase** gives the words of that seat's current key. It used to go on saying backed up and could show the old words; if you have changed a key, check the words you wrote down.
+- **Deleting an identity** no longer deletes a key that another identity on this machine still uses. When the key of a seat does not come from the recovery phrase kept here, export its key file first; then the identity can be deleted.
+- **Identity menu**: for an identity whose key changed, the address at the top left is the one now in use.
+- **Opening the other seat for the first time**: **Keep current** keeps the networks you have; picking others no longer replaces the nodes set up for the seat you came from.
+- **Joining a Zikaron identity**: the role follows the seat you are on; there is nothing to choose.
+
+### Nodes and reading the chain
+
+- **Four nodes on every preset chain**: Ethereum mainnet, OP Mainnet, Base, Arbitrum and the three test networks each have four; the services added are 1RPC, PublicNode, dRPC and thirdweb. A chain whose nodes you never changed takes them by itself when opened; one you changed is left alone. **Settings › Network** lists them, and you can add and remove nodes there.
+- **What a log index gives is used as given**: public nodes are no longer asked a receipt for each record, so an order list or a board with many records reads faster. On a chain with a log index, whether a record is there and which block it is in go by the log index; its content still proves itself by hash and signature, and an order's state and amounts are still read from the contract.
+- **No more waiting on a broken node again and again**: a node that does not say its chain ID, because it is limited or out of quota, is asked for it only once in an action. A node that once says it lacks a method is asked again seconds later instead of being set aside for a day.
+- **A slow node is no longer refused by mistake**: when one node gives its answer before its chain ID, it is asked for the chain ID there and then.
+- **Checking a dossier**: a node that provides call traces but is on another chain is no longer asked, and no longer makes the dossier read as not matching.
+
+### Products
+
+- **A product that was not updated says why**: when an automatic update did not go through, the list says **Update failed** and the product page gives the reason with an **Update products** key; the old version stays on sale, and the mark goes once the update is done. The notice that came back every few minutes is gone.
+- **An older version can be taken down alone**: when changed terms went up as a new version and an older one is still on sale, the product page lists each with its price and expiry, and **Unlist** takes down only that one.
+- **Told before it changes**: when switching **Use the seller key as the deposit vault** or **Use the seller key as the payout address** makes products on sale sign and list again, it first says how many and about how much gas, and changes nothing until you agree.
+- **A short deposit says what is missing**: the bundle page, the publishing sheet, orders and home notices tell balance, allowance and registration apart and say how much is missing.
+- **A product taken down stays down**: automatic updates and the batch update no longer sign or list again a product taken down on chain, from another device too. One whose take-down reported an error reads **Not unlisted** and is left out of the batch.
+- **Units delivered automatically**: when a product changes from the same content for every order to one unit each, orders still waiting count among the units, so none is oversold.
+
+### Orders and conversations
+
+- **The seller confirms before a case opens**: **Open the case now** first says that the deposit is locked in the contract and that this cannot be undone; press again to send.
+- **Confirm refund** says the seller pays the judge's fee; it used to say, wrongly, that the fee came out of the buyer's share.
+- **Refund tiers say when they apply**: the pay page shows the seller's condition under each tier, on desktop and Android.
+- **While you stay on one order**, the other orders and the home page go on updating every minute.
+- **Paste receipt**: a receipt put in the box while the one before is still being handled is no longer lost.
+- **The conversation follows the order**: going from one order to another no longer carries over the conversation and the messages picked; pressing another order's notice opens that order.
+- **When no relay took your settings**, it says so and names each one and why; do the same again to send them once more.
+- **What is known of an order no longer goes back to an older reading**; the counts of active and finished orders match the list.
+- **Orders**: a delivery is one line in the home activity; when the other party has changed keys there is a **Current address** line; you can go back to the list while an order opens. An order link opened over an unsaved product asks about the draft first, then opens the order.
+- **Case messages**: a key no longer in office is refused on **Everyone**, and nothing is kept; a notice that receiving was closed or reopened can be sent again with **Resend** when it did not arrive. When the key was changed again on another device, sending a message says that the one here is no longer current.
+- **Statements**: the deposit is listed once, on the row of the opening, and the buyer's payment no longer includes it.
+- **Files you receive are marked as from outside**: files kept from case messages, and what the other party wrote in evidence and dossiers you export, carry the system's mark, so macOS or Windows checks them on opening as it does a download; on Linux they are not executable.
+
+### Window
+
+- The **Command line signature request** card stays until the work is done: once you agree it says it is under way, and then that it is done, or that it did not complete and why.
+- Before **With a credential** is turned off, it says how many program keys are voided with it.
+- **Locked again after the right passcode**: locking while a payment or a sync is still finishing and unlocking right away no longer locks the app again, and what was being saved is saved in full.
+- The small words of the side bar are one shade darker; the choices for how long a settlement offer runs are whole in every language; amounts of products have thousands separators.
+
+### Command line and AI apps
+
+- **Claude and other AI apps can use every tool**: 53 tools that read were refused before, because a parameter was listed twice. Each parameter says what it is and what it takes; without `now` this machine's clock is used; on connecting, the order in which to use the tools is given.
+- **Kept first, then sent**: while the desktop is open, a command that must keep something here and does not go through the desktop (delivering, submitting evidence, listing and unlisting, changing keys, opening and cancelling an order and the like) answers `E_STORE_LOCKED` at once and signs and sends nothing. Add `--desktop` to have the desktop do it, or quit the desktop first. What needs nothing kept, such as paying and confirming, is sent as before.
+- **Cut off right after paying**: `buyer-show` and `buyer-list` carry the text of the receipt, to hand to the seller again; an order that expired and was returned says how much was paid and whether it came back.
+- **A buyer looking up an order** is told that what was delivered is in the messages, whether the shipping address was sent, and which verb comes next.
+- **A seller looking up an order**: `seller-order-show`, `seller-order-list` and the quote of a settlement list the offers already sent that still wait for the buyer.
+- **Only the order you ask about is read**: asking for the messages of one order reads that one alone, and pasting a receipt no longer reads the whole order list again. Messages and evidence of other orders still to be sent go with `<seat>-message-inbox`, or while the desktop is open.
+- **New verbs**: `buyer-shipto-list`, `-show`, `-add`, `-edit`, `-remove`, `-auto` and `-send`. `message-send` and `message-send-file` take `--hidden`; `terms-export` takes `--logic`; `buyer-order-label` works without the desktop too.
+- **Nodes**: with the desktop closed, `--endpoint`, `--table`, `--roots` and `--proxy` now work for the verbs the desktop otherwise runs too (`wallet-balance` still takes neither of the first two; the nodes given are used for their one chain); with the desktop open its own nodes answer, and a flag it would not use is refused `E_ARGS` with the way out.
+- **Signing in to a site**: while a program key is on, `login-sign` is signed at once, without approval on the desktop; `address-prove` still asks a person.
+- **A first key in test mode**: `<seat>-vault-init --test-mode on` puts both seats on the test networks.
+
+### Answers and usage that changed
+
+Scripts that read these need a change:
+
+- **Reverted, said by one node only**: `E_V_UNCONFIRMED` (exit code 3); it was `E_V_REVERTED` (exit code 1). Giving up a transaction on its way answers `E_WATCH_NOT_VOID` or `E_CHAIN_UNREAD`; paying the same order again, `E_CHAIN_UNREAD`, `E_P3_SERIES_SAME` or `E_ORDER_ID_HELD`; a key change, `E_V_ROTATE_UNSURE` with the command that adds a node.
+- **One node refuses and the others do not answer**: `E_CHAIN_TRANSPORT` or `E_CHAIN_ENDPOINT` (exit code 4); it was `E_CHAIN_EXECUTION` (exit code 1). What that node said is in `detail`.
+- **Answers of a send**: `gasSource` is new (`estimate`, `given`, `record`, `fallback`). For a transfer of all your ETH, `amount` is what went; a price still too low to replace the earlier one answers `E_SEND_IN_THE_WAY` with the transaction in the way in `tx`, and running the same command again raises the price again. An empty earlier nonce answers `E_NONCE_GAP`.
+- **`buyer-order-sign`** signs only the version `buyer-open` last showed; when the seller has published another since, it answers `E_ORDER_REVISED` and signs nothing.
+- **`buyer-pay`**: its payments are kept in this machine's transaction list; when the budget address already holds enough for the order it does not pay again (`E_V_STATE`).
+- **`buyer-show`**: `detail.delivery` no longer has `files` and `note`; it answers `done`, `at`, `tx`, `inMessages` and `say`; `shipTo`, `receipt` and `payment` are new. Each row of `buyer-list` also has `shipTo`, `payment` and `offerUntil`.
+- **`buyer-open`**: `rungs` has a new member, `note`.
+- **`seller-receipt-paste`**: `sentFor` is new (`open` for the opening, `return` for a return to the buyer); the `--endpoint` or `--table` given is used on the chain of the receipt's product.
+- **`<seat>-expire`**: an order whose case was opened is refused `E_OPEN_OPENED` and gets no transaction; to collect or move on after a deadline use `<seat>-advance`.
+- **`seller-claim`**: `detail` tells apart a judge not drawn yet, one who has not accepted yet and one who did not accept in time. A delivery sent whose record could not be kept here answers `E_LOCAL_AFTER_SEND` with the whole manifest and the note in `unkept`; `<seat>-commit` does the same.
+- **A product not signed again**: `seller-product-refresh` and the like answer the real reason; `E_RELIST_NONE` only means that nothing needs an update. One whose take-down reported an error is updated only when named with `--id`.
+- **`seller-product-publish --bundle`** given a product's own cell as well, such as `--price` or `--max-count`, answers `E_ARGS` and says where to change it; before, it was taken and not used.
+- **`seller-product-save`, `seller-product-publish`**: `depositShort` has a new member, `lacks`.
+- **`seller-fund-check`**: `former` is new (the allowance and binding left on the older contract; `null` where it could not be read). `seller-fund-setup` with the older contract's `--logic`: `--amount 0` takes that allowance back and an amount sets it; while an order there still needs it, taking it back is refused `E_P7_FORMER_OWED`.
+- **`seller-order-list --tab`**: the installments of one sale count together and go to `done` once every one has ended.
+- **`seller-statement-export`**: the deposit is on the `init` row alone; a `fund` row holds only what the buyer paid.
+- **`<seat>-vault-rotate`**: `unswept` also lists the chains where the old key still holds something, and `unsweptWhy` gives the address and how much (`E_V_ROTATE_HELD`).
+- **`message-evidence`**: no longer answers `folder` nor each file's `file`; give `--out` for the files. A sender's message key not found in public answers `E_MSG_TRANSCRIPT_UNBOUND`.
+- **`message-lines`, `message-list`**: without the desktop the members are read each time; when they cannot be, `membersRead` is `false` and the list kept from last time is not given.
+- **`settings-messages`, and adding or removing a relay or a file server**: refused when none took it (`E_MSG_RELAY_DOWN` or `E_MSG_RELAY_REFUSED`); the setting is kept on this machine, and each one has `why`.
+- **`--gasless true`**: when the fee is short on a chain other than Ethereum and Base it answers `E_GL_CHAIN` and signs nothing.
+- **"With a credential" on and the desktop open**: transfers, swaps and the other wallet commands answer `E_CREDENTIAL_DESKTOP_HOLDS`, as the other commands do.
+- **Joining a Zikaron identity**: a `--role` that does not fit the verb is refused.
+- **`message-status --check true`** given `--proxy` and the like while the desktop is open is refused `E_ARGS`.
+- **A read of several chains that was not complete** also answers `downToken`; `seller-direct-check`, `seller-direct-resend` and `seller-direct-give-up` given an order's transaction name the order and the verb to use.
+- **`seller-watch --terms`** works out the budget address by the contract named in the terms.
+
+### Upgrading from 0.1.6
+
+- **Install over it; existing data is used as it is**, with no step by hand; from 0.1.6.1 too. Export a whole-machine backup in **Settings › Local data** first.
+- On opening old data: the standard contract kept in the settings for each chain changes from the old contract to the new one, and a contract you entered yourself stays as it is; a chain whose nodes you never changed takes the four factory nodes, and one you changed is left alone.
+- **Sellers**: approve the deposit for the new contract on the wallet page; until then new orders cannot be opened. Products on sale with automatic updates on list themselves again and spend gas once the judge has declared a quote under the new contract; to stop it, turn the switch off on the product edit page.
+- **Do not open the same data with an older version afterwards**: 0.1.6 does not know the records of shipping addresses and cannot handle orders on the new contract; 0.1.6.1 drops two new fields when it saves the settings of automatic delivery.
+- **Windows**: install this version's msi over the old one, choosing the same scope as before.
+- **Android**: install over the old one (version code 10701, above 0.1.6's 10601 and 0.1.6.1's 10602; it must be signed with the same key).
+
+### Not verified yet
+
+- **Mainnet**: nothing this version changes has been walked through on mainnet yet; try it with a small amount first. Whole orders on the new contract, settling without a dispute, shipping addresses and hidden messages, key changes, and finishing the orders 0.1.6 left behind have worked on public test networks, in builds made before this version was final.
+- **These were walked through only in a test environment on one machine**:
+  - **Replacing a transfer of all your ETH**: checked against simulated nodes; none was sent on OP Mainnet or Base.
+  - **Paying the fees of the other steps in USDC**: not checked against the live CoW Protocol service.
+  - **Adjusting the allowance on the older contract**, and the sentence the result now has when a key was not changed.
+- **Android**: shipping addresses, conversations and the payment sheet were looked at only on an emulator, not on a phone; the other screens changed here, such as accepting a settlement, have not been looked at. Scanning is checked only with a picture chosen from the album, not with the camera.
+- **The mark on files you receive**: not yet looked at by opening one on Windows or Linux.
+- **Consenting to a new payout statement** (`eravon://consent`), **back to mainnet**, **Nix** and **finding ZIKARON's folder by itself on Windows**: as in 0.1.6, not yet walked through in full.
+- **Upgrading from an older version**: data written by 0.1.6 was opened in homes on test networks; it was not tested with data in real use.
+
 ## 0.1.6.1
 
 Since 0.1.6.

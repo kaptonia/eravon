@@ -27,6 +27,7 @@ fn main() -> ExitCode {
     eravon_ui::trace::install(eravon_literals::trace::mark_code);
     app::cli_port::asks::install();
     eravon_cli::deskops::autodeliver::runs_by(app::house::post::auto::round);
+    eravon_cli::deskops::buyerpage::beside_by(app::house::post::beside);
     let console = app::house::platform::console();
     let Some(args) = argv() else {
         return misuse(&Misuse::not_text());

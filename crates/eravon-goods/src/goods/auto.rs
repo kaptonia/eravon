@@ -88,6 +88,8 @@ pub struct Settings {
     pub units: Vec<Unit>,
     pub before: u64,
     pub skip: Vec<String>,
+    pub gone: Vec<String>,
+    pub ask: Vec<String>,
 }
 
 impl Settings {
@@ -221,6 +223,10 @@ fn content_value(c: &Content, more: Vec<(&str, Value)>) -> Value {
     obj(m)
 }
 
+fn names_of(v: Option<&Value>, k: &str) -> Vec<String> {
+    v.and_then(|v| v.get(k)).and_then(Value::as_arr).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+}
+
 fn content_of(v: &Value) -> Content {
     Content { text: text(v, "text"), files: files_of(v) }
 }
@@ -242,7 +248,9 @@ fn settings_of(r: &Record, content: Option<Vec<u8>>, units: Option<Vec<u8>>) -> 
         content: content.as_ref().map(content_of).unwrap_or_default(),
         units: units.as_ref().and_then(|v| v.get("units")).and_then(Value::as_arr).map(|a| a.iter().map(|u| Unit { what: content_of(u), order: text(u, "order"), at: int(u, "at") }).collect()).unwrap_or_default(),
         before: r.field(field::BEFORE).and_then(|n| n.parse().ok()).unwrap_or(0),
-        skip: content.as_ref().and_then(|v| v.get("skip")).and_then(Value::as_arr).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
+        skip: names_of(content.as_ref(), "skip"),
+        gone: names_of(content.as_ref(), "gone"),
+        ask: names_of(content.as_ref(), "ask"),
     })
 }
 
@@ -308,11 +316,12 @@ pub fn change<E: From<Fault>>(data: &str, writer: &str, me: &str, now: u64, grou
 fn save(data: &str, writer: &str, me: &str, now: u64, x: &Settings) -> Result<(), Fault> {
     let id = id_of(SET, &x.group);
     let owner = owned(data, me, &id)?.map_or_else(|| me.to_string(), |(o, _)| o);
-    let skip = Value::Arr(x.skip.iter().map(|s| Value::Str(s.clone())).collect());
+    let names = |a: &[String]| Value::Arr(a.iter().map(|s| Value::Str(s.clone())).collect());
+    let lists = vec![("ask", names(&x.ask)), ("gone", names(&x.gone)), ("skip", names(&x.skip))];
     let units = obj(vec![("units", Value::Arr(x.units.iter().map(|u| content_value(&u.what, vec![("at", Value::Int(u.at)), ("order", Value::Str(u.order.clone()))])).collect()))]);
     let mut fields = vec![(field::GROUP.to_string(), x.group.clone()), (field::MODE.to_string(), x.mode.word().to_string()), (field::BEFORE.to_string(), x.before.to_string())];
     fields.extend(x.cap().map(|c| (field::CAP.to_string(), c.to_string())));
-    let parts = [(PART_CONTENT.to_string(), sealed(&id, &content_value(&x.content, vec![("skip", skip)]))?), (PART_UNITS.to_string(), sealed(&id, &units)?)];
+    let parts = [(PART_CONTENT.to_string(), sealed(&id, &content_value(&x.content, lists))?), (PART_UNITS.to_string(), sealed(&id, &units)?)];
     eravon_vault::store::open_write(data, writer, now)?.put(&owner, Kind::Payload, &id, &fields, &parts, now)?;
     Ok(())
 }

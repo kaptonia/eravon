@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -454,9 +455,13 @@ private fun OrderSheets(host: Host, act: MainActivity, o: JSONObject) {
     o.obj("settle")?.let { st ->
         Sheet(w("BoActSettle"), { close("offer") }) {
             if (st.has("rows")) {
+                val lapsed = st.text("lapsed")
+                lapsed?.let { Banner(it, Sym.error, "bad", modifier = Modifier.padding(bottom = 12.dp)) }
+                for (i in 0 until st.arr("lead").length()) Text(st.arr("lead").optString(i), fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium)
+                for (x in st.arr("after").objects()) Text(x.optString("say"), fontSize = 16.sp, lineHeight = 24.sp, color = if (x.optString("shade") == "warn") LocalTones.current.warn else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 8.dp))
+                Gap(8)
                 SheetKvList(st.arr("rows"))
-                if (st.optBoolean("company")) SheetKeys(w("OrdersCompanyExportKey"), { hit(host, "settleCall") }, busy = keyBusy(ui, "settleCall"))
-                else SheetKeys(w("BoActSettle"), { hit(host, "settleCall") }, busy = keyBusy(ui, "settleCall"))
+                SheetKeys(w(if (st.optBoolean("company")) "OrdersCompanyExportKey" else "BoActSettle"), { hit(host, "settleCall") }, enabled = lapsed == null, busy = keyBusy(ui, "settleCall"))
             } else {
                 SaidNote(st.obj("said"))
                 OutlinedTextField(value = ui.offerIn, onValueChange = { Touch.hit(); ui.offerIn = it }, placeholder = { Text("eravon://open?e=…") }, minLines = 2, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton(onClick = { act.pasted()?.let { ui.offerIn = it } }) { Text(w("OrdersPaste")) } })

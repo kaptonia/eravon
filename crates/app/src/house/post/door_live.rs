@@ -552,7 +552,7 @@ fn a_command_through_the_door_with_nothing_else_going_on_is_answered_as_it_alway
         ("message-read", &[("instance", case_at()), ("line", "all")], "instance line ok through unread"),
         ("message-send", &[("instance", case_at()), ("line", "all"), ("text", "又一封")], "id judgeReads ok seq to"),
         ("message-mute", &[("instance", case_at()), ("on", "true")], "instance muted ok"),
-        ("settings-inbox-add", &[("url", "wss://relay.example")], "files inbox ok published"),
+        ("settings-inbox-add", &[("url", "wss://relay.example")], "files inbox ok published unpublished"),
         ("settings-inbox-remove", &[("url", "wss://relay.example")], "files inbox ok published"),
         ("settings-files-add", &[("url", "not a station")], "E_MSG_STATION_URL"),
         ("wallet-balance", &[], "chains coins formers me native nativeText ok worth"),
@@ -691,7 +691,7 @@ fn a_balance_asked_through_the_door_leaves_the_quote_and_the_search_the_person_h
     let n = |x: &str| U256::from_dec(x).expect("a number");
     let usdc = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48".to_string();
     let form = crate::house::desk::SwapForm { chain: 1, pay: None, get: Some(usdc.clone()), amount: "0.1".into(), slippage: eravon_literals::constants::SLIPPAGE_DEFAULT_BPS, minutes: eravon_literals::constants::DEADLINE_DEFAULT_MINS, gasless: None };
-    let got = sw::Quote { chain: 1, route: sw::Route::Pool, pay: None, get: Some(usdc), amount: n("100000000000000000"), fee: 500, out: n("341520000"), gas: 120_000, impact_bps: None, way: sw::Way::None, spender: String::new(), allowance: U256::ZERO, private: None, fee_need: Ok(n("20000000000000")), agreement: "agreed" };
+    let got = sw::Quote { chain: 1, route: sw::Route::Pool, pay: None, get: Some(usdc), amount: n("100000000000000000"), fee: 500, out: n("341520000"), gas: 120_000, impact_bps: None, way: sw::Way::None, spender: String::new(), allowance: U256::ZERO, private: None, fee_need: Ok(n("20000000000000")), gas_source: "estimate", agreement: "agreed" };
     let dry = (crate::house::desk::BridgeKey { from: 1, to: 10, coin: None }, "0.01".to_string(), Ok(crate::house::wallet::BridgeDry::default()));
     let w = s.sh.desk.sh.wallet.as_mut().expect("the wallet page is open");
     let key = crate::house::swap::key_of(w, &form).expect("a quote key");

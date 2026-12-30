@@ -110,7 +110,7 @@ fn member_of(sh: &Shell, instance: &str, to: &str) -> Result<String, String> {
 fn judge_of(sh: &Shell, instance: &str) -> Result<String, String> {
     let seat = sh.desk.seat().store();
     let c = crate::house::post::case_ref(&sh.desk.data, &sh.desk.addr, seat, instance)?;
-    let m = crate::house::post::ops::members(&sh.desk.data, &sh.desk.addr, &c)?;
+    let m = crate::house::post::ops::members_of(&sh.desk.data, &sh.desk.addr, &c.case, sh.desk.one_act).map_err(crate::house::post::ops::said)?;
     m.judges.last().map(|j| j.address.clone()).ok_or_else(|| format!("{}: no judge has a seat yet", eravon_orders::label::E_NO_ORDER))
 }
 

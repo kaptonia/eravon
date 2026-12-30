@@ -1,6 +1,6 @@
 use crate::house::i18n::{self, Lang};
 
-pub const NAMES: [&str; 403] = [
+pub const NAMES: [&str; 406] = [
     "E_FLOW_CLAIM_FAILS",
     "E_FLOW_L1_CODE",
     "E_GL_CHAIN",
@@ -18,6 +18,7 @@ pub const NAMES: [&str; 403] = [
     "E_AHEAD_MOVED",
     "E_AHEAD_EXPIRED",
     "E_AHEAD_STOPPED",
+    "E_AHEAD_LEFT",
     "E_AHEAD_UNDER",
     "E_FLOW_UNKNOWN",
     "E_FLOW_L1_SHORT",
@@ -89,6 +90,7 @@ pub const NAMES: [&str; 403] = [
     "E_V_SENT_VOID",
     "E_SEND_REFUSED",
     "E_SEND_BUSY",
+    "E_SEND_IN_THE_WAY",
     "E_NONCE_GAP",
     "E_WATCH_ORDER_BUSY",
     "E_SEND_STOPPED",
@@ -254,6 +256,7 @@ pub const NAMES: [&str; 403] = [
     "E_MSG_CONFLICT",
     "E_MSG_TRANSCRIPT",
     "E_MSG_TRANSCRIPT_SIGNED",
+    "E_MSG_TRANSCRIPT_UNBOUND",
     "E_MSG_TRANSCRIPT_CHANGED",
     "E_MSG_TRANSCRIPT_MEMBER",
     "E_MSG_ENTROPY",
@@ -514,7 +517,7 @@ pub fn line(lang: Lang, name: &str, detail: &str) -> String {
     first(lang, name, detail).unwrap_or_else(|| said(lang, name, detail))
 }
 
-fn first(lang: Lang, name: &str, detail: &str) -> Option<String> {
+pub(crate) fn first(lang: Lang, name: &str, detail: &str) -> Option<String> {
     let by_cause = match name {
         "E_V_DOWN" => eravon_cli::fault::down_of(detail).and_then(|(_, token, why)| first(lang, token, why)),
         "E_V_PRECHECK" => fee_line(lang, detail).or_else(|| eravon_cli::send::fee_native(detail).map(|n| fee_gate(lang, n))).or_else(|| eravon_cli::fault::precheck_of(detail).and_then(|(g, _)| gate(lang, g))),

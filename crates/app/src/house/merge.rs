@@ -160,20 +160,48 @@ mod tests {
         let pass = ran(&slot, |o| {
             o.sel = Some("i3".into());
             o.open = crate::house::orders::Open { instance: "i3".into(), offer: Some((3, 3)), ..Default::default() };
-            o.paste_open = true;
+            o.paste.open = true;
         }, false);
         land(&mut slot, pass.clone());
         let o = slot.clone().expect("kept");
-        assert_eq!((o.sel.as_deref(), o.open.offer, o.paste_open), (Some("i3"), Some((3, 3)), true));
+        assert_eq!((o.sel.as_deref(), o.open.offer, o.paste.open), (Some("i3"), Some((3, 3)), true));
         let mut slot = Some(crate::house::orders::Orders { me: "0xa".into(), ..Default::default() });
         if let Some(o) = slot.as_mut() {
-            o.paste = "typed".into();
+            o.paste.text = "typed".into();
             o.sel = Some("i9".into());
             o.open = crate::house::orders::Open { instance: "i9".into(), ..Default::default() };
         }
         land(&mut slot, pass);
         let o = slot.expect("kept");
-        assert_eq!((o.sel.as_deref(), o.open.offer, o.paste.as_str()), (Some("i9"), None, "typed"));
+        assert_eq!((o.sel.as_deref(), o.open.offer, o.paste.text.as_str()), (Some("i9"), None, "typed"));
+    }
+
+    #[test]
+    fn a_receipt_pasted_while_the_one_before_is_taken_in_stays_in_its_box() {
+        let with = |text: &str| Some(crate::house::orders::Orders { me: "0xa".into(), paste: crate::house::orders::PasteBox { text: text.into(), open: true }, ..Default::default() });
+        let taken = |o: &mut crate::house::orders::Orders| {
+            o.sel = Some("i1".into());
+            o.paste = crate::house::orders::PasteBox::default();
+        };
+        let mut slot = with("first");
+        let pass = ran(&slot, taken, false);
+        if let Some(o) = slot.as_mut() {
+            o.paste.text = "second".into();
+        }
+        land(&mut slot, pass);
+        let o = slot.expect("kept");
+        assert_eq!((o.sel.as_deref(), o.paste.text.as_str(), o.paste.open), (Some("i1"), "second", true), "victim: a seller with two orders paid in a row, whose second receipt goes with the box and whose case never opens");
+        let mut slot = with("first");
+        let pass = ran(&slot, taken, false);
+        land(&mut slot, pass);
+        assert_eq!(slot.expect("kept").paste, crate::house::orders::PasteBox::default(), "nothing typed since: the box goes with its receipt");
+        let mut slot = with("first");
+        let pass = ran(&slot, taken, false);
+        if let Some(o) = slot.as_mut() {
+            o.paste.open = false;
+        }
+        land(&mut slot, pass);
+        assert_eq!(slot.expect("kept").paste, crate::house::orders::PasteBox::default(), "closed meanwhile: it stays closed and the used receipt goes");
     }
 
     #[test]
@@ -281,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_goods_pass_leaves_the_search_typed_meanwhile_and_lands_its_rows() {
-        let goods = crate::house::seller::Goods { rows: Ok(Vec::new()), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None, fuel: Vec::new() };
+        let goods = crate::house::seller::Goods { rows: Ok(Vec::new()), groups: Vec::new(), unrenewed: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None, fuel: Vec::new() };
         let mut slot = Some(goods);
         let pass = ran(&slot, |g| g.rows = Err(Said::bad("E_X", "unread")), false);
         if let Some(g) = slot.as_mut() {
@@ -428,7 +456,7 @@ mod tests {
 
     #[test]
     fn the_goods_list_in_hand_is_drawn_the_moment_the_page_is_entered() {
-        let goods = crate::house::seller::Goods { rows: Ok(vec![goods_row("p1")]), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: "lamp".into(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None, fuel: Vec::new() };
+        let goods = crate::house::seller::Goods { rows: Ok(vec![goods_row("p1")]), groups: Vec::new(), unrenewed: Vec::new(), order: Vec::new(), names: Vec::new(), query: "lamp".into(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None, fuel: Vec::new() };
         let mut slot = Some(goods);
         crate::house::seller::Goods::entered(&mut slot, "0xA");
         let g = slot.expect("kept on entering");

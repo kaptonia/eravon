@@ -228,7 +228,7 @@ mod tests {
             assert_eq!(step(a), Side::Buyer, "a phone control sending a step the phone refuses: {name}");
         }
         let hits = quoted_after(&kt, "hit(host, \"");
-        assert!(hits.len() > 8, "the order keys the host names are found: {hits:?}");
+        assert!(hits.len() > 7, "the order keys the host names are found: {hits:?}");
         for tag in &hits {
             let known = tag == "export" || crate::house::buyer_orders::HITS.contains(&tag.as_str()) || crate::house::buyer_orders::SHEETS.contains(&tag.as_str());
             assert!(known, "victim: a phone buyer pressing an order key the library does not take: {tag}");

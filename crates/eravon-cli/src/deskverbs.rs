@@ -409,6 +409,7 @@ fn direct_resend(c: &Ctx, f: &Flags) -> R<Out> {
     let key = c.key(&who, f.one("--passcode"))?;
     let d = direct_of(c, f, &who, &key)?;
     let w = direct_wire(c, f, &who, &d)?;
+    c.pen()?;
     let got = deskops::direct::resend(&c.data, &who, &w, &d, &key, c.chains.len() < 2).map_err(no)?;
     let (state, was) = (("state", Out::S(got.word().into())), ("was", Out::S(d.last().to_string())));
     Ok(ok(match got {

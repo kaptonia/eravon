@@ -230,12 +230,12 @@ fn kept_first(sh: &mut Shell, a: &Act) {
     if sh.desk.post.instance.eq_ignore_ascii_case(&c.case.venue) && sh.desk.post.list.is_some() {
         return;
     }
-    let line = a.opt("line").filter(|l| !l.is_empty()).unwrap_or("all").to_string();
+    let line = a.opt("line").filter(|l| !l.is_empty()).map_or_else(|| sh.desk.post.line_on(&c.case.venue), str::to_string);
     let labels = crate::house::post::rows::Names::of(&sh.desk.data, &sh.desk.addr);
     if let Ok((lines, list)) = page::kept(&sh.desk.data, &sh.desk.addr, &c, &line, &labels) {
         let p = &mut sh.desk.post;
         p.instance = c.case.venue.clone();
-        p.line = line;
+        p.stand_on(&c.case.venue, &line);
         p.lines = Some(Ok(lines));
         p.list = Some(Ok(list));
     }
@@ -358,25 +358,18 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
         }
         Step::MsgList | Step::MsgLine | Step::MsgPick => {
             let c = which(sh, a)?;
-            let line = a.opt("line").map(str::to_string).filter(|l| !l.is_empty()).unwrap_or_else(|| if sh.desk.post.line.is_empty() { "all".into() } else { sh.desk.post.line.clone() });
-            if step == Step::MsgLine && line != sh.desk.post.line {
-                sh.desk.post.picked.clear();
-                sh.desk.post.line = line.clone();
+            let line = a.opt("line").map(str::to_string).filter(|l| !l.is_empty()).unwrap_or_else(|| sh.desk.post.line_on(&c.venue()));
+            if step == Step::MsgLine && line != sh.desk.post.line_on(&c.venue()) {
+                if sh.desk.post.picked_on(&c.venue()).is_some() {
+                    sh.desk.post.pick_on(&c.venue());
+                }
+                sh.desk.post.stand_on(&c.venue(), &line);
             }
             if step == Step::MsgPick {
                 match a.opt("message") {
-                    Some(m) if !m.is_empty() => {
-                        sh.desk.post.picking = true;
-                        if !sh.desk.post.picked.iter().any(|x| x == m) {
-                            sh.desk.post.picked.push(m.to_string());
-                        } else {
-                            sh.desk.post.picked.retain(|x| x != m);
-                        }
-                    }
-                    _ => {
-                        sh.desk.post.picking = a.opt("on") == Some("true");
-                        sh.desk.post.picked.clear();
-                    }
+                    Some(m) if !m.is_empty() => sh.desk.post.pick_turn(&c.venue(), m),
+                    _ if a.opt("on") == Some("true") => sh.desk.post.pick_on(&c.venue()),
+                    _ => sh.desk.post.pick_none(),
                 }
             }
             let after = num(a, "after")?.unwrap_or(0);
@@ -422,7 +415,7 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
             spawn(sh, step, quiet, move |x| {
                 let mut undone = None;
                 let r = (|| {
-                    x.pulled();
+                    x.pulled(Some(&c));
                     let o = entered(&x, &c, &line, &text, from.as_deref(), hiding, &mut None)?;
                     if only_enter {
                         return Ok(page::sent_out(&x.data, &x.me, &c, &o));
@@ -447,7 +440,7 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
                     if !send {
                         return ship::quote(&x, &c, &label);
                     }
-                    x.pulled();
+                    x.pulled(Some(&c));
                     let w = ship::enter(&x.sending(), &c, &label)?;
                     let mut o = w.out;
                     if !only_enter {
@@ -474,7 +467,7 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
                     }
                     return Done::of(step, ops::evidence_again(&x.s, &x.data, &x.me, &c, &id, x.now).map(|()| Out::O(vec![("ok", Out::B(true))])));
                 }
-                x.pulled();
+                x.pulled(Some(&c));
                 let (mut undone, mut aimed) = (None, None);
                 let r = ops::resend(&x.sending(), &c, &id, only.as_deref()).map(|r| {
                     (undone, aimed) = (r.undone, r.aimed);
@@ -531,29 +524,37 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
             let v = on(a)?;
             sh.desk.post.setting_up = v;
             spawn(sh, step, quiet, move |x| {
+                let mut undone = None;
                 let r = ops::write_set(&x.data, x.now, |p| {
                     p.on = v;
                     Ok(())
                 })
                 .map(|p| {
                     let published = ops::publish_every(&x.s, &x.data, &p, x.now, true);
-                    Out::O(vec![("ok", Out::B(true)), ("on", Out::B(p.on)), ("published", Out::A(published.into_iter().map(|(u, ok)| Out::O(vec![("ok", Out::B(ok)), ("url", Out::S(u))])).collect()))])
+                    undone = ops::unpublished(&published);
+                    Out::O(vec![("ok", Out::B(true)), ("on", Out::B(p.on)), (page::UNDONE, undone.clone().map_or(Out::Null, Out::S)), ("published", ops::published_out(&published))])
                 });
                 let status = page::status(&x, false);
-                Done { status: Some(status), ..Done::of(step, r) }
+                Done { status: Some(status), undone, ..Done::of(step, r) }
             })
         }
         Step::SetInboxAdd | Step::SetInboxRemove | Step::SetFilesAdd | Step::SetFilesRemove => {
             let url = a.opt("url").or_else(|| a.opt("v")).unwrap_or_default().to_string();
             let (add, relay) = (matches!(step, Step::SetInboxAdd | Step::SetFilesAdd), matches!(step, Step::SetInboxAdd | Step::SetInboxRemove));
             spawn(sh, step, quiet, move |x| {
+                let mut undone = None;
                 let r = ops::write_set(&x.data, x.now, |p| ops::station(if relay { &mut p.inbox } else { &mut p.files }, &url, add, relay)).map(|p| {
                     let published = ops::publish_every(&x.s, &x.data, &p, x.now, true);
+                    undone = ops::unpublished(&published);
+                    let left: ops::Published = published.iter().filter(|(_, why)| why.is_some()).cloned().collect();
                     let list = |v: &[String]| Out::A(v.iter().map(|u| Out::S(u.clone())).collect());
-                    Out::O(vec![("files", list(&p.files)), ("inbox", list(&p.inbox)), ("ok", Out::B(true)), ("published", Out::N(published.iter().filter(|(_, ok)| *ok).count() as u64))])
+                    Out::O(vec![("files", list(&p.files)), ("inbox", list(&p.inbox)), ("ok", Out::B(true)), (page::UNDONE, undone.clone().map_or(Out::Null, Out::S)), ("published", Out::N((published.len() - left.len()) as u64))]
+                    .into_iter()
+                    .chain((!left.is_empty()).then(|| ("unpublished", ops::published_out(&left))))
+                    .collect())
                 });
                 let status = page::status(&x, false);
-                Done { status: Some(status), ..Done::of(step, r) }
+                Done { status: Some(status), undone, ..Done::of(step, r) }
             })
         }
         _ => Err(format!("E_ARGS: {}", step.name())),

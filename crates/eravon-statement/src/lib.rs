@@ -159,7 +159,7 @@ fn paid_of<T: Transport>(t: &T, table: &Table, rows: &mut [Row], token: &str, in
     }
 }
 
-fn amounts_of(rows: &mut [Row], evs: &[Event], pull: Option<&(String, k2::u256::U256)>, token: &str) -> Result<(), Why> {
+fn amounts_of(rows: &mut Vec<Row>, evs: &[Event], pull: Option<&(String, k2::u256::U256)>, token: &str) -> Result<(), Why> {
     let mut swept: Vec<(String, k2::u256::U256)> = Vec::new();
     for e in evs.iter().filter(|e| e.ev.name == "Swept") {
         let tk = e.ev.at(1).and_then(|v| v.addr()).map_err(|f| why(&f.name(), f.detail()))?;
@@ -172,7 +172,7 @@ fn amounts_of(rows: &mut [Row], evs: &[Event], pull: Option<&(String, k2::u256::
     place(rows, &swept, pull)
 }
 
-fn place(rows: &mut [Row], swept: &[(String, k2::u256::U256)], pull: Option<&(String, k2::u256::U256)>) -> Result<(), Why> {
+fn place(rows: &mut Vec<Row>, swept: &[(String, k2::u256::U256)], pull: Option<&(String, k2::u256::U256)>) -> Result<(), Why> {
     let sum = |a: &k2::u256::U256, b: &k2::u256::U256| -> Result<k2::u256::U256, Why> {
         let (n, over) = a.overflowing_add(b);
         if over { Err(why("E_R2_FORM", "一笔交易的金额之和溢出".to_string())) } else { Ok(n) }
@@ -197,6 +197,11 @@ fn place(rows: &mut [Row], swept: &[(String, k2::u256::U256)], pull: Option<&(St
                 Some(h) => sum(&h, d)?.to_dec(),
                 None => d.to_dec(),
             });
+            for r in rows.iter_mut().filter(|r| r.0 == "fund" && r.1.eq_ignore_ascii_case(tx)) {
+                let paid = r.4.as_deref().and_then(k2::u256::U256::from_dec);
+                r.4 = paid.map(|p| if p.cmp_u(d) == std::cmp::Ordering::Less { p } else { p.overflowing_sub(d).0 }.to_dec());
+            }
+            rows.retain(|r| !(r.0 == "fund" && r.1.eq_ignore_ascii_case(tx) && r.4.as_deref() == Some("0")));
         }
     }
     Ok(())
@@ -349,6 +354,17 @@ mod tests {
         one[0].4 = Some("500".into());
         place(&mut one, &[], Some(&("0xf".into(), u("120")))).expect("places");
         assert_eq!(one[0].4.as_deref(), Some("500"), "victim: an accountant whose payment row swallows a deposit pulled in the same transaction");
+        let of = |rows: &[Row]| rows.iter().map(|r| (r.0.clone(), r.4.clone())).collect::<Vec<_>>();
+        let named = |rows: &[(&str, Option<&str>)]| rows.iter().map(|(k, a)| (k.to_string(), a.map(str::to_string))).collect::<Vec<_>>();
+        let opened = |total: Option<&str>| {
+            let mut rows = vec![row("fund", "0xa"), row("fund", "0xf"), row("init", "0xf")];
+            (rows[0].4, rows[1].4) = (Some("500".into()), total.map(str::to_string));
+            place(&mut rows, &[], Some(&("0xF".into(), u("120")))).expect("places");
+            of(&rows)
+        };
+        assert_eq!(opened(Some("120")), named(&[("fund", Some("500")), ("init", Some("120"))]), "victim: a seller whose accountant books the deposit as a sale, and books it twice");
+        assert_eq!(opened(Some("620")), named(&[("fund", Some("500")), ("fund", Some("500")), ("init", Some("120"))]), "victim: a seller whose buyer paid in the opening transaction and whose sale is left off the statement");
+        assert_eq!(opened(None), named(&[("fund", Some("500")), ("fund", None), ("init", Some("120"))]), "a payment not read stays a row that says so");
         let mut big = vec![row("withdraw", "0xe")];
         let max = k2::u256::U256::from_dec("115792089237316195423570985008687907853269984665640564039457584007913129639935").expect("max");
         assert!(place(&mut big, &[("0xe".into(), max), ("0xe".into(), u("1"))], None).is_err(), "an overflowing sum is named, not wrapped");

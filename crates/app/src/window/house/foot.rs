@@ -9,6 +9,7 @@ pub(in crate::window) struct Keys {
     pub(super) picked: String,
     pub(super) left: Vec<(String, Role, bool)>,
     pub(super) note: (String, bool),
+    pub(super) busy: bool,
 }
 
 #[derive(Default)]
@@ -59,7 +60,7 @@ fn foot(ui: &mut egui::Ui, k: &Keys, stands: Acting) -> Pressed {
     let acting = stands != Acting::No;
     let leaves = stands == Acting::Gone;
     for (i, (label, tone, on)) in k.go.iter().enumerate() {
-        if go_key(ui, label, *tone, *on, i == 0, acting).clicked() {
+        if go_key(ui, label, *tone, *on, i == 0, acting || k.busy).clicked() {
             p.hit = Some(i);
         }
     }

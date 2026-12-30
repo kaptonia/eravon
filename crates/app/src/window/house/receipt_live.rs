@@ -206,7 +206,7 @@ mod tests {
         }
         let mut o = Orders::default();
         let key = orders::Key::of(&d.shell_mut().desk.session, &b.me);
-        let ask = orders::PasteAsk { text: link(std::slice::from_ref(&one)), docs: None, id: None, opts: Default::default() };
+        let ask = orders::PasteAsk { text: link(std::slice::from_ref(&one)), docs: None, id: None, opts: Default::default(), shown: true };
         o.paste(&b.data, &b.me, NOW, &ask, &key, &|_| ());
         assert_eq!(b.records().len(), 1, "pasted, the same receipt is kept: {:?}", o.said);
         let before = asks(&b);
@@ -415,6 +415,36 @@ mod tests {
         d.shell_mut().take_url(&link(&[b.receipt(&hash, NOW + 7_200)]));
         let said = until(&mut d, "the card is read", read);
         assert!(said.contains("海报 4"), "victim: a seller who changed keys and whose older listing sold: {said}");
+        let _ = std::fs::remove_dir_all(&b.root);
+    }
+
+    #[test]
+    fn a_receipt_given_on_the_command_line_reads_its_own_order_and_not_the_seats_other_ones() {
+        if !alone("a_receipt_given_on_the_command_line_reads_its_own_order_and_not_the_seats_other_ones") {
+            return;
+        }
+        let (b, sh) = Bench::new("own-order", 0);
+        let key = orders::Key::of(&sh.desk.session, &b.me);
+        let paste = |nonce: u64, shown: bool| {
+            let one = b.receipt(&b.goods(&b.me, nonce), NOW + 7_200);
+            let at = b.weighed(&one).order.instance;
+            let ask = orders::PasteAsk { text: link(std::slice::from_ref(&one)), docs: None, id: None, opts: Default::default(), shown };
+            let mut o = Orders::default();
+            let before = b.chain.on(|t| t.asked);
+            o.paste(&b.data, &b.me, NOW, &ask, &key, &|_| ());
+            let p = o.pasted.as_ref().unwrap_or_else(|| panic!("taken in: {:?}", o.said));
+            assert_eq!((p.order.instance.clone(), p.opens, o.table.is_some()), (at, true, shown));
+            b.chain.on(|t| t.asked) - before
+        };
+        paste(1, false);
+        let alone = paste(2, false);
+        for nonce in 11..=22 {
+            b.weighed(&b.receipt(&b.goods(&b.me, nonce), NOW + 7_200)).keep(&b.data, "t", NOW, &b.me).expect("another order of this seat");
+        }
+        let among = paste(3, false);
+        assert_eq!(among, alone, "victim: a seller on the command line whose receipt takes longer with every other order the seat holds");
+        let page = paste(4, true);
+        assert!(page > among, "the window reads its list again, for it shows it: {page} against {among}");
         let _ = std::fs::remove_dir_all(&b.root);
     }
 }

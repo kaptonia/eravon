@@ -23,6 +23,7 @@ pub type Hook = Box<dyn Fn(&Mem)>;
 pub struct Mem {
     pub keys: stand::keys::Raw,
     pub me: String,
+    pub formers: RefCell<Vec<[u8; 32]>>,
     pub set: RefCell<Set>,
     pub reading: RefCell<Reading>,
     pub current: RefCell<Option<String>>,
@@ -69,6 +70,9 @@ impl Keys for Mem {
         self.keys.address(owner)
     }
     fn derive(&self, owner: &str, info: &str) -> Result<[u8; 32], Said> {
+        if let Some(k) = self.formers.borrow().iter().find(|k| stand::keys::address(k).eq_ignore_ascii_case(owner)) {
+            return stand::keys::Raw(*k).derive(owner, info);
+        }
         self.keys.derive(owner, info)
     }
     fn sign(&self, owner: &str, text: &str) -> Result<[u8; 65], Said> {
@@ -108,6 +112,9 @@ impl Host for Mem {
     fn locals(&self) -> Vec<(String, String)> {
         vec![(self.me.clone(), "party".to_string())]
     }
+    fn formers(&self, _owner: &str) -> Vec<String> {
+        self.formers.borrow().iter().map(stand::keys::address).collect()
+    }
     fn title(&self, case: &Case) -> String {
         case.venue.clone()
     }
@@ -144,6 +151,7 @@ impl Scene {
         Mem {
             keys: stand::keys::Raw(k),
             me: stand::keys::address(&k),
+            formers: RefCell::new(Vec::new()),
             set: RefCell::new(Set { on: true, inbox: vec![self.st.relay.clone()], files: vec![self.st.files.clone()] }),
             reading: RefCell::new(self.reading.clone()),
             current: RefCell::new(None),

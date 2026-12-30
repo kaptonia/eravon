@@ -202,6 +202,146 @@ fn with_the_units_gone_no_order_opens_and_the_waiting_one_is_served_once_more_ar
 }
 
 #[test]
+fn an_order_still_waiting_when_the_mode_changes_counts_among_those_the_units_must_serve() {
+    if !alone(&name("an_order_still_waiting_when_the_mode_changes_counts_among_those_the_units_must_serve"), FLAG) {
+        return;
+    }
+    let s = Shop::new("auto-mode");
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    s.desk().text("p1", "SAME").expect("a text");
+    s.desk().mode("p1", Mode::Same).expect("on");
+    s.order("o1");
+    s.desk().units("p1", ad::lines("A\nB"), true).expect("two units");
+    s.desk().mode("p1", Mode::Each).expect("one for each order");
+    let x = auto::load(&data, &me, "p1").expect("read");
+    let served = ad::due(&data, &me).iter().filter(|(o, _)| o.id == "o1").count() as u64;
+    assert_eq!((served, x.cap()), (1, Some(2)), "victim: the last buyer of two units, who paid and gets nothing because the order already waiting took one");
+    s.desk().mode("p1", Mode::Off).expect("off");
+    s.desk().mode("p1", Mode::Each).expect("on again");
+    let x = auto::load(&data, &me, "p1").expect("read");
+    assert_eq!((ad::due(&data, &me).len(), x.cap()), (0, Some(3)), "one left to the seller by hand takes no unit");
+}
+
+#[test]
+fn orders_that_ended_without_a_unit_leave_every_unit_for_the_ones_that_wait() {
+    if !alone(&name("orders_that_ended_without_a_unit_leave_every_unit_for_the_ones_that_wait"), FLAG) {
+        return;
+    }
+    let s = Shop::new("auto-ended");
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    s.desk().text("p1", "SAME").expect("a text");
+    s.desk().mode("p1", Mode::Same).expect("on");
+    let late = NOW - 1;
+    for (id, phase, accepted, window) in [("refunded-before-a-judge", 8, 0, None), ("delivered-by-hand", 2, 1, None), ("past-its-delivery-time", 1, 1, Some(late))] {
+        s.order(id);
+        s.d.chain.on(|t| (t.phase, t.seats[0].2, t.window) = (Some(phase), accepted, window));
+        assert!(s.round().is_empty() && auto::plan(&data, &me, id).expect("read").is_none(), "{id}: nothing is written for it");
+    }
+    s.order("waits");
+    s.desk().units("p1", ad::lines("A\nB\nC"), true).expect("three units");
+    s.desk().mode("p1", Mode::Each).expect("one for each order");
+    let left = |x: &auto::Settings| x.cap().expect("held to its units") as i64 - eravon_watch::limit::taken(&data, &me, "p1") as i64;
+    assert_eq!(left(&auto::load(&data, &me, "p1").expect("read")), 2, "victim: a buyer who paid in full and whose order never opens, with the units still in the seller's hands");
+    assert_eq!(eravon_watch::limit::full(&data, &me, HASH), None);
+    s.d.chain.on(|t| (t.phase, t.seats[0].2, t.window) = (Some(1), 0, None));
+    assert!(s.round().is_empty());
+}
+
+#[test]
+fn orders_nobody_looked_at_since_they_ended_take_no_product_down_and_are_counted_right_by_the_next_round() {
+    if !alone(&name("orders_nobody_looked_at_since_they_ended_take_no_product_down_and_are_counted_right_by_the_next_round"), FLAG) {
+        return;
+    }
+    let s = Shop::new("auto-unseen");
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    s.desk().text("p1", "SAME").expect("a text");
+    s.desk().mode("p1", Mode::Same).expect("on");
+    s.d.chain.on(|t| (t.phase, t.seats[0].2) = (Some(8), 0));
+    (1..=3).for_each(|n| s.order(&format!("old-{n}")));
+    s.desk().units("p1", ad::lines("A\nB"), true).expect("two units");
+    s.desk().mode("p1", Mode::Each).expect("one for each order");
+    let group = || eravon_goods::goods::limit::groups(&data, &me).expect("read").into_iter().find(|l| l.group == "p1").expect("the product");
+    assert!(!group().revocable().is_empty() && eravon_watch::limit::taken(&data, &me, "p1") >= group().cap, "the three look as if each still took one");
+    assert!(!eravon_watch::limit::due(&data, &me, &group()), "victim: a seller whose product is taken off the chain because of orders that ended long ago");
+    assert!(s.round().is_empty());
+    let x = auto::load(&data, &me, "p1").expect("read");
+    assert_eq!((x.cap(), eravon_watch::limit::taken(&data, &me, "p1"), eravon_watch::limit::full(&data, &me, HASH)), (Some(5), 3, None));
+}
+
+#[test]
+fn what_a_round_saw_and_did_not_get_to_write_holds_no_sold_out_product_on_sale() {
+    if !alone(&name("what_a_round_saw_and_did_not_get_to_write_holds_no_sold_out_product_on_sale"), FLAG) {
+        return;
+    }
+    let s = Shop::new("auto-cut");
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    s.desk().text("p1", "SAME").expect("a text");
+    s.desk().mode("p1", Mode::Same).expect("on");
+    s.order("o1");
+    s.desk().units("p1", ad::lines("A"), true).expect("one unit");
+    s.desk().mode("p1", Mode::Each).expect("one for each order");
+    let group = || eravon_goods::goods::limit::groups(&data, &me).expect("read").into_iter().find(|l| l.group == "p1").expect("the product");
+    let due = || eravon_watch::limit::due(&data, &me, &group());
+    let before = auto::load(&data, &me, "p1").expect("read");
+    assert_eq!((before.ask.clone(), due()), (vec!["o1".to_string()], false), "the one waiting has not been looked at");
+    assert_eq!(state(&s.round()), vec![(State::Claimed, String::new())]);
+    let left_at = |ask: &[&str]| {
+        auto::change::<eravon_goods::goods::Fault>(&data, "t", &me, NOW, "p1", |x| {
+            x.ask = ask.iter().map(|a| a.to_string()).collect();
+            Ok(())
+        })
+        .expect("as the round that was cut off left it");
+    };
+    left_at(&["o1"]);
+    assert!(s.round().is_empty(), "its plan is over: no later round looks at it");
+    assert!(due(), "victim: a buyer who pays for a sold-out product whose only order was delivered in a round that never wrote it down");
+    left_at(&["no-such-order"]);
+    assert!(due(), "victim: the same buyer, with the record of an order gone");
+    s.order("elsewhere");
+    let mut far = order::load(&data, &me, "elsewhere").expect("the order");
+    far.case_id = format!("0x{}", "5".repeat(64));
+    let other = |k: &str, v: &str| (k.to_string(), Value::Str(v.into()));
+    let mut m = vec![other("v", "eravon.receipt/1"), other("termsHash", &format!("0x{}", "8".repeat(64))), ("candidate".into(), Value::Int(0)), other("buyerKey", &buyer_key()), other("buyerPayout", &buyer_key()), ("openBy".into(), Value::Int(NOW + 60)), other("prev", &format!("0x{}", "0".repeat(40))), other("sig", "")];
+    m.sort_by(|a, b| a.0.cmp(&b.0));
+    order::save(&data, "t", NOW, &me, &far, &[(order::part_receipt(), eravon_galeed::canon::canonical(&Value::Obj(m)).expect("canonical"))]).expect("kept");
+    left_at(&["elsewhere"]);
+    assert!(due(), "victim: the same buyer, with an order whose terms are of no version of this product");
+    s.order("torn");
+    let f = |k: &str, v: &str| (k.to_string(), v.to_string());
+    eravon_vault::store::open_write(&data, "t", NOW).expect("writable").put(&me, Kind::Payload, "autosent-torn", &[f("order", "torn"), f("group", "p1"), f("state", "sending")], &[("plan.json".into(), b"{\"messages\":[".to_vec())], NOW).expect("a torn plan");
+    left_at(&["torn"]);
+    assert!(due(), "victim: the same buyer, with a plan on disk that no round can read");
+    s.order("waits");
+    left_at(&["waits"]);
+    assert!(!due(), "victim: a seller whose product is taken off the chain because of an order nobody has looked at");
+}
+
+#[test]
+fn an_order_delivered_by_hand_gives_its_place_back_even_when_the_round_that_saw_it_was_cut_off() {
+    if !alone(&name("an_order_delivered_by_hand_gives_its_place_back_even_when_the_round_that_saw_it_was_cut_off"), FLAG) {
+        return;
+    }
+    let s = Shop::new("auto-cut-hand");
+    let (data, me) = (s.d.b.data.clone(), s.d.b.me.clone());
+    s.desk().units("p1", ad::lines("ONE"), true).expect("one unit");
+    s.desk().mode("p1", Mode::Each).expect("on");
+    auto::take(&data, "t", &me, NOW, "p1", "sold-before").expect("taken");
+    s.order("o1");
+    assert_eq!(state(&s.round()), vec![(State::Out, String::new())]);
+    let was = auto::load(&data, &me, "p1").expect("read");
+    s.d.chain.on(|t| t.phase = Some(2));
+    assert_eq!(state(&s.round()), vec![(State::Closed, String::new())], "the seller delivered it by hand");
+    let whole = auto::load(&data, &me, "p1").expect("read");
+    auto::change::<eravon_goods::goods::Fault>(&data, "t", &me, NOW, "p1", |x| {
+        *x = was.clone();
+        Ok(())
+    })
+    .expect("as the round that was cut off left it");
+    assert!(s.round().is_empty());
+    assert_eq!(auto::load(&data, &me, "p1").expect("read").cap(), whole.cap(), "victim: a buyer who paid in full and whose order never opens, with a unit still in the seller's hands");
+}
+
+#[test]
 fn a_claim_still_on_its_way_is_not_sent_again() {
     if !alone(&name("a_claim_still_on_its_way_is_not_sent_again"), FLAG) {
         return;

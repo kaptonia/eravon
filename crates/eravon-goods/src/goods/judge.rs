@@ -120,6 +120,8 @@ pub fn judge(c: &Ctx<'_>, d: &Draft, nonce: u64) -> (Verdict, Resolved, Option<t
     judge_with(c, d, None, nonce, &crate::company::of(c.data, c.me, &c.route, c.registries, c.now), c.chain)
 }
 
+pub const E_GOODS_NO_CANDIDATE: &str = "E_GOODS_NO_CANDIDATE";
+
 pub fn judge_with(
     c: &Ctx<'_>,
     d: &Draft,
@@ -197,7 +199,7 @@ pub fn judge_with(
                 };
                 resolved = resolve::resolve(&w, &logs, c.me, &table, &d.cands, tok);
                 if !d.cands.is_empty() && resolved.judges.is_empty() && resolved.guilds.is_empty() {
-                    v.miss("cands", "E_GOODS_NO_CANDIDATE", "所选候选均不可用");
+                    v.miss("cands", E_GOODS_NO_CANDIDATE, "所选候选均不可用");
                 }
                 if resolved.judges.len() + resolved.guilds.len() > eravon_literals::constants::CANDIDATE_CAP {
                     v.miss(

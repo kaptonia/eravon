@@ -5,6 +5,7 @@ impl Win {
     pub(super) fn payout_card(&mut self, ctx: &egui::Context) {
         let Some((mut a, mut again)) = self.shell.desk.pay_payout.take() else { return };
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(crate::lang::lang(), k).0;
+        let me = &*self;
         let first = self.shell.desk.sh.seller.pay.as_ref().is_some_and(|p| p.payout.is_empty());
         let (_, save, cancel) = Self::sheet_with(ctx, "pay-payout", eravon_ui::metrics::MODAL_W, |ui, keys| {
             eravon_ui::sheet::title(ui, &t(if first { crate::house::i18n::Key::SetPayoutFirst } else { crate::house::i18n::Key::SetChangePayout }), "");
@@ -14,6 +15,7 @@ impl Win {
             field(ui, &t(crate::house::i18n::Key::SetAgain), None, |ui| {
                 let _ = input::field(ui, &mut again, "0x…", ui.available_width(), input::Look { mono: true, ..input::Look::default() });
             });
+            me.relist_note(ui);
             Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::ReadNetSave), Role::Primary, !a.is_empty() && !again.is_empty())));
         });
         if cancel {

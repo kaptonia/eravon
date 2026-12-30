@@ -6,3 +6,6 @@ dist/
 # Nix build output
 result
 result-*
+
+# Python bytecode cache
+__pycache__/

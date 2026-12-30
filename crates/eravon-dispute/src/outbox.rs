@@ -98,19 +98,13 @@ pub fn of_letter(data: &str, me: &str, letter: &str) -> Option<Staged> {
     eravon_casepost::outbox::of_letter(&Kept { data, writer: "", now: 0 }, me, letter)
 }
 
-static OVERRIDE: std::sync::Once = std::sync::Once::new();
-
-pub fn table() -> eravon_casepost::table::Stations {
-    OVERRIDE.call_once(|| {
-        if let Some(t) = eravon_literals::constants::post_stations().and_then(|v| eravon_casepost::table::read_override(&v)) {
-            eravon_casepost::table::set_stations(Some(t));
-        }
-    });
-    eravon_casepost::table::stations()
+pub fn take_named() {
+    if let Some(t) = eravon_literals::constants::post_stations().and_then(|v| eravon_casepost::table::read_override(&v)) {
+        eravon_casepost::table::set_stations(Some(t));
+    }
 }
 
 pub fn stations(inbox: Vec<String>, files: Vec<String>) -> Stations {
-    let _ = table();
     eravon_casepost::outbox::stations(inbox, files)
 }
 

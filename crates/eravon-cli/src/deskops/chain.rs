@@ -42,7 +42,10 @@ pub fn no_of(r: &Refused) -> No {
         Refused::Index(u) => No::new(E_CHAIN_CELL, vec![format!("log index {u}")]),
         Refused::Rest(b) => No::new(E_CHAIN_CELL, vec![format!("rest {b}")]),
         Refused::TestMode => No::new(E_TEST_MODE_FIXED, Vec::new()),
-        Refused::Listed(c) => No::new(E_NETWORK_LISTED, vec![c.to_string()]),
+        Refused::Listed(c) => {
+            let way = if crate::out::lang() == crate::out::Lang::Zh { format!("这一席已有这条链;改它的节点用 settings-endpoints --chain {c} --nodes(整份替换,先用 chain-list 看现有的)") } else { format!("this seat already has the chain; change its nodes with settings-endpoints --chain {c} --nodes (the whole list; chain-list shows it now)") };
+            No::new(E_NETWORK_LISTED, vec![c.to_string(), way])
+        }
         Refused::Preset(c) => No::new(E_CHAIN_PRESET, vec![preset_said(*c)]),
     }
 }

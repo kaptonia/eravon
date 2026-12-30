@@ -34,6 +34,7 @@ impl eravon_goods::goods::Sender for KeySend<'_> {
             self.held = Some(call.clone());
             return Err((NOT_SENT.into(), "没给 --send true,故只把这一笔的字节交出来".into()));
         }
+        self.c.pen().map_err(|e| (e.name().to_string(), e.detail()))?;
         let d = crate::send::deliver(self.c, self.f, self.w, self.who, call, "0").map_err(|e| (e.name().to_string(), e.detail()))?;
         self.rows.push(Out::O(d.rows()));
         self.last = Some(d.tx_hash.clone());

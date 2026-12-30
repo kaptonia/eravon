@@ -20,7 +20,7 @@ pub const MAINNET: Factory = Factory {
     name: "mainnet",
     native: "ETH",
     block_ms: 12_000,
-    nodes: &["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com"],
+    nodes: &["https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com", "https://1rpc.io/eth", "https://mainnet.gateway.tenderly.co"],
 };
 
 pub const OP: Factory = Factory {
@@ -29,7 +29,7 @@ pub const OP: Factory = Factory {
     name: "op-mainnet",
     native: "ETH",
     block_ms: 2_000,
-    nodes: &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism.drpc.org"],
+    nodes: &["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com", "https://1rpc.io/op", "https://optimism.gateway.tenderly.co"],
 };
 
 pub const BASE: Factory = Factory {
@@ -38,7 +38,7 @@ pub const BASE: Factory = Factory {
     name: "base",
     native: "ETH",
     block_ms: 200,
-    nodes: &["https://mainnet.base.org", "https://base.gateway.tenderly.co", "https://base-rpc.publicnode.com"],
+    nodes: &["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://1rpc.io/base", "https://base.gateway.tenderly.co"],
 };
 
 pub const ARBITRUM: Factory = Factory {
@@ -47,7 +47,7 @@ pub const ARBITRUM: Factory = Factory {
     name: "arbitrum",
     native: "ETH",
     block_ms: 250,
-    nodes: &["https://arb1.arbitrum.io/rpc", "https://arbitrum.gateway.tenderly.co", "https://arbitrum-one-rpc.publicnode.com"],
+    nodes: &["https://arb1.arbitrum.io/rpc", "https://arbitrum.drpc.org", "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.gateway.tenderly.co"],
 };
 
 pub const ROWS: [Factory; 4] = [MAINNET, OP, BASE, ARBITRUM];
@@ -63,17 +63,17 @@ mod tests {
     }
 
     #[test]
-    fn each_factory_row_names_its_chain_once_with_three_nodes_of_three_hosts() {
+    fn each_factory_row_names_its_chain_once_with_four_nodes_of_four_hosts() {
         let mut ids: Vec<u64> = super::ROWS.iter().map(|r| r.chain_id).collect();
         ids.dedup();
         assert_eq!(ids.len(), super::ROWS.len(), "victim: two rows on one chain, the later never read");
         for r in super::ROWS {
-            assert_eq!(r.nodes.len(), 3, "{}: three nodes", r.name);
+            assert_eq!(r.nodes.len(), 4, "{}: four nodes", r.name);
             assert!(r.nodes.iter().all(|n| n.starts_with("https://")), "{}: every node over https", r.name);
             let mut hosts: Vec<&str> = r.nodes.iter().map(|n| host(n)).collect();
             hosts.sort_unstable();
             hosts.dedup();
-            assert_eq!(hosts.len(), 3, "victim: a home whose one operator going down leaves the chain unread: {}", r.name);
+            assert_eq!(hosts.len(), 4, "victim: a home whose one operator going down leaves the chain unread: {}", r.name);
             assert!(r.block_ms > 0 && !r.native.is_empty() && !r.name.is_empty(), "{}", r.name);
             assert_eq!(super::row_of(r.chain_id), Some(r));
         }

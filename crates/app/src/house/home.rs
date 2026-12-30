@@ -212,7 +212,7 @@ impl Home {
             Some(e) => Some(read_failed(e, &table)),
             None => local_err.as_ref().map(eravon_home::toast::local),
         };
-        let orders = tbl.as_ref().map(|t| t.rows.iter().filter(|r| !table::done(r)).take(ORDER_ROWS).cloned().collect()).unwrap_or_default();
+        let orders = tbl.as_ref().map(|t| t.rows.iter().filter(|r| !table::done_in(&t.rows, r)).take(ORDER_ROWS).cloned().collect()).unwrap_or_default();
         Home { me: addr.to_string(), chain: chain_id, now: chain_t, cards, goods, cands, orders, cand_rows, activity, notes: ns, marks, badge, system, toast, copied: None, notify_failed: Vec::new(), short: Vec::new(), others: Vec::new() }
     }
 

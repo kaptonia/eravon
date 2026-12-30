@@ -292,7 +292,7 @@ pub fn next_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Sessi
     rows.extend(crate::cross::row_rows(r));
     rows.extend(eravon_cli::shared::tx_rows(&call, "0"));
     let gas = eravon_cli::send::limit(&l1, signer, &call, "0")?.max(floor);
-    let base = Opts { gas_limit: Some(gas), ..Opts::of(flags)? };
+    let base = Opts { gas_limit: Some(gas), gas_source: Some(eravon_cli::send::GAS_ESTIMATE), ..Opts::of(flags)? };
     let c = eravon_cli::send::cost(&l1, signer, &call, "0", &base)?;
     rows.push(("fee", Out::S(c.need.clone())));
     if !c.covered() {

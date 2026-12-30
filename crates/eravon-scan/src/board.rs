@@ -102,8 +102,15 @@ fn in_receipt<T: Transport>(t: &T, table: &Table, tx: &str, hash: &[u8; 32]) -> 
 }
 
 pub fn by_key<T: Transport>(t: &T, table: &Table, key: &[u8; 32], from: u64, to: a2::seam::Upto) -> R<Vec<Post>> {
+    by_keys(t, table, std::slice::from_ref(key), from, to)
+}
+
+pub fn by_keys<T: Transport>(t: &T, table: &Table, keys: &[[u8; 32]], from: u64, to: a2::seam::Upto) -> R<Vec<Post>> {
     crate::mark::mark(crate::mark::FEATURE);
-    let topics = vec![vec![a1::order::hex_of(&a1::sol::POSTED.topic0())], vec![], vec![a1::order::hex_of(key)]];
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let topics = vec![vec![a1::order::hex_of(&a1::sol::POSTED.topic0())], vec![], keys.iter().map(|k| a1::order::hex_of(k)).collect()];
     let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(asked_at(), topics, 2, from, to)).map_err(Fault::from)?;
     let mut out: Vec<Post> = Vec::new();
     for v in &rows {
@@ -157,15 +164,21 @@ pub fn settles_by_case<T: Transport>(
     seller: &str,
     from: u64,
 ) -> R<Vec<(Post, k3::settle::Settle)>> {
-    let posts = by_key(t, table, case_id, from, a2::seam::Upto::Latest)?;
-    Ok(posts
-        .into_iter()
-        .filter_map(|p| {
-            let st = k3::settle::settle(&p.document).ok()?;
-            k3::settle::bind_settle_on(chain_id, instance, seller, &st).ok()?;
-            Some((p, st))
-        })
-        .collect())
+    let of = OfCase { case_id: *case_id, instance: instance.to_string(), seller: seller.to_string() };
+    Ok(settles_by_cases(t, table, std::slice::from_ref(&of), chain_id, from)?.pop().unwrap_or_default())
+}
+
+pub struct OfCase {
+    pub case_id: [u8; 32],
+    pub instance: String,
+    pub seller: String,
+}
+
+pub fn settles_by_cases<T: Transport>(t: &T, table: &Table, cases: &[OfCase], chain_id: u64, from: u64) -> R<Vec<Vec<(Post, k3::settle::Settle)>>> {
+    let keys: Vec<[u8; 32]> = cases.iter().map(|c| c.case_id).collect();
+    let posts: Vec<(Post, k3::settle::Settle)> = by_keys(t, table, &keys, from, a2::seam::Upto::Latest)?.into_iter().filter_map(|p| k3::settle::settle(&p.document).ok().map(|st| (p, st))).collect();
+    let of = |c: &OfCase| posts.iter().filter(|(p, st)| p.key == c.case_id && k3::settle::bind_settle_on(chain_id, &c.instance, &c.seller, st).is_ok()).cloned().collect();
+    Ok(cases.iter().map(of).collect())
 }
 
 #[cfg(test)]

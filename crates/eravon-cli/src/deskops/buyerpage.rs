@@ -169,6 +169,21 @@ pub struct BRow {
     pub lf_gap: Option<Result<String, Said>>,
     pub budget: Option<Result<Budget, Said>>,
     pub receipt: Option<String>,
+    pub offers: Offers,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offers {
+    pub posted: Vec<(String, u64)>,
+    pub until: Option<u64>,
+    pub unread: Option<Said>,
+}
+
+impl Offers {
+    pub fn read(posted: Vec<(String, u64)>, now: u64) -> Offers {
+        let until = posted.iter().map(|(_, e)| *e).filter(|e| *e > now).max();
+        Offers { posted, until, unread: None }
+    }
 }
 
 pub const BACK_PAGE_PART: &str = "back-page.txt";
@@ -497,7 +512,7 @@ pub fn rows_unread(s: &eravon_vault::session::Session, data: &str, me: &str, cha
             let (product, pack_seller) = facts(pack.as_deref(), p.private_goods);
             let seller = if pack_seller.is_empty() { rebuilt_seller } else { pack_seller };
             let receipt = receipt_of(pack.as_deref());
-            let mut r = BRow { row, owner, record, access, pack, seller, product, lf_gap: None, budget: None, receipt };
+            let mut r = BRow { row, owner, record, access, pack, seller, product, lf_gap: None, budget: None, receipt, offers: Offers::default() };
             worded(&mut r);
             r
         })
@@ -538,7 +553,7 @@ fn rows_for(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, 
                 _ => None,
             };
             let receipt = receipt_of(pack.as_deref());
-            BRow { row, owner, record, access, pack, seller, product, lf_gap, budget: None, receipt }
+            BRow { row, owner, record, access, pack, seller, product, lf_gap, budget: None, receipt, offers: Offers::default() }
         })
         .collect();
     let mut rows = rows;
@@ -572,7 +587,24 @@ fn rows_for(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, 
         r.budget = b;
         worded(r);
     }
+    offers_read(w, &mut rows, || *now.get_or_init(|| eravon_standard::precheck::chain_now(&w.t, &w.table).ok()));
     Ok(Table { rows: named(data, me, rows), unscanned })
+}
+
+fn offers_read(w: &Wire, rows: &mut [BRow], now: impl Fn() -> Option<u64>) {
+    let mut open: Vec<(&mut BRow, eravon_scan::board::OfCase, u64)> = Vec::new();
+    for r in rows.iter_mut() {
+        let Some((of, at)) = super::settle::case_of(&r.row) else { continue };
+        open.push((r, of, at));
+    }
+    let Some(from) = open.iter().map(|x| x.2).min() else { return };
+    let (mut rows, cases): (Vec<&mut BRow>, Vec<_>) = open.into_iter().map(|(r, c, _)| (r, c)).unzip();
+    let read = eravon_scan::board::settles_by_cases(&w.t, &w.table, &cases, w.chain_id, from).map_err(|f| Said::bad(&f.name(), f.detail()));
+    match (read, now()) {
+        (Ok(got), Some(now)) => rows.iter_mut().zip(got).for_each(|(r, v)| r.offers = Offers::read(v.into_iter().map(|(p, st)| (p.tx, st.expiry)).collect(), now)),
+        (Ok(_), None) => {}
+        (Err(why), _) => rows.iter_mut().for_each(|r| r.offers.unread = Some(why.clone())),
+    }
 }
 
 pub fn shown_of<'a>(rows: &'a [BRow], done: Option<bool>, q: &str, from: &str, to: &str) -> (Vec<&'a BRow>, Option<Said>) {
@@ -615,7 +647,13 @@ pub fn past_lacks(r: &BRow, read_only: fn(&BRow) -> bool) -> Vec<&'static str> {
     shown_acts(r, read_only).iter().copied().filter(|a| PAST_LACKS_ACTS.contains(a)).collect()
 }
 
-pub fn shown_acts(r: &BRow, read_only: fn(&BRow) -> bool) -> &'static [&'static str] {
+pub fn shown_acts(r: &BRow, read_only: fn(&BRow) -> bool) -> Vec<&'static str> {
+    use eravon_orders::status::Word;
+    let pastes = r.row.status.as_ref().is_ok_and(|s| matches!(s.word, Word::Disputed | Word::JudgeOverdue));
+    word_acts(r, read_only).iter().copied().filter(|a| *a != "settle" || pastes || r.offers.until.is_some()).collect()
+}
+
+fn word_acts(r: &BRow, read_only: fn(&BRow) -> bool) -> &'static [&'static str] {
     use eravon_orders::status::Word;
     if read_only(r) {
         return &[];
@@ -733,6 +771,7 @@ pub fn row_out(r: &BRow, tokens: &[eravon_store::settings::TokenRow], read_only:
         ("state", Out::S(word)),
     ];
     v.extend(r.row.unread.as_ref().map(|(n, _)| ("unread", Out::S(n.clone()))));
+    v.extend(r.offers.until.map(|u| ("offerUntil", Out::N(u))));
     if let Some(u) = eravon_literals::constants::explorer_of(r.row.chain_id, &r.row.instance) {
         v.push(("explorer", Out::S(u)));
     }
@@ -803,7 +842,7 @@ pub(crate) mod page_tests {
             series,
             unread: None,
         };
-        BRow { row, owner: String::new(), record: String::new(), access: Access::Key, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None }
+        BRow { row, owner: String::new(), record: String::new(), access: Access::Key, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None, offers: Offers::default() }
     }
 
     fn budget(owe: &str, lapsed: bool, revoked: bool) -> Budget {
@@ -817,6 +856,37 @@ pub(crate) mod page_tests {
         r.budget = Some(Ok(Budget { emptied: Some(Take::Revoked), lapsed: true, ..budget("0", true, false) }));
         worded(&mut r);
         assert!(r.row.status.as_ref().is_ok_and(|s| s.word == Word::Revoked) && eravon_orders::table::done(&r.row), "victim: a buyer paid back by the seller whose order stays under way for good");
+    }
+
+    fn moved(kind: &str, order: &str, amount: &str, at: u64, status: &str) -> crate::deskops::receipts::Tx {
+        crate::deskops::receipts::Tx {
+            id: String::new(), hash: format!("0x{kind}"), from: String::new(), to: String::new(), payee: String::new(), kind: kind.into(), order: order.into(), token: String::new(), amount: amount.into(), block: String::new(),
+            status: status.into(), gas_used: String::new(), gas_price: String::new(), fee: String::new(), at, chain: 1, tx_index: None, l1_fee: String::new(), fee_whole: None, service_fee: String::new(), bought: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_order_that_ended_unopened_says_what_was_paid_and_whether_it_came_back() {
+        let at = |r: &BRow, txs: &[crate::deskops::receipts::Tx], seen: Option<Back>| String::from_utf8(eravon_literals::json::write(&money_out(txs, &[], r, seen))).expect("utf8");
+        let mut r = row(Word::AwaitDeploy, "0xa1", None);
+        assert_eq!(at(&r, &[], None), "null", "still under way");
+        r.budget = Some(Ok(Budget { emptied: Some(Take::Lapsed), lapsed: true, ..budget("10", true, false) }));
+        worded(&mut r);
+        let paid = [moved("expire", "0xa1", "0", 90, "1"), moved("pay", "0xa1", "10", 50, "1"), moved("pay", "0xa1", "7", 40, "0"), moved("pay", "0xb2", "99", 60, "1")];
+        let said = at(&r, &paid, None);
+        assert!(["\"state\":\"returned\"", "\"amount\":\"10\"", "\"paidAt\":50", "\"returnedAt\":90"].iter().all(|w| said.contains(w)), "victim: a buyer whose agent says three times over that they never paid: {said}");
+        let never = at(&r, &[], None);
+        assert!(never.contains("\"state\":\"noRecordHere\"") && never.contains("\"amount\":null"), "an order nobody paid is not said to be returned: {never}");
+        let elsewhere = at(&r, &[], Some(Back { at: 77, tx: "0xc".into() }));
+        assert!(elsewhere.contains("\"state\":\"returned\"") && elsewhere.contains("\"returnedAt\":77"), "paid from another wallet, read off the chain: {elsewhere}");
+        let mut blind = row(Word::Expired, "0xa1", None);
+        blind.budget = Some(Err(Said::bad("E_NODE", "no node answered")));
+        let unseen = at(&blind, &paid[1..2], None);
+        assert!(unseen.contains("\"state\":\"notSeenBack\"") && unseen.contains("\"returnedAt\":null"), "victim: a buyer told the money is back while no node was read and it waits at the order's address: {unseen}");
+        r = row(Word::AwaitDeploy, "0xa1", None);
+        r.budget = Some(Ok(Budget { have: "10".into(), ..budget("0", true, false) }));
+        let held = at(&r, &paid[1..2], None);
+        assert!(held.contains("\"state\":\"stillIn\"") && held.contains("buyer-expire"), "victim: a buyer who thinks the money is back while it waits at the order's address: {held}");
     }
 
     #[test]
@@ -859,7 +929,7 @@ pub(crate) mod page_tests {
         paid.budget = Some(Ok(budget("3", false, false)));
         assert_eq!(pre_state(&paid).map(Pre::word), Some("awaitPay"));
         paid.budget = Some(Ok(Budget { stage_off: Some(10_000), ..budget("0", false, false) }));
-        assert_eq!((pre_state(&paid).map(Pre::word), shown_acts(&paid, read_only)), (Some("stageOff"), &["cancel"][..]), "victim: a buyer whose earlier installment was refunded, told to wait months for a case that can never open");
+        assert_eq!((pre_state(&paid).map(Pre::word), shown_acts(&paid, read_only)), (Some("stageOff"), vec!["cancel"]), "victim: a buyer whose earlier installment was refunded, told to wait months for a case that can never open");
     }
 
     #[test]
@@ -907,11 +977,158 @@ pub fn fee_rows(amount: String, judge_fee: Out, split: Option<&(String, String, 
     v
 }
 
-pub fn delivery_files(d: &eravon_orders::detail::Delivery) -> Out {
-    if !d.held {
+pub type Beside = fn(&str, &str, &BRow, bool) -> Beheld;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Beheld {
+    pub in_messages: bool,
+    pub ship: Option<ShipStand>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShipStand {
+    pub state: String,
+    pub asked: bool,
+    pub at: u64,
+    pub id: String,
+    pub say: String,
+}
+
+static BESIDE: std::sync::OnceLock<Beside> = std::sync::OnceLock::new();
+
+pub fn beside_by(f: Beside) {
+    let _ = BESIDE.set(f);
+}
+
+pub fn with_messages(detail: Out, data: &str, me: &str, r: &BRow) -> Out {
+    let (Out::O(mut m), Some(read)) = (detail.clone(), BESIDE.get()) else { return detail };
+    let done = m.iter().any(|(k, v)| *k == "delivery" && matches!(v, Out::O(d) if d.iter().any(|(k, v)| *k == "done" && matches!(v, Out::B(true)))));
+    let b = read(data, me, r, done);
+    if let Some((_, Out::O(d))) = m.iter_mut().find(|(k, _)| *k == "delivery") {
+        d.push(("inMessages", Out::B(b.in_messages)));
+        d.push(("say", Out::S(delivery_say(done, b.in_messages).to_string())));
+        d.sort_by(|a, b| a.0.cmp(b.0));
+    }
+    m.push(("shipTo", b.ship.map_or(Out::Null, |x| ship_stand_out(&x))));
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    Out::O(m)
+}
+
+pub fn beheld(row: Out, data: &str, me: &str, r: &BRow) -> Out {
+    let (Out::O(mut m), Some(read)) = (row.clone(), BESIDE.get()) else { return row };
+    m.push(("shipTo", read(data, me, r, false).ship.map_or(Out::Null, |x| ship_stand_out(&x))));
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    Out::O(m)
+}
+
+const RETURNED: &str = "returned";
+const STILL_IN: &str = "stillIn";
+const NOT_SEEN_BACK: &str = "notSeenBack";
+const NOT_PAID_HERE: &str = "noRecordHere";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Back {
+    pub at: u64,
+    pub tx: String,
+}
+
+pub fn over_unopened(r: &BRow) -> bool {
+    use eravon_orders::status::Word;
+    matches!(pre_state(r), Some(Pre::Ended(_) | Pre::LapsedOpen | Pre::RevokedOpen)) || matches!(r.row.status.as_ref().map(|s| s.word), Ok(Word::Expired | Word::Cancelled))
+}
+
+pub fn paid_here(txs: &[crate::deskops::receipts::Tx], instance: &str) -> Option<(String, u64, String)> {
+    let mine: Vec<_> = txs.iter().filter(|t| t.kind == "pay" && t.went_to(instance)).collect();
+    let last = mine.first()?;
+    let sum = mine.iter().fold(eravon_terms::u256::U256::ZERO, |s, t| s.overflowing_add(&eravon_terms::u256::U256::from_dec(&t.amount).unwrap_or(eravon_terms::u256::U256::ZERO)).0);
+    Some((sum.to_dec(), last.at, last.hash.clone()))
+}
+
+pub fn back_here(txs: &[crate::deskops::receipts::Tx], r: &BRow) -> Option<Back> {
+    let here = txs.iter().find(|t| matches!(t.kind.as_str(), "expire" | "cancel") && t.went_to(&r.row.instance)).map(|t| Back { at: t.at, tx: t.hash.clone() });
+    here.or_else(|| r.row.chain.as_ref().and_then(|v| v.events.iter().rev().find(|e| e.name == REFUNDED)).map(|e| Back { at: 0, tx: e.tx.clone() }))
+}
+
+pub const REFUNDED: &str = "Refunded";
+
+pub fn money_out(txs: &[crate::deskops::receipts::Tx], tokens: &[eravon_store::settings::TokenRow], r: &BRow, seen: Option<Back>) -> Out {
+    if !over_unopened(r) {
         return Out::Null;
     }
-    d.files.as_ref().map_or_else(|(n, x)| Said::bad(n, x.clone()).out(), |f| Out::N(f.len() as u64))
+    let paid = paid_here(txs, &r.row.instance);
+    let still = matches!(&r.budget, Some(Ok(b)) if b.have != "0");
+    let back = seen.or_else(|| back_here(txs, r));
+    let emptied = matches!(pre_state(r), Some(Pre::Ended(_)));
+    let state = match (still, back.is_some() || (emptied && paid.is_some()), paid.is_some()) {
+        (true, _, _) => STILL_IN,
+        (false, true, _) => RETURNED,
+        (false, false, true) => NOT_SEEN_BACK,
+        (false, false, false) => NOT_PAID_HERE,
+    };
+    let say = match state {
+        STILL_IN => crate::out::say("付过款,钱还在这一单的地址里,没有退回:用 buyer-expire 取回", "This order was paid and the money is still at its address, not returned: take it back with buyer-expire"),
+        RETURNED => crate::out::say("付过款,这一单没有开案,款已原数退回", "This order was paid; no case opened, and the whole payment was returned"),
+        NOT_SEEN_BACK => crate::out::say("本机付过这一单;这一回没有查到款还在地址里,也没有查到退回,用 buyer-show 再查", "This machine paid this order; this time neither the money at its address nor its return was seen: look again with buyer-show"),
+        _ => crate::out::say("本机没有这一单的付款记录,地址里也没有钱;用别的钱包付的,用 buyer-show 查链上", "This machine holds no payment for this order and its address is empty; if it was paid from another wallet, buyer-show looks on the chain"),
+    };
+    let amount = paid.as_ref().map(|p| p.0.clone()).or_else(|| match &r.budget {
+        Some(Ok(b)) if still => Some(b.have.clone()),
+        _ => None,
+    });
+    let when = |at: u64| if at == 0 { Out::Null } else { Out::N(at) };
+    let text = |x: Option<String>| x.filter(|x| !x.is_empty()).map_or(Out::Null, Out::S);
+    let word = amount.as_ref().map(|a| eravon_orders::table::amount_pair_in(tokens, r.row.chain_id, &eravon_vault::tokens::ZH, a, r.row.decimals, &r.row.token).0);
+    Out::O(vec![
+        ("amount", text(amount)),
+        ("amountWord", text(word)),
+        ("paidAt", when(paid.as_ref().map_or(0, |p| p.1))),
+        ("paidTx", text(paid.map(|p| p.2))),
+        ("returnedAt", when(back.as_ref().map_or(0, |b| b.at))),
+        ("returnedTx", text(back.map(|b| b.tx))),
+        ("say", Out::S(say.to_string())),
+        ("state", Out::S(state.to_string())),
+    ])
+}
+
+pub fn receipt_out(r: &BRow) -> Out {
+    let Some(text) = receipt_of(r.pack.as_deref()) else { return Out::Null };
+    let owed = matches!(pre_state(r), Some(Pre::AwaitOpen));
+    let next = if owed { crate::out::say("已付款、还没开案:把 text 整段原样交给卖家,卖家才看得到这一单", "Paid and not opened yet: give text to the seller exactly as it is, or they do not see this order").to_string() } else { String::new() };
+    Out::O(vec![("next", if next.is_empty() { Out::Null } else { Out::S(next) }), ("text", Out::S(text))])
+}
+
+pub fn joined(row: Out, more: Vec<(&'static str, Out)>) -> Out {
+    let Out::O(mut m) = row else { return row };
+    m.extend(more);
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    Out::O(m)
+}
+
+fn delivery_say(done: bool, in_messages: bool) -> &'static str {
+    match (done, in_messages) {
+        (false, _) => crate::out::say("卖家还没有申报交付", "The seller has not claimed delivery yet"),
+        (true, true) => crate::out::say("卖家已交付,交付内容在案内消息里:用 buyer-message-list 读,附件用 buyer-message-fetch 取", "Delivered; what was delivered is in the case messages: read them with buyer-message-list and fetch attachments with buyer-message-fetch"),
+        (true, false) => crate::out::say("卖家已申报交付;本机还没有收到卖家在案内消息里发的内容,先用 buyer-message-list 取一次,仍没有就在消息里问卖家", "The seller has claimed delivery; this machine holds nothing from the seller in the case messages yet: fetch them with buyer-message-list, and if there is still nothing ask the seller there"),
+    }
+}
+
+fn ship_stand_out(x: &ShipStand) -> Out {
+    let next = match x.state.as_str() {
+        "sent" | "sending" => "",
+        "failed" => crate::out::say("没有投到:用 buyer-message-resend 重投", "It did not get through: send it again with buyer-message-resend"),
+        "later" if !x.asked => crate::out::say("这一单要寄实物的话,判官接单之后用 buyer-shipto-send --send true 只给这一单发地址", "If this order ships something, send its address once a judge accepts: buyer-shipto-send --send true, for this order alone"),
+        "later" => crate::out::say("判官接单之后才发得出:到时用 buyer-shipto-send --send true 只给这一单发。这一单还欠着这一步,记得回来办", "It can go only once a judge accepts: then use buyer-shipto-send --send true, for this order alone. This order still owes that step; come back for it"),
+        "auto" => crate::out::say("判官接单后自动发出;桌面没开着时,再调一次 buyer-shipto-auto --send true 才会发", "It goes by itself once a judge accepts; with no desktop running, call buyer-shipto-auto --send true again to have it go"),
+        _ => crate::out::say("现在就可以发:buyer-shipto-send --send true", "It can go now: buyer-shipto-send --send true"),
+    };
+    Out::O(vec![
+        ("asked", Out::B(x.asked)),
+        ("at", if x.at == 0 { Out::Null } else { Out::N(x.at) }),
+        ("id", if x.id.is_empty() { Out::Null } else { Out::S(x.id.clone()) }),
+        ("next", if next.is_empty() { Out::Null } else { Out::S(next.to_string()) }),
+        ("say", Out::S(x.say.clone())),
+        ("state", Out::S(x.state.clone())),
+    ])
 }
 
 pub fn detail_out(data: &str, r: &BRow, w: &Wire, owners: &[String], fee_line: FeeLine) -> Out {
@@ -958,7 +1175,7 @@ pub fn detail_out(data: &str, r: &BRow, w: &Wire, owners: &[String], fee_line: F
         ov.judge.addr.clone()
     };
     Out::O(vec![
-        ("delivery", Out::O(vec![("done", Out::B(delivery.done)), ("files", delivery_files(&delivery)), ("note", Out::S(delivery.note))])),
+        ("delivery", Out::O(vec![("at", if delivery.at == 0 { Out::Null } else { Out::N(delivery.at) }), ("done", Out::B(delivery.done)), ("tx", if delivery.tx.is_empty() { Out::Null } else { Out::S(delivery.tx) })])),
         (
             "dispute",
             match dispute {
@@ -989,16 +1206,24 @@ mod fee_tab {
 mod delivery_tab {
     use eravon_literals::json::Out;
 
-    fn delivered(held: bool, files: Vec<(String, u64, String)>) -> eravon_orders::detail::Delivery {
-        eravon_orders::detail::Delivery { done: true, at: 1, note: String::new(), files: Ok(files), held, tx: "0x01".into(), deadline: 0, hand_over: None }
+    fn text(o: &Out) -> String {
+        String::from_utf8_lossy(&eravon_literals::json::write(o)).into_owned()
     }
 
     #[test]
-    fn items_not_held_here_are_not_counted_as_none() {
-        assert!(matches!(super::delivery_files(&delivered(false, Vec::new())), Out::Null), "没有交付记录:件数为 null");
-        let one = vec![("a.txt".to_string(), 8, "0x00".to_string())];
-        assert!(matches!(super::delivery_files(&delivered(true, one)), Out::N(1)), "有记录:照数件数");
-        assert!(matches!(super::delivery_files(&delivered(true, Vec::new())), Out::N(0)), "记录里零件:是 0");
+    fn what_to_do_next_about_the_address_is_said_for_every_state_that_still_waits() {
+        let at = |state: &str| text(&super::ship_stand_out(&super::ShipStand { state: state.into(), asked: true, ..Default::default() }));
+        for (state, tool) in [("later", "buyer-shipto-send"), ("auto", "buyer-shipto-auto"), ("hold", "buyer-shipto-send"), ("notSent", "buyer-shipto-send"), ("failed", "buyer-message-resend")] {
+            assert!(at(state).contains(tool), "victim: a buyer who paid and left, whose agent comes back and is not told the address is still owed: {state} {}", at(state));
+        }
+        assert!(at("sent").contains("\"next\":null") && at("sending").contains("\"next\":null"));
+    }
+
+    #[test]
+    fn a_buyer_is_told_where_what_was_delivered_is_and_never_that_there_is_none() {
+        let said = [super::delivery_say(true, true), super::delivery_say(true, false)];
+        assert!(said.iter().all(|s| s.contains("buyer-message-list")), "victim: a buyer whose agent reads two empty cells and says the seller delivered nothing: {said:?}");
+        assert!(!super::delivery_say(false, false).contains("buyer-message-list"));
     }
 }
 

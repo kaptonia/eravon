@@ -356,6 +356,12 @@ pub fn fill_test_set(s: &mut Settings) -> bool {
     !missing.is_empty()
 }
 
+pub fn set_by_hand(s: &Settings) -> bool {
+    let laid = is_factory_set(s, s.testing) && trade_chains(s).len() == s.chains.len() || matches!(s.chains.as_slice(), [c] if k7::trade_network_of(c.chain_id).is_some());
+    let given = |c: &Chain| crate::own::as_shipped(c) && c.log_indexes.iter().all(|u| c.log_indexes_seeded.contains(u));
+    !laid || !s.chains.iter().all(given)
+}
+
 pub fn is_factory_set(s: &Settings, testing: bool) -> bool {
     let trades = trade_chains(s);
     let have: std::collections::BTreeSet<u64> = trades.iter().copied().collect();
@@ -1056,10 +1062,10 @@ mod tests {
         only(&mut s, custom(4242));
         assert!(!is_factory_set(&s, false));
         lay_factory(&mut s, false);
-        assert_eq!(s.chains.iter().map(|c| (c.chain_id, c.nodes.len())).collect::<Vec<_>>(), vec![(1, 3), (10, 3), (8453, 3)], "a home that already had its own chain is laid trade chains only: no wallet chain added on a second run");
+        assert_eq!(s.chains.iter().map(|c| (c.chain_id, c.nodes.len())).collect::<Vec<_>>(), vec![(1, 4), (10, 4), (8453, 4)], "a home that already had its own chain is laid trade chains only: no wallet chain added on a second run");
         let mut fresh = Settings::default();
         lay_factory(&mut fresh, false);
-        assert_eq!(fresh.chains.iter().map(|c| (c.chain_id, c.nodes.len())).collect::<Vec<_>>(), vec![(1, 3), (10, 3), (8453, 3)], "victim: a new home whose routes land on different chains, or that lacks Base");
+        assert_eq!(fresh.chains.iter().map(|c| (c.chain_id, c.nodes.len())).collect::<Vec<_>>(), vec![(1, 4), (10, 4), (8453, 4)], "victim: a new home whose routes land on different chains, or that lacks Base");
         assert_eq!(home_chain(&fresh), 1);
         assert!(is_factory_set(&s, false) && !is_factory_set(&s, true), "the test bit is half of the set");
         assert_eq!(home_chain(&s), 1);
@@ -1124,7 +1130,7 @@ mod tests {
         let arb = of_wallet_cells(&k7::NETWORK_ARBITRUM);
         assert_eq!(sheet_kind(&arb), Kind::Wallet);
         let a = asked_of(&arb).expect("the Arbitrum sheet");
-        assert_eq!((a.kind, a.chain.chain_id, a.chain.nodes.len()), (Kind::Wallet, 42_161, 3), "Arbitrum with its three nodes and its preset coins");
+        assert_eq!((a.kind, a.chain.chain_id, a.chain.nodes.len()), (Kind::Wallet, 42_161, 4), "Arbitrum with its four nodes and its preset coins");
         let mut c = blank_wallet_cells();
         c[CELL_CHAIN] = "59144".into();
         c[CELL_NAME] = "Linea".into();
@@ -1233,7 +1239,7 @@ mod tests {
         assert!(fill_test_set(&mut old), "victim: an old test home that stays on one chain and can never add the second");
         assert_eq!(all_chains(&old), vec![11_155_111, 11_155_420, 84_532]);
         assert_eq!(old.chain(11_155_111).map(|c| c.nodes.clone()), Some(vec!["http://127.0.0.1:8545".to_string()]), "victim: a driver whose Sepolia row points at its own node, flushed back to the factory");
-        assert_eq!(old.chain(11_155_420).map(|c| c.nodes.len()), Some(3), "the row filled is the factory's");
+        assert_eq!(old.chain(11_155_420).map(|c| c.nodes.len()), Some(4), "the row filled is the factory's");
         assert!(!fill_test_set(&mut old), "filled once");
         let mut plain = Settings::default();
         only(&mut plain, factory(&k7::NETWORK_SEPOLIA));
@@ -1245,39 +1251,56 @@ mod tests {
     }
 
     #[test]
-    fn a_home_still_on_the_nodes_it_was_shipped_with_gains_the_one_that_keeps_old_receipts_once_and_no_other_does() {
-        let home = |c: Chain| {
+    fn a_home_still_on_the_nodes_it_was_shipped_with_takes_the_ones_shipped_now_once_and_no_other_does() {
+        let on = |chain: u64| k7::network_of(chain).expect("a preset");
+        let read = |c: Chain| {
             let mut s = Settings::default();
             only(&mut s, c);
-            let _ = fill_log_indexes(&mut s);
-            s
+            crate::store::filled(s)
         };
-        let on = |chain: u64| k7::network_of(chain).expect("a preset");
-        for a in eravon_literals::shipped::ADDED {
-            assert!(k7::factory_of(&on(a.chain_id)).contains(&a.node), "{}: a new home has it too", a.chain_id);
-            let with = |nodes: Vec<&str>| Chain { nodes: nodes.into_iter().map(str::to_string).collect(), ..factory(&on(a.chain_id)) };
-            let nodes = |s: &Settings| s.chain(a.chain_id).map(|c| c.nodes.clone()).unwrap_or_default();
-            for shipped in a.shipped {
-                let mut s = home(with(shipped.to_vec()));
-                let mut want: Vec<String> = shipped.iter().map(|x| x.to_string()).collect();
-                want.push(a.node.to_string());
-                assert_eq!(nodes(&s), want, "victim: one whose home was made before and whose past payments only one node still answers for");
-                let kept = s.clone();
-                assert!(!fill_log_indexes(&mut s) && format!("{s:?}") == format!("{kept:?}"), "opened again, nothing changes");
-                s.chains.iter_mut().for_each(|c| c.nodes.retain(|n| n != a.node));
-                assert!(!fill_log_indexes(&mut s) && nodes(&s) == *shipped, "victim: one who removed it and finds it back at each opening");
+        for p in eravon_literals::shipped::PAST {
+            let now = k7::factory_of(&on(p.chain_id));
+            assert_eq!(now.len(), 4, "{}: four on every chain", p.chain_id);
+            let with = |nodes: &[&str]| Chain { nodes: nodes.iter().map(|x| x.to_string()).collect(), ..factory(&on(p.chain_id)) };
+            let nodes = |s: &Settings| s.chain(p.chain_id).map(|c| c.nodes.clone()).unwrap_or_default();
+            for was in p.lists {
+                let mut s = read(with(was));
+                assert_eq!(nodes(&s), *now, "victim: one who installed before and never touched the nodes, whose key cannot be changed for one node that refuses everyone: {was:?}");
+                assert_eq!(format!("{:?}", crate::store::filled(s.clone())), format!("{s:?}"), "read again, nothing changes");
+                if let Some(c) = s.chain_mut(p.chain_id) {
+                    c.nodes = was.iter().map(|x| x.to_string()).collect();
+                }
+                assert_eq!(nodes(&crate::store::filled(s)), *was, "victim: one who put the old ones back by hand and loses them at each reading");
                 let own = "https://own.example/v2/key";
-                let mut turned = shipped.to_vec();
+                let mut turned = was.to_vec();
                 turned.rotate_left(1);
-                for changed in [shipped[1..].to_vec(), turned, [shipped.to_vec(), vec![own]].concat(), vec![own]] {
-                    if a.shipped.iter().any(|x| **x == changed[..]) {
+                for changed in [was[1..].to_vec(), turned, [was.to_vec(), vec![own]].concat(), vec![own]] {
+                    if p.lists.iter().any(|x| **x == changed[..]) {
                         continue;
                     }
-                    let s = home(with(changed.clone()));
-                    assert_eq!(nodes(&s), changed, "victim: one who chose their own nodes and whose questions go to one they never chose");
+                    assert_eq!(nodes(&read(with(&changed))), changed, "victim: one who chose their own nodes and whose questions go to one they never chose");
                 }
-                let elsewhere = home(Chain { registry: [0x11; 20], ..with(shipped.to_vec()) });
-                assert_eq!(nodes(&elsewhere), *shipped, "a chain on a registry of the owner's own is let be");
+                let gone = Chain { nodes_seeded: vec!["https://once.example".into()], ..with(was) };
+                assert_eq!(nodes(&read(gone)), *was, "one who took out a node given later has touched the list");
+                let elsewhere = read(Chain { registry: [0x11; 20], ..with(was) });
+                assert_eq!(nodes(&elsewhere), *was, "a chain on a registry of the owner's own is let be");
+            }
+        }
+    }
+
+    #[test]
+    fn a_home_made_today_whose_owner_takes_nodes_out_until_an_old_table_is_left_keeps_what_is_left() {
+        for n in k7::PRESETS {
+            let mut s = Settings::default();
+            only(&mut s, factory(&n));
+            let s = crate::store::filled(s);
+            let now = k7::factory_of(&n);
+            let left = eravon_literals::shipped::PAST.iter().filter(|p| p.chain_id == n.chain_id).flat_map(|p| p.lists.iter()).filter(|was| was.iter().all(|x| now.contains(x)));
+            for was in left.map(|w| w.to_vec()).chain([now[1..].to_vec(), now[..now.len() - 1].to_vec()]) {
+                let mut mine = s.clone();
+                mine.chain_mut(n.chain_id).expect("laid").nodes = was.iter().map(|x| x.to_string()).collect();
+                let read = crate::store::filled(mine);
+                assert_eq!(read.chain(n.chain_id).map(|c| c.nodes.clone()).unwrap_or_default(), was, "{}; victim: one who takes two nodes out of a new home and finds them back at the next reading", n.name);
             }
         }
     }

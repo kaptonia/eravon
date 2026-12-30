@@ -22,6 +22,7 @@ struct Mem {
     set: Set,
     reading: Reading,
     kept: RefCell<BTreeMap<(String, String, String), Rec>>,
+    read: RefCell<Vec<String>>,
 }
 
 fn shelf(s: Shelf) -> String {
@@ -77,6 +78,7 @@ impl Host for Mem {
     }
 
     fn facts(&self, _owner: &str, case: &Case, _since: u64) -> Known<Fact<Members>> {
+        self.read.borrow_mut().push(case.venue.clone());
         let r = Reading { case: case.clone(), ..self.reading.clone() };
         match r.members() {
             Ok(m) => Known::Is(Fact { value: m, block: 1, read: u64::MAX }),
@@ -107,15 +109,18 @@ impl Host for Mem {
     }
 }
 
+static STATIONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn two_members_of_a_case_exchange_a_letter_with_a_file_through_a_host_that_only_answers_its_ports() {
+    let _alone = STATIONS.lock().unwrap_or_else(|e| e.into_inner());
     let st = stand::start(&stand::Knobs::default()).expect("the local stand listens");
     eravon_casepost::table::set_stations(Some(eravon_casepost::table::Stations { directory: vec![st.relay.clone()], inbox: vec![st.relay.clone()], files: vec![st.files.clone()] }));
     let a = stand::keys::address;
     let case = Case::new(31337, "0x00000000000000000000000000000000000000aa", "0x9").expect("a case");
     let reading = Reading { case: case.clone(), roles: "buyer,seller".into(), parties: vec![a(&BUYER), a(&SELLER)], seats: vec![SeatRead { judge: a(&JUDGE), state: member::SEATED, accepted: 1 }], current: vec![] };
     let set = Set { on: true, inbox: vec![st.relay.clone()], files: vec![st.files.clone()] };
-    let host = |k: [u8; 32]| Mem { keys: stand::keys::Raw(k), me: a(&k), set: set.clone(), reading: reading.clone(), kept: RefCell::new(BTreeMap::new()) };
+    let host = |k: [u8; 32]| Mem { keys: stand::keys::Raw(k), me: a(&k), set: set.clone(), reading: reading.clone(), kept: RefCell::new(BTreeMap::new()), read: RefCell::new(Vec::new()) };
     let (buyer, seller) = (host(BUYER), host(SELLER));
     for h in [&buyer, &seller] {
         let published = post::publish(h, &h.me, &h.set, true);
@@ -139,6 +144,44 @@ fn two_members_of_a_case_exchange_a_letter_with_a_file_through_a_host_that_only_
     let mine = post::book_of(&buyer, &buyer.me, &c).expect("the buyer's book");
     let to_seller = mine.deliveries(&sent.id).into_iter().find(|d| d.address == seller.me).expect("the seller's row");
     assert_eq!(to_seller.state, "received", "victim: a buyer who cannot tell the seller has the contract in hand");
+    eravon_casepost::table::set_stations(None);
+}
+
+#[test]
+fn asked_about_one_order_only_that_order_is_read_and_the_letters_of_the_others_are_kept_for_later() {
+    let _alone = STATIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let st = stand::start(&stand::Knobs::default()).expect("the local stand listens");
+    eravon_casepost::table::set_stations(Some(eravon_casepost::table::Stations { directory: vec![st.relay.clone()], inbox: vec![st.relay.clone()], files: vec![st.files.clone()] }));
+    let a = stand::keys::address;
+    let at = |n: u64| Case::new(31337, &format!("0x{n:040x}"), &format!("0x{n:x}")).expect("a case");
+    let reading = Reading { case: at(1), roles: "buyer,seller".into(), parties: vec![a(&BUYER), a(&SELLER)], seats: vec![SeatRead { judge: a(&JUDGE), state: member::SEATED, accepted: 1 }], current: vec![] };
+    let set = Set { on: true, inbox: vec![st.relay.clone()], files: vec![st.files.clone()] };
+    let host = |k: [u8; 32]| Mem { keys: stand::keys::Raw(k), me: a(&k), set: set.clone(), reading: reading.clone(), kept: RefCell::new(BTreeMap::new()), read: RefCell::new(Vec::new()) };
+    let (buyer, seller) = (host(BUYER), host(SELLER));
+    for h in [&buyer, &seller] {
+        assert!(post::publish(h, &h.me, &h.set, true).iter().all(|(_, ok)| *ok), "each side is set up");
+    }
+    let c = |n: u64| post::CaseRef { case: at(n), title: at(n).venue, seat: "party".into() };
+    for n in 1..=12 {
+        post::send(&buyer, &buyer.me, &c(n), "all", &format!("order {n}"), None).expect("the buyer writes on every order");
+        post::enter(&seller, &seller.me, &c(n), post::Entry::note("all", &format!("answer {n}"), None)).expect("the seller's answer is kept and has not gone out");
+    }
+    let has = |n: u64, text: &str| post::book_of(&seller, &seller.me, &c(n)).expect("a book").entries.iter().any(|e| e.letter.content == text);
+    let sending = |n: u64| {
+        let b = post::book_of(&seller, &seller.me, &c(n)).expect("a book");
+        b.entries.iter().any(|e| e.mine && b.sending(&e.letter.id_hex()))
+    };
+    seller.read.borrow_mut().clear();
+    post::pull_case(&seller, None, &at(3)).expect("pulled for one order");
+    let mut read = std::mem::take(&mut *seller.read.borrow_mut());
+    read.dedup();
+    assert_eq!(read, [at(3).venue], "victim: a seller with a dozen orders who asks about one and waits while every other one is read from the chain");
+    assert!(has(3, "order 3") && !sending(3), "the order asked about is whole: its letter is in and its answer is out");
+    assert!((1..=12).filter(|n| *n != 3).all(|n| !has(n, &format!("order {n}")) && sending(n)), "the others are left as they were");
+    post::pull_case(&seller, None, &at(5)).expect("pulled for another");
+    assert!(has(5, "order 5") && !has(6, "order 6"), "victim: a seller whose letter was dropped because another order was asked about first");
+    post::pull_all(&seller, None).expect("pulled for all");
+    assert!((1..=12).all(|n| has(n, &format!("order {n}")) && !sending(n)), "asked about them all, every letter is in and every answer is out");
     eravon_casepost::table::set_stations(None);
 }
 

@@ -61,7 +61,7 @@ pub fn paper(x: &super::page::Ask, ids: &[String], c: &super::ops::CaseRef) -> R
         return Err(ops::no(ops::E_NOT_FILE, format!("{} only stands in for a message hidden from the judge", e.letter.id_hex())));
     }
     let mk = ops::me_of(&x.s, me)?;
-    let m = ops::members(data, me, c)?;
+    let m = ops::members_of(data, me, &c.case, x.one_act).map_err(ops::said)?;
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut letters = Vec::new();
     let mut keys_of = Vec::new();
@@ -82,11 +82,12 @@ pub fn paper(x: &super::page::Ask, ids: &[String], c: &super::ops::CaseRef) -> R
         keys_of.push(e.letter.pubkey);
     }
     let made = picked.iter().map(|e| e.letter.created_at).max().unwrap_or(0);
-    let bindings = eravon_casepost::post::bindings_of(&keys_of, made);
+    let (bindings, answered) = eravon_casepost::post::bindings_asked(&keys_of, made);
     let (people, words) = crate::lang::plain(|| (people_of(&m, crate::house::i18n::current()), words(&picked[0].line, &c.title)));
     let zone_minutes = i32::try_from(eravon_orders::when::offset_at(made) / 60).unwrap_or(0);
     let sheet = Paper { params: Params { zone_minutes, made, line: picked[0].line.word(), by: me.to_string(), people, words }, letters, bindings };
     let html = eravon_casepost::transcript::render(&sheet).map_err(ops::refused)?;
+    judge_reads(&html, answered)?;
     let mut out = vec![(super::rows::TRANSCRIPT.to_string(), html.into_bytes())];
     for (i, (n, b)) in files.into_iter().enumerate() {
         let mut name = packed_name(i, &n);
@@ -96,6 +97,14 @@ pub fn paper(x: &super::page::Ask, ids: &[String], c: &super::ops::CaseRef) -> R
         out.push((name, b));
     }
     Ok(Built { files: out })
+}
+
+fn judge_reads(html: &str, answered: bool) -> Result<(), String> {
+    match eravon_casepost::transcript::verify(html, None) {
+        Ok(_) => Ok(()),
+        Err(r) if !answered && r.name == eravon_casepost::refuse::TRANSCRIPT_UNBOUND => Err(ops::no(eravon_casepost::refuse::RELAY_DOWN, r.detail)),
+        Err(r) => Err(ops::refused(r)),
+    }
 }
 
 pub fn people_of(m: &eravon_casepost::member::Members, lang: crate::house::i18n::Lang) -> Vec<Person> {
@@ -401,14 +410,15 @@ pub fn landed(sh: &mut Shell, out: &Out) {
         return;
     }
     sh.desk.post.quote = None;
-    sh.desk.post.picking = false;
-    sh.desk.post.picked.clear();
+    sh.desk.post.pick_none();
     if !flag(out, "send") {
         return;
     }
     let instance = text(out, "instance");
     sh.desk.post.evidence_sent = Some(instance.clone());
-    if !sh.desk.one_act {
+    if !sh.desk.post.instance.eq_ignore_ascii_case(&instance) {
+        sh.desk.post.stand_on(&instance, "judge");
+    } else if !sh.desk.one_act {
         let _ = crate::house::exec::run(sh, &Act::with(crate::house::action::Action::MsgLine, &[("instance", &instance), ("line", "judge")]));
     }
 }

@@ -640,6 +640,9 @@ fn still_out(data: &str, me: &str, id: &str, but: &str, now: u64) -> Result<Vec<
 }
 
 pub fn revoke_calls(data: &str, me: &str, id: &str, now: u64) -> Result<Vec<eravon_standard::call::Call>, Fault> {
+    if let Some(product) = product_of_terms(id) {
+        return calls_for(super::relist::versions(data, me, product)?.into_iter().filter(|v| v.tid == id && !v.revoked).map(|v| (v.tid, v.terms)).collect());
+    }
     let rec = super::view::record(data, me, id)?;
     let head = rec.field(field::TERMS_ID).filter(|_| rec.field(field::REVOKED).is_none()).map(str::to_string);
     let mut docs: Vec<(String, Vec<u8>)> = Vec::new();
@@ -649,6 +652,10 @@ pub fn revoke_calls(data: &str, me: &str, id: &str, now: u64) -> Result<Vec<erav
         docs.push((tid.clone(), r.part(&owner, Box_::Products, tid, PART_TERMS)?));
     }
     docs.extend(still_out(data, me, id, head.as_deref().unwrap_or_default(), now)?.into_iter().map(|v| (v.tid, v.terms)));
+    calls_for(docs)
+}
+
+fn calls_for(docs: Vec<(String, Vec<u8>)>) -> Result<Vec<eravon_standard::call::Call>, Fault> {
     docs.into_iter()
         .map(|(tid, terms)| {
             let t = eravon_terms::doc::terms(&terms).map_err(|f| Fault::Form(format!("{tid}:{}", f.token.name())))?;
@@ -679,6 +686,10 @@ fn revoke_sent(c: &Ctx<'_>, t: &eravon_terms::doc::Terms, ask_first: bool, sende
         Ok(Some(tx))
     })();
     (got, tx_out)
+}
+
+pub fn product_of_terms(tid: &str) -> Option<&str> {
+    tid.strip_prefix("terms-")?.rsplit_once("-v").map(|(id, _)| id)
 }
 
 pub fn revoke_version(c: &Ctx<'_>, id: &str, tid: &str, sender: &mut dyn Sender) -> Result<Option<String>, Fault> {
@@ -856,8 +867,29 @@ pub fn sweep(c: &Ctx<'_>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
     sweep_told(c).map(|(rows, _)| rows)
 }
 
-pub fn sweep_by_hand(c: &Ctx<'_>, ids: &[&str]) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
+pub fn sweep_by_hand(c: &Ctx<'_>, ids: &[&str]) -> Result<Vec<Swept>, Fault> {
     crate::round::one(|| sweep_each(c, sweep_read(c)?.0.as_ref(), ids))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Swept {
+    pub id: String,
+    pub why: Vec<String>,
+    pub got: Result<(), (String, String)>,
+}
+
+impl Saved {
+    pub fn unsigned(&self) -> Option<(String, String)> {
+        if !self.draft && self.pending.iter().all(|p| p == POST) {
+            return None;
+        }
+        let (name, detail) = self.link_state.clone().unwrap_or_else(|| (PRESIGN.into(), String::new()));
+        let mut why: Vec<String> = self.verdict.missing.iter().filter(|m| m.name == name).map(|m| m.detail.clone()).collect();
+        if name == super::judge::E_GOODS_NO_CANDIDATE {
+            why.extend(self.resolved.excluded.iter().map(|x| format!("{} {}: {}", x.address, x.name, x.detail)));
+        }
+        Some((name, if why.is_empty() { detail } else { why.join("; ") }))
+    }
 }
 
 pub fn sweep_told(c: &Ctx<'_>) -> Result<(Vec<(String, Vec<String>, bool)>, Option<Fault>), Fault> {
@@ -998,10 +1030,10 @@ pub fn noted_down(c: &Ctx<'_>, id: &str) -> Result<bool, Fault> {
 }
 
 pub fn sweep_with(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
-    crate::round::one(|| sweep_each(c, read, &[]))
+    crate::round::one(|| sweep_each(c, read, &[])).map(|rows| rows.into_iter().map(|r| (r.id, r.why, r.got.is_ok())).collect())
 }
 
-fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>, by_hand: &[&str]) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
+fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>, by_hand: &[&str]) -> Result<Vec<Swept>, Fault> {
     let rows = pieces_on_ctx(c)?;
     let mut out = Vec::new();
     for r in &rows {
@@ -1013,7 +1045,13 @@ fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>, by_hand: &[&str])
             continue;
         }
         let Some(tid) = rec.field(field::TERMS_ID).map(str::to_string) else { continue };
-        let Ok(bytes) = s.part(&owner, Box_::Products, &tid, PART_TERMS) else { continue };
+        let bytes = match s.part(&owner, Box_::Products, &tid, PART_TERMS) {
+            Ok(b) => b,
+            Err(e) => {
+                out.push(Swept { id: r.id.clone(), why: r.pending.clone(), got: Err(Fault::from(e).said()) });
+                continue;
+            }
+        };
         let up = last_up(&s, &owner, &rec)?.unwrap_or_else(|| Up { tid, terms: bytes.clone() });
         if read.is_some_and(|x| x.is_down(&r.id, &up.tid)) {
             drop(s);
@@ -1035,9 +1073,13 @@ fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>, by_hand: &[&str])
         if !words.is_empty() {
             super::relist::keep_reasons(c, &r.id, &words)?;
         }
-        let held = r.take_down_failed() && !by_hand.contains(&r.id.as_str());
-        if held || why.iter().all(|w| w == super::FEES_DUE) || !c.signer.is_open() {
-            out.push((r.id.clone(), why, false));
+        let held = match super::view::SendFault::of(&rec).filter(|_| r.take_down_failed() && !by_hand.contains(&r.id.as_str())) {
+            Some(f) => Some((f.name, f.detail)),
+            None if why.iter().all(|w| w == super::FEES_DUE) => Some((super::E_GOODS_FEES_CHANGED.to_string(), String::new())),
+            None => (!c.signer.is_open()).then(crate::sign::locked),
+        };
+        if let Some(w) = held {
+            out.push(Swept { id: r.id.clone(), why, got: Err(w) });
             continue;
         }
         let on_sale = stands_on_chain(c, &r.id, &up.terms);
@@ -1046,7 +1088,7 @@ fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>, by_hand: &[&str])
             found_down(c, &r.id, &up.tid)?;
             continue;
         }
-        let one = (|| -> Result<bool, Fault> {
+        let one = (|| -> Result<Option<(String, String)>, Fault> {
             on_sale?;
             let mut d = load(c.data, c.me, &r.id)?;
             if let Ok(t) = eravon_terms::doc::terms(&bytes) {
@@ -1054,23 +1096,22 @@ fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>, by_hand: &[&str])
                 d.buyer_may_open = Some(t.buyer_may_open);
             }
             if why.iter().any(|w| crate::resign::Reason::of(w).is_some()) {
-                let sv = save_with(c, Some(&r.id), &d, &why, true, true, None)?;
-                Ok(!sv.draft && sv.pending.iter().all(|p| p == POST))
+                Ok(save_with(c, Some(&r.id), &d, &why, true, true, None)?.unsigned())
             } else {
                 presign_now(c, &r.id, r.version, &d, &bytes, &rec)
             }
         })();
-        let done = match one {
-            Ok(done) => {
+        let got = match one {
+            Ok(unsigned) => {
                 super::relist::keep_fault(c, &r.id, None)?;
-                done
+                unsigned.map_or(Ok(()), Err)
             }
             Err(e) => {
                 super::relist::keep_fault(c, &r.id, Some(&e.said()))?;
-                false
+                Err(e.said())
             }
         };
-        out.push((r.id.clone(), why, done));
+        out.push(Swept { id: r.id.clone(), why, got });
     }
     Ok(out)
 }
@@ -1108,7 +1149,7 @@ fn note_due(data: &str, writer: &str, me: &str, now: u64, reason: crate::resign:
     Ok(n)
 }
 
-pub(super) fn presign_now(c: &Ctx<'_>, id: &str, version: u64, d: &Draft, bytes: &[u8], rec: &eravon_store::record::Record) -> Result<bool, Fault> {
+pub(super) fn presign_now(c: &Ctx<'_>, id: &str, version: u64, d: &Draft, bytes: &[u8], rec: &eravon_store::record::Record) -> Result<Option<(String, String)>, Fault> {
     let co = crate::company::of(c.data, c.me, &c.route, c.registries, c.now);
     let (_, resolved, _, decimals) = judge_with(c, d, Some(id), version, &co, chain_for(c, Some(id))?);
     let company = version_company(c, bytes, co);
@@ -1122,7 +1163,7 @@ pub(super) fn presign_now(c: &Ctx<'_>, id: &str, version: u64, d: &Draft, bytes:
     let owner = super::view::owner_in(&s, c.data, c.me, id)?;
     let mut fields: Vec<(String, String)> =
         rec.fields.iter().filter(|(k, _)| ![field::PENDING, field::LINK_STATE, field::LINK, field::LINK_EXPIRY].contains(&k.as_str())).cloned().collect();
-    let ok = match made {
+    let unsigned = match made {
         Ok((sigs, m, company, x)) => {
             if company.is_none() {
                 let rows: Vec<(String, String)> = sigs.iter().enumerate().map(|(i, sig)| (format!("c{i}"), sig.clone())).collect();
@@ -1149,9 +1190,9 @@ pub(super) fn presign_now(c: &Ctx<'_>, id: &str, version: u64, d: &Draft, bytes:
                     fields.push((field::COMPANY_REFUSED.to_string(), r));
                 }
             }
-            true
+            None
         }
-        Err((n, _)) => {
+        Err((n, detail)) => {
             for k in [field::LINK, field::LINK_EXPIRY] {
                 if let Some(v) = rec.field(k) {
                     fields.push((k.to_string(), v.to_string()));
@@ -1159,11 +1200,11 @@ pub(super) fn presign_now(c: &Ctx<'_>, id: &str, version: u64, d: &Draft, bytes:
             }
             fields.push((field::LINK_STATE.to_string(), n.clone()));
             fields.push((field::PENDING.to_string(), PRESIGN.into()));
-            false
+            Some((n, detail))
         }
     };
     s.put(&owner, Kind::Product, id, &fields, &[], c.now)?;
-    Ok(ok)
+    Ok(unsigned)
 }
 
 pub fn set_listed(c: &Ctx<'_>, id: &str, on: bool) -> Result<(), Fault> {

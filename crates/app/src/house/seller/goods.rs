@@ -245,15 +245,18 @@ fn unposted(s: &Shown, chain: Option<u64>) -> Vec<(u64, String)> {
     s.pieces.iter().filter(|p| chain.is_none_or(|c| c == p.chain)).filter(|p| p.view.as_ref().is_ok_and(|v| !v.row.draft && v.revoked.is_none() && v.company.is_none() && v.pending.iter().any(|x| x == g1::POST))).map(|p| (p.chain, p.id.clone())).collect()
 }
 
-fn revocable(s: &Shown) -> Vec<(u64, String)> {
+fn revocable(s: &Shown, old: Option<&str>) -> Vec<(u64, String)> {
+    if let Some(tid) = old {
+        return s.old.iter().filter(|o| o.tid == tid).map(|o| (o.chain, o.tid.clone())).collect();
+    }
     s.pieces.iter().filter(|p| p.view.as_ref().is_ok_and(|v| !v.row.draft && v.revoked.is_none())).map(|p| (p.chain, p.id.clone())).collect()
 }
 
-pub fn lands_on(s: &Shown, post: bool, ask: bool, chain: Option<u64>) -> Vec<u64> {
+pub fn lands_on(s: &Shown, post: bool, ask: bool, chain: Option<u64>, old: Option<&str>) -> Vec<u64> {
     let mut on: Vec<u64> = match (post, ask) {
         (true, false) => s.piece(chain).map(|p| vec![p.chain]).unwrap_or_default(),
         (true, true) => unposted(s, chain).into_iter().map(|(c, _)| c).chain(s.pieces.iter().filter(|p| Some(p.chain) == chain && p.state == g1::PieceState::Held).map(|p| p.chain)).collect(),
-        (false, _) => revocable(s).into_iter().map(|(c, _)| c).collect(),
+        (false, _) => revocable(s, old).into_iter().map(|(c, _)| c).collect(),
     };
     on.dedup();
     on
@@ -289,6 +292,7 @@ pub struct Shown {
     pub left: Option<eravon_watch::limit::Left>,
     pub left_open: Option<String>,
     pub digital: bool,
+    pub old: Vec<eravon_cli::deskops::relist::Old>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -400,6 +404,7 @@ fn link_of(view: &Result<g1::View, Said>) -> Result<String, Said> {
 pub struct Goods {
     pub rows: Result<Vec<Row>, Said>,
     pub groups: Vec<g1::Group>,
+    pub unrenewed: Vec<(String, (String, String))>,
     pub order: Vec<u64>,
     pub names: Vec<(String, String)>,
     pub query: String,
@@ -580,7 +585,10 @@ fn shown_of(data: &str, addr: &str, id: &str, now: u64) -> Shown {
     };
     let hashes = pieces.iter().flat_map(|p| g1::terms_hashes(data, addr, &p.id).unwrap_or_default()).collect();
     let left = eravon_watch::limit::left_of(data, addr, &lead).filter(|l| *l != eravon_watch::limit::Left::Cap(l.n()));
+    let ids: Vec<&str> = pieces.iter().map(|p| p.id.as_str()).collect();
+    let old = eravon_cli::deskops::relist::old_on_sale(data, addr, Some(&ids), now).unwrap_or_default();
     Shown {
+        old,
         left,
         left_open: None,
         digital: super::auto::wanted(data, addr, &lead),
@@ -616,7 +624,7 @@ pub const SWEPT_MARK_SECS: u64 = 600;
 
 impl Goods {
     pub fn blank(addr: &str) -> Goods {
-        Goods { rows: Ok(Vec::new()), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: addr.to_string(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None, fuel: Vec::new() }
+        Goods { rows: Ok(Vec::new()), groups: Vec::new(), unrenewed: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: addr.to_string(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None, fuel: Vec::new() }
     }
 
     pub fn open(data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer) -> Goods {
@@ -702,6 +710,7 @@ impl Goods {
         self.order = crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE);
         self.rows = g1::list(data, addr, &self.query).map_err(|e| Said::bad(e.name(), e.detail()));
         self.groups = self.rows.as_ref().map(|r| g1::groups(r.clone(), &self.order)).unwrap_or_default();
+        self.unrenewed = eravon_cli::deskops::relist::items(data, addr).unwrap_or_default().iter().filter_map(|i| Some((i.id.clone(), i.unrenewed()?.clone()))).collect();
         self.names = g1::names(data, addr).unwrap_or_default();
         self.stages = eravon_goods::series::stages(data, addr);
     }
@@ -1356,8 +1365,8 @@ impl Goods {
 
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
-    pub fn revoke_ask(&mut self, data: &str, addr: &str, now: u64) {
-        let each: Vec<(u64, String)> = self.shown.as_ref().map(revocable).unwrap_or_default().into_iter().filter(|(_, id)| !g1::company_version(data, addr, id)).collect();
+    pub fn revoke_ask(&mut self, data: &str, addr: &str, now: u64, old: Option<&str>) {
+        let each: Vec<(u64, String)> = self.revoking(old).into_iter().filter(|(_, id)| !g1::company_version(data, addr, id)).collect();
         let mut rows = Vec::new();
         for (chain, id) in each {
             let row = |got| GasRow { chain, id: id.clone(), got, vault: None };
@@ -1380,14 +1389,14 @@ impl Goods {
         self.revoke_gas = Some(rows);
     }
 
-    pub fn revoking(&self) -> Vec<(u64, String)> {
-        self.shown.as_ref().map(revocable).unwrap_or_default()
+    pub fn revoking(&self, old: Option<&str>) -> Vec<(u64, String)> {
+        self.shown.as_ref().map(|s| revocable(s, old)).unwrap_or_default()
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn revoke(&mut self, data: &str, addr: &str, now: u64, key: &crate::house::orders::Key, live: &dyn Fn() -> bool, word: &str, dir: Result<String, Said>, at_word: &str, blocked: &[(u64, String)], only: Option<u64>) {
+    pub fn revoke(&mut self, data: &str, addr: &str, now: u64, key: &crate::house::orders::Key, live: &dyn Fn() -> bool, word: &str, dir: Result<String, Said>, at_word: &str, blocked: &[(u64, String)], only: Option<u64>, old: Option<&str>) {
         let k = eravon_goods::sign::Signer::locked();
-        let each: Vec<(u64, String)> = self.revoking().into_iter().filter(|(c, _)| only.is_none_or(|x| x == *c)).collect();
+        let each: Vec<(u64, String)> = self.revoking(old).into_iter().filter(|(c, _)| only.is_none_or(|x| x == *c)).collect();
         let mut all: Vec<(u64, Result<(), Said>)> = Vec::new();
         let mut done: Vec<String> = Vec::new();
         for (chain, id) in each {
@@ -1702,7 +1711,11 @@ pub(super) fn ctx<'a>(data: &'a str, addr: &'a str, f: &'a Field, now: u64, sign
 pub(crate) fn revoke_piece(c: &g1::Ctx<'_>, key: &crate::house::orders::Key, live: &dyn Fn() -> bool, id: &str) -> Result<String, Said> {
     crate::house::orders::wire_on(c.data, c.me, c.chain).and_then(|w| {
         let mut send = crate::house::orders::GoodsSend { data: c.data, key, addr: c.me, w: &w, live, last: None };
-        g1::revoke(c, id, &mut send).map_err(|e| {
+        let got = match g1::product_of_terms(id) {
+            Some(product) => g1::revoke_version(c, product, id, &mut send).map(|tx| tx.unwrap_or_else(|| "chain".into())),
+            None => g1::revoke(c, id, &mut send),
+        };
+        got.map_err(|e| {
             let (n, d) = e.said();
             Said::bad(&n, d)
         })
@@ -2076,6 +2089,7 @@ mod qr_way_out {
             left: None,
             left_open: None,
             digital: false,
+            old: Vec::new(),
         };
         Goods { shown: Some(shown), ..Goods::blank("") }
     }
@@ -2114,7 +2128,7 @@ mod qr_way_out {
 
 crate::house::merge::lands!(Goods {
     whole: [me],
-    data: [rows, groups, order, names, stages, swept, ask],
+    data: [rows, groups, unrenewed, order, names, stages, swept, ask],
     page: [query, shown, pass, revoke_gas, bundle, bundle_again, bundle_refused, updates, fuel],
     keyed(|_: &Goods| ()): [],
     nested: [edit],
@@ -2275,7 +2289,7 @@ mod gas_tests {
 
     #[test]
     fn the_confirmation_counts_chains_and_sums_each_chains_pieces() {
-        let cost = |need: &str| Ok(eravon_cli::send::Cost { gas_limit: 0, max_fee: [0; 32], priority_fee: [0; 32], fee_source: "", balance: "100".into(), need: need.into(), l1_fee: [0; 32] });
+        let cost = |need: &str| Ok(eravon_cli::send::Cost { gas_limit: 0, max_fee: [0; 32], priority_fee: [0; 32], fee_source: "", gas_source: "", balance: "100".into(), need: need.into(), l1_fee: [0; 32] });
         let rows = vec![super::GasRow { chain: 1, id: "a".into(), got: cost("30"), vault: None }, super::GasRow { chain: 1, id: "b".into(), got: cost("40"), vault: None }, super::GasRow { chain: 10, id: "c".into(), got: cost("5"), vault: None }];
         let per = super::gas_by_chain(&rows);
         assert_eq!(per.len(), 2, "victim: a seller told two chains when two products go to one");

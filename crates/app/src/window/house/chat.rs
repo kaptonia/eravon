@@ -245,6 +245,13 @@ impl Draft {
         self.hide = self.hide.filter(|on| *on);
     }
 
+    pub(super) fn back(&mut self, text: String, hidden: bool) {
+        self.text = text;
+        if hidden || !(self.file.is_some() || self.hide == Some(true)) {
+            self.hide = Some(hidden);
+        }
+    }
+
     fn said(&self, line: &str, due: bool) -> &'static str {
         let said = self.hide.or_else(|| self.hiding(line, due).then_some(true)).filter(|_| line == crate::house::post::hidden::ALL);
         match said {
@@ -264,7 +271,7 @@ impl Win {
         let entered = pass > last_pass + 1;
         ui.ctx().data_mut(|d| d.insert_temp(pass_id, pass));
         let p = &self.shell.desk.post;
-        let line = if p.line.is_empty() { "all".to_string() } else { p.line.clone() };
+        let line = p.line_on(instance);
         let loaded = p.instance.eq_ignore_ascii_case(instance) && p.lines.is_some();
         let stale = p.seen_gen != crate::house::post::listen::generation();
         if entered {
@@ -299,6 +306,7 @@ impl Win {
         };
         let words: Vec<String> = list(&lines, "lines").iter().map(|l| text(l, "line")).collect();
         let at = words.iter().position(|w| *w == line).unwrap_or(0);
+        let line = words.get(at).cloned().unwrap_or(line);
         let muted = flag(&lines, "muted");
         let receiving = flag(&lines, "receiving");
         let shown_members: Vec<&Out> = list(&lines, "members").iter().filter(|m| line == "all" || flag(m, "me") || list(m, "lines").iter().any(|l| matches!(l, Out::S(w) if *w == line)) || text(m, "seat") == "judge").filter(|m| !(company && flag(m, "me"))).collect();
@@ -318,8 +326,8 @@ impl Win {
         members.sort_by_key(|(m, _, me)| (!*me, rank(m.seat)));
         let member_addrs: Vec<(String, String, String)> = members.iter().map(|(_, a, _)| a.clone()).collect();
         let members: Vec<chatcard::Member> = members.into_iter().map(|(m, _, _)| m).collect();
-        let picking = self.shell.desk.post.picking;
-        let picked = self.shell.desk.post.picked.clone();
+        let picked = self.shell.desk.post.picked_on(instance).map(<[String]>::to_vec);
+        let (picking, picked) = (picked.is_some(), picked.unwrap_or_default());
         let now = self.shell.desk.now();
         let rows: Vec<Out> = match &msgs {
             Some(Ok(m)) if text(m, "instance").eq_ignore_ascii_case(instance) => list(m, "messages").to_vec(),
@@ -352,8 +360,7 @@ impl Win {
             && let Some(i) = crate::house::post::page::back_on(&self.shell.desk.post, instance, &line).map(|(i, _)| i)
         {
             let u = self.shell.desk.post.unsent.remove(i);
-            draft.text = u.text.clone();
-            draft.hide = Some(u.covered());
+            draft.back(u.text.clone(), u.covered());
             crate::house::post::page::took(&mut self.shell, &u);
         }
         let accepted = flag(&lines, "judgeAccepted");

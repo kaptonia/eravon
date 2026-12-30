@@ -92,12 +92,41 @@ fn page_rows(c: &Ctx, f: &Flags, who: &str, w: Option<&shared::Wire>, chain: u64
     if let Some(s) = bad {
         return Err(Fault::Arg(format!("{}:{}", s.name, s.detail)));
     }
-    let list = shown.into_iter().map(|r| bp::row_out(r, &tokens, bp::read_only)).collect();
+    let txs = moved(c, who, &owners, chain);
+    let list = shown
+        .into_iter()
+        .map(|r| {
+            let owed = matches!(bp::pre_state(r), Some(bp::Pre::AwaitOpen));
+            let row = bp::joined(bp::row_out(r, &tokens, bp::read_only), vec![("payment", bp::money_out(&txs, &tokens, r, None)), ("receipt", if owed { bp::receipt_out(r) } else { Out::Null })]);
+            bp::beheld(row, &c.data, who, r)
+        })
+        .collect();
     let mut out = vec![("list", Out::A(list))];
     if let Some(s) = t.unscanned {
         out.push(("unscanned", s.out()));
     }
     Ok(Out::O(out))
+}
+
+fn moved(c: &Ctx, who: &str, owners: &[String], chain: u64) -> Vec<crate::deskops::receipts::Tx> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for o in owners.iter().map(String::as_str).chain([who]) {
+        if seen.iter().any(|x| x.eq_ignore_ascii_case(o)) {
+            continue;
+        }
+        seen.push(o.to_string());
+        out.extend(crate::deskops::receipts::list_on(&c.data, o, Some(chain)).unwrap_or_default());
+    }
+    out.sort_by(|a, b| b.at.cmp(&a.at));
+    out
+}
+
+fn back_on_chain(w: &shared::Wire, logic: &str, instance: &str) -> Option<crate::deskops::buyerpage::Back> {
+    let hist = eravon_scan::scan::history(&w.t, &w.table, w.chain_id, logic, instance, eravon_chain::read::Deployed::Look, 0, eravon_chain::seam::Upto::Latest).ok()?;
+    let m = hist.iter().rev().find(|m| m.name == crate::deskops::buyerpage::REFUNDED)?;
+    let ow = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic, registries: &w.registries };
+    Some(crate::deskops::buyerpage::Back { at: eravon_orders::detail::chain_time(&ow, m.block).unwrap_or(0), tx: m.tx.clone() })
 }
 
 pub(super) fn show(c: &Ctx, f: &Flags) -> R<Out> {
@@ -147,6 +176,16 @@ pub(super) fn show(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(rows))
 }
 
+fn paid_out(c: &Ctx, who: &str, w: &shared::Wire, owners: &[String], tokens: &[eravon_store::settings::TokenRow], r: &crate::deskops::buyerpage::BRow) -> Out {
+    use crate::deskops::buyerpage as bp;
+    let txs = moved(c, who, owners, w.chain_id);
+    let empty = !matches!(&r.budget, Some(Ok(b)) if b.have != "0");
+    let ask = bp::over_unopened(r) && empty && bp::back_here(&txs, r).is_none_or(|b| b.at == 0);
+    let logic = if r.row.logic.is_empty() { &w.logic } else { &r.row.logic };
+    let seen = ask.then(|| back_on_chain(w, logic, &r.row.instance)).flatten();
+    bp::money_out(&txs, tokens, r, seen)
+}
+
 fn page_row(c: &Ctx, f: &Flags, who: &str, w: &shared::Wire, instance: &str) -> R<(Out, bool, Option<Out>, Option<u64>, String)> {
     use crate::deskops::buyerpage as bp;
     let session = c.session(f.one("--passcode"))?;
@@ -155,7 +194,7 @@ fn page_row(c: &Ctx, f: &Flags, who: &str, w: &shared::Wire, instance: &str) -> 
     let page = bp::Page { tokens: &tokens, private_goods: "", company_shut: &shut, company_row: bp::Page::company_row_of, column_holder: bp::column_holder };
     let mut owners = Vec::new();
     Ok(match bp::row_one(&session, &c.data, who, w, &page, &mut owners, instance) {
-        Ok(t) => t.rows.iter().find(|r| r.row.instance.eq_ignore_ascii_case(instance)).map_or((Out::Null, false, None, None, w.logic.clone()), |r| (bp::row_out(r, &tokens, bp::read_only), r.budget.is_some(), Some(bp::detail_out(&c.data, r, w, &owners, bp::fee_line)), eravon_orders::detail::opened_at(&r.row, None), if r.row.logic.is_empty() { w.logic.clone() } else { r.row.logic.clone() })),
+        Ok(t) => t.rows.iter().find(|r| r.row.instance.eq_ignore_ascii_case(instance)).map_or((Out::Null, false, None, None, w.logic.clone()), |r| (bp::row_out(r, &tokens, bp::read_only), r.budget.is_some(), Some(bp::joined(bp::with_messages(bp::detail_out(&c.data, r, w, &owners, bp::fee_line), &c.data, who, r), vec![("payment", paid_out(c, who, w, &owners, &tokens, r)), ("receipt", bp::receipt_out(r))])), eravon_orders::detail::opened_at(&r.row, None), if r.row.logic.is_empty() { w.logic.clone() } else { r.row.logic.clone() })),
         Err(s) => (s.out(), false, None, None, w.logic.clone()),
     })
 }

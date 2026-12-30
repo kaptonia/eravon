@@ -70,6 +70,12 @@ fn settle(w: &Wire, block: u64) -> CR<()> {
     }
 }
 
+pub(crate) fn next_leg(w: &Wire, me: &str, call: &a1::call::Call, value: &str, planned: Opts, after: Option<u64>) -> CR<Opts> {
+    let Some(block) = after else { return Ok(planned) };
+    settle(w, block)?;
+    eravon_cli::send::estimated(w, me, call, value, planned)
+}
+
 fn dummy_claim(transmitter: &str) -> CR<a1::call::Call> {
     Ok(a1::cctp::receive_message(transmitter, &[0x11; 376], &[0x22; 65])?)
 }
@@ -83,7 +89,7 @@ pub fn claim_fee(dest: &Wire, me: &str) -> ClaimFee {
     let err = |f: Cf| (f.name().to_string(), f.detail());
     let need = (|| -> CR<U256> {
         let at = k7::protocol(dest.chain_id, k7::Protocol::CctpTransmitter).ok_or_else(|| p9(E_FLOW_NO_LANE, NO_LANE_SAY))?;
-        let o = Opts { gas_limit: Some(k7::CLAIM_GAS), ..Opts::default() };
+        let o = Opts { gas_limit: Some(k7::CLAIM_GAS), gas_source: Some(eravon_cli::send::GAS_FALLBACK), ..Opts::default() };
         let c = eravon_cli::send::cost(dest, me, &dummy_claim(at)?, "0", &o)?;
         Ok(U256::from_dec(&c.need).unwrap_or(U256::ZERO))
     })()
@@ -140,14 +146,10 @@ fn legs_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, signer: 
     let mut after: Option<u64> = None;
     for (i, (name, c)) in calls.iter().enumerate() {
         let step = *name;
-        let mut o = p.leg(i);
-        if let Some(block) = after {
-            let estimated = settle(w, block).and_then(|()| eravon_cli::send::limit(w, signer, c, "0"));
-            match estimated {
-                Ok(g) => o.gas_limit = Some(g),
-                Err(e) => return Err(if txs.is_empty() { e } else { Cf::Series { sent: txs_said(&txs), stop: Box::new(e) } }),
-            }
-        }
+        let o = match next_leg(w, signer, c, "0", p.leg(i), after) {
+            Ok(o) => o,
+            Err(e) => return Err(if txs.is_empty() { e } else { Cf::Series { sent: txs_said(&txs), stop: Box::new(e) } }),
+        };
         let note = |tx: &str| fl::change(k.data, signer_home(k), id, |x| fl::step_sent(x, step, tx)).map_err(|why| Cf::Io(format!("跨链的记录没记下这一笔:{why}")));
         let d = match post(k, w, signer, &key, &o, c, &tag_of(step), &note) {
             Ok(d) => d,
@@ -232,6 +234,7 @@ pub fn bridge_out(k: &Keep<'_>, w: &Wire, wires: Wires<'_>, proofs: Proofs<'_>, 
             Ok(p) => {
                 rows.push(("fee", Out::S(p.cost.need.clone())));
                 rows.push(("feeCovered", Out::B(p.cost.covered())));
+                rows.push(("gasSource", Out::S(p.cost.gas_source.to_string())));
             }
             Err(e) => rows.push(("feeUnread", Out::O(vec![("detail", Out::S(e.detail())), ("name", Out::S(e.name().to_string()))]))),
         }
@@ -244,6 +247,7 @@ pub fn bridge_out(k: &Keep<'_>, w: &Wire, wires: Wires<'_>, proofs: Proofs<'_>, 
                 Ok(dest) => {
                     let c = claim_fee(&dest, me);
                     rows.push(("claimFee", pair(c.need)));
+                    rows.push(("claimGasSource", Out::S(eravon_cli::send::GAS_FALLBACK.to_string())));
                     rows.push(("claimHave", pair(c.have)));
                 }
                 Err(why) => rows.push(("claimHave", Out::O(vec![("detail", Out::S(why)), ("name", Out::S(fl::E_FLOW_UNREAD.into()))]))),
@@ -425,7 +429,7 @@ fn claim_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Session,
     let call = a1::cctp::receive_message(transmitter, &msg, &att)?;
     rows.extend(eravon_cli::shared::tx_rows(&call, "0"));
     let gas = eravon_cli::send::limit(&w, signer, &call, "0")?;
-    let base = Opts { gas_limit: Some(gas), ..Opts::of(f)? };
+    let base = Opts { gas_limit: Some(gas), gas_source: Some(eravon_cli::send::GAS_ESTIMATE), ..Opts::of(f)? };
     let c = eravon_cli::send::cost(&w, signer, &call, "0", &base)?;
     rows.push(("fee", Out::S(c.need.clone())));
     if !c.covered() {

@@ -194,7 +194,10 @@ impl Win {
             self.act(Action::SetCliDesktop { on: !desktop }, now);
         }
         if flip_alone {
-            if alone {
+            if alone && !rows.is_empty() {
+                self.sheets_clear();
+                self.ux.cli_off = true;
+            } else if alone {
                 self.act(Action::CliAloneOff, now);
             } else {
                 self.cli_open();
@@ -217,6 +220,35 @@ impl Win {
         self.ux.pass_pin.clear();
         self.ux.pass_out = None;
         self.ux.pass_trouble = None;
+    }
+
+    pub(super) fn cli_off_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        if !self.ux.cli_off {
+            return;
+        }
+        let n = self.shell.passes.len().to_string();
+        let (mut go, mut close) = (false, false);
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("cli-off", tk::SHEET_NARROW),
+            self,
+            |ui, _me| {
+                sheet::title(ui, t(Key::SetCliAlone), "");
+                eravon_ui::callout::callout(ui, &fill1(Key::CliAloneOffSay, &n));
+            },
+            |ui, me| {
+                let r = key::key(ui, t(Key::CliAloneOffGo), Role::Danger, me.shell.unlocked());
+                eravon_ui::probe::spot(ui.ctx(), "cli:offGo", r.rect);
+                go = r.clicked();
+                close = foot_cancel(ui, true);
+            },
+        );
+        if go {
+            self.act(Action::CliAloneOff, now);
+        }
+        if go || close || out.esc {
+            self.ux.cli_off = false;
+        }
     }
 
     pub(super) fn pass_drop_sheet(&mut self, ctx: &egui::Context, now: f64) {
@@ -334,6 +366,7 @@ impl Win {
 
     pub(super) fn cli_close(&mut self) {
         self.ux.cli_sheet = false;
+        self.ux.cli_off = false;
         self.ux.cli_pin.clear();
         self.ux.cli_trouble = None;
     }

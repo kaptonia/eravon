@@ -209,10 +209,8 @@ pub(super) fn set_proxy(shell: &mut Shell, choice: &str) -> Result<String, crate
 pub(super) fn reveal_words(shell: &mut Shell) -> Result<(), crate::fault::Fault> {
     use crate::fault::{Fault, Known};
     let view = crate::register::view()?;
-    let id = crate::identity::now_row(&view)
-        .map(|(r, _)| r.id)
-        .ok_or_else(|| Fault::known(Known::NoIdentity, String::new()))?;
-    shell.words = Some(crate::identity::words_of(&view, &id)?);
+    let (row, seat) = crate::identity::now_row(&view).ok_or_else(|| Fault::known(Known::NoIdentity, String::new()))?;
+    shell.words = Some(crate::identity::words_of(&view, &row.id, seat)?);
     Ok(())
 }
 

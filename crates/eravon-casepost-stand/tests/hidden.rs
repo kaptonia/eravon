@@ -254,6 +254,8 @@ fn either_party_hands_the_judge_the_very_letter_and_he_ties_it_to_the_stand_in_h
         assert_eq!(other.arr().expect("rows").iter().find(|r| r.member("id").and_then(|x| x.str()) == Some(&file)).and_then(|r| r.member("file")).and_then(|x| x.bool()), Some(false), "another file");
         let changed = html.replacen("林小满", "林大满", 1);
         assert_eq!(check(&sc.reading, &changed, &[]).err().map(|r| r.name), Some(refuse::TRANSCRIPT_CHANGED), "victim: the party a changed address is lodged against");
+        let unbound = transcript::render(&transcript::Paper { bindings: Vec::new(), ..transcript::read(&html).expect("reads") }).expect("renders");
+        assert_eq!(check(&sc.reading, &unbound, &[]).err().map(|r| r.name), Some(refuse::TRANSCRIPT_UNBOUND), "victim: a judge told the record was changed when only a sender's binding is missing");
     }
     let b = post::book_of(&buyer, &buyer.me, &c).expect("the book");
     let signed_again = {

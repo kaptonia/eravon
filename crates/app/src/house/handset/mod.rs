@@ -830,7 +830,7 @@ fn wizard_out(sh: &Shell) -> Out {
         ("custom", Out::B(d.wiz_custom)),
         ("fixed", crate::house::shown::pay::fixed_out(crate::lang::lang())),
         ("held", held.map_or(Out::Null, Out::N)),
-        ("heldTest", Out::B(sh.home.is_some() && sh.settings.test_mode())),
+        ("heldTest", Out::B(crate::house::first::test_held(sh))),
         ("picked", match d.wiz_chain {
             Some(eravon_vault::chains::Ground::On(c)) => Out::N(c),
             Some(eravon_vault::chains::Ground::Factory) => Out::A(eravon_vault::chains::factory_ids(d.wiz_test).into_iter().map(Out::N).collect()),
@@ -953,8 +953,10 @@ pub(crate) fn shown_out(sh: &Shell, page: &str) -> Out {
                 None => Out::Null,
             };
             m.push(("instance", Out::S(p.instance.clone())));
-            m.push(("open", Out::S(crate::house::post::page::open_order(sh))));
-            m.push(("line", Out::S(if p.line.is_empty() { "all".into() } else { p.line.clone() })));
+            let open = crate::house::post::page::open_order(sh);
+            let on = if open.is_empty() { p.instance.clone() } else { open.clone() };
+            m.push(("open", Out::S(open)));
+            m.push(("line", Out::S(p.line_on(&on))));
             m.push(("lines", ans(&p.lines)));
             m.push(("shipSheet", ship::sheet(sh)));
             m.push(("noShip", Out::B(sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.find(&p.instance)).is_some_and(|r| crate::house::post::ship::no_ship(&sh.desk.data, &sh.desk.addr, r)))));
@@ -963,7 +965,7 @@ pub(crate) fn shown_out(sh: &Shell, page: &str) -> Out {
             m.push(("status", ans(&p.status)));
             let inbox = p.inbox.clone().map(|r| r.map(|(_, o)| titled(sh, o)));
             m.push(("inbox", ans(&inbox)));
-            let back = crate::house::post::page::back_on(p, &p.instance, &p.line).map(|(_, u)| u);
+            let back = crate::house::post::page::back_on(p, &p.instance, &p.line_here()).map(|(_, u)| u);
             m.push(("unsent", back.map_or(Out::Null, |u| Out::S(u.text.clone()))));
             m.push(("unsentHidden", Out::B(back.is_some_and(crate::house::post::page::Outgoing::covered))));
             m.push(("unsentSaid", Out::S(back.map(|_| p.unsent_said.clone()).unwrap_or_default())));
@@ -976,8 +978,9 @@ pub(crate) fn shown_out(sh: &Shell, page: &str) -> Out {
             m.push(("busy", Out::B(sh.house_in_flight(crate::task::Kind::Post))));
             m.push(("motion", p.motion.out()));
             m.push(("fileMax", Out::N(eravon_casepost::FILE_MAX)));
-            m.push(("picking", Out::B(p.picking)));
-            m.push(("picked", Out::A(p.picked.iter().map(|x| Out::S(x.clone())).collect())));
+            let picked = p.picked_on(&on);
+            m.push(("picking", Out::B(picked.is_some())));
+            m.push(("picked", Out::A(picked.unwrap_or_default().iter().map(|x| Out::S(x.clone())).collect())));
         }
         "shell" => {
             let (face, back) = face_of(sh);

@@ -321,9 +321,15 @@ pub fn owed_for(data: &str, me: &str, link: &str) -> Option<String> {
     wa::left(data, me, &[FOR_PAY]).ok()?.into_iter().find(|f| !wa::handed(f) && link_of(f) == link).map(|f| f.id)
 }
 
-pub fn waiting(flows: Option<&crate::house::flows::Flows>, me: &str, kinds: &[&str]) -> Option<eravon_store::settings::Flow> {
+pub fn waiting(data: &str, flows: Option<&crate::house::flows::Flows>, me: &str, kinds: &[&str]) -> Vec<(eravon_store::settings::Flow, eravon_wallet::flows::State)> {
     use eravon_wallet::flows::State;
-    flows?.mine(me).iter().filter(|r| matches!(r.state, State::Filled | State::Open | State::Unsubmitted | State::Unconfirmed)).map(|r| &r.flow).find(|f| wa::errand_of(f).is_some_and(|e| kinds.contains(&e.kind.as_str()))).cloned()
+    let Some(flows) = flows else { return Vec::new() };
+    let seen: Vec<(&str, State)> = flows.mine(me).iter().filter(|r| matches!(r.state, State::Filled | State::Open | State::Unsubmitted | State::Unconfirmed | State::Expired)).map(|r| (r.flow.id.as_str(), r.state.clone())).collect();
+    if seen.is_empty() {
+        return Vec::new();
+    }
+    let left = wa::left(data, me, kinds).unwrap_or_default();
+    seen.into_iter().filter_map(|(id, state)| left.iter().find(|f| f.id == id).map(|f| (f.clone(), state))).collect()
 }
 
 #[cfg(test)]

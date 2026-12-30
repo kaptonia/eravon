@@ -269,6 +269,7 @@ fn a_road_that_only_names_the_home_knows_the_orders_send_in_flight(h: &Home) {
     let d = eravon_cli::deskops::direct::find(&h.address, &key, &last).expect("the wrap on its way");
     set();
     let said = app::house::queue::direct_resend(h.data_s(), &h.address, &key, &d);
+    eravon_store::writer::let_go(h.data_s());
     assert_eq!(slots(&a), [6, 6, 6], "the same from the window's list of sends: {said:?}");
 }
 

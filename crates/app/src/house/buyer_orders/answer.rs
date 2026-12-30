@@ -17,6 +17,9 @@ pub fn hit_act(desk: &mut crate::house::desk::Desk, hit: &str) -> Option<crate::
     if hit == "export" {
         return Some(Act::with(Step::BoExport, &[]));
     }
+    if hit == "settle" && desk.bo_sheet != Some("settle") && offered(desk) {
+        return Some(Act::with(Step::BoOffersScan, &[]));
+    }
     if let Some(a @ ("settle" | "sweep" | "advance" | "expire" | "cancel" | "openCase" | "confirmHand")) = Some(hit) {
         if desk.bo_sheet != Some(a) {
             return Some(Act::with(Step::BoSheet, &[("v", a)]));
@@ -82,6 +85,10 @@ pub fn hit_act(desk: &mut crate::house::desk::Desk, hit: &str) -> Option<crate::
     Some(Act { step, args })
 }
 
+fn offered(desk: &crate::house::desk::Desk) -> bool {
+    desk.sh.buyer_orders.as_ref().and_then(|b| b.find(&b.open.as_ref()?.instance)).is_some_and(|r| r.offers.until.is_some())
+}
+
 pub fn acts(r: &BRow) -> Vec<&'static str> {
     eravon_cli::deskops::buyerpage::acts(r, read_only)
 }
@@ -95,7 +102,7 @@ pub fn past_lacks(r: &BRow) -> Vec<&'static str> {
     eravon_cli::deskops::buyerpage::past_lacks(r, read_only)
 }
 
-pub fn shown_acts(r: &BRow) -> &'static [&'static str] {
+pub fn shown_acts(r: &BRow) -> Vec<&'static str> {
     eravon_cli::deskops::buyerpage::shown_acts(r, read_only)
 }
 
@@ -135,7 +142,7 @@ mod budget_acts_tests {
             series: None,
             unread: None,
         };
-        BRow { row, owner: String::new(), record: String::new(), access, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None }
+        BRow { row, owner: String::new(), record: String::new(), access, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None, offers: Default::default() }
     }
 
     #[test]

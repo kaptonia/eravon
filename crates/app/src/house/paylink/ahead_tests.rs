@@ -1,6 +1,6 @@
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::*;
     use crate::house::ahead::{Fuel, Swaps, STAGE_SWAPPED};
     use eravon_terms::u256::U256;
@@ -49,7 +49,7 @@ mod tests {
         }
     }
 
-    fn page() -> PayLink {
+    pub(crate) fn page() -> PayLink {
         let mut o = super::super::reread_tests::opened();
         let mut c = super::super::cand_why::hidden("", "");
         c.choosable = true;

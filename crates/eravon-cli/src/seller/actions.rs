@@ -79,7 +79,10 @@ pub(super) fn claim(c: &Ctx, f: &Flags) -> R<Out> {
         ("manifest", Out::S(hex(&param))),
     ];
     rows.extend(kit_rows);
-    rows.extend(post.finish("S5", r.map(|x| x.tx))?);
+    match post.finish("S5", r.map(|x| x.tx)) {
+        Ok(done) => rows.extend(done),
+        Err(e) => return shared::not_kept(e, &s5.manifest, &s5.bytes, f.one("--note")),
+    }
     if let Some(eravon_deliver::deliver::Claimed { tx, .. }) = sent {
         rows.push(("handOver", hand_over_row(eravon_deliver::deliver::hand_over(&sw, &tx))));
         if let Some(kept) = kept {
@@ -282,13 +285,27 @@ pub(super) fn settle_offer(c: &Ctx, f: &Flags) -> R<Out> {
     if let Some(o) = eravon_watch::order::all(&c.data, &who).map_err(s4)?.into_iter().find(|o| o.instance.eq_ignore_ascii_case(&instance)) {
         eravon_dispute::settle::remember(&c.data, &c.writer, c.now, &who, &o, &of).map_err(s6)?;
     }
+    let before = if crate::send::asked(f) { None } else { offers_before(c, f, &who, &instance) };
     let posted = post_offer(c, f, &who, &instance, &of.bytes)?;
     if let Some(link) = posted.iter().find_map(|(k, v)| match v { Out::S(l) if *k == "link" => Some(l.clone()), _ => None }) {
         if let Some(o) = eravon_watch::order::all(&c.data, &who).map_err(s4)?.into_iter().find(|o| o.instance.eq_ignore_ascii_case(&instance)) {
             eravon_dispute::settle::keep_link(&c.data, &c.writer, c.now, &who, &o.id, &link).map_err(s6)?;
         }
     }
-    Ok(ok(vec![("bytes", Out::N(of.bytes.len() as u64)), ("digest", Out::S(hex(&of.digest))), ("post", Out::O(posted)), ("sig", Out::S(of.sig))]))
+    let mut rows = vec![("bytes", Out::N(of.bytes.len() as u64)), ("digest", Out::S(hex(&of.digest))), ("post", Out::O(posted)), ("sig", Out::S(of.sig))];
+    rows.extend(before.map(|b| ("settleOffers", crate::deskops::settle::sent_out(Some(&b)))));
+    Ok(ok(rows))
+}
+
+fn offers_before(c: &Ctx, f: &Flags, who: &str, instance: &str) -> Option<Result<Vec<crate::deskops::settle::Sent>, crate::deskops::said::Said>> {
+    let bad = |(n, d): (String, String)| crate::deskops::said::Said::bad(&n, d);
+    let w = shared::wire(f, c, Some(who)).ok()?;
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    Some(eravon_dispute::settle::opened(&sw, instance).map_err(bad).and_then(|(case, seller, _, from)| {
+        let case_id = a1::order::b32_of("案号", &case).map_err(|e| crate::deskops::said::Said::bad(&e.name(), e.detail()))?;
+        let of = eravon_scan::board::OfCase { case_id, instance: instance.to_string(), seller };
+        crate::deskops::settle::sent_on(&sw, &[of], from).map(|mut v| v.pop().unwrap_or_default())
+    }))
 }
 
 pub(super) fn settle(c: &Ctx, f: &Flags) -> R<Out> {
@@ -365,7 +382,10 @@ pub(crate) fn commit_lodged(c: &Ctx, f: &Flags, w: &shared::Wire, l: &shared::Lo
     let r = eravon_dispute::evidence::commit(&c.data, &c.writer, c.now, l.who, &sw, &o, l.ev, &mut post);
     let mut rows = vec![("action", Out::S("commit".into())), ("instance", Out::S(l.instance.to_string()))];
     let tx = r.as_ref().ok().cloned();
-    rows.extend(post.finish("S6", r)?);
+    match post.finish("S6", r) {
+        Ok(done) => rows.extend(done),
+        Err(e) => return shared::not_kept(e, &l.ev.manifest, &l.ev.bytes, f.one("--note")),
+    }
     if let Some(tx) = &tx {
         rows.push(shared::evidence_staged(c, f, w, l, tx, &Ok(held)));
     }
@@ -376,7 +396,7 @@ pub(crate) fn commit_lodged(c: &Ctx, f: &Flags, w: &shared::Wire, l: &shared::Lo
 
 pub(super) fn advance(c: &Ctx, f: &Flags) -> R<Out> {
     let case_id = a1::order::b32_of("--case", &f.opt("--case").ok_or_else(|| Fault::Arg("要 --case".into()))?)?;
-    let seat = f.int("--seat").map_err(|_| Fault::Arg("要 --seat".into()))?;
+    let seat = shared::seat_given(f)?;
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
     shared::advance_gate(f, c, &instance, &case_id, seat)?;
     action(c, f, a1::call::Action::Advance { case_id, seat })

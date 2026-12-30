@@ -37,7 +37,7 @@ fn a_delivery_is_one_line_a_changed_key_is_shown_and_the_goods_are_where_the_sel
         return;
     }
     let mut s = Door::open("order-pages", Seat::Buyer);
-    let (goods, photo) = ("a1".repeat(32), "b2".repeat(32));
+    let (goods, photo) = ("a1".repeat(32), "bb".repeat(32));
     s.d.chain.on(|t| {
         t.claims = vec![format!("0x{goods}")];
         t.commits = vec![(format!("0x{:064x}", 0xc1a1), goods.clone()), (format!("0x{}", "22".repeat(32)), photo.clone())];

@@ -500,10 +500,10 @@ fn read_now(r: &Reach, orders: &[&Entry], at: u64) -> Result<Vec<Now>, String> {
     let asks: Vec<eravon_dispute::view::Sought> = orders.iter().map(|e| eravon_dispute::view::Sought { instance: e.instance.clone(), from: e.from, deployed: if e.phase >= 1 { eravon_chain::read::Deployed::Known } else { eravon_chain::read::Deployed::Look } }).collect();
     let logs = eravon_dispute::view::events_of_many(&w, &asks).map_err(|(n, d)| format!("{n} · {d}"))?;
     let mut out = Vec::new();
+    let mut open: Vec<(usize, eravon_scan::board::OfCase, u64)> = Vec::new();
     for (e, logs) in orders.iter().zip(logs) {
         let mut now = Now { logs, ..Now::default() };
         let opened = e.phase >= 1 || now.logs.iter().any(|l| l.name == "Opened");
-        let disputed = e.phase == 3 || now.logs.iter().any(|l| l.name == "Disputed");
         let ended = now.logs.iter().any(|l| l.name == "Closed" || terminal(l));
         if opened && !ended && (e.accepted == 0 || now.logs.iter().any(|l| l.name == "DrawArmed")) {
             let (st, _) = eravon_standard::chain::status_and_fee(&t, &table, &e.instance).map_err(|f| format!("{} · {}", f.name(), f.detail()))?;
@@ -515,13 +515,19 @@ fn read_now(r: &Reach, orders: &[&Entry], at: u64) -> Result<Vec<Now>, String> {
                 now.seat = Some((seats, accepted));
             }
         }
-        if disputed && !ended && !e.seller.is_empty() {
-            let case = eravon_standard::order::b32_of("案号", &e.case_id).map_err(|f| format!("{} · {}", f.name(), f.detail()))?;
-            let posts = eravon_scan::board::settles_by_case(&t, &table, &case, r.chain, &e.instance, &e.seller, e.from.saturating_sub(eravon_literals::constants::scan_backoff(r.chain))).map_err(|f| format!("{} · {}", f.name(), f.detail()))?;
-            now.offers = posts.into_iter().map(|(p, st)| (p.tx, st.expiry)).collect();
+        if opened && !ended && !e.seller.is_empty() {
+            let case_id = eravon_standard::order::b32_of("案号", &e.case_id).map_err(|f| format!("{} · {}", f.name(), f.detail()))?;
+            open.push((out.len(), eravon_scan::board::OfCase { case_id, instance: e.instance.clone(), seller: e.seller.clone() }, e.from));
         }
         let _ = at;
         out.push(now);
+    }
+    if let Some(from) = open.iter().map(|x| x.2).min() {
+        let (at, cases): (Vec<usize>, Vec<_>) = open.into_iter().map(|(i, c, _)| (i, c)).unzip();
+        let posts = eravon_scan::board::settles_by_cases(&t, &table, &cases, r.chain, from.saturating_sub(eravon_literals::constants::scan_backoff(r.chain))).map_err(|f| format!("{} · {}", f.name(), f.detail()))?;
+        for (i, v) in at.into_iter().zip(posts) {
+            out[i].offers = v.into_iter().map(|(p, st)| (p.tx, st.expiry)).collect();
+        }
     }
     Ok(out)
 }

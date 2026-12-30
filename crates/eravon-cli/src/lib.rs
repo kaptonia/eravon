@@ -35,6 +35,7 @@ pub mod deskwire;
 pub mod door;
 pub mod doorverbs;
 pub mod fault;
+pub mod flagsays;
 pub mod former;
 pub mod history;
 pub mod home;

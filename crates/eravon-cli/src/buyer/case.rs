@@ -242,6 +242,7 @@ pub(super) fn cancel(c: &Ctx, f: &Flags) -> R<Out> {
     let w = shared::wire(f, c, Some(&who))?;
     let h = seller::held(c, f, &w, &who)?;
     h.writable()?;
+    seller::end_pen(c, f)?;
     let k = cancel_calls(&w, &h.o, &h.logic)?;
     let plan = if crate::send::asked(f) { cancel_funded(&w, &who, &k, &crate::send::Opts::of(f)?)? } else { None };
     let mut rows = vec![("caseId", Out::S(k.case_id.clone())), ("instance", Out::S(k.instance.clone()))];

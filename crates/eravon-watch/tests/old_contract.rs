@@ -78,7 +78,7 @@ fn a_version_stays_up_once_an_order_of_it_is_paid_in_full_and_for_every_later_in
     let owed = || former_owed(&w, &s.data, &s.me).expect("read");
     let case = |n: u8| [n; 32];
     let at: Vec<String> = (1..=3).map(|n| node.case_on(OLD, &case(n))).collect();
-    let buyer = who("b1");
+    let buyer = who("c1");
     node.on(|x| at.iter().for_each(|a| drop(x.codes.remove(a))));
     assert_eq!(up(), [false; 3], "nobody ordered");
     s.sold("o1", &docs[0], &buyer, &at[0], State::Awaiting);
@@ -134,10 +134,10 @@ fn a_capped_product_does_not_oversell_on_a_link_of_the_last_contract() {
     st.put(&s.me, Kind::Product, "p1", &[f("draft", "false"), f("version", "2"), f("listed", "true"), f("chainId", "1"), f("termsId", "terms-p1-v2")], &[(eravon_goods::goods::PART_DRAFT.into(), draft.seal())], NOW).expect("a product");
     drop(st);
     let taken = |h: &str| full(&s.data, &s.me, &hash(h)).map(|(n, _)| n);
-    s.sold("o1", &old, &who("b1"), &who("a1"), State::Deployed);
-    s.sold("o2", &old, &who("b2"), &who("a2"), State::Ready);
+    s.sold("o1", &old, &who("c1"), &who("a1"), State::Deployed);
+    s.sold("o2", &old, &who("c2"), &who("a2"), State::Ready);
     assert_eq!((taken(&old), taken(&new)), (None, None), "one of two");
-    s.sold("o3", &new, &who("b3"), &who("a3"), State::Deployed);
+    s.sold("o3", &new, &who("c3"), &who("a3"), State::Deployed);
     assert_eq!(taken(&old), Some(LIMIT_FULL), "victim: a seller of two whose third is opened from an old link after the contract changed");
     assert_eq!(taken(&new), Some(LIMIT_FULL), "the orders on the last contract count on the new link too");
 }
@@ -152,7 +152,7 @@ fn a_judge_who_paused_opens_no_paid_order_of_the_last_contract() {
     node.on(|x| x.recs.push(published(REGISTRY, &judge, doc.as_bytes(), HEAD - 50)));
     let terms = series(OLD, 1);
     let d = eravon_terms::doc::terms(terms.as_bytes()).expect("terms");
-    let mut o = eravon_watch::paste::order_of(terms.as_bytes(), 0, &who("b1"), &who("b1"), NOW + 60, a1o::NO_PREV).expect("an order");
+    let mut o = eravon_watch::paste::order_of(terms.as_bytes(), 0, &who("c1"), &who("c1"), NOW + 60, a1o::NO_PREV).expect("an order");
     o.offer.judge = judge.clone();
     o.offer.guild = a1o::NO_PREV.into();
     let registries = [REGISTRY.to_string()];
@@ -172,7 +172,7 @@ fn a_guild_case_on_the_last_contract_draws_from_the_list_kept_under_that_contrac
     let w = Wire { t: &t, table: &table, chain_id: CHAIN, logic: NEW, registries: &[] };
     let case = [0x21; 32];
     let instance = node.case_on(OLD, &case);
-    let guild = who("e1");
+    let guild = who("d2");
     let words = [format!("0x{}", "11".repeat(32)), format!("0x{}", "22".repeat(32))];
     let list = |members: &[String]| -> (String, Vec<Val>) {
         let hash = eravon_roster::pool::panel_hash(members, &words).expect("a hash");

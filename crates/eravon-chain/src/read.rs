@@ -739,13 +739,29 @@ pub(crate) fn pinned<T: Transport>(t: &T, table: &Table, method: &str) -> R<Opti
         Some(_) => ask_the_unheard(t, table),
     }
     let still = unheard(table);
-    SILENT.lock().unwrap_or_else(|e| e.into_inner()).extend(still.into_iter().map(|e| (e, crate::endpoints::limit_clock())));
+    let still: Vec<Silent> = still.into_iter().map(|e| Silent { row: e, at: crate::endpoints::limit_clock(), action: crate::action::opened() }).collect();
+    let mut silent = SILENT.lock().unwrap_or_else(|e| e.into_inner());
+    silent.retain(|x| !still.iter().any(|y| y.row == x.row && y.action == x.action));
+    silent.extend(still);
+    drop(silent);
     Ok(narrowed(table))
 }
 
 pub const SILENT_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 
-static SILENT: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+struct Silent {
+    row: String,
+    at: std::time::Instant,
+    action: Option<std::time::Instant>,
+}
+
+static SILENT: std::sync::Mutex<Vec<Silent>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn unnamed_now(row: &str) -> Option<Trouble> {
+    let t = crate::action::unnamed(&crate::endpoints::place_of(row))?;
+    let known = CHECKED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(k, _)| k == row);
+    (!known).then_some(t)
+}
 
 fn ask_the_unheard<T: Transport>(t: &T, table: &Table) {
     let left = unheard(table).into_iter().map(|e| Some(NodeAt::new(e)));
@@ -774,9 +790,10 @@ fn checked_enough(table: &Table) -> Option<Option<Table>> {
     checked(table)?;
     let left = unheard(table);
     let now = crate::endpoints::limit_clock();
+    let action = crate::action::opened();
     let mut g = SILENT.lock().unwrap_or_else(|e| e.into_inner());
-    g.retain(|(_, at)| now.saturating_duration_since(*at) < SILENT_FOR);
-    let silent = left.iter().all(|e| g.iter().any(|(k, _)| k == e));
+    g.retain(|x| now.saturating_duration_since(x.at) < SILENT_FOR);
+    let silent = left.iter().all(|e| g.iter().any(|x| x.row == *e && x.action == action) || unnamed_now(e).is_some());
     drop(g);
     silent.then(|| narrowed(table))
 }
@@ -1627,9 +1644,6 @@ fn left_of(node: &NodeAt, refused: &crate::scan::Refusal) -> (String, Option<Fau
     }
     if let Refusal::Unanswered { chain, asked: Asked::NoAddress } = refused {
         return failed(Fault::LogIndex(index_unread(*chain, &refused.detail())));
-    }
-    if let Refusal::Unanswered { asked: Asked::NoReceipt(tx), .. } = refused {
-        return failed(Fault::Endpoint(format!("not-kept 节点 {node} 未保存这笔交易的回执:{tx}")));
     }
     match trouble {
         Some(tr) => {
@@ -2939,11 +2953,71 @@ mod tests {
         for _ in 0..5 {
             read();
         }
-        assert_eq!(*t.asked.lock().unwrap(), first, "victim: a buyer one of whose nodes is limited, every page asking every node its chain again");
-        crate::endpoints::move_limit_clock(std::time::Duration::from_secs(31));
-        read();
         let again: Vec<u16> = t.asked.lock().unwrap()[first.len()..].to_vec();
-        assert!(!again.is_empty() && again.iter().all(|p| *p == 31853), "only the one not heard, after a while: {again:?}");
+        assert!(!again.is_empty() && again.len() <= 5 && again.iter().all(|p| *p == 31853), "only the one not heard, once an action; victim: a buyer one of whose nodes is limited, every page asking every node its chain again: {again:?}");
+    }
+
+    #[derive(Clone)]
+    struct Spent {
+        spent: u16,
+        limited_once: bool,
+        asked: std::sync::Arc<std::sync::Mutex<Vec<(u16, String)>>>,
+    }
+
+    impl Transport for Spent {
+        fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+            crate::ask::each_question(body, |q| {
+                let q = String::from_utf8_lossy(q).to_string();
+                let id = q.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
+                let method = q.split("\"method\":\"").nth(1).and_then(|x| x.split('"').next()).unwrap_or_default().to_string();
+                let before = self.asked.lock().unwrap().iter().filter(|(p, _)| *p == url.port).count();
+                self.asked.lock().unwrap().push((url.port, method.clone()));
+                let said = match method.as_str() {
+                    seam::M_CHAIN_ID if url.port == self.spent && self.limited_once && before == 0 => r#""error":{"code":-32005,"message":"rate limit exceeded"}"#,
+                    seam::M_CHAIN_ID if url.port == self.spent && !self.limited_once => r#""error":{"code":-32001,"message":"You've reached the usage limit for your current plan"}"#,
+                    seam::M_CHAIN_ID => r#""result":"0x7a69""#,
+                    _ => r#""result":"0x1""#,
+                };
+                Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0",{said}}}"#).into_bytes() })
+            })
+        }
+    }
+
+    #[test]
+    fn a_node_that_refuses_to_say_its_chain_is_asked_for_it_once_an_action_and_nothing_else() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let t = Spent { spent: 31883, limited_once: false, asked: Default::default() };
+        let of = |t: &Spent| t.asked.lock().unwrap().iter().filter(|(p, _)| *p == 31883).map(|(_, m)| m.clone()).collect::<Vec<_>>();
+        for n in 1..=2 {
+            let _a = crate::action::open(None);
+            for _ in 0..3 {
+                let tb = table(&[31881, 31882, 31883]);
+                let (wei, r) = balance(&t, &tb, WHO, "latest").expect("two answered alike");
+                assert_eq!((wei.as_str(), r.endpoints), ("1", 2));
+                assert!(chain_guard(&t, &tb, 31337).is_ok());
+                assert!(call(&t, &tb, WHO, "0x", "latest").is_ok());
+            }
+            let asked = [vec![seam::M_CHAIN_ID, seam::M_BLOCK_NUMBER], vec![seam::M_CHAIN_ID; n - 1]].concat();
+            assert_eq!(of(&t), asked, "the head in the one batch with the first; victim: one with a node past its limit in the table, for whom every step of every page asks it again and waits");
+        }
+        let alone = Spent { asked: Default::default(), ..t };
+        let _a = crate::action::open(None);
+        for _ in 0..2 {
+            let f = balance(&alone, &table(&[31883]), WHO, "latest").expect_err("the only node, and its chain not known");
+            assert!(f.detail().contains("usage limit"), "the reason it gave is said each time: {}", f.detail());
+        }
+        assert_eq!(of(&alone).iter().filter(|m| *m == seam::M_CHAIN_ID).count(), 1, "asked once");
+    }
+
+    #[test]
+    fn a_node_limited_at_first_that_then_says_its_chain_is_used_in_that_action() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let t = Spent { spent: 31891, limited_once: true, asked: Default::default() };
+        let _a = crate::action::open(None);
+        for _ in 0..2 {
+            let (_, r) = balance(&t, &table(&[31891, 31892]), WHO, "latest").expect("both answer");
+            assert_eq!(r.endpoints, 2, "victim: one whose nodes answer on the second try, as the table of waits allows");
+        }
     }
 
     #[test]
@@ -3482,7 +3556,7 @@ mod batched {
         for (port, n, requests) in [(31201u16, 3usize, 1usize), (31202, 250, 13)] {
             let t = raws(true, None);
             let hs = hashes(n);
-            let (w, whole) = (want(&hs), format!("0x{}", "b1".repeat(32)));
+            let (w, whole) = (want(&hs), format!("0x{}", "be".repeat(32)));
             let got = block_transactions_whole(&t, &table(port), &whole, &hs, |_| None, |x| if x == w.as_slice() { Ok(()) } else { Err("不同".into()) }).expect("批取");
             assert_eq!(got, w);
             assert_eq!(raw_asks(&t), (requests, n), "{n} 笔 {requests} 问");
@@ -3494,7 +3568,7 @@ mod batched {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let _a = crate::action::open(None);
         let hs = hashes(4);
-        let (w, whole) = (want(&hs), format!("0x{}", "b1".repeat(32)));
+        let (w, whole) = (want(&hs), format!("0x{}", "be".repeat(32)));
         let proof = |x: &[Vec<u8>]| if x == w.as_slice() { Ok(()) } else { Err("不同".into()) };
         let short = raws(true, Some(hs[2].clone()));
         assert_eq!(block_transactions_whole(&short, &table(31203), &whole, &hs, |_| None, proof).expect("补问"), w);

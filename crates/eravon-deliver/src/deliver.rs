@@ -54,6 +54,9 @@ fn phase_gate(s: &Stand) -> Result<(), Why> {
     }
     match a1::precheck::clock_of(&s.live) {
         Some((a1::precheck::Clock::Delivery, _)) => Ok(()),
+        Some((a1::precheck::Clock::Draw, end)) => Err(why(E_DELIVER_PHASE, format!("判官还没抽出来,不是在等判官接单:先用 seller-redraw --send true 抽签(抽签那一块过了就能抽;桌面开着时会自己抽),抽出的判官接了单才能交付;抽签期限到 {end},链上时刻 {}", s.now))),
+        Some((a1::precheck::Clock::Offer, end)) if a1::precheck::ran_out(&s.live, s.now).is_none() => Err(why(E_DELIVER_PHASE, format!("判官尚未接单:交付只在判官接单之后;判官最晚到 {end} 接单,链上时刻 {},接单之后再来", s.now))),
+        Some((a1::precheck::Clock::Offer, end)) => Err(why(E_DELIVER_PHASE, format!("判官到 {end} 为止没有接单,期限已过:用 seller-advance --send true 推进这一席,再看这一单走到哪一步"))),
         _ => Err(why(E_DELIVER_PHASE, "判官尚未接单:交付只在判官接单之后")),
     }
 }
@@ -269,6 +272,7 @@ pub fn claim_held(
     keep: &mut dyn FnMut(&str, &Held) -> Result<(), Why>,
 ) -> Result<Claimed, Why> {
     crate::mark::mark(crate::mark::FEATURE);
+    eravon_watch::send::pen(data, writer, now)?;
     gate(&stand(w, &o.instance, &o.case_id)?)?;
     a1::chain::code_matches(w.t, w.table, &o.instance, w.logic, a1::chain::CaseOf::Text(&o.case_id)).map_err(a1w)?;
     let call = a1::call::Action::ClaimDelivery(s.manifest).call(&o.instance).map_err(a1w)?;
@@ -396,6 +400,19 @@ mod tests {
         assert_ne!(MANIFEST_PART, MANIFEST_PART_BEFORE);
     }
     use super::*;
+
+    #[test]
+    fn a_delivery_before_a_judge_accepted_says_whether_a_draw_or_the_judge_is_waited_for() {
+        let at = |pending: bool, now: u64| {
+            let live = a1::precheck::Live { phase: FUNDED, pending_redraw: pending, redraw_deadline: 5_000, seat: Some(a1::precheck::Seat { state: 0, accepted: false, window_end: 9_000 }) };
+            phase_gate(&Stand { live, now }).expect_err("not yet")
+        };
+        let (draw, offer, late) = (at(true, 100), at(false, 100), at(false, 9_900));
+        assert!([&draw, &offer, &late].iter().all(|w| w.0 == E_DELIVER_PHASE));
+        assert!(draw.1.contains("seller-redraw") && !draw.1.contains("尚未接单"), "victim: a seller of a guild order, with no desktop, who waits for a judge nobody has drawn: {}", draw.1);
+        assert!(offer.1.contains("9000") && !offer.1.contains("seller-redraw") && !offer.1.contains("seller-advance"), "{}", offer.1);
+        assert!(late.1.contains("seller-advance"), "{}", late.1);
+    }
 
     #[test]
     fn a_record_naming_a_file_outside_the_folders_reads_and_writes_nothing() {
@@ -555,6 +572,26 @@ mod tests {
             assert_eq!((got.map(|_| ()).map_err(|e| e.0), post.0), (Err(a4::origins::CHANGED.to_string()), 0), "{tag}: victim: a seller whose delivery is on chain while the judge can never be given its originals");
             let _ = std::fs::remove_dir_all(&w);
         }
+    }
+
+    #[test]
+    fn a_delivery_whose_record_could_not_be_kept_here_is_refused_before_anything_is_asked_or_posted() {
+        let data = eravon_vault::testing::fresh();
+        let held = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(eravon_store::seam::lock_path(&data)).expect("the lock's file");
+        assert!(eravon_store::writer::lock_now(&held), "held by another, as an open window holds it");
+        let t = eravon_chain::transport::Auto::web_roots().unwrap();
+        let table = eravon_chain::endpoints::Table::new(1, vec!["http://127.0.0.1:1".into()]).unwrap();
+        let wire = Wire { t: &t, table: &table, chain_id: 31337, logic: "0x0000000000000000000000000000000000000001", registries: &[] };
+        let (w, s, o) = two_places("locked");
+        let mut post = Counted(0);
+        let mut ask = || claim(&data, "t", 1_790_000_000, "0x0000000000000000000000000000000000000055", &wire, &o, &s, "", "REH0000000588", &mut post, &mut |_| Ok(())).map(|_| ()).map_err(|e| e.0);
+        assert_eq!(ask(), Err("E_STORE_LOCKED".to_string()), "victim: a seller whose delivery is on chain while the tracking number is nowhere");
+        eravon_store::writer::let_go(&data);
+        drop(held);
+        let free = ask();
+        assert!(free.is_err() && free != Err("E_STORE_LOCKED".to_string()), "let go, it goes on to the chain: {free:?}");
+        assert_eq!(post.0, 0);
+        let _ = std::fs::remove_dir_all(&w);
     }
 
     #[test]

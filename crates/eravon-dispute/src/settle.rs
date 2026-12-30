@@ -277,6 +277,12 @@ pub fn parties(w: &Wire<'_>, instance: &str) -> Result<(String, String), Why> {
     opened(w, instance).map(|(_, s, b, _)| (s, b))
 }
 
+pub fn shares(amount: &k2::u256::U256, buyer_bps: u64) -> Option<[k2::u256::U256; 2]> {
+    let buyer = amount.mul_div_small(buyer_bps, 10_000)?;
+    let (seller, short) = amount.overflowing_sub(&buyer);
+    (!short).then_some([buyer, seller])
+}
+
 pub fn opened(w: &Wire<'_>, instance: &str) -> Result<(String, String, String, u64), Why> {
     let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, eravon_chain::read::Deployed::Look, 0, eravon_chain::seam::Upto::Latest))
         .map_err(|e| why(e.name(), e.detail()))?;

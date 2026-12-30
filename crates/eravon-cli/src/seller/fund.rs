@@ -77,7 +77,7 @@ pub(super) fn fund_check(c: &Ctx, f: &Flags) -> R<Out> {
         let x = eravon_goods::fund::moved();
         hints.push(Out::O(vec![("say", Out::S(x.say())), ("word", Out::S(x.word().to_string()))]));
     }
-    rows.push(("former", Out::A(former.into_iter().map(|x| Out::O(vec![("allowance", Out::S(x.allowance.to_dec())), ("bound", Out::B(x.bound)), ("logic", Out::S(x.logic))])).collect())));
+    rows.push(("former", Out::A(former.into_iter().map(|x| Out::O(vec![("allowance", x.allowance.map_or(Out::Null, |a| Out::S(a.to_dec()))), ("bound", x.bound.map_or(Out::Null, Out::B)), ("logic", Out::S(x.logic))])).collect())));
     rows.push(("hints", Out::A(hints)));
     rows.extend(w.rows());
     Ok(ok(rows))

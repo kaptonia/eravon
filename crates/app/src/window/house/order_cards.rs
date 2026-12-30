@@ -5,15 +5,17 @@ impl Win {
     pub(super) fn paste_card(&mut self, ctx: &egui::Context) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let Some(os) = self.shell.desk.sh.seller.orders.as_ref().filter(|o| o.paste_open) else { return };
-        let mut text = os.paste.clone();
+        let Some(os) = self.shell.desk.sh.seller.orders.as_ref().filter(|o| o.paste.open) else { return };
+        let mut text = os.paste.text.clone();
+        let taking = self.shell.key_busy(crate::task::Kind::Orders, Step::OrderPaste);
         let (_, send, close) = Self::sheet_with(ctx, "orders-paste", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, &t(crate::house::i18n::Key::OrdersPasteKey), "");
             input::area_hint(ui, &mut text, 3, &t(crate::house::i18n::Key::OrdersPasteHint));
-            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::OrdersPaste), Role::Primary, !text.trim().is_empty())));
+            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::OrdersPaste), Role::Primary, !taking && !text.trim().is_empty())));
+            keys.busy = taking;
         });
         if let Some(o) = self.shell.desk.sh.seller.orders.as_mut() {
-            o.paste = text.clone();
+            o.paste.text = text.clone();
         }
         if send {
             let v = text.clone();
@@ -31,6 +33,7 @@ impl Win {
         let (order, chain) = self.shell.desk.sh.seller.orders.as_ref().map(|o| (o.order.clone(), o.chain())).unwrap_or_default();
         let m = |x: &str| crate::house::orders::money_tip(chain, lang, order.as_ref(), x);
         let full = |x: &str| format!("{} · {x}", crate::house::orders::money(chain, lang, order.as_ref(), x));
+        let by_seller = |a: eravon_ui::layer::Amount| eravon_ui::layer::Amount::new(crate::house::shown::figure::by_seller(lang, &a.shown), crate::house::shown::figure::by_seller(lang, &a.whole));
         let lf_back = !c.lf_back.trim_start_matches('0').is_empty();
         let (_, send, close) = Self::sheet_with(ctx, "orders-refund", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, &t(crate::house::i18n::Key::OrdersCardTitle), "");
@@ -41,7 +44,7 @@ impl Win {
             }
             let mut rows = vec![
                 (t(crate::house::i18n::Key::ExPrice), kv::Val::Amount(m(&c.amount))),
-                (t(crate::house::i18n::Key::OrdersCardFee), kv::Val::Amount(m(&c.judge_fee))),
+                (t(crate::house::i18n::Key::CandsQPremium), kv::Val::Amount(by_seller(m(&c.judge_fee)))),
                 (t(crate::house::i18n::Key::OrdersCardBuyer), kv::Val::Amount(m(&c.to_buyer))),
                 (t(crate::house::i18n::Key::OrdersCardBond), kv::Val::Amount(m(&c.bond_back))),
             ];
@@ -54,7 +57,7 @@ impl Win {
                 eravon_ui::fold::fold(ui, "orders-refund-det", &t(crate::house::i18n::Key::ToastDetail), |ui| {
                     let mut det = vec![
                         (t(crate::house::i18n::Key::ExPrice), kv::Val::Mono(full(&c.amount))),
-                        (t(crate::house::i18n::Key::OrdersCardFee), kv::Val::Mono(full(&c.judge_fee))),
+                        (t(crate::house::i18n::Key::CandsQPremium), kv::Val::Mono(crate::house::shown::figure::by_seller(lang, &full(&c.judge_fee)))),
                         (t(crate::house::i18n::Key::OrdersCardBuyer), kv::Val::Mono(full(&c.to_buyer))),
                         (t(crate::house::i18n::Key::OrdersCardBond), kv::Val::Mono(full(&c.bond_back))),
                     ];
@@ -167,6 +170,7 @@ impl Win {
             (bps_to_pct(&m.bps), seg, if seg.is_none() { m.days.clone() } else { String::new() })
         });
         let second = matches!(&m.offer, Some(Ok(_)));
+        let stands = self.shell.desk.sh.seller.orders.as_ref().is_some_and(|o| o.open.offer_link.is_some() || o.open.posted_offers().iter().any(|x| x.live));
         let (offered, hit, back) = Self::sheet_pick(ctx, "orders-settle", eravon_ui::metrics::MODAL_WIDE_W, |ui, keys| {
             Self::sheet_head(ui, &t(crate::house::i18n::Key::OrdersSettleKey), &t(if second { crate::house::i18n::Key::OrdersSettleStep2 } else { crate::house::i18n::Key::OrdersSettleStep1 }));
             Self::sheet_said(ui, "settle_card-said", said.as_ref());
@@ -187,6 +191,9 @@ impl Win {
                     true
                 }
                 other => {
+                    if stands {
+                        states::hint(ui, &t(crate::house::i18n::Key::OrdersOfferStands));
+                    }
                     field(ui, &t(crate::house::i18n::Key::OrdersBps), None, |ui| {
                         input::line(ui, &mut pct, "60");
                     });
@@ -197,7 +204,7 @@ impl Win {
                         let labels = [t(crate::house::i18n::Key::OrdersDay1), t(crate::house::i18n::Key::OrdersDay3), t(crate::house::i18n::Key::OrdersDay7), t(crate::house::i18n::Key::OrdersDayFree)];
                         let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
                         let cells: Vec<eravon_ui::seg::Cell> = refs.iter().map(|w| eravon_ui::seg::Cell { text: w, count: None }).collect();
-                        let pick = ui.allocate_ui(egui::vec2(eravon_ui::house::FORM_SEG_W, eravon_ui::tokens::SEG_H), |ui| eravon_ui::seg::seg_fill(ui, "settle-days", &cells, seg.unwrap_or(3), eravon_ui::tokens::SEG_H)).inner;
+                        let pick = eravon_ui::seg::seg(ui, "settle-days", &cells, seg.unwrap_or(3));
                         if let Some(i) = pick {
                             seg = (i < 3).then_some(i);
                         }
@@ -397,5 +404,7 @@ pub(super) mod drawn_tests {
         sh.desk.sh.seller.orders = Some(Orders { sel_chain: Some(base.chain_id), order: Some(o), open: Open { card: Some(card), ..Open::default() }, ..Orders::default() });
         let said = drawn(sh, |w, ctx| w.refund_card(ctx));
         assert!(said.contains("1.2") && said.contains("USDC") && !said.contains(crate::lang::units(crate::lang::Lang::Zh).unlisted) && !said.contains(crate::lang::units(crate::lang::Lang::En).unlisted), "victim: a seller confirming a refund of a coin the card does not know: {said}");
+        let fee = |l| crate::house::shown::figure::by_seller(l, "0.05 USDC");
+        assert!(said.contains(&fee(crate::lang::Lang::Zh)) || said.contains(&fee(crate::lang::Lang::En)), "victim: a seller told, on the card that moves the money, that the judge's fee comes out of the buyer's share while it is taken from the seller's own deposit: {said}");
     }
 }

@@ -271,6 +271,7 @@ impl Registry {
                 },
                 None => (None, None),
             };
+            let one_seat_on = one_seat_on_new_words(l.author_office.as_ref(), l.grantee_office.as_ref());
             rows.push(Row {
                 id: l.id,
                 keys,
@@ -278,7 +279,7 @@ impl Registry {
                 grantee_office: l.grantee_office.filter(|o| o.generation != 0 || o.next.is_some() || !o.former.is_empty()),
                 author_home: l.author_home,
                 grantee_home: l.grantee_home,
-                backed_words: l.backed_words,
+                backed_words: l.backed_words && !one_seat_on,
                 backed_file: l.backed_file,
                 backup_at: l.backup_at,
                 label: l.label,
@@ -295,6 +296,12 @@ impl Registry {
         let left = book.left.into_iter().map(|(id, seat, home)| Ok((id, role(seat)?, home))).collect::<Result<_, String>>()?;
         Ok((Registry { current, rows, left }, upgraded))
     }
+}
+
+fn one_seat_on_new_words(author: Option<&Office>, grantee: Option<&Office>) -> bool {
+    let (Some(a), Some(g)) = (author, grantee) else { return false };
+    let took = |o: &Office| o.generation > 0 && o.next.is_none();
+    (took(a) && g.next.is_some()) || (took(g) && a.next.is_some())
 }
 
 fn office_mut(row: &mut Row, seat: Role) -> Result<&mut Option<Office>, Fault> {
@@ -327,11 +334,12 @@ pub fn take_office(reg: &mut Registry, id: &str, seat: Role) -> Result<Row, Faul
         former.push(now.current);
     }
     *office_mut(row, seat)? = Some(Office { generation: now.generation + 1, current: next, next: None, former });
-    key_file_gone_by(row);
+    copies_gone_by(row);
     Ok(row.clone())
 }
 
-fn key_file_gone_by(row: &mut Row) {
+fn copies_gone_by(row: &mut Row) {
+    row.backed_words = false;
     row.backed_file = false;
     row.backup_at = NO_BACKUP_AT.to_string();
 }
@@ -363,7 +371,7 @@ pub fn put_office(reg: &mut Registry, id: &str, seat: Role, generation: u64, cur
     let generation = if current == root { 0 } else { generation.max(1) };
     *office_mut(row, seat)? = if generation == 0 && former.is_empty() { None } else { Some(Office { generation, current: current.0, next: None, former }) };
     if now.current != current.0 {
-        key_file_gone_by(row);
+        copies_gone_by(row);
     }
     Ok(row.clone())
 }
@@ -908,7 +916,15 @@ pub fn delete(reg: &mut Registry, id: &str, handed_over: bool) -> Result<(Row, O
         return Err(Fault::known(Known::PrimaryDelete, id.to_string()));
     }
     delete_allowed(&row, handed_over)?;
-    for acct in row.accounts() {
+    let others: Vec<String> = reg.rows.iter().filter(|r| r.id != row.id).flat_map(Row::accounts).collect();
+    if !handed_over {
+        let lost = |seat: &Role| row.account(*seat).is_some_and(|a| !others.contains(&a)) && !key_file_gives(&row, *seat);
+        if outside_words(&row).iter().any(lost) {
+            return Err(Fault::known(Known::DeleteUnbacked, row.id.clone()));
+        }
+    }
+    let words = (row.kind() == Kind::Words).then(|| crate::places::word_slots(&row.id));
+    for acct in row.accounts().into_iter().chain(words.into_iter().flatten()).filter(|a| !others.contains(a)) {
         crate::keybox::drop_item(&acct)?;
     }
     crate::keybox::drop_recovery(&row.id)?;
@@ -960,6 +976,34 @@ pub fn backup_seen(row: &Row) -> BackupSeen {
     out
 }
 
+pub fn outside_words(row: &Row) -> Vec<Role> {
+    if row.kind() != Kind::Words {
+        return Vec::new();
+    }
+    let held: Vec<Fresh> = crate::places::word_slots(&row.id)
+        .iter()
+        .filter_map(|acct| {
+            let mut raw = crate::keybox::get(acct).ok()??;
+            let entropy = <[u8; ENTROPY_BYTES]>::try_from(raw.as_slice());
+            eravon_os::wipe(&mut raw);
+            Some(Fresh { entropy: entropy.ok()?, picks: [0, 1, 2] })
+        })
+        .collect();
+    if held.is_empty() {
+        return Vec::new();
+    }
+    row.seats().into_iter().filter(|seat| !held.iter().any(|f| f.address(*seat) == row.current(*seat))).collect()
+}
+
+fn key_file_gives(row: &Row, seat: Role) -> bool {
+    if row.backup_at == NO_BACKUP_AT {
+        return row.backed_file;
+    }
+    let Ok(bytes) = std::fs::read(Path::new(&row.backup_at)) else { return false };
+    let of = crate::keystore::shape(&bytes).ok().filter(|s| s.compliant().is_empty()).and_then(|s| s.address);
+    of.is_some() && of == row.current(seat)
+}
+
 pub fn recover_with_words(words: &str, new_pin: &str) -> Result<(), Fault> {
     let f = from_words(words)?;
     recover_with(&f, new_pin)
@@ -969,23 +1013,29 @@ pub fn recover_with(f: &Fresh, new_pin: &str) -> Result<(), Fault> {
     crate::keybox::recover(&f.entropy, new_pin)
 }
 
-pub fn words_of(view: &Registry, id: &str) -> Result<Vec<crate::secret::Secret>, Fault> {
+pub fn words_of(view: &Registry, id: &str, seat: Role) -> Result<Vec<crate::secret::Secret>, Fault> {
     let row = view.find(id).ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))?;
     if row.kind() != Kind::Words {
         return Err(Fault::known(Known::NoWords, id.to_string()));
     }
-    let acct = crate::places::seed_slot(id);
-    let Some(mut raw) = crate::keybox::get(&acct)? else {
-        return Err(Fault::known(Known::KeychainMissing, acct));
-    };
-    if raw.len() != ENTROPY_BYTES {
-        return Err(Fault::known(Known::KeyMalformed, acct));
+    let mut missing = None;
+    for acct in [crate::places::seed_slot(id), crate::places::seed_next_slot(id)] {
+        let Some(mut raw) = crate::keybox::get(&acct)? else {
+            missing.get_or_insert(acct);
+            continue;
+        };
+        if raw.len() != ENTROPY_BYTES {
+            return Err(Fault::known(Known::KeyMalformed, acct));
+        }
+        let mut e = [0u8; ENTROPY_BYTES];
+        e.copy_from_slice(&raw);
+        eravon_os::wipe(&mut raw);
+        let f = Fresh { entropy: e, picks: [0, 1, 2] };
+        if f.address(seat) == row.current(seat) {
+            return Ok(f.words());
+        }
     }
-    let mut e = [0u8; ENTROPY_BYTES];
-    e.copy_from_slice(&raw);
-    eravon_os::wipe(&mut raw);
-    let f = Fresh { entropy: e, picks: [0, 1, 2] };
-    Ok(f.words())
+    Err(Fault::known(Known::KeychainMissing, missing.unwrap_or_else(|| crate::places::seed_slot(id))))
 }
 
 #[cfg(test)]

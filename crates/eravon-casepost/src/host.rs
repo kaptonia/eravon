@@ -76,6 +76,9 @@ pub trait Host: Store + Keys {
     fn current(&self, owner: &str, chain: u64, since: u64) -> Known<Fact<String>>;
     fn ask(&self, owner: &str, want: &Want);
     fn locals(&self) -> Vec<(String, String)>;
+    fn formers(&self, _owner: &str) -> Vec<String> {
+        Vec::new()
+    }
     fn title(&self, case: &Case) -> String;
     fn now(&self) -> u64;
     fn stamp(&self) -> u64;

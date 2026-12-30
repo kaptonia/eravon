@@ -353,10 +353,18 @@ pub fn row_pill(r: &crate::house::buyer_orders::BRow, lang: crate::lang::Lang) -
     }
 }
 
+pub fn open_rows(lang: crate::lang::Lang, goods: String, arrived: Option<String>, amount: String, state: String) -> Vec<(String, String)> {
+    let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+    let sum = match arrived {
+        Some(x) => (t(crate::house::i18n::Key::BoArrived), x),
+        None => (t(crate::house::i18n::Key::OrdersAmount), amount),
+    };
+    vec![(t(crate::house::i18n::Key::PlTitle), goods), sum, (t(crate::house::i18n::Key::SetZkState), state)]
+}
+
 pub fn counts(rows: &[crate::house::buyer_orders::BRow]) -> (usize, usize) {
     let all: Vec<eravon_orders::table::Row> = rows.iter().map(|r| r.row.clone()).collect();
-    let done = rows.iter().filter(|r| eravon_orders::table::done_in(&all, &r.row)).count();
-    (rows.len() - done, done)
+    eravon_orders::table::counts(&all)
 }
 
 pub fn title(sh: &crate::house::shell::Shell, route: &crate::nav::Route, lang: crate::lang::Lang) -> String {
@@ -663,6 +671,7 @@ mod count_tests {
             lf_gap: None,
             budget: None,
             receipt: None,
+            offers: Default::default(),
         }
     }
 

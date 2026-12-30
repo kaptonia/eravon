@@ -83,7 +83,7 @@ mod gate_on_chain_tests {
     fn goods_on(sh: &mut crate::shell::Shell) {
         sh.desk.sh.set_seat(Seat::Seller);
         let piece = |chain: u64, id: &str| ShownPiece { chain, id: id.into(), state: g1::PieceState::Unsent, view: Ok(view(chain, id)) };
-        let shown = Shown { digital: false, id: "a".into(), group: "g".into(), every: false, pieces: vec![piece(1, "a"), piece(SECOND, "b")], waiting: Vec::new(), state: (g1::PieceState::Unsent, 0, 2), qr_chain: None, view: Ok(view(1, "a")), qr: None, opened: None, copied: None, hashes: Vec::new(), taken: None, regs: None, exported: None, inner: None, checked: None, left: None, left_open: None };
+        let shown = Shown { digital: false, id: "a".into(), group: "g".into(), every: false, pieces: vec![piece(1, "a"), piece(SECOND, "b")], waiting: Vec::new(), state: (g1::PieceState::Unsent, 0, 2), qr_chain: None, view: Ok(view(1, "a")), qr: None, opened: None, copied: None, hashes: Vec::new(), taken: None, regs: None, exported: None, inner: None, checked: None, left: None, left_open: None, old: Vec::new() };
         let mut g = Goods::blank("0x00000000000000000000000000000000000000a1");
         g.shown = Some(shown);
         sh.desk.sh.seller.goods = Some(g);
@@ -142,8 +142,8 @@ mod gate_on_chain_tests {
         assert_eq!(g.held_on(SECOND), Some((SECOND, "a".to_string())), "victim: a seller whose second chain says it stopped at a draft and gives nowhere to go on from");
         assert_eq!(g.held_on(1), None);
         let s = g.shown.as_ref().expect("one open");
-        assert_eq!(crate::house::seller::goods::lands_on(s, true, true, Some(SECOND)), [SECOND], "its row publishes that chain");
-        assert_eq!(crate::house::seller::goods::lands_on(s, true, true, None), [1], "publishing all sends only what is signed");
+        assert_eq!(crate::house::seller::goods::lands_on(s, true, true, Some(SECOND), None), [SECOND], "its row publishes that chain");
+        assert_eq!(crate::house::seller::goods::lands_on(s, true, true, None, None), [1], "publishing all sends only what is signed");
     }
 
     #[test]
@@ -186,7 +186,7 @@ mod gate_on_chain_tests {
         let mut gd = sh.desk.sh.seller.goods.clone().expect("goods");
         let key = crate::house::orders::Key::of(&sh.desk.session, "0x00000000000000000000000000000000000000a1");
         let blocked = vec![(1, unread.clone()), (SECOND, unread.clone())];
-        gd.revoke("", "0x00000000000000000000000000000000000000a1", 0, &key, &|| true, "w", Ok(String::new()), "at", &blocked, None);
+        gd.revoke("", "0x00000000000000000000000000000000000000a1", 0, &key, &|| true, "w", Ok(String::new()), "at", &blocked, None, None);
         let said = gd.said.expect("said");
         assert!(said.name == "E_APP_WRITE" && said.detail.ends_with(&unread) && said.detail.starts_with(&crate::house::coin::chain_name(1, None)), "a piece on a chain held is named with its chain, not sent: {said:?}");
     }

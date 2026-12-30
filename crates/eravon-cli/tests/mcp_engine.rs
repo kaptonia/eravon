@@ -24,6 +24,19 @@ fn table() -> Table {
         alone_more: &[],
         door_reads: &[],
         told,
+        says,
+        guide: || "",
+    }
+}
+
+fn says(tool: &str, param: &str) -> Option<(verbs::Takes, &'static str, &'static str)> {
+    use verbs::Takes;
+    match param {
+        "now" if tool == "seller-order-label" => Some((Takes::Moment { by_clock: true }, "此刻", "the present")),
+        "chain" => Some((Takes::Whole, "哪条链", "which chain")),
+        "role" => Some((Takes::Words(&["party", "judge"]), "谁", "whom")),
+        "address" => Some((Takes::Address, "谁", "who")),
+        _ => None,
     }
 }
 
@@ -119,3 +132,55 @@ fn a_row_of_the_desktops_verbs_can_be_offered_as_a_read_through_the_desktop() {
     assert_eq!(hint(tool(&mcp::listed(&table()), "seller-order-label"), "readOnlyHint"), Some(false), "none named: it writes");
 }
 
+
+#[test]
+fn a_parameters_type_and_words_come_from_the_flags_kind() {
+    let t = table();
+    let list = mcp::listed(&t);
+    let schema = |name: &str, param: &str| tool(&list, name).member("inputSchema").and_then(|s| s.member("properties")).and_then(|p| p.member(param)).cloned().unwrap_or_else(|| panic!("{name} {param}"));
+    let word = |v: &Value, k: &str| v.member(k).and_then(Value::as_str).map(str::to_string);
+    assert_eq!(word(&schema("seller-note-handle", "chain"), "type").as_deref(), Some("integer"), "victim: an AI that sends a chain's name where a whole number is read");
+    assert_eq!(schema("seller-order-label", "role").member("enum"), Some(&Value::Arr(vec![Value::Str("party".into()), Value::Str("judge".into())])), "victim: an AI that guesses a word");
+    assert!(word(&schema("seller-note-handle", "address"), "description").is_some_and(|d| d.contains("40")), "an address says its form");
+    assert_eq!(schema("seller-note-handle", "writer"), Value::Obj(vec![("type".to_string(), Value::Str("string".into()))]), "a flag the table says nothing of stays a text");
+    let at = std::env::temp_dir().join("h").display().to_string();
+    let argv = |v: Value| mcp::argv_of(&t, "seller-note-handle", &[("desktop".to_string(), Value::Str(at.clone())), ("now".to_string(), Value::Str("5".into())), ("chain".to_string(), v)], false).expect("a tool");
+    let by_number = argv(Value::Int(7)).expect("a whole number is taken as one");
+    assert_eq!(by_number, argv(Value::Str("7".into())).expect("and as its digits"));
+    assert!(by_number.windows(2).any(|w| w == ["--chain", "7"]), "{by_number:?}");
+}
+
+#[test]
+fn no_group_of_flags_is_listed_twice() {
+    let list = mcp::listed(&eravon_cli::mcptools::TABLE);
+    let Some(Value::Arr(all)) = list.member("tools") else { panic!("tools") };
+    for t in all {
+        let schema = t.member("inputSchema").expect("a schema");
+        let mut said: Vec<Value> = ["oneOf", "anyOf"].iter().filter_map(|k| schema.member(k).map(|v| Value::Obj(vec![(k.to_string(), v.clone())]))).collect();
+        if let Some(Value::Arr(more)) = schema.member("allOf") {
+            said.extend(more.iter().cloned());
+        }
+        assert!(said.iter().enumerate().all(|(i, g)| !said[..i].contains(g)), "victim: an AI told the same choice twice: {:?}: {said:?}", t.member("name"));
+    }
+}
+
+#[test]
+fn a_moment_left_out_is_the_machines_clock_where_the_host_says_so_and_one_given_is_taken_whatever_it_is() {
+    let t = table();
+    let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970").as_secs();
+    let at = std::env::temp_dir().join("g").display().to_string();
+    let argv = |now: Option<Value>| {
+        let mut given = vec![("desktop".to_string(), Value::Str(at.clone()))];
+        given.extend(now.map(|v| ("now".to_string(), v)));
+        mcp::argv_of(&t, "seller-order-label", &given, false).expect("a tool")
+    };
+    let moment = |argv: &[String]| argv.iter().position(|x| x == "--now").map(|i| argv[i + 1].parse::<u64>().expect("a whole number"));
+    let before = clock();
+    let filled = moment(&argv(None).expect("goes")).expect("victim: a buyer's AI that has no clock and made a moment up");
+    assert!((before..=clock()).contains(&filled), "{filled}");
+    for given in [5, before + 1_000_000] {
+        assert_eq!(moment(&argv(Some(Value::Int(given))).expect("taken")), Some(given), "what the caller gives is used as given");
+    }
+    let list = mcp::listed(&t);
+    assert_eq!(required_names(tool(&list, "seller-order-label")), ["desktop"], "what is filled in is not required");
+}

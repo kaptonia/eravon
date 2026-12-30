@@ -42,6 +42,8 @@ mod alias;
 pub mod contract;
 mod meta;
 mod shown;
+#[cfg(test)]
+pub(crate) use shown::event_word;
 pub use shown::{absent_detail, judge_state, library, order_word, seat_key, CONSTS};
 
 pub use crate::lang::Key;

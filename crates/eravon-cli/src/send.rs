@@ -20,8 +20,10 @@ pub struct Delivered {
     pub nonce: u64,
     pub gas_limit: u64,
     pub fee_source: &'static str,
+    pub gas_source: &'static str,
     pub max_fee: String,
     pub priority_fee: String,
+    pub value: String,
     pub closing: Option<String>,
 }
 
@@ -89,25 +91,36 @@ pub enum Via {
     One(String),
 }
 
+pub const GAS_ESTIMATE: &str = "estimate";
+pub const GAS_GIVEN: &str = "given";
+pub const GAS_FALLBACK: &str = "fallback";
+pub const GAS_RECORD: &str = "record";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Opts {
     pub gas_limit: Option<u64>,
+    pub gas_source: Option<&'static str>,
     pub fees: Option<(String, String)>,
     pub wait: Option<u64>,
     pub nonce: Option<u64>,
     pub l1_fee: Option<String>,
     pub via: Via,
     pub about: Option<crate::deskops::underway::About>,
+    pub whole: bool,
 }
 
 impl Opts {
+    pub fn gas_from(&self) -> &'static str {
+        self.gas_source.unwrap_or(if self.gas_limit.is_some() { GAS_GIVEN } else { GAS_ESTIMATE })
+    }
+
     pub fn of(f: &Flags) -> R<Opts> {
         let fees = match (f.opt("--max-fee"), f.opt("--priority-fee")) {
             (Some(m), Some(p)) => Some((m, p)),
             (None, None) => None,
             _ => return Err(Fault::Arg("--max-fee 与 --priority-fee 要两个一起给".into())),
         };
-        Ok(Opts { gas_limit: f.opt_int("--gas-limit")?, fees, wait: f.opt_int("--wait")?, nonce: None, l1_fee: None, via: Via::Table, about: None })
+        Ok(Opts { gas_limit: f.opt_int("--gas-limit")?, gas_source: None, fees, wait: f.opt_int("--wait")?, nonce: None, l1_fee: None, via: Via::Table, about: None, whole: false })
     }
 }
 
@@ -169,6 +182,7 @@ pub struct Cost {
     pub max_fee: [u8; 32],
     pub priority_fee: [u8; 32],
     pub fee_source: &'static str,
+    pub gas_source: &'static str,
     pub balance: String,
     pub need: String,
     pub l1_fee: [u8; 32],
@@ -232,12 +246,17 @@ pub fn plan(w: &Wire, who: &str, legs: &[Leg<'_>], base: &Opts) -> R<Plan> {
     let Some((lead, rest)) = legs.split_first() else { return Err(Fault::Arg("没有要发的笔".into())) };
     let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(Fault::from)?;
     let capped = |leg: &Leg<'_>| capped_gas(leg);
-    let lead_o = Opts { gas_limit: base.gas_limit.or(capped(lead)), ..base.clone() };
+    let from = |leg: &Leg<'_>| match (base.gas_limit, leg) {
+        (Some(_), _) => base.gas_from(),
+        (None, Leg::Call(_)) => GAS_ESTIMATE,
+        (None, _) => GAS_FALLBACK,
+    };
+    let lead_o = Opts { gas_limit: base.gas_limit.or(capped(lead)), gas_source: Some(from(lead)), ..base.clone() };
     let c = cost_at(w, head, who, lead.call(), "0", &lead_o)?;
     let fees = Some((dec(&c.max_fee), dec(&c.priority_fee)));
     let pin = |leg: &Leg<'_>, gas: u64, l1: &[u8; 32]| match leg {
         Leg::Later(..) => Opts { fees: fees.clone(), ..base.clone() },
-        _ => Opts { gas_limit: Some(gas), fees: fees.clone(), l1_fee: Some(dec(l1)), ..base.clone() },
+        _ => Opts { gas_limit: Some(gas), gas_source: Some(from(leg)), fees: fees.clone(), l1_fee: Some(dec(l1)), ..base.clone() },
     };
     let mut out = vec![pin(lead, c.gas_limit, &c.l1_fee)];
     let mut total = c.gas_limit;
@@ -254,7 +273,8 @@ pub fn plan(w: &Wire, who: &str, legs: &[Leg<'_>], base: &Opts) -> R<Plan> {
         out.push(pin(leg, gas, &l1));
     }
     let need = most_spent(&c.max_fee, total, &[0u8; 32], &l1_all);
-    Ok(Plan { legs: out, cost: Cost { gas_limit: total, need, l1_fee: l1_all, ..c } })
+    let gas_source = legs.iter().map(from).find(|x| *x == GAS_FALLBACK).unwrap_or(c.gas_source);
+    Ok(Plan { legs: out, cost: Cost { gas_limit: total, gas_source, need, l1_fee: l1_all, ..c } })
 }
 
 pub fn cost(w: &Wire, who: &str, call: &a1::call::Call, value: &str, o: &Opts) -> R<Cost> {
@@ -279,7 +299,7 @@ fn cost_at(w: &Wire, head: u64, who: &str, call: &a1::call::Call, value: &str, o
     let (balance, _) = balance?;
     let l1_fee = l1_for(w, &eravon_chain::seam::quantity(head), call, &value_word, gas_limit, &max_fee, &priority_fee, o)?;
     let need = most_spent(&max_fee, gas_limit, &value_word, &l1_fee);
-    Ok(Cost { gas_limit, max_fee, priority_fee, fee_source, balance, need, l1_fee })
+    Ok(Cost { gas_limit, max_fee, priority_fee, fee_source, gas_source: o.gas_from(), balance, need, l1_fee })
 }
 
 pub type Land<'a> = &'a mut dyn FnMut(u64, &str, &eravon_watch::order::Broadcast) -> R<()>;
@@ -316,6 +336,8 @@ pub fn resumes(key: &[u8; 32], chain: u64, who: &str, call: &a1::call::Call, val
 
 pub fn direct_noted(key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, from: Sender<'_>, call: &a1::call::Call, value: &str, note: &dyn Fn(&str) -> R<()>) -> R<Delivered> {
     let machine = eravon_store::writer::machine_dir().map_err(|e| Fault::Io(format!("直发的记录没处放:{}", e.detail())))?;
+    let instead = if o.whole && o.nonce.is_none() { instead(&machine, key_of, o, w, from.who, call, value)? } else { None };
+    let (o, value) = instead.as_ref().map_or((o, value), |i| (&i.o, i.value.as_str()));
     let dir = eravon_send::sent::place(&machine, w.chain_id, &account(from.who)?, &account(&call.to)?, &call.data, &word(value)?);
     crate::deskops::direct::note_chain(&machine, &dir, w.chain_id).map_err(record_fault)?;
     let keeps = crate::deskops::direct::Keeps::of(&machine, &dir, crate::deskops::direct::Call { to: call.to.clone(), data: call.data.clone(), value: value.to_string() }).map_err(record_fault)?;
@@ -323,11 +345,74 @@ pub fn direct_noted(key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, from: 
     if let Ok(k) = key_of() {
         crate::deskops::direct::tidy(&machine, &dir, &eravon_send::sent::Seal::of(&k, &dir));
     }
-    let got = got?;
+    let got = got.map_err(|f| match (f, instead.as_ref().and_then(|i| i.over.clone())) {
+        (Fault::Refused { why, .. }, Some(tx_hash)) if still_pooled(&why) => Fault::InTheWay { tx_hash, why },
+        (f, _) => f,
+    })?;
     if o.nonce.is_none() {
         crate::deskops::underway::over(&dir);
     }
     Ok(got)
+}
+
+struct Earlier {
+    nonce: u64,
+    tx: String,
+    value: u128,
+    fees: eravon_chain::send::Fees,
+}
+
+struct Instead {
+    o: Opts,
+    value: String,
+    over: Option<String>,
+}
+
+fn earlier(machine: &std::path::Path, key: &[u8; 32], chain: u64, who: &str, call: &a1::call::Call) -> R<Vec<Earlier>> {
+    use crate::deskops::direct;
+    let mut out = Vec::new();
+    for (dir, recs) in eravon_send::sent::open(machine, key).map_err(record_fault)? {
+        let same = |c: &direct::Call| c.data == call.data && c.to.eq_ignore_ascii_case(&call.to);
+        let there = (direct::chain_of(machine, &dir) == Some(chain)).then(|| direct::call_of(machine, &dir).ok().flatten()).flatten().filter(same);
+        let Some(value) = there.and_then(|c| c.value.parse::<u128>().ok()) else { continue };
+        for r in recs.iter().filter(|r| r.carried.from.eq_ignore_ascii_case(who)) {
+            let fees = eravon_chain::send::Fees { gas_limit: r.carried.gas_limit, ..fees_in((&r.carried.max_fee, &r.carried.priority_fee))? };
+            out.push(Earlier { nonce: r.nonce, tx: r.tx_hex(), value, fees });
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn instead(machine: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str) -> R<Option<Instead>> {
+    let (Some((cap, tip)), Some(gas_limit), Ok(asked)) = (&o.fees, o.gas_limit, value.parse::<u128>()) else { return Ok(None) };
+    let mut there = earlier(machine, &key_of()?, w.chain_id, who, call)?;
+    if there.is_empty() {
+        return Ok(None);
+    }
+    let (used, _) = a2send::settled_nonce(&w.t, &w.table, who, eravon_chain::seam::TAG_LATEST)?;
+    let Some(nonce) = there.iter().map(|e| e.nonce).filter(|n| *n >= used).min() else { return Ok(None) };
+    there.retain(|e| e.nonce == nonce);
+    there.sort_by_key(|e| e.fees.max_fee);
+    let held = there.iter().rev().find(|e| a2send::held_by_any(&w.t, &w.table, &e.tx));
+    let (Some(last), Some(top)) = (held.or(there.last()), there.iter().map(|e| e.fees).reduce(eravon_chain::send::Fees::higher)) else { return Ok(None) };
+    let have = eravon_chain::read::balance(&w.t, &w.table, who, "latest")?.0.parse::<u128>().map_err(|_| Fault::State(format!("{who} 的余额读不成整数")))?;
+    let data = o.l1_fee.as_deref().unwrap_or("0").parse::<u128>().unwrap_or(0);
+    let now = eravon_chain::send::Fees { gas_limit, data, ..fees_in((cap, tip))? };
+    let cost = last.fees.with_data(data).cap_wei();
+    let paid = cost.saturating_add(last.value) <= have && asked.saturating_sub(last.value) <= cost;
+    let lands = || held.is_some() || there.len() == 1 && eravon_chain::clock::base_fee(&w.t, &w.table).is_none_or(|b| last.fees.max_fee >= b);
+    let words = |f: eravon_chain::send::Fees| Some((f.max_fee.to_string(), f.priority.to_string()));
+    let about = |v: u128| o.about.clone().map(|a| crate::deskops::underway::About { amount: v.to_string(), ..a });
+    if paid && lands() {
+        let o = Opts { fees: words(last.fees), gas_limit: Some(last.fees.gas_limit), gas_source: Some(GAS_RECORD), about: about(last.value), ..o.clone() };
+        return Ok(Some(Instead { o, value: last.value.to_string(), over: None }));
+    }
+    let raised = eravon_chain::send::Fees { gas_limit, ..eravon_chain::send::Fees::replacing(top, now) };
+    let left = have.saturating_sub(raised.emptying().cap_wei()).min(asked);
+    let (fees, value) = if left > 0 { (raised, left) } else { (now, asked) };
+    let o = Opts { nonce: Some(nonce), fees: words(fees), about: about(value), ..o.clone() };
+    Ok(Some(Instead { o, value: value.to_string(), over: held.or(there.first()).map(|e| e.tx.clone()) }))
 }
 
 fn account(a: &str) -> R<[u8; 20]> {
@@ -397,8 +482,10 @@ fn direct_at(dir: &std::path::Path, keeps: Option<&crate::deskops::direct::Keeps
         nonce: r.nonce,
         gas_limit: r.carried.gas_limit,
         fee_source: "record",
+        gas_source: GAS_RECORD,
         max_fee: r.carried.max_fee.clone(),
         priority_fee: r.carried.priority_fee.clone(),
+        value: value.to_string(),
         closing: None,
     };
     kept(None)?.iter().try_for_each(|x| x.land())?;
@@ -448,7 +535,7 @@ fn direct_at(dir: &std::path::Path, keeps: Option<&crate::deskops::direct::Keeps
             let (fees, no_higher) = again_fees(w, o, &last.carried)?;
             let gas_limit = o.gas_limit.unwrap_or(last.carried.gas_limit);
             let replay = no_higher && gas_limit == last.carried.gas_limit;
-            let again = Opts { nonce: Some(last.nonce), fees: Some(fees), gas_limit: Some(gas_limit), ..o.clone() };
+            let again = Opts { nonce: Some(last.nonce), fees: Some(fees), gas_limit: Some(gas_limit), gas_source: Some(if o.gas_limit.is_some() { o.gas_from() } else { GAS_RECORD }), ..o.clone() };
             let got = if replay { deliver_key_landed(key_of, &again, w, by, call, value, &mut |_, _, _| Ok(())) } else { deliver_key_landed(key_of, &again, w, by, call, value, &mut record(&dir)) };
             match got {
                 Err(Fault::Refused { tx_hash, why, .. }) if still_pooled(&why) => {
@@ -546,7 +633,7 @@ pub fn deliver_key_landed(
         }
     }
     crate::topup::met();
-    let Cost { gas_limit, max_fee, priority_fee, fee_source, .. } = c;
+    let Cost { gas_limit, max_fee, priority_fee, fee_source, gas_source, .. } = c;
 
     let line = line_of(w.chain_id, who);
     let mut line = line.lock().unwrap_or_else(|e| e.into_inner());
@@ -601,8 +688,10 @@ pub fn deliver_key_landed(
         nonce,
         gas_limit,
         fee_source,
+        gas_source,
         max_fee,
         priority_fee,
+        value: value.to_string(),
         closing: None,
     })
 }
@@ -651,10 +740,13 @@ fn dec(w: &[u8; 32]) -> String {
 pub const REPLACE_BUMP_PERCENT: u128 = eravon_chain::send::REPLACE_BUMP_PERCENT as u128;
 
 pub fn replacing(old: (&str, &str), now: (&str, &str)) -> R<(String, String)> {
-    let n = |x: &str| x.parse::<u64>().map_err(|_| Fault::Arg(format!("费率要是十进制整数:{x}")));
-    let fees = |(cap, tip): (&str, &str)| -> R<eravon_chain::send::Fees> { Ok(eravon_chain::send::Fees { max_fee: n(cap)?, priority: n(tip)?, gas_limit: 0, from_chain: true, data: 0 }) };
-    let r = eravon_chain::send::Fees::replacing(fees(old)?, fees(now)?);
+    let r = eravon_chain::send::Fees::replacing(fees_in(old)?, fees_in(now)?);
     Ok((r.max_fee.to_string(), r.priority.to_string()))
+}
+
+fn fees_in((cap, tip): (&str, &str)) -> R<eravon_chain::send::Fees> {
+    let n = |x: &str| x.parse::<u64>().map_err(|_| Fault::Arg(format!("费率要是十进制整数:{x}")));
+    Ok(eravon_chain::send::Fees { max_fee: n(cap)?, priority: n(tip)?, gas_limit: 0, from_chain: true, data: 0 })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -672,7 +764,7 @@ pub fn bump(key_of: &dyn Fn() -> R<[u8; 32]>, w: &Wire, from: Sender<'_>, call: 
 pub fn replacement(w: &Wire, at: &Pending) -> R<Opts> {
     let f = eravon_chain::gas::suggested_fees(&w.t, &w.table)?;
     let fees = replacing((&at.max_fee, &at.priority_fee), (&f.cap, &f.tip))?;
-    Ok(Opts { gas_limit: Some(at.gas_limit), fees: Some(fees), wait: None, nonce: Some(at.nonce), l1_fee: None, via: Via::Table, about: None })
+    Ok(Opts { gas_limit: Some(at.gas_limit), gas_source: Some(GAS_RECORD), fees: Some(fees), wait: None, nonce: Some(at.nonce), l1_fee: None, via: Via::Table, about: None, whole: false })
 }
 
 pub fn pinned(o: &Opts, w: &Wire, who: &str, call: &a1::call::Call) -> R<(Opts, String)> {
@@ -684,7 +776,7 @@ pub fn pinned(o: &Opts, w: &Wire, who: &str, call: &a1::call::Call) -> R<(Opts, 
     let (max_fee, priority_fee, _) = fees(o, w, head)?;
     let l1 = l1_for(w, &eravon_chain::seam::quantity(head), call, &[0u8; 32], gas_limit, &max_fee, &priority_fee, o)?;
     let most = most_spent(&max_fee, gas_limit, &[0u8; 32], &l1);
-    Ok((Opts { gas_limit: Some(gas_limit), fees: Some((dec(&max_fee), dec(&priority_fee))), l1_fee: Some(dec(&l1)), ..o.clone() }, most))
+    Ok((Opts { gas_limit: Some(gas_limit), gas_source: Some(o.gas_from()), fees: Some((dec(&max_fee), dec(&priority_fee))), l1_fee: Some(dec(&l1)), ..o.clone() }, most))
 }
 
 pub const E_L1_FEE: &str = "E_L1_FEE";
@@ -851,6 +943,10 @@ fn covers(balance: &str, need: &str) -> bool {
     eravon_send::batch::funds_check(need, have).is_ok()
 }
 
+pub fn estimated(w: &Wire, who: &str, call: &a1::call::Call, value: &str, planned: Opts) -> R<Opts> {
+    Ok(Opts { gas_limit: Some(limit(w, who, call, value)?), gas_source: Some(GAS_ESTIMATE), ..planned })
+}
+
 pub fn limit(w: &Wire, who: &str, call: &a1::call::Call, value: &str) -> R<u64> {
     let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(Fault::from)?;
     limit_at(w, head, who, call, value)
@@ -987,6 +1083,7 @@ impl Delivered {
             ("endpoint", Out::S(self.endpoint.said())),
             ("feeSource", Out::S(self.fee_source.to_string())),
             ("gasLimit", Out::N(self.gas_limit)),
+            ("gasSource", Out::S(self.gas_source.to_string())),
             ("nonce", Out::N(self.nonce)),
             ("sent", Out::B(true)),
             ("txHash", Out::S(self.tx_hash.clone())),
@@ -1064,7 +1161,7 @@ mod tests {
             Some(s) => Ok(Some(a2send::Receipt { tx_hash: tx.into(), block: 1, status: s, gas_used: 1, contract: String::new(), index: None })),
             None => Err(Fault::Io("等收据超时".into())),
         };
-        Ok(Delivered { tx_hash: tx.into(), endpoint: eravon_chain::seam::NodeAt::new(""), receipt, nonce: 0, gas_limit: 0, fee_source: "given", max_fee: "0".into(), priority_fee: "0".into(), closing: None })
+        Ok(Delivered { tx_hash: tx.into(), endpoint: eravon_chain::seam::NodeAt::new(""), receipt, nonce: 0, gas_limit: 0, fee_source: "given", gas_source: GAS_GIVEN, max_fee: "0".into(), priority_fee: "0".into(), value: "0".into(), closing: None })
     }
 
     #[test]
@@ -1100,7 +1197,8 @@ mod tests {
     fn the_gas_limit_is_one_and_a_half_times_the_estimate() {
         assert_eq!(margin(21_000), 31_500);
         assert_eq!(margin(3), 5);
-        assert_eq!(margin(u64::MAX), eravon_chain::send::GAS_LIMIT);
+        assert_eq!((margin(11_184_811), margin(eravon_chain::send::GAS_LIMIT), margin(eravon_chain::send::GAS_LIMIT + 1)), (eravon_chain::send::GAS_LIMIT, eravon_chain::send::GAS_LIMIT, 25_165_826));
+        assert_eq!(margin(u64::MAX), u64::MAX);
     }
 
     #[test]
@@ -1328,6 +1426,22 @@ mod tests {
         let after: Vec<&str> = asked[before..].iter().map(|(m, _)| m.as_str()).collect();
         assert!(!after.iter().any(|m| ["eth_feeHistory", "eth_estimateGas", "eth_getBlockByNumber"].contains(m)), "the terms are not read again: {after:?}");
         assert_eq!(after.iter().filter(|m| **m == "eth_sendRawTransaction").count(), 1, "handed once: {after:?}");
+    }
+
+    #[test]
+    fn a_later_step_is_signed_with_the_chains_estimate_once_the_step_before_landed_and_a_number_written_down_says_so() {
+        let (_, who) = key();
+        let (approve, swap) = (plain("a1"), plain("a2"));
+        let (at, _) = node_by(|m, nth| (m == "eth_estimateGas" && nth > 0).then(|| "\"0x61a80\"".into()));
+        let w = wire(&at);
+        let p = plan(&w, &who, &[Leg::Call(&approve), Leg::Capped(&swap, 150_000)], &Opts::default()).expect("planned");
+        assert_eq!((p.leg(0).gas_from(), p.leg(1).gas_from(), p.cost.gas_source), (GAS_ESTIMATE, GAS_FALLBACK, GAS_FALLBACK), "the fee shown before the first step says it holds a number written down");
+        let later = estimated(&w, &who, &swap, "0", p.leg(1)).expect("the chain can estimate it now");
+        assert_eq!((later.gas_limit, later.gas_from(), later.fees.clone()), (Some(600_000), GAS_ESTIMATE, p.leg(1).fees), "victim: one who swaps where the chain prices new state higher, whose swap runs out of the 150000 written here and pays the fee all the same");
+        let (refuses, _) = node_with(vec![("eth_estimateGas", "!execution reverted")]);
+        assert!(estimated(&wire(&refuses), &who, &swap, "0", p.leg(1)).is_err(), "a step the chain says would fail is stopped, not sent on a written number");
+        let given = plan(&w, &who, &[Leg::Call(&approve), Leg::Capped(&swap, 150_000)], &Opts { gas_limit: Some(77), ..Opts::default() }).expect("planned");
+        assert_eq!((given.leg(1).gas_limit, given.leg(1).gas_from(), given.cost.gas_source), (Some(77), GAS_GIVEN, GAS_GIVEN));
     }
 
     fn plain(to: &str) -> a1::call::Call {

@@ -59,12 +59,12 @@ pub fn state(r: &BRow, lang: Lang) -> (String, Shade) {
     pre_state(r, lang).unwrap_or_else(|| (state_say(&r.row, lang), state_shade(&r.row)))
 }
 
-pub fn judge_say(r: &BRow, d: &Out, named: &str, lang: Lang) -> String {
-    let judge_state = pick(d, &["overview", "judgeState"]);
-    match (r.row.chain.as_ref().is_some_and(|v| v.phase != 0), judge_state.is_empty()) {
+pub fn judge_say(r: &BRow, named: &str, lang: Lang) -> String {
+    let state = eravon_orders::detail::judge_of(&r.row).state;
+    match (r.row.chain.as_ref().is_some_and(|v| v.phase != 0), state.is_empty()) {
         (false, _) => w(lang, Key::BoJudgeAtOpen),
         (true, true) => named.to_string(),
-        (true, false) => crate::house::i18n::judge_state(lang, &judge_state),
+        (true, false) => crate::house::i18n::judge_state(lang, state),
     }
 }
 
@@ -197,20 +197,8 @@ pub fn cancel_key(b: &eravon_cli::deskops::buyerpage::Budget) -> Key {
     if b.paid() { Key::BoActCancelRefund } else { Key::BoActCancel }
 }
 
-pub fn delivery_rows(d: &Out, lang: Lang) -> (bool, Vec<(String, String)>) {
-    let done = pick(d, &["delivery", "done"]) == "true";
-    let mut rows = Vec::new();
-    if done {
-        let files = pick(d, &["delivery", "files"]);
-        if !files.is_empty() {
-            rows.push((w(lang, Key::OrdersFileSheet), filln(Key::BoFilesN, &[&files])));
-        }
-        let note = pick(d, &["delivery", "note"]);
-        if !note.is_empty() {
-            rows.push((w(lang, Key::BoNote), note));
-        }
-    }
-    (done, rows)
+pub fn delivered(d: &Out) -> bool {
+    pick(d, &["delivery", "done"]) == "true"
 }
 
 pub fn in_messages(sh: &crate::shell::Shell, r: Option<&BRow>, done: bool, lang: Lang) -> Option<String> {
@@ -298,9 +286,35 @@ pub fn refund_rows(names: &[(String, String)], r: Option<&BRow>, o: &Open, d: &O
     (v, vec![(w(lang, Key::BoLf), raw(&rf.lf)), (w(lang, Key::BoStray), raw(&rf.stray)), (w(lang, Key::BoNeed), raw(&rf.need))])
 }
 
-pub fn offer_rows(of: &eravon_after::act::Offer, lang: Lang) -> Vec<(String, String)> {
+pub fn offer_rows(r: Option<&BRow>, of: &eravon_after::act::Offer, lang: Lang) -> Vec<(String, String)> {
     let seller = w(lang, if of.seller_by_call { Key::BoOfferSellerByCall } else { Key::BoOfferSellerSigned });
-    vec![(w(lang, Key::BoBuyerBps), super::figure::pct(u64::from(of.st.buyer_bps))), (w(lang, Key::BoExpiry), super::figure::day_or(of.st.expiry)), (w(lang, Key::BoOfferSeller), seller)]
+    let fee = r.filter(|r| disputed(r)).and_then(|r| r.row.chain.as_ref().filter(|v| !v.lf_held.is_zero()).map(|v| (w(lang, Key::BoTakeFee), money(r, lang, &v.lf_held.to_dec()))));
+    let mut rows = vec![(w(lang, Key::BoBuyerBps), super::figure::pct(u64::from(of.st.buyer_bps)))];
+    rows.extend(fee);
+    rows.extend([(w(lang, Key::BoExpiry), super::figure::day_or(of.st.expiry)), (w(lang, Key::BoOfferSeller), seller)]);
+    rows
+}
+
+pub struct Takes {
+    pub lead: [String; 2],
+    pub after: Vec<(String, Shade)>,
+}
+
+pub fn takes(r: &BRow, of: &eravon_after::act::Offer, lang: Lang) -> Option<Takes> {
+    let whole = eravon_terms::u256::U256::from_dec(&r.row.amount)?;
+    let [you, seller] = eravon_dispute::settle::shares(&whole, of.st.buyer_bps)?.map(|v| money(r, lang, &v.to_dec()));
+    let mut after = vec![(w(lang, Key::BoTakeFinal), Shade::Grey)];
+    after.extend(disputed(r).then(|| (w(lang, Key::BoTakeEnds), Shade::Warn)));
+    let line = |k: Key, v: &str| crate::house::i18n::filln_in(lang, k, &[&v]);
+    Some(Takes { lead: [line(Key::BoTakeYou, &you), line(Key::BoTakeSeller, &seller)], after })
+}
+
+pub fn disputed(r: &BRow) -> bool {
+    r.row.chain.as_ref().is_some_and(|v| v.phase == 3)
+}
+
+pub fn offer_lapsed(of: &eravon_after::act::Offer, now: u64, lang: Lang) -> Option<String> {
+    (of.st.expiry <= now).then(|| format!("{} · {}", w(lang, Key::ErrEP6SETTLEEXPIRED), w(lang, Key::ErrEP6SETTLEEXPIREDNext)))
 }
 
 pub fn received_rows(c: &eravon_dispute::refund::Settling, lang: Lang, money: impl Fn(&str) -> String) -> Vec<(String, String)> {
@@ -315,10 +329,8 @@ pub fn handed_copy(h: &eravon_after::act::Handed) -> &str {
 pub fn timeout_rows(r: &BRow, o: &Open, a: &str, lang: Lang) -> (Vec<(String, String)>, Shade) {
     let goods = if r.product.is_empty() { w(lang, Key::BoTermsMissing) } else { r.product.clone() };
     let (say, shade) = pre_state(r, lang).unwrap_or_else(|| (state_say(&r.row, lang), state_shade(&r.row)));
-    let mut v = vec![(w(lang, Key::PlTitle), goods), (w(lang, Key::OrdersAmount), money(r, lang, &r.row.amount)), (w(lang, Key::SetZkState), say)];
-    if let (Some(Ok(bg)), "openCase") = (&r.budget, a) {
-        v[1] = (w(lang, Key::BoArrived), money(r, lang, &bg.have));
-    }
+    let arrived = r.budget.as_ref().and_then(|b| b.as_ref().ok()).filter(|_| a == "openCase").map(|bg| money(r, lang, &bg.have));
+    let mut v = super::order::open_rows(lang, goods, arrived, money(r, lang, &r.row.amount), say);
     if let (Some(Ok(bg)), "cancel" | "expire") = (&r.budget, a) {
         v.push((w(lang, Key::BoArrived), money(r, lang, &bg.have)));
         v.push((w(lang, Key::BoRefundTo), bg.payout.clone()));
@@ -450,6 +462,10 @@ fn rows_out(v: &[(String, String)]) -> Out {
     pairs(v)
 }
 
+pub fn offer_here(r: &BRow, lang: Lang) -> Option<String> {
+    r.offers.until.map(|_| w(lang, Key::BoOfferHere))
+}
+
 fn list_row(r: &BRow, lang: Lang) -> Out {
     let (say, shade) = super::order::row_pill(r, lang);
     obj(vec![
@@ -458,6 +474,7 @@ fn list_row(r: &BRow, lang: Lang) -> Out {
         ("instance", s(r.row.instance.clone())),
         ("number", s(r.row.number.clone())),
         ("lfGap", lf_gap_line(r, lang).map_or(Out::Null, |(x, _)| s(x))),
+        ("offer", opt(offer_here(r, lang))),
         ("name", s(list_name(r, lang))),
         ("past", opt(super::order::past_pill(&r.row, lang))),
         ("say", s(say)),
@@ -556,6 +573,18 @@ fn pick_out<'a>(o: &'a Out, path: &[&str]) -> Option<&'a Out> {
     })
 }
 
+fn ship_out(sh: &crate::shell::Shell, r: Option<&BRow>) -> Out {
+    r.and_then(|r| crate::house::post::ship::stand(&sh.desk.data, &sh.desk.addr, r)).map_or(Out::Null, |x| obj(vec![("asked", Out::B(x.asked)), ("go", s(x.go.word())), ("id", s(x.id.clone())), ("state", s(x.state.word())), ("words", s(crate::house::shipto::stand_words(&x)))]))
+}
+
+pub fn ship_open(sh: &crate::shell::Shell) -> Out {
+    let row = sh.desk.sh.buyer_orders.as_ref().and_then(|b| {
+        let at = &b.open.as_ref()?.instance;
+        b.rows.as_ref()?.as_ref().ok()?.iter().find(|x| x.row.instance == *at)
+    });
+    ship_out(sh, row)
+}
+
 pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> Out {
     let d = o.detail.clone().unwrap_or(Out::O(Vec::new()));
     let row = b.rows.as_ref().and_then(|x| x.as_ref().ok()).and_then(|x| x.iter().find(|x| x.row.instance == o.instance)).cloned();
@@ -576,7 +605,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
             None => super::order::past_why(locked, lang),
         };
         let Acts { all: acts, main, lead } = overview_acts(r, o.advance.as_ref(), o.sweepable.as_ref());
-        let jsay = judge_say(r, &d, &named, lang);
+        let jsay = judge_say(r, &named, lang);
         m.push(("budget", budget_out(r, lang, can, &why)));
         if r.budget.is_none() {
             let (say, shade) = pre_state(r, lang).unwrap_or_else(|| (state_say(&r.row, lang), state_shade(&r.row)));
@@ -632,10 +661,10 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
             })), ("title", s(get_named(lang, &format!("bo.act.{a}")).0))])));
         }
     }
-    let (done, drows) = delivery_rows(&d, lang);
+    let done = delivered(&d);
     let in_messages = in_messages(sh, r, done, lang);
-    m.push(("delivery", obj(vec![("done", Out::B(done)), ("inMessages", opt(in_messages)), ("rows", rows_out(&drows)), ("state", s(w(lang, if done { Key::BoDelivered } else { Key::BoNotDelivered })))])));
-    m.push(("ship", r.and_then(|r| crate::house::post::ship::stand(&sh.desk.data, &sh.desk.addr, r)).map_or(Out::Null, |x| obj(vec![("asked", Out::B(x.asked)), ("go", s(x.go.word())), ("id", s(x.id.clone())), ("state", s(x.state.word())), ("words", s(crate::house::shipto::stand_words(&x)))]))));
+    m.push(("delivery", obj(vec![("done", Out::B(done)), ("inMessages", opt(in_messages)), ("rows", rows_out(&[])), ("state", s(w(lang, if done { Key::BoDelivered } else { Key::BoNotDelivered })))])));
+    m.push(("ship", ship_out(sh, r)));
     m.push(("noShip", Out::B(r.is_some_and(|r| crate::house::post::ship::no_ship(&sh.desk.data, &sh.desk.addr, r)))));
     m.push(("dispute", match dispute_rows(r, &d, lang) {
         None if o.sealable.is_none() && o.sealed.is_none() => Out::Null,
@@ -686,7 +715,17 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
     let closed = r.is_some_and(|r| eravon_orders::table::done(&r.row));
     m.push(("settle", if sh.desk.bo_sheet == Some("settle") || (o.offer.is_some() && !closed) {
         match &o.offer {
-            Some(Ok(of)) => obj(vec![("rows", rows_out(&offer_rows(of, lang))), ("company", Out::B(co))]),
+            Some(Ok(of)) => {
+                let lapsed = offer_lapsed(of, sh.desk.now(), lang);
+                let takes = r.filter(|_| lapsed.is_none()).and_then(|r| takes(r, of, lang));
+                obj(vec![
+                    ("after", Out::A(takes.iter().flat_map(|t| t.after.iter()).map(|(x, shade)| obj(vec![("say", s(x.clone())), ("shade", s(shade.word()))])).collect())),
+                    ("company", Out::B(co)),
+                    ("lapsed", opt(lapsed)),
+                    ("lead", Out::A(takes.iter().flat_map(|t| t.lead.iter()).map(|x| s(x.clone())).collect())),
+                    ("rows", rows_out(&offer_rows(r, of, lang))),
+                ])
+            }
             other => obj(vec![("said", said_opt(lang, other.as_ref().and_then(|x| x.as_ref().err())))]),
         }
     } else {
@@ -860,6 +899,7 @@ pub(crate) mod tests {
             lf_gap: None,
             budget: None,
             receipt: None,
+            offers: Default::default(),
         }
     }
 
@@ -867,7 +907,7 @@ pub(crate) mod tests {
     fn the_cancel_sheet_says_the_fee_once_and_only_the_shortfall_when_short() {
         use crate::house::i18n::Lang;
         let r = row(Word::AwaitPay, 1);
-        let cost = |balance: &str, need: &str| eravon_cli::send::Cost { gas_limit: 21_000, max_fee: [0; 32], priority_fee: [0; 32], fee_source: "", balance: balance.into(), need: need.into(), l1_fee: [0; 32] };
+        let cost = |balance: &str, need: &str| eravon_cli::send::Cost { gas_limit: 21_000, max_fee: [0; 32], priority_fee: [0; 32], fee_source: "", gas_source: "", balance: balance.into(), need: need.into(), l1_fee: [0; 32] };
         for lang in [Lang::Zh, Lang::En] {
             let mut o = super::Open::default();
             let (line, short) = super::cancel_line(&r, &o, lang);
@@ -893,6 +933,69 @@ pub(crate) mod tests {
             o.gas = Some(Err(crate::house::seller::Said::bad("E_V_DOWN", "x")));
             assert_eq!(super::cancel_line(&r, &o, lang), (line.clone(), false), "an unread balance leaves the send-time check to judge");
         }
+    }
+
+    pub(crate) fn offer(bps: u64, expiry: u64) -> eravon_after::act::Offer {
+        eravon_after::act::Offer { st: eravon_link::settle::Settle { chain_id: 1, instance: format!("0x{:040x}", 7), buyer_bps: bps, expiry, sig: "0x".into(), bytes: Vec::new() }, digest: [0; 32], seller_by_call: false }
+    }
+
+    pub(crate) fn hundred(word: Word, phase: u64) -> super::BRow {
+        let mut r = row(word, 1);
+        (r.row.amount, r.row.decimals, r.row.token) = ("100000000".into(), Some(6), "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48".into());
+        let (z, none) = (eravon_terms::u256::U256::ZERO, String::new);
+        let lf_held = eravon_terms::u256::U256::from_u64(if phase == 3 { 5_000_000 } else { 0 });
+        r.row.chain = Some(eravon_dispute::view::CaseView { phase, lf_held, seats: 1, premium: z, deposit: z, pending_redraw: false, redraw_deadline: 0, judge: none(), accepted: 1, window_end: 0, seat_state: None, amount: z, token: none(), buyer_payout: none(), seller_fund: none(), seller_payout: none(), lf: z, events: Vec::new(), past: false, logic: none() });
+        r
+    }
+
+    #[test]
+    fn one_order_page_says_the_judge_accepted_on_every_line_once_its_own_row_reads_so() {
+        use crate::house::i18n::{get, Key, Lang};
+        use crate::house::post::ship::{on_row, stand_of, Go, Seen, State};
+        let mut r = hundred(Word::AwaitDelivery, 1);
+        let older = Seen { phase: Some(1), on: true, label: Some("家".into()), ..Seen::default() };
+        let page = |r: &super::BRow| (super::judge_say(r, "", Lang::Zh), stand_of(&on_row(older.clone(), &r.row), None, false).map(|x| (x.state, x.go)));
+        assert_eq!(page(&r), (get(Lang::Zh, Key::OrdersJudgeAccepted).0, Some((State::NotSent, Go::Send))), "victim: a buyer with an address to give, told by the page that shows the judge accepted that it can be sent once the judge accepts, with no key to send it");
+        if let Some(v) = r.row.chain.as_mut() {
+            v.accepted = 0;
+        }
+        let was = Seen { accepted: true, ..older.clone() };
+        assert_eq!((page(&r).0, stand_of(&on_row(was, &r.row), None, false).map(|x| x.state)), (get(Lang::Zh, Key::OrdersWordAwaitAccept).0, Some(State::Later)), "a judge seated anew has not accepted, whatever was kept of the one before");
+        r.row.chain = None;
+        assert_eq!(stand_of(&on_row(Seen { accepted: true, ..older }, &r.row), None, false).map(|x| x.state), Some(State::NotSent), "with the row unread, what the messages keep stands");
+    }
+
+    #[test]
+    fn what_accepting_a_settlement_does_is_written_before_it_is_pressed() {
+        use crate::house::i18n::Lang;
+        let said = |r: &super::BRow, bps: u64| {
+            let x = super::takes(r, &offer(bps, 100), Lang::Zh).expect("the amount reads");
+            (x.lead.to_vec(), x.after.into_iter().map(|(s, _)| s).collect::<Vec<_>>())
+        };
+        let calm = hundred(Word::AwaitConfirm, 2);
+        assert_eq!(said(&calm, 300), (vec!["你将收到 3 USDC，".into(), "卖家留下 97 USDC".into()], vec!["同意后不能撤回".into()]), "victim: a buyer who agreed on 30% and accepts an offer of 3%");
+        assert_eq!(said(&calm, 3_000).0, vec!["你将收到 30 USDC，".to_string(), "卖家留下 70 USDC".into()]);
+        let hot = hundred(Word::Disputed, 3);
+        assert_eq!(said(&hot, 3_000).1, vec!["同意后不能撤回".to_string(), "同意后争议随即结束，判官不再裁决".into()], "victim: a buyer who thinks the judge will still rule");
+        let fee = |r: &super::BRow| super::offer_rows(Some(r), &offer(3_000, 100), Lang::Zh).into_iter().find(|(k, _)| k == "诉讼费退还").map(|(_, v)| v);
+        assert_eq!((fee(&hot).as_deref(), fee(&calm)), (Some("5 USDC"), None), "victim: a buyer who turns an offer down believing the fee they put up is lost");
+        assert_eq!((super::offer_lapsed(&offer(3_000, 100), 99, Lang::Zh), super::offer_lapsed(&offer(3_000, 100), 100, Lang::Zh).is_some()), (None, true), "victim: a buyer sent to press an offer the contract refuses");
+    }
+
+    #[test]
+    fn accept_settlement_is_there_only_with_an_offer_and_the_list_says_one_came() {
+        for (word, pastes) in [(Word::AwaitDelivery, false), (Word::AwaitConfirm, false), (Word::ConfirmPassed, false), (Word::Disputed, true)] {
+            let mut r = row(word, 1);
+            let keys = |r: &super::BRow| super::overview_acts(r, None, None).all;
+            assert_eq!(keys(&r).contains(&"settle"), pastes, "{word:?}: victim: a buyer shown a settlement nobody offered");
+            assert_eq!(super::offer_here(&r, crate::house::i18n::Lang::Zh), None);
+            r.offers.until = Some(9);
+            assert!(keys(&r).contains(&"settle"), "{word:?}: victim: a buyer who agreed on a part of the money and must raise a dispute to take it");
+            assert_eq!(super::offer_here(&r, crate::house::i18n::Lang::Zh).as_deref(), Some("收到和解要约"));
+        }
+        let mut over = row(Word::Settled, 1);
+        over.offers.until = Some(9);
+        assert!(!super::overview_acts(&over, None, None).all.contains(&"settle"), "an order that ended takes no settlement");
     }
 
     #[test]

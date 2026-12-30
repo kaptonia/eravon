@@ -51,7 +51,7 @@ fn the_command_line_asks_fees_then_the_estimate_at_the_pinned_head_then_sends_on
 fn an_estimate_that_gives_no_figure_sends_nothing() {
     let reverted = error(200, "{\"code\":3,\"message\":\"execution reverted\"}");
     let limited = error(200, "{\"code\":-32005,\"message\":\"rate limit exceeded\"}");
-    for (form, estimate, code) in [("refusedAboutTheCall", reverted, 1), ("rateLimited", limited, 4), ("pastTheCeiling", ok("\"0x1000001\""), 1), ("notText", ok("16"), 4)] {
+    for (form, estimate, code) in [("refusedAboutTheCall", reverted, 1), ("rateLimited", limited, 4), ("pastWhatATransactionCarries", ok("\"0xffffffffffffffff\""), 1), ("notText", ok("16"), 4)] {
         let h = Home::new(&format!("direct-nogas-{form}"));
         let n = node();
         n.set(Scene { estimate, ..Scene::default() });

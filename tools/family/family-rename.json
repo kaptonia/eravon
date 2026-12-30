@@ -5,13 +5,13 @@
  "snapshots": {
   "node-answer": "84019c62314185d9f5691d777c56cc0015b2de62",
   "tx-send": "84019c62314185d9f5691d777c56cc0015b2de62",
-  "node-agreement": "84019c62314185d9f5691d777c56cc0015b2de62",
+  "node-agreement": "79849f3f0d2920654147617ae736f74a0891bfa6",
   "os-platform": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "durable-write": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "single-writer": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "local-seal": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "passcode-gate": "84019c62314185d9f5691d777c56cc0015b2de62",
-  "ui-kit": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
+  "ui-kit": "b5012ecba75caf6b89c1814d01e4b23b2a8ad17d",
   "bilingual-table": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "app-skeleton": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "cli-skeleton": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
@@ -21,7 +21,7 @@
   "cli-desktop": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "sealed-layer": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "page-reads": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "log-scan": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
+  "log-scan": "79849f3f0d2920654147617ae736f74a0891bfa6",
   "transport": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "machine-backup": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
   "packaging-release": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
@@ -1815,6 +1815,11 @@
    "component": "sealed-layer",
    "home": "crates/app/tests/checks_more/cli_writes.rs",
    "from": "crates/app/tests/checks_more/cli_writes.rs"
+  },
+  {
+   "component": "ui-kit",
+   "home": "crates/eravon-ui/tests/rail_ink.rs",
+   "from": "crates/zikaron-ui/tests/rail_ink.rs"
   },
   {
    "component": "ui-kit",

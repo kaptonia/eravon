@@ -26,6 +26,7 @@ pub(super) fn order_row(f: &Flags, tokens: &[eravon_store::settings::TokenRow], 
 
 pub(super) fn order_list(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
+    let mut read: Option<shared::Wire> = None;
     let (t, reach, unscanned) = if shared::no_nodes(f, c, &who)? {
         let said = shared::no_nodes_said(c.chain);
         let t = eravon_orders::table::table_unread(&c.data, &who, eravon_scan::scan::Side::Seller, c.chain, (said.name.clone(), said.detail.clone())).map_err(s2)?;
@@ -34,19 +35,24 @@ pub(super) fn order_list(c: &Ctx, f: &Flags) -> R<Out> {
         let w = shared::wire(f, c, Some(&who))?;
         let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
         let t = eravon_orders::table::table(&c.data, &who, eravon_scan::scan::Side::Seller, &sw).and_then(eravon_orders::table::Table::complete).map_err(s2)?;
-        (t, w.rows(), None)
+        read = Some(w);
+        (t, read.as_ref().map(shared::Wire::rows).unwrap_or_default(), None)
     };
     let hits = eravon_orders::table::search(&t.rows, f.one("--q").unwrap_or(""), f.one("--from").unwrap_or(""), f.one("--to").unwrap_or("")).map_err(s2)?;
     let tab = f.opt("--tab");
     let book = eravon_vault::tokens::list(&c.data);
-    let rows: Vec<Out> = hits
+    let hits: Vec<&eravon_orders::table::Row> = hits
         .into_iter()
         .filter(|r| match tab.as_deref() {
-            Some("active") => !eravon_orders::table::done(r),
-            Some("done") => eravon_orders::table::done(r),
+            Some("active") => !eravon_orders::table::done_in(&t.rows, r),
+            Some("done") => eravon_orders::table::done_in(&t.rows, r),
             _ => true,
         })
-        .map(|r| order_row(f, &book, r))
+        .collect();
+    let mut offers = read.as_ref().map(|w| offers_of(w, &hits)).unwrap_or_default().into_iter();
+    let rows: Vec<Out> = hits
+        .iter()
+        .map(|r| crate::deskops::buyerpage::joined(order_row(f, &book, r), vec![("settleOffers", crate::deskops::settle::sent_out(offers.next().flatten().as_ref()))]))
         .collect();
     let mut out = vec![
         ("agreement", Out::S(t.agreement.clone())),
@@ -57,6 +63,23 @@ pub(super) fn order_list(c: &Ctx, f: &Flags) -> R<Out> {
     out.extend(unscanned.map(|u| ("unscanned", u)));
     out.extend(reach);
     Ok(ok(out))
+}
+
+type Offers = Option<Result<Vec<crate::deskops::settle::Sent>, crate::deskops::said::Said>>;
+
+fn offers_of(w: &shared::Wire, rows: &[&eravon_orders::table::Row]) -> Vec<Offers> {
+    use crate::deskops::settle;
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    let of: Vec<Option<(eravon_scan::board::OfCase, u64)>> = rows.iter().map(|r| settle::case_of(r)).collect();
+    let open: Vec<bool> = of.iter().map(Option::is_some).collect();
+    let from = of.iter().flatten().map(|x| x.1).min().unwrap_or(0);
+    let cases: Vec<eravon_scan::board::OfCase> = of.into_iter().flatten().map(|x| x.0).collect();
+    let mut got = match settle::sent_on(&sw, &cases, from) {
+        Ok(v) => v.into_iter().map(Ok).collect::<Vec<_>>(),
+        Err(why) => cases.iter().map(|_| Err(why.clone())).collect(),
+    }
+    .into_iter();
+    open.into_iter().map(|yes| if yes { got.next() } else { None }).collect()
 }
 
 pub(super) fn order_show(c: &Ctx, f: &Flags) -> R<Out> {

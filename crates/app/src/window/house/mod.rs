@@ -48,6 +48,8 @@ mod webcard;
 #[cfg(test)]
 mod web_live;
 #[cfg(test)]
+mod asked_live;
+#[cfg(test)]
 mod still_live;
 mod settings;
 mod swap;
@@ -588,6 +590,9 @@ impl Win {
 
     fn door_ask_modal(&mut self, ctx: &egui::Context) {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::t(k);
+        if crate::house::approve::card(&self.shell).is_some() {
+            return self.door_done_modal(ctx);
+        }
         let Some(q) = crate::house::approve::awaiting(&self.shell).cloned() else { return };
         if !self.shell.vault.absent() && crate::window::chrome::chord(ctx, egui::Key::L) {
             self.lock_now(eravon_ui::motion::now(ctx));
@@ -636,9 +641,41 @@ impl Win {
             Self::sheet_keys(keys, &t(crate::house::i18n::Key::DoorAskDecline), Some((&t(crate::house::i18n::Key::DoorAskApprove), Role::Commit, true)));
         });
         if go {
-            self.step(Step::DoorApprove, &[]);
+            self.door_approve();
         } else if back {
             self.step(Step::DoorDecline, &[]);
+        }
+    }
+
+    pub(super) fn door_approve(&mut self) {
+        crate::house::approve::card_first(&mut self.shell);
+        self.step(Step::DoorApprove, &[]);
+    }
+
+    fn door_done_modal(&mut self, ctx: &egui::Context) {
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::t(k);
+        let Some(x) = crate::house::approve::card(&self.shell) else { return };
+        let (_, _, back) = Self::sheet_with(ctx, "door-done", eravon_ui::metrics::MODAL_W, |ui, keys| {
+            Self::sheet_head(ui, &t(crate::house::i18n::Key::DoorAskTitle), "");
+            let mut rows: Vec<(String, Val)> = vec![(t(crate::house::i18n::Key::DoorAskVerb), whole_val(ui, &x.verb))];
+            rows.extend(x.about.iter().map(|(k, v)| (k.clone(), Val::text(v.clone()))));
+            let state = match &x.said {
+                None => Val::Mark(eravon_ui::mark::Mark::Busy, t(crate::house::i18n::Key::OrdersActive)),
+                Some(s) if s.tone == crate::house::seller::Tone::Ok => Val::Mark(eravon_ui::mark::Mark::Ok, t(crate::house::i18n::Key::Done)),
+                Some(_) => Val::Mark(eravon_ui::mark::Mark::Bad, t(crate::house::i18n::Key::DoorFailed)),
+            };
+            rows.push((t(crate::house::i18n::Key::SetZkState), state));
+            let refs: Vec<(&str, Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+            details_list(ui, "door-done-details", &refs);
+            if let Some(s) = x.said.as_ref().filter(|s| s.tone != crate::house::seller::Tone::Ok) {
+                let n = crate::house::notice::of_toast(crate::lang::lang(), s);
+                ui.add_space(eravon_ui::metrics::CARD_GAP);
+                states::err_box(ui, "door-done-said", if x.why.is_empty() { &n.head } else { &x.why }, &n.next, &t(crate::house::i18n::Key::U3RawError), &n.detail);
+            }
+            Self::sheet_keys(keys, &t(crate::house::i18n::Key::ToastClose), None);
+        });
+        if back {
+            crate::house::approve::card_close(&mut self.shell);
         }
     }
 

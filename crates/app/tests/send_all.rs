@@ -7,9 +7,10 @@ use eravon_wallet::send::{Ask, Held};
 const TO: &str = "0x00000000000000000000000000000000000000b0";
 const ORACLE: &str = "0x420000000000000000000000000000000000000f";
 const HAD: u128 = 5_000_000_000_000_000;
+const L1: u128 = 1_000_000_000_000;
 
 fn scene(h: &Home, chain: u64) -> Scene {
-    Scene { chain: Some(chain), natives: vec![(h.address.to_ascii_lowercase(), format!("\"0x{HAD:x}\""))], call: Some(format!("{:064x}", 1_000_000_000_000u64)), codes: vec![ORACLE.into()], ..Scene::default() }
+    Scene { chain: Some(chain), natives: vec![(h.address.to_ascii_lowercase(), format!("\"0x{HAD:x}\""))], call: Some(format!("{L1:064x}")), codes: vec![ORACLE.into()], ..Scene::default() }
 }
 
 fn wire(chain: u64, nodes: &[&Node]) -> eravon_cli::shared::Wire {
@@ -38,22 +39,22 @@ fn token_send(h: &Home, w: &eravon_cli::shared::Wire, s: &eravon_vault::session:
 }
 
 #[test]
-fn all_leaves_what_is_owed_to_paid_orders_and_a_short_fee_is_tried_lower_and_said_as_one() {
+fn all_leaves_what_is_owed_to_paid_orders_and_a_short_fee_is_said_as_one() {
     let h = Home::new("send-all");
     let n = node();
-    n.set(Scene { refuse_first: 1, ..scene(&h, 10) });
+    n.set(scene(&h, 10));
     let r = all_of_the_ether(&h, &n);
-    assert_eq!((r.code, n.broadcasts()), (0, 2), "victim: a person moving all their ETH out who is turned away because the layer fee rose by a hair: {} {}", r.text, r.err);
+    assert_eq!((r.code, n.broadcasts()), (0, 1), "{} {}", r.text, r.err);
     let amount: u128 = r.get("amount").parse().expect("an amount");
-    let value = |raw: usize| r.text.contains(&n.hash(raw));
-    assert!(amount < HAD && value(1), "the second, lower one is the answer: {}", r.text);
+    let fees = eravon_chain::send::Fees::of_raw(&n.raws.lock().unwrap()[0]).expect("fees");
+    assert_eq!(HAD - amount, fees.with_data(L1).emptying().cap_wei(), "victim: a person moving all their ETH out who is turned away, or left with a transaction that hangs, because the layer fee rose");
 
     let short = "insufficient funds for gas * price + value: address 0x00000000000000000000000000000000000000a1 have 5 want 9";
     let h = Home::new("send-all-short");
     let n = node();
     n.set(Scene { refuse: true, refused_with: Some(short.into()), ..scene(&h, 10) });
     let r = all_of_the_ether(&h, &n);
-    assert_eq!(n.broadcasts(), eravon_cli::former::TRIES as usize, "{}", r.text);
+    assert_eq!(n.broadcasts(), 1, "{}", r.text);
     assert!(r.code != 0 && r.get("reason") != "E_UNREACHABLE" && r.get("detail").contains('5') && r.get("detail").contains('9'), "victim: a person whose balance is short, told that no node answers: {} {}", r.text, r.err);
 
     let n = node();
@@ -120,19 +121,23 @@ fn all_leaves_what_is_owed_to_paid_orders_and_a_short_fee_is_tried_lower_and_sai
 }
 
 fn ether_shown_as_all(h: &Home) {
+    const NEW: &str = "0x00000000000000000000000000000000000000b8";
     let n = node();
     n.set(scene(h, 10));
     app::keybox::unlock(PIN).expect("the vault opens in this process");
     let s = eravon_vault::session::Session::borrowed(h.data_s()).expect("open");
     let w = wire(10, &[&n]);
-    let shown = eravon_wallet::send::sendable(&w, &h.address, None, TO, &eravon_terms::u256::U256::ZERO).expect("all").to_dec();
+    let room = eravon_wallet::send::room(&w, &h.address, None, NEW, &eravon_terms::u256::U256::ZERO).expect("all");
+    let have = eravon_terms::u256::U256::from_dec(&eravon_chain::read::balance(&w.t, &w.table, &h.address, "latest").expect("a balance").0).expect("a figure");
+    assert_eq!((room.all.overflowing_add(&room.kept), room.kept.is_zero()), ((have, false), false), "victim: a person sending again right after a send, shown a fee of 180 septillion dollars from a balance and an All read at two moments");
+    let shown = room.all.to_dec();
     let send = |amount: &str, all_shown: bool| {
-        let f = eravon_cli::shared::Flags::named(&[("to", TO), ("amount", amount), ("send", "true"), ("wait", "0")]);
+        let f = eravon_cli::shared::Flags::named(&[("to", NEW), ("amount", amount), ("send", "true"), ("wait", "0")]);
         let k = eravon_wallet::tx::Keep { data: h.data_s(), writer: "t", owner: &h.address };
         let again = || Ok(eravon_cli::shared::Wire { t: w.t.clone(), table: w.table.clone(), source: eravon_cli::home::Source::Inline, chain_id: w.chain_id, logic: String::new(), registries: Vec::new() });
         eravon_wallet::send::send_out(&k, &again, &s, &h.address, &Ask { flags: &f, seller: false, vouched: true, held: &|_| Ok(Held::default()), all_shown }, &|| true)
     };
-    n.set(Scene { refuse_first: 1, ..scene(h, 10) });
+    n.set(Scene { call: Some(format!("{:064x}", L1 * 11 / 10)), ..scene(h, 10) });
     let went = send(&shown, true).unwrap_or_else(|e| panic!("victim: a person who pressed All in the window and is turned away for a hair of a layer fee: {e:?}")).sent.expect("sent");
     let (went, shown): (u128, u128) = (went.amount.parse().expect("an amount"), shown.parse().expect("an amount"));
     assert!(went < shown && shown - went < shown / 100, "never more than was shown, and hardly less: {went} of {shown}");

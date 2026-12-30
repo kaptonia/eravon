@@ -120,9 +120,17 @@ impl Seller {
     fn swept(&self, now: u64, by_hand: &[&str]) {
         crate::round::one(|| {
             crate::round::told(1, judge());
-            if by_hand.is_empty() { sweep_with(&self.at(now), None) } else { sweep_by_hand(&self.at(now), by_hand) }
+            if by_hand.is_empty() { sweep_with(&self.at(now), None).map(|_| ()) } else { sweep_by_hand(&self.at(now), by_hand).map(|_| ()) }
         })
         .expect("a sweep");
+    }
+
+    fn told(&self, now: u64, id: &str, judge: JudgeView) -> Result<(), (String, String)> {
+        let rows = crate::round::one(|| {
+            crate::round::told(1, judge);
+            sweep_by_hand(&self.at(now), &[id])
+        });
+        rows.expect("a sweep").into_iter().find(|r| r.id == id).expect("the product was due").got
     }
 }
 
@@ -277,4 +285,25 @@ fn one_node_alone_does_not_send_a_waiting_version_up_and_a_product_never_up_is_a
     .expect("published");
     *says.lock().expect("the node") = Says::Nothing;
     assert_eq!(noted_down(&s.at(NOW), &new.id), Ok(false), "one that never went up has nothing to be taken down");
+}
+
+#[test]
+fn a_product_not_signed_again_comes_back_with_what_stopped_it() {
+    let says = Arc::new(Mutex::new(Says::OnSale));
+    let two = seller(vec![node(says.clone()), "http://127.0.0.1:9".into()]);
+    let id = put_up(&two);
+    let (name, why) = two.told(NEAR_ITS_END, &id, judge()).expect_err("one node alone is not enough");
+    assert!(name == "E_GOODS_CHAIN" && why.contains("E_CHAIN_UNREAD"), "victim: a seller who changed the payout address and is not told that the chain could not be read: {name} {why}");
+    assert_eq!(two.row(&id).version, 1);
+
+    let s = seller(vec![node(says)]);
+    let id = put_up(&s);
+    let shut = JudgeView { accepting: false, ..judge() };
+    let (name, why) = s.told(NEAR_ITS_END, &id, shut).expect_err("no judge to sign for");
+    assert!(name == judge::E_GOODS_NO_CANDIDATE && why.contains(JUDGE), "victim: a seller told no judge can be used, and not which one or why: {name} {why}");
+    assert_eq!((s.told(NEAR_ITS_END, &id, judge()), s.row(&id).version), (Ok(()), 2), "once it can be, it is signed");
+
+    let same = put_up(&s);
+    super::save::keep_pending(&s.at(NOW), &same, &["payout".to_string()], "").expect("the payout address moved and moved back");
+    assert_eq!((s.told(NOW + 10, &same, judge()), s.row(&same).version), (Ok(()), 1), "its terms are the ones on sale: nothing to sign");
 }

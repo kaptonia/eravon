@@ -135,6 +135,13 @@ fn terms_unread((name, detail): crate::Why) -> Terms {
     if name == "E_STORE_MISSING" { Terms::Missing } else { Terms::Unreadable(name, detail) }
 }
 
+pub fn judge_of(r: &Row) -> Judge {
+    match &r.chain {
+        Some(v) if v.seats > 0 => Judge { addr: v.judge.clone(), state: crate::status::seat(v).say() },
+        _ => Judge { addr: String::new(), state: "" },
+    }
+}
+
 pub fn overview(data: &str, me: &str, r: &Row, o: Option<&Order>) -> Overview {
     let terms = o
         .and_then(|o| {
@@ -149,14 +156,7 @@ pub fn overview(data: &str, me: &str, r: &Row, o: Option<&Order>) -> Overview {
             })
         })
         .unwrap_or(Terms::Missing);
-    let judge = match &r.chain {
-        Some(v) if v.seats > 0 => Judge {
-            addr: v.judge.clone(),
-            state: crate::status::seat(v).say(),
-        },
-        _ => Judge { addr: String::new(), state: "" },
-    };
-    Overview { judge, placed: crate::when::day(r.placed), terms }
+    Overview { judge: judge_of(r), placed: crate::when::day(r.placed), terms }
 }
 
 pub fn delivery(data: &str, me: &str, w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Delivery {

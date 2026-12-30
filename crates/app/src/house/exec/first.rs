@@ -33,6 +33,10 @@ fn skip(sh: &mut Shell, a: &Act) -> Said {
 
 fn network(sh: &mut Shell, a: &Act) -> Said {
     use eravon_vault::chains::Ground;
+    if a.opt("keep").is_some_and(|v| v == "on") {
+        return keep(sh, a);
+    }
+    let was = eravon_vault::onboard::table_here(&sh.desk.data, &sh.desk.addr);
     let test = a.opt("test").is_some_and(|v| v == "on");
     let asked = match a.opt("chain") {
         Some(c) => Some(c.trim().parse::<u64>().map_err(|_| format!("链号不是整数:{c}"))?),
@@ -54,7 +58,7 @@ fn network(sh: &mut Shell, a: &Act) -> Said {
         if sh.home.is_none() || me.is_empty() {
             return Ok(());
         }
-        eravon_vault::onboard::found_row(&data, &me, ground, test, None).map_err(|e| crate::house::seller::Said::bad(e.name(), e.detail()))
+        eravon_vault::onboard::found_row_from(&data, &me, was.as_ref(), ground, test, None).map_err(|e| crate::house::seller::Said::bad(e.name(), e.detail()))
     });
     if let Err(said) = made {
         let line = format!("{} · {}", said.name, said.detail);
@@ -75,6 +79,29 @@ fn network(sh: &mut Shell, a: &Act) -> Said {
         Ground::On(chain) => chain.to_string(),
     };
     let say = format!("网络 · {on}{}", if test { " · test" } else { "" });
+    sh.desk.tr.push(a.step, crate::house::mark::FEATURE, say.clone());
+    sh.endpoints_landed();
+    sh.chains_moved();
+    sh.desk.flush();
+    Ok(say)
+}
+
+fn keep(sh: &mut Shell, a: &Act) -> Said {
+    let (data, me) = (sh.desk.data.clone(), sh.desk.addr.clone());
+    if let Err(e) = eravon_vault::onboard::keep_table(&data, &me) {
+        let said = crate::house::seller::Said::bad(e.name(), e.detail());
+        let line = format!("{} · {}", said.name, said.detail);
+        if let Some(f) = sh.desk.first.as_mut() {
+            f.fail(said);
+        }
+        return Err(line);
+    }
+    sh.settings_written();
+    (sh.desk.wiz_chain, sh.desk.wiz_test, sh.desk.wiz_custom, sh.desk.wiz_chain_done) = (None, false, false, true);
+    if let Some(f) = sh.desk.first.as_mut() {
+        f.said = None;
+    }
+    let say = format!("网络 · 沿用 {}", eravon_vault::chains::all_chains(&sh.settings).iter().map(u64::to_string).collect::<Vec<_>>().join(","));
     sh.desk.tr.push(a.step, crate::house::mark::FEATURE, say.clone());
     sh.endpoints_landed();
     sh.chains_moved();

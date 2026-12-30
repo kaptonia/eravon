@@ -24,6 +24,12 @@ pub struct Tx {
     pub tx: String,
 }
 
+impl Tx {
+    fn word(&self, lang: crate::house::i18n::Lang) -> String {
+        kind_word(lang, if self.kind == "init" && self.amount.is_some() { "initDeposit" } else { &self.kind })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Conv {
     pub at: u64,
@@ -180,7 +186,7 @@ pub fn compose(s: &Read, f: &Facts) -> Result<(super::pdf::Doc, String), String>
 
     fl.section(4, &t(Key::ExRows), false);
     let head = [(format!("{} \u{b7} UTC", t(Key::WlColTime)), false), (t(Key::BoEvent), false), (amount_head.clone(), true), (t(Key::SyncBlock), true)];
-    let rows: Vec<Row> = s.rows.iter().map(|r| Row::of(vec![Cell::text(&utc(r.at)), Cell::text(&kind_word(lang, &r.kind)), Cell::figure(&if r.unread { t(Key::SetNotRead) } else { r.amount.as_deref().map(fig).unwrap_or_default() }), Cell::figure(&r.block.to_string())]).hashed(&r.tx)).collect();
+    let rows: Vec<Row> = s.rows.iter().map(|r| Row::of(vec![Cell::text(&utc(r.at)), Cell::text(&r.word(lang)), Cell::figure(&if r.unread { t(Key::SetNotRead) } else { r.amount.as_deref().map(fig).unwrap_or_default() }), Cell::figure(&r.block.to_string())]).hashed(&r.tx)).collect();
     fl.table(&[flow::label_w(), 0.0, mm(40.0), mm(28.0)], Some(&head), &rows);
 
     if !s.conv.is_empty() {
@@ -198,7 +204,7 @@ pub fn compose(s: &Read, f: &Facts) -> Result<(super::pdf::Doc, String), String>
                 let val = value(s, c).map(|v| if one { v } else { format!("{v} {}", u.name) }).unwrap_or_default();
                 Row::of(vec![
                     Cell::text(&utc(c.at)),
-                    Cell::text(&r.map(|x| kind_word(lang, &x.kind)).unwrap_or_default()),
+                    Cell::text(&r.map(|x| x.word(lang)).unwrap_or_default()),
                     Cell::of(Para { bits: vec![flow::Bit::Text(c.source.clone(), flow::Style { size: 6.8, ..flow::Style::mono() })], lh: flow::BODY_LH }),
                     Cell::figure(&r.and_then(|x| x.amount.as_deref()).map(fig).unwrap_or_default()),
                     Cell::figure(&shown_rate),
@@ -259,7 +265,7 @@ fn table(s: &Read, f: &Facts) -> Vec<Vec<String>> {
             ),
             None => Default::default(),
         };
-        rows.push(vec![utc(r.at), kind_word(lang, &r.kind), amount, token, r.block.to_string(), r.tx.clone(), unit, rate, val, src]);
+        rows.push(vec![utc(r.at), r.word(lang), amount, token, r.block.to_string(), r.tx.clone(), unit, rate, val, src]);
     }
     rows
 }

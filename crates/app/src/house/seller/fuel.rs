@@ -293,6 +293,17 @@ mod tests {
         Fuel { chain, on: true, typed: None, need: u(9), have: u(0), path: u(9), want: u(9), goods: u(0), usdc: u(9), deposit: None, got: Err(Said::bad("E_TEST", String::new())) }
     }
 
+    #[test]
+    fn taking_one_version_down_taken_up_again_after_a_restart_is_still_that_version() {
+        let job = Job::Revoke(vec![(1, "terms-p1-v2".into())]);
+        let body = String::from_utf8(eravon_literals::json::write(&job.body(1))).expect("text");
+        let again = Job::read(job.kind(), &body, 1).expect("reads back");
+        let ids = again.ids(1);
+        assert_eq!(ids, ["terms-p1-v2"]);
+        assert_eq!(eravon_goods::goods::product_of_terms(&ids[0]), Some("p1"), "victim: a seller whose whole product goes off sale when the app comes back up");
+        assert_eq!(eravon_goods::goods::product_of_terms("p1"), None, "a product is taken down whole");
+    }
+
     fn went(slow: usize, ends: Vec<(&'static str, Result<bool, Said>)>) -> (Vec<String>, Vec<(u64, Said)>) {
         let t = Till { log: RefCell::new(Vec::new()), slow: std::cell::Cell::new(slow), ends };
         let job = Job::Post(vec![(1, "a".into()), (8453, "b".into()), (8453, "c".into()), (10, "d".into())]);

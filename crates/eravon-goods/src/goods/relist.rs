@@ -14,6 +14,7 @@ pub struct Version {
     pub terms_hash: String,
     pub posted: Option<(String, String)>,
     pub outside: Option<u64>,
+    pub decimals: Option<u64>,
     pub revoked: bool,
     pub next_tx: Option<String>,
 }
@@ -155,6 +156,7 @@ fn versions_in(s: &eravon_vault::store::Store, owner: &str, rows: &[eravon_store
         out.push(Version {
             version,
             outside,
+            decimals: listing.and_then(|l| l.field(field::DECIMALS)).and_then(|x| x.parse().ok()),
             tid: r.id.clone(),
             terms,
             terms_hash: r.field(field::TERMS_HASH).unwrap_or_default().to_ascii_lowercase(),
@@ -484,7 +486,7 @@ mod tests {
 
     fn v(version: u64, posted: bool, revoked: bool) -> Version {
         let terms = crate::next::tests::sample().replace("\"nonce\":7", &format!("\"nonce\":{}", 6 + version)).into_bytes();
-        Version { version, tid: format!("terms-p-v{version}"), terms, terms_hash: format!("0x{:064x}", version), posted: posted.then(|| (format!("0x{:064x}", 100 + version), format!("0x{:064x}", 200 + version))), outside: posted.then_some(u64::MAX), revoked, next_tx: None }
+        Version { version, decimals: None, tid: format!("terms-p-v{version}"), terms, terms_hash: format!("0x{:064x}", version), posted: posted.then(|| (format!("0x{:064x}", 100 + version), format!("0x{:064x}", 200 + version))), outside: posted.then_some(u64::MAX), revoked, next_tx: None }
     }
 
     #[test]

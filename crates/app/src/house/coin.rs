@@ -90,6 +90,17 @@ pub fn cell(chain: u64, cell: &str) -> Option<String> {
     eravon_goods::draft::token_address(chain, cell)
 }
 
+pub fn typed(chain: u64, lang: Lang, text: &str, token: &str) -> String {
+    let at = cell(chain, token);
+    let places = |a: &str| tokens::decimals_of(&rows(), chain, a, None).or_else(|| u8::try_from(text.trim().split_once('.').map_or(0, |(_, f)| f.len())).ok());
+    let raw = at.as_deref().and_then(places).and_then(|d| eravon_literals::units::units_of(text.trim(), d).ok().map(|r| (r, u64::from(d))));
+    match (at, raw) {
+        (Some(a), Some((raw, d))) => pair(chain, lang, &raw, Some(d), &a).0,
+        (Some(a), None) => format!("{text} {}", name(chain, lang, &a)),
+        (None, _) => format!("{text} {token}"),
+    }
+}
+
 fn known(decimals: Option<u64>) -> Option<u8> {
     decimals.and_then(|d| u8::try_from(d).ok())
 }

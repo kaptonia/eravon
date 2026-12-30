@@ -16,7 +16,7 @@ fn allowing_none() -> Node {
 
 fn approved(me: &str) -> Flow {
     let step = |s: &str, state: &str, tx: &str| FlowStep { step: s.into(), chain: 1, state: state.into(), tx: tx.into() };
-    let steps = vec![step(fl::STEP_APPROVE, fl::LANDED, &format!("0x{}", "b1".repeat(32))), step(fl::STEP_SWAP, "", "")];
+    let steps = vec![step(fl::STEP_APPROVE, fl::LANDED, &format!("0x{}", "be".repeat(32))), step(fl::STEP_SWAP, "", "")];
     let router = protocol(1, Protocol::UniRouter).expect("the chain's router");
     let keep = vec![(fl::KEEP_GET.to_string(), FLOW_COIN_NATIVE.to_string()), (fl::KEEP_SPENDER.to_string(), router.to_string())];
     Flow { id: "sw".into(), kind: FLOW_SWAP.into(), from: 1, to: 1, coin: TOKEN.into(), amount: "5".into(), key: me.into(), steps, keep, began: 1_797_333_000, ..Flow::default() }

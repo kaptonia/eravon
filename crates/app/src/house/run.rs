@@ -193,9 +193,10 @@ impl Shell {
         let data = self.desk.data.clone();
         let go = self.house_spawn(Kind::Orders, site, ask, move |t| {
             now.ticket = *t;
+            crate::house::orders::began(from, read);
             let mut o = f(now, t);
             o.company = crate::house::orders::company_mode(&data, &o.me).is_some();
-            Landed::Orders(Box::new(Pass::new(from, o, read)))
+            Landed::Orders(Box::new(Pass::new(crate::house::orders::began_from(), o, read)))
         });
         if !go {
             self.desk.retry_next = None;

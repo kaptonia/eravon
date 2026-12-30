@@ -1,7 +1,7 @@
 use crate::house::act::{Act, Said};
 use crate::house::action::Action as Step;
 use crate::house::desk::Site;
-use crate::house::shell::Seat;
+use crate::house::shell::{Seat, Toast};
 use crate::shell::Shell;
 
 pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
@@ -215,10 +215,28 @@ pub(crate) fn resume(sh: &mut Shell) {
     if !sh.unlocked() || sh.desk.seat() != Seat::Buyer || me.is_empty() || sh.house_in_flight(crate::task::Kind::PayLink) {
         return;
     }
-    let Some(f) = ah::waiting(sh.desk.sh.flows.as_ref(), &me, &[ah::FOR_PAY]).filter(|f| !sh.desk.ahead_tried.contains(&f.id)) else { return };
+    let over = |s: &eravon_wallet::flows::State| *s == eravon_wallet::flows::State::Expired;
+    let mut waits = ah::waiting(&sh.desk.data, sh.desk.sh.flows.as_ref(), &me, &[ah::FOR_PAY]);
+    waits.retain(|(f, s)| over(s) || !sh.desk.ahead_tried.contains(&f.id));
+    waits.sort_by_key(|(_, s)| !over(s));
+    let Some((f, state)) = waits.into_iter().next() else { return };
+    let lapsed = over(&state);
     let link = ah::link_of(&f);
+    if lapsed && sh.desk.ahead_tried.contains(&f.id) {
+        let shown = sh.desk.sh.seller.page() == Some(Page::PayLink);
+        match sh.desk.sh.paylink.as_mut().filter(|p| shown && p.link.trim() == link && matches!(p.verified(), Some(Ok(_)))) {
+            Some(pl) => pl.fail(expired()),
+            None => say_expired(sh),
+        }
+        let _ = eravon_wallet::ahead::done(&sh.desk.data, &me, &f.id);
+        return;
+    }
     let elsewhere = sh.desk.sh.paylink.as_ref().is_some_and(|p| !p.link.trim().is_empty() && p.link.trim() != link);
     if link.is_empty() || elsewhere || !sh.desk.sh.go(Leave::Page(Some(Page::PayLink))) {
+        if lapsed {
+            say_expired(sh);
+            let _ = eravon_wallet::ahead::done(&sh.desk.data, &me, &f.id);
+        }
         return;
     }
     sh.desk.ahead_tried.push(f.id.clone());
@@ -226,9 +244,19 @@ pub(crate) fn resume(sh: &mut Shell) {
     pl.link = link;
     pl.wants_open = true;
     pl.resume = Some(f.id);
+    pl.lapsed = lapsed;
     sh.desk.sh.paylink = Some(pl);
     sh.desk.goto = Some(Some(Page::PayLink));
     sh.spawn_paylink_open();
+}
+
+pub(super) fn say_expired(sh: &mut Shell) {
+    let t = crate::house::i18n::t;
+    sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: t(crate::house::i18n::Key::ErrEAHEADEXPIRED), next: t(crate::house::i18n::Key::ErrEAHEADEXPIREDNext), detail: Some(eravon_wallet::ahead::E_AHEAD_EXPIRED.into()) });
+}
+
+fn expired() -> crate::house::seller::Said {
+    crate::house::seller::Said::bad(eravon_wallet::ahead::E_AHEAD_EXPIRED, String::new())
 }
 
 pub(crate) fn resumed(sh: &mut Shell) {
@@ -237,7 +265,16 @@ pub(crate) fn resumed(sh: &mut Shell) {
     let Some(pl) = sh.desk.sh.paylink.as_mut().filter(|p| p.resume.is_some() && p.verified().is_some()) else { return };
     let id = pl.resume.take().unwrap_or_default();
     let me = crate::house::shell::current_key(&sh.desk.data, Seat::Buyer).unwrap_or_default();
-    let Some(f) = ah::waiting(sh.desk.sh.flows.as_ref(), &me, &[ah::FOR_PAY]).filter(|f| f.id == id) else { return };
+    if std::mem::take(&mut pl.lapsed) {
+        if matches!(pl.verified(), Some(Ok(_))) {
+            pl.fail(expired());
+        } else {
+            say_expired(sh);
+        }
+        let _ = eravon_wallet::ahead::done(&sh.desk.data, &me, &id);
+        return;
+    }
+    let Some((f, state)) = ah::waiting(&sh.desk.data, sh.desk.sh.flows.as_ref(), &me, &[ah::FOR_PAY]).into_iter().find(|(f, _)| f.id == id) else { return };
     if matches!(pl.verified(), Some(Err(_))) {
         return;
     }
@@ -247,7 +284,10 @@ pub(crate) fn resumed(sh: &mut Shell) {
         if let Err(e) = pay(sh, &Act::with(Step::PlPay, &[("resumed", "true")])) {
             sh.desk.tr.push(Step::PlPay, eravon_pay::mark::FEATURE, e);
         }
-    } else {
+    } else if state == eravon_wallet::flows::State::Filled || state == eravon_wallet::flows::State::Expired {
+        if state == eravon_wallet::flows::State::Expired {
+            pl.fail(expired());
+        }
         let _ = eravon_wallet::ahead::done(&sh.desk.data, &me, &id);
     }
 }

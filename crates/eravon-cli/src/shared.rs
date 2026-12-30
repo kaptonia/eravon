@@ -413,6 +413,11 @@ pub fn advance_gate(f: &Flags, c: &Ctx, instance: &str, case_id: &[u8; 32], seat
     Ok(())
 }
 
+pub fn seat_given(f: &Flags) -> R<u64> {
+    let v = f.opt("--seat").ok_or_else(|| Fault::Arg("要 --seat(席位序号,从 0 起)".into()))?;
+    v.trim().parse().map_err(|_| Fault::Arg(format!("--seat 要席位序号(从 0 起的整数,不是 seller 或 buyer),给的是 {v:?};在任的那一席是 status 里的 seats 减一")))
+}
+
 pub fn redraw_lists(f: &Flags, w: &Wire, instance: &str) -> R<(Vec<String>, Vec<[u8; 32]>)> {
     let down = |token: &str, why: String| Fault::Down { layer: "watch", token: token.to_string(), why };
     let ww = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
@@ -442,12 +447,12 @@ pub enum Leaves {
     Unread,
 }
 
-pub fn former_leaves<E>(w: &Wire, token: Option<&str>, held: &Result<String, E>) -> Leaves {
+pub fn former_leaves<E>(w: &Wire, from: &str, to: &str, token: Option<&str>, held: &Result<String, E>) -> Leaves {
     match held {
         Err(_) => Leaves::Unread,
         Ok(x) if x == "0" => Leaves::Cannot,
         Ok(_) if token.is_some() => Leaves::Can,
-        Ok(x) => match more_than_dust(w, x) {
+        Ok(x) => match more_than_dust(w, from, to, x) {
             Some(true) => Leaves::Can,
             Some(false) => Leaves::Cannot,
             None => Leaves::Unread,
@@ -455,19 +460,20 @@ pub fn former_leaves<E>(w: &Wire, token: Option<&str>, held: &Result<String, E>)
     }
 }
 
-const PLAIN_TRANSFER_GAS: u64 = 21_000;
+const ONE_WEI: &str = "0x1";
 
-const NOWHERE: &str = "0x0000000000000000000000000000000000000001";
-
-fn more_than_dust(w: &Wire, have: &str) -> Option<bool> {
+fn more_than_dust(w: &Wire, from: &str, to: &str, have: &str) -> Option<bool> {
     let base = eravon_chain::clock::base_fee(&w.t, &w.table);
     let widest = k2::u256::U256::from_u64(u64::MAX).to_be();
     let amount = k2::u256::U256::from_dec(&u128::MAX.to_string())?.to_be();
-    let gas = eravon_chain::send::limit_for(PLAIN_TRANSFER_GAS);
-    let l1 = crate::send::l1_draft(w.chain_id, &widest, &widest, gas, NOWHERE, &amount, &[]).and_then(|d| crate::send::l1_fee(w, eravon_chain::seam::TAG_LATEST, &d));
+    let (estimated, _) = eravon_chain::gas::estimate(&w.t, &w.table, Some(from), to, Some(ONE_WEI), None).ok()?;
+    let gas = eravon_chain::send::limit_for(estimated);
+    let l1 = crate::send::l1_draft(w.chain_id, &widest, &widest, gas, to, &amount, &[]).and_then(|d| crate::send::l1_fee(w, eravon_chain::seam::TAG_LATEST, &d)).ok()?;
+    let l1 = k2::u256::U256::from_be(&l1);
+    let kept = l1.overflowing_add(&crate::former::room_beside(&l1.to_dec())).0;
     let fees = eravon_chain::gas::Fees::of(Some(u128::from(base?)), None);
     let wide = k2::u256::U256::from_dec(&fees.cap)?.mul_wide(&k2::u256::U256::from_u64(gas));
-    let (fee, over) = k2::u256::U256([wide.0[0], wide.0[1], wide.0[2], wide.0[3]]).overflowing_add(&k2::u256::U256::from_be(&l1.ok()?));
+    let (fee, over) = k2::u256::U256([wide.0[0], wide.0[1], wide.0[2], wide.0[3]]).overflowing_add(&kept);
     Some(!over && k2::u256::U256::from_dec(have)?.cmp_u(&fee) == std::cmp::Ordering::Greater)
 }
 
@@ -649,6 +655,9 @@ pub fn evidence_commit(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, via: Via<'_>
         }
     }
     let held = held.map_err(|(token, why)| Fault::Down { layer: "S6", token, why })?;
+    if given || (crate::send::asked(f) && crate::company::asked(f).is_none()) {
+        c.pen()?;
+    }
     match (via, c.seat) {
         (Via::Cli, Seat::Buyer) => crate::buyer::commit_lodged(c, f, w, l, held),
         (Via::Cli, Seat::Seller) => crate::seller::commit_lodged(c, f, w, l, held),
@@ -704,6 +713,20 @@ fn commit_given(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, held: Held, seat: e
     let mut m = vec![("action", Out::S("commit".into())), ("instance", Out::S(l.instance.to_string())), ("txHash", Out::S(tx)), staged];
     m.extend(evidence_rows(l.ev));
     Ok(staged_answer("S6", m))
+}
+
+pub fn not_kept(e: Fault, manifest: &[u8; 32], sheet: &[u8], note: Option<&str>) -> R<Out> {
+    match &e {
+        Fault::Down { token, .. } if token == E_LOCAL_AFTER_SEND => {
+            let unkept = Out::O(vec![
+                ("manifest", Out::S(eravon_standard::order::hex_of(manifest))),
+                ("note", note.map_or(Out::Null, |n| Out::S(n.to_string()))),
+                ("sheet", Out::S(String::from_utf8_lossy(sheet).into_owned())),
+            ]);
+            Ok(crate::answer::refuse_with(&e, vec![("unkept", unkept)]))
+        }
+        _ => Err(e),
+    }
 }
 
 fn lodged_before(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, held: &Result<Held, eravon_dispute::Why>) -> R<Option<Out>> {

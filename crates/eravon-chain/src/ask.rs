@@ -175,7 +175,11 @@ impl<T: Transport> Node<T> {
         if let Some(t) = self.refused(method) {
             return Some(t);
         }
-        (method != seam::M_BLOCK_NUMBER).then(|| crate::read::passed_over(self.node.written())).flatten()
+        (method != seam::M_BLOCK_NUMBER).then(|| crate::read::passed_over(self.node.written())).flatten().or_else(|| self.unnamed().filter(|_| method != seam::M_CHAIN_ID))
+    }
+
+    fn unnamed(&self) -> Option<Trouble> {
+        (self.lane != rpc::Lane::Index).then(|| crate::read::unnamed_now(self.node.written())).flatten()
     }
 }
 
@@ -204,8 +208,22 @@ impl<T: Transport> Endpoint for Node<T> {
             self.held_back("batch", &asks.iter().map(|(m, _)| *m).collect::<Vec<_>>(), (Value::Null, Value::Null));
             return Some(Err(t));
         }
+        if let Some(t) = self.unnamed().filter(|_| asks.iter().any(|(m, _)| *m != seam::M_CHAIN_ID)) {
+            self.held_back("batch", &asks.iter().map(|(m, _)| *m).collect::<Vec<_>>(), (Value::Null, Value::Null));
+            return Some(Ok(asks.iter().map(|_| Some(Err(t.clone()))).collect()));
+        }
         let behind = crate::read::passed_over(self.node.written());
-        let Some(behind) = behind.filter(|_| asks.iter().any(|(m, _)| *m != seam::M_BLOCK_NUMBER)) else { return self.ep.call_batch(asks) };
+        let Some(behind) = behind.filter(|_| asks.iter().any(|(m, _)| *m != seam::M_BLOCK_NUMBER)) else {
+            let got = self.ep.call_batch(asks);
+            if let Some(Ok(answers)) = &got {
+                for said in asks.iter().zip(answers).filter(|((m, _), _)| *m == seam::M_CHAIN_ID).filter_map(|(_, a)| a.as_ref()) {
+                    if !matches!(said, Err(t) if crate::patience::asked_again(seam::M_CHAIN_ID, t)) {
+                        crate::action::chain_asked(&self.node.place(), said);
+                    }
+                }
+            }
+            return got;
+        };
         let sent: Vec<usize> = (0..asks.len()).filter(|i| asks[*i].0 == seam::M_BLOCK_NUMBER).collect();
         let held: Vec<&str> = asks.iter().map(|(m, _)| *m).filter(|m| *m != seam::M_BLOCK_NUMBER).collect();
         let mut out: rpc::Batched = asks.iter().map(|_| Some(Err(behind.clone()))).collect();
