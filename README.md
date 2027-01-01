@@ -4,7 +4,7 @@
 
 版本 0.1.7。`main` 是开发中的，稳定版在 `stable` 分支与[发布页](https://github.com/kaptonia/eravon/releases)。
 
-最新预览版 [0.1.7.1](https://github.com/kaptonia/eravon/releases/tag/v0.1.7.1)（未锚定），桌面各包、Linux 命令行包与网页静态包都有，不带安卓 APK。
+最新预览版 [0.1.7.1](https://github.com/kaptonia/eravon/releases/tag/v0.1.7.1)（未锚定），有桌面各包与 Linux 命令行包；网页端还没有发布，也不带安卓 APK。
 
 Eravon 让卖家经付款链接出售商品：货款在链上托管到订单完结，条款里写明的一位判官或一个判官行会在发生争议时裁决。卖家在桌面客户端里发布商品、跟进订单；买家在同一个桌面客户端或安卓手机版里打开付款链接，逐项核验后付款；手机版只有买家端。每笔订单由它自己的一个 Eravon 标准合约实例结算，这个合约没有所有者，也没有任何特权地址；买卖双方之间不经任何服务器或账户。
 

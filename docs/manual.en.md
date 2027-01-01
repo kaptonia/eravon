@@ -1,6 +1,6 @@
 # Eravon User Manual
 
-This manual covers the preview Eravon 0.1.7.1: the desktop app (`eravon-app`) for sellers and buyers, the Android app (buyer side only, see 6.5; this version has no Android package, so keep using 0.1.7 on the phone) and, briefly, the command line (`eravon`). The seller publishes products in the desktop app, and the buyer opens the payment link and pays in the desktop app or the Android app. A website can also put the Eravon web client on a domain of its own, and the buyer then pays and follows the order in a browser with no app to install; `webui/README.md` in the source says how to put it there.
+This manual covers the preview Eravon 0.1.7.1: the desktop app (`eravon-app`) for sellers and buyers, the Android app (buyer side only, see 6.5; this version has no Android package, so keep using 0.1.7 on the phone) and, briefly, the command line (`eravon`). The seller publishes products in the desktop app, and the buyer opens the payment link and pays in the desktop app or the Android app. The web client, for paying and following orders in a browser, is not released yet.
 
 ## 1. What Eravon is
 
@@ -690,7 +690,7 @@ The command line does not watch on its own: each `seller-watch` call makes one p
 
 *A note for agents.* A program running errands for someone (an AI agent included) that meets an `eravon://open?e=` link or an `eravon.link/1` payload hands it to the local app (`eravon-app window --url <link>`, or a command line verb through `--desktop`); the app checks it and the user approves on the desktop. An agent may hold a dedicated key and nothing else (next paragraph); your own wallet and recovery words never go to it, and you still pay from your own wallet.
 
-*A key for Grok Bot*: on a cloud computer with no desktop, a dedicated key places orders, follows them, writes to the other side, submits evidence and asks for refunds; a shop's dedicated key lists goods, opens cases, delivers and refunds. Three steps:
+*A key for Grok Bot* (made in the Eravon web wallet; the web client is not released yet, and the key cannot be used before that): on a cloud computer with no desktop, a dedicated key places orders, follows them, writes to the other side, submits evidence and asks for refunds; a shop's dedicated key lists goods, opens cases, delivers and refunds. Three steps:
 1. On the cloud computer run `eravon agent-pair --wallet <address of the Eravon web wallet> --data <data folder> --passcode-file <passcode file> --seat buyer` (`seller` for a shop). The data folder must be new, empty, and somewhere that is kept across restarts. It answers a pairing link, good for an hour.
 2. Open the link and, in your own Eravon web wallet, give the refund address (for a shop, the payout address and the deposit limit). You get one line, `eravon.key/1:…`.
 3. Hand that line back; the cloud computer runs `eravon agent-import --line <the line> --data … --passcode-file …`. The key, its networks, the registered addresses, case messages and relays are all set up in this step; whatever did not succeed is named in the answer, and the same line can be given again.
