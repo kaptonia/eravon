@@ -69,7 +69,7 @@ pub fn note_rows(items: &[rl::Item], expiring: usize, cands: &[(String, String, 
             let tail = if l.waiting > 0 { crate::house::i18n::filln_in(lang, crate::house::i18n::Key::RelistWaitN, &[&l.waiting.to_string()]) } else { crate::house::i18n::filln_in(lang, crate::house::i18n::Key::RelistAutoDoneN, &[&l.done.to_string()]) };
             let of_line: Vec<&rl::Item> = items.iter().filter(|i| i.has(&l.reason) && l.cand.as_ref().is_none_or(|c| i.cands().iter().any(|x| rl::tail(x) == *c))).collect();
             let marker = of_line.iter().map(|i| i.version).max().unwrap_or(0);
-            let faults: Vec<String> = of_line.iter().filter_map(|i| i.unrenewed().map(|f| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::RelistFaultN, &[&i.name, &not_renewed(lang, f)]))).collect();
+            let faults: Vec<String> = of_line.iter().filter_map(|i| i.unrenewed().map(|f| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::RelistFaultN, &[&i.name, &not_renewed(lang, f, cands)]))).collect();
             let mut causes: Vec<String> = of_line.iter().filter_map(|i| i.unrenewed().map(cause)).collect();
             causes.sort();
             causes.dedup();
@@ -79,18 +79,18 @@ pub fn note_rows(items: &[rl::Item], expiring: usize, cands: &[(String, String, 
         .collect()
 }
 
-fn why_not_renewed(lang: crate::lang::Lang, fault: &(String, String)) -> Option<String> {
+pub fn why_not_renewed(lang: crate::lang::Lang, fault: &(String, String), cands: &[(String, String, String)]) -> Vec<crate::house::refusal::Why> {
     let name = if fault.0 == "E_CHAIN_UNREAD" { "E_GOODS_CHAIN" } else { &fault.0 };
-    crate::house::refusal::first(lang, name, &fault.1)
+    crate::house::refusal::whys(lang, name, &fault.1, cands)
 }
 
-pub fn not_renewed(lang: crate::lang::Lang, fault: &(String, String)) -> String {
-    let head = crate::house::i18n::get(lang, crate::house::i18n::Key::GoodsNotRenewed).0;
-    why_not_renewed(lang, fault).map_or_else(|| head.clone(), |w| format!("{head} · {w}"))
+pub fn not_renewed(lang: crate::lang::Lang, fault: &(String, String), cands: &[(String, String, String)]) -> String {
+    let one = |w: crate::house::refusal::Why| w.who.map_or_else(|| w.why.clone(), |who| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::RelistFaultN, &[&who, &w.why]));
+    std::iter::once(crate::house::i18n::get(lang, crate::house::i18n::Key::GoodsNotRenewed).0).chain(why_not_renewed(lang, fault, cands).into_iter().map(one)).collect::<Vec<_>>().join(" · ")
 }
 
 fn cause(fault: &(String, String)) -> String {
-    let said: String = why_not_renewed(crate::lang::Lang::En, fault).unwrap_or_else(|| fault.0.clone()).chars().filter(|c| c.is_alphabetic()).collect();
+    let said: String = Some(why_not_renewed(crate::lang::Lang::En, fault, &[]).into_iter().map(|w| w.who.unwrap_or_default() + &w.why).collect::<String>()).filter(|x| !x.is_empty()).unwrap_or_else(|| fault.0.clone()).chars().filter(|c| c.is_alphabetic()).collect();
     eravon_galeed::hash::hex_encode(&eravon_galeed::hash::sha256(said.as_bytes())).trim_start_matches("0x").chars().take(8).collect()
 }
 
@@ -208,7 +208,7 @@ impl Goods {
         u.said = if rep.all_done() { Some(done_said(crate::house::i18n::Key::RelistDoneN, &rep, &refs)) } else { first_bad(&rep) };
         u.report = Some(rep);
         u.items = rl::items(data, addr).unwrap_or_default();
-        self.reload(data, addr);
+        self.reload(data, addr, now);
     }
 
     pub fn updates_close(&mut self) {
@@ -258,6 +258,7 @@ pub fn state_said(lang: crate::lang::Lang, i: &rl::Item) -> String {
         return t(crate::house::i18n::Key::GoodsUnrevoked);
     }
     t(match i.state {
+        rl::State::Unsigned if i.has(eravon_goods::resign::Reason::Standard.word()) => crate::house::i18n::Key::GoodsPast,
         rl::State::Unsigned | rl::State::Ready => crate::house::i18n::Key::RelistStateReady,
         rl::State::Fees => crate::house::i18n::Key::GoodsFeesNewTitle,
         rl::State::Next | rl::State::Revoke => crate::house::i18n::Key::RelistStateFinish,
@@ -270,7 +271,7 @@ pub fn state_said(lang: crate::lang::Lang, i: &rl::Item) -> String {
 
 pub fn out(u: &Updates) -> eravon_literals::json::Out {
     use eravon_literals::json::Out;
-    let items = u.picked().iter().map(|i| Out::O(vec![("auto", Out::B(i.auto)), ("chainId", Out::N(i.chain)), ("id", Out::S(i.id.clone())), ("reasons", Out::A(i.reasons.iter().map(|r| Out::S(r.clone())).collect())), ("state", Out::S(i.state.word().into())), ("takeDownFailed", Out::B(i.take_down_failed)), ("version", Out::N(i.version))])).collect();
+    let items = u.picked().iter().map(|i| Out::O(vec![("auto", Out::B(i.auto)), ("chainId", Out::N(i.chain)), ("fault", eravon_cli::seller::relist_fault_out(i)), ("id", Out::S(i.id.clone())), ("reasons", Out::A(i.reasons.iter().map(|r| Out::S(r.clone())).collect())), ("state", Out::S(i.state.word().into())), ("takeDownFailed", Out::B(i.take_down_failed)), ("version", Out::N(i.version))])).collect();
     let mut m = vec![
         ("asking", Out::B(u.asking)),
         ("gas", Out::A(u.gas.iter().map(eravon_cli::seller::relist_gas_out).collect())),

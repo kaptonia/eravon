@@ -412,10 +412,14 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
             let from = file_at(step, a)?;
             let hiding = Hiding::asked(a.opt("hidden"), from.is_some())?;
             let only_enter = a.opt(ENTER_ONLY) == Some("true");
+            let seen = num(a, "seen")?;
             spawn(sh, step, quiet, move |x| {
                 let mut undone = None;
                 let r = (|| {
                     x.pulled(Some(&c));
+                    if let Some(n) = seen {
+                        page::nothing_newer(&x, &c, &line, n)?;
+                    }
                     let o = entered(&x, &c, &line, &text, from.as_deref(), hiding, &mut None)?;
                     if only_enter {
                         return Ok(page::sent_out(&x.data, &x.me, &c, &o));

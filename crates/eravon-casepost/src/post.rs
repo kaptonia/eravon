@@ -1,12 +1,15 @@
-use crate::book::{self, Find, Me, Session, Unwrapped};
+use crate::book::{self, Find, Me, Round, Unwrapped};
 use crate::event::Event;
 use crate::hexs;
 use crate::hidden::{self, Hide, Mark, Pairs};
-use crate::host::{said, Fan, Host, InTurn, Job, Known, Said, Set, Shelf, Store, Want};
+use crate::host::{said, Host, Known, Said, Set, Shelf, Store, Want};
 use crate::json::{self as cj, Value};
 use crate::letter::{self, Case, Draft, Letter, Line, Type};
 use crate::member::{self, Members};
 use crate::outbox::Outbox;
+use crate::wire::Wire;
+#[cfg(feature = "net")]
+use crate::{host::{Fan, InTurn}, net::Desk, wire::now};
 use std::sync::Mutex;
 
 pub const E_NOT_SET_UP: &str = "E_MSG_NOT_SET_UP";
@@ -118,6 +121,7 @@ pub struct Book {
     pub files: Vec<(String, String, Option<String>)>,
     pub members: Vec<(String, bool, u64)>,
     pub queued: Vec<String>,
+    pub own: Vec<String>,
     pub segs: usize,
     pub sealed: Vec<(String, Vec<u8>)>,
 }
@@ -204,7 +208,7 @@ pub fn load(st: &dyn Store, owner: &str, id: &str) -> Result<Option<Book>, Said>
     let members = part("members").and_then(|v| v.arr().map(|a| a.iter().filter_map(|x| Some((x.member("address")?.str()?.to_string(), x.member("closed")?.bool()?, x.member("at")?.u64()?))).collect())).unwrap_or_default();
     let queued = part("queued").and_then(|v| v.str_list()).unwrap_or_default();
     let read = fields.iter().filter_map(|(k, v)| Some((k.strip_prefix("read:")?.to_string(), v.parse().ok()?))).collect();
-    Ok(Some(Book { owner: owner.into(), id: id.into(), case, seat: f("seat"), title: f("title"), mute: f("mute") == "1", closed: f("closed") == "1", read, next: n("next"), entries, out, files, members, queued, segs, sealed: Vec::new() }))
+    Ok(Some(Book { owner: owner.into(), id: id.into(), case, seat: f("seat"), title: f("title"), mute: f("mute") == "1", closed: f("closed") == "1", read, next: n("next"), entries, out, files, members, queued, own: f("own").split(' ').filter(|x| !x.is_empty()).map(str::to_string).collect(), segs, sealed: Vec::new() }))
 }
 
 pub fn fresh(owner: &str, c: &CaseRef) -> Book {
@@ -241,6 +245,28 @@ impl Book {
             Some(x) => x.1 = x.1.max(through),
             None => self.read.push((w, through)),
         }
+    }
+
+    fn in_order(&mut self) {
+        let at = |e: &Stored| e.letter.created_at;
+        if self.entries.windows(2).all(|w| at(&w[0]) <= at(&w[1])) {
+            return;
+        }
+        let had: Vec<(String, u64)> = std::mem::take(&mut self.read);
+        self.entries.sort_by_key(at);
+        for (line, through) in had {
+            let mut to = 0;
+            for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| e.line.word() == line) {
+                if !e.mine && e.seq > through {
+                    break;
+                }
+                to = i as u64 + 1;
+            }
+            self.read.push((line, to));
+        }
+        self.entries.iter_mut().zip(1..).for_each(|(e, n)| e.seq = n);
+        self.next = self.entries.len() as u64 + 1;
+        self.segs = 0;
     }
 
     pub fn deliveries(&self, id: &str) -> Vec<Delivery> {
@@ -298,6 +324,16 @@ impl Book {
         self.queued.iter().any(|q| q == id) || self.deliveries(id).iter().any(|d| d.state == SENDING)
     }
 
+    fn owes_own(&mut self, id: &str, owed: bool) -> bool {
+        let had = self.own.iter().any(|x| x == id);
+        match (had, owed) {
+            (false, true) => self.own.push(id.to_string()),
+            (true, false) => self.own.retain(|x| x != id),
+            _ => return false,
+        }
+        true
+    }
+
     pub fn file_state(&self, id: &str) -> (String, Option<String>) {
         self.files.iter().find(|(i, _, _)| i == id).map(|(_, s, p)| (s.clone(), p.clone())).unwrap_or_else(|| ("new".into(), None))
     }
@@ -348,6 +384,9 @@ impl Book {
             ("next".to_string(), self.next.to_string()),
             ("segs".to_string(), segs.to_string()),
         ];
+        if !self.own.is_empty() {
+            fields.push(("own".to_string(), self.own.join(" ")));
+        }
         fields.extend(self.read.iter().map(|(l, n)| (format!("read:{l}"), n.to_string())));
         st.put(&self.owner, Shelf::Post, &self.id, &fields, &parts)?;
         self.segs = segs;
@@ -378,13 +417,22 @@ pub struct Card {
     pub at: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waited {
+    pub wrap: Event,
+    pub arrived: u64,
+    pub back: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mine {
     pub since: u64,
     pub marks: Vec<(String, u64)>,
+    pub from: Vec<(String, u64)>,
     pub published: Vec<(String, u64)>,
+    pub lists: Option<(Vec<String>, Vec<String>)>,
     pub seen: Vec<String>,
-    pub wait: Vec<(Event, u64)>,
+    pub wait: Vec<Waited>,
     pub refused: Vec<String>,
     pub cards: Vec<Card>,
 }
@@ -404,11 +452,21 @@ fn card_of(v: &Value) -> Option<Card> {
     })
 }
 
-fn waited_of(v: &Value) -> Option<(Event, u64)> {
-    match v.member("ev") {
-        Some(e) => Some((Event::of(e)?, v.member("ms").and_then(Value::u64).unwrap_or(0))),
-        None => Some((Event::of(v)?, 0)),
+fn waited_of(v: &Value) -> Option<Waited> {
+    let e = v.member("ev").unwrap_or(v);
+    Some(Waited { wrap: Event::of(e)?, arrived: v.member("ms").and_then(Value::u64).unwrap_or(0), back: v.member("back").and_then(Value::bool).unwrap_or(false) })
+}
+
+fn waited_value(w: &Waited) -> Value {
+    let mut m = vec![("ev".to_string(), w.wrap.value()), ("ms".to_string(), Value::n(w.arrived))];
+    if w.back {
+        m.push(("back".to_string(), Value::Bool(true)));
     }
+    Value::Obj(m)
+}
+
+fn just_in(wraps: impl IntoIterator<Item = Event>, arrived: u64, back: bool) -> Vec<Waited> {
+    wraps.into_iter().map(|wrap| Waited { wrap, arrived, back }).collect()
 }
 
 pub fn mine_of(st: &dyn Store, owner: &str) -> Mine {
@@ -418,6 +476,12 @@ pub fn mine_of(st: &dyn Store, owner: &str) -> Mine {
         since: field(&fields, "since").and_then(|v| v.parse().ok()).unwrap_or(0),
         published: fields.iter().filter_map(|(k, v)| Some((k.strip_prefix("pub:")?.to_string(), v.parse().ok()?))).collect(),
         marks: fields.iter().filter_map(|(k, v)| Some((k.strip_prefix("mark:")?.to_string(), v.parse().ok()?))).collect(),
+        from: fields.iter().filter_map(|(k, v)| Some((k.strip_prefix("from:")?.to_string(), v.parse().ok()?))).collect(),
+        lists: field(&fields, "lists").map(|v| {
+            let (inbox, files) = v.split_once('|').unwrap_or((v, ""));
+            let of = |x: &str| x.split(' ').filter(|u| !u.is_empty()).map(str::to_string).collect();
+            (of(inbox), of(files))
+        }),
         seen: part("seen").and_then(|v| v.str_list()).unwrap_or_default(),
         wait: part("wait").and_then(|v| v.arr().map(|a| a.iter().filter_map(waited_of).collect())).unwrap_or_default(),
         refused: part("refused").and_then(|v| v.str_list()).unwrap_or_default(),
@@ -432,6 +496,17 @@ fn told_key(owner: &str, url: &str) -> String {
 impl Mine {
     pub fn mark_of(&self, url: &str) -> u64 {
         self.marks.iter().find(|(u, _)| u == url).map_or(self.since, |(_, t)| *t)
+    }
+
+    pub fn asked_from(&self, url: &str) -> u64 {
+        self.from.iter().find(|(u, _)| u == url).map_or(self.since, |(_, t)| *t)
+    }
+
+    fn asked_back(&mut self, urls: &[String], from: u64) {
+        for u in urls {
+            self.from.retain(|(x, _)| x != u);
+            self.from.push((u.clone(), from));
+        }
     }
 
     pub fn answered(&mut self, urls: &[String], now: u64) {
@@ -480,10 +555,12 @@ pub fn save_mine(st: &dyn Store, owner: &str, m: &Mine) -> Result<(), Said> {
     let mut fields = vec![("since".to_string(), m.since.to_string())];
     fields.extend(m.published.iter().map(|(r, t)| (format!("pub:{r}"), t.to_string())));
     fields.extend(m.marks.iter().map(|(r, t)| (format!("mark:{r}"), t.to_string())));
+    fields.extend(m.from.iter().map(|(r, t)| (format!("from:{r}"), t.to_string())));
+    fields.extend(m.lists.iter().map(|(inbox, files)| ("lists".to_string(), format!("{}|{}", inbox.join(" "), files.join(" ")))));
     let seen: Vec<Value> = m.seen.iter().rev().take(SEEN_MAX).rev().map(|s| Value::s(s)).collect();
     let parts = vec![
         ("seen".to_string(), cj::wire(&Value::Arr(seen)).into_bytes()),
-        ("wait".to_string(), cj::wire(&Value::Arr(m.wait.iter().map(|(e, ms)| Value::Obj(vec![("ev".into(), e.value()), ("ms".into(), Value::n(*ms))])).collect())).into_bytes()),
+        ("wait".to_string(), cj::wire(&Value::Arr(m.wait.iter().map(waited_value).collect())).into_bytes()),
         ("refused".to_string(), cj::wire(&Value::Arr(m.refused.iter().map(|s| Value::s(s)).collect())).into_bytes()),
         ("cards".to_string(), cj::wire(&Value::Arr(m.cards.iter().map(card_value).collect())).into_bytes()),
     ];
@@ -664,9 +741,9 @@ impl Drop for Reach {
     }
 }
 
-fn reach_one(r: &Reach, id: &str, mut d: Delivery, stamp: u64) -> Landing {
-    let mut s = Session::directory(&r.dir, r.now);
-    let f = s.find(&d.address);
+async fn reach_one<W: Wire>(w: &W, r: &Reach, id: &str, mut d: Delivery, stamp: u64) -> Landing {
+    let mut s = Round::directory(w, &r.dir, r.now);
+    let f = s.find(&d.address).await;
     s.close();
     let c = match f {
         Find::Open { key, inbox, files } => Card { address: d.address.clone(), key, inbox, files, at: stamp },
@@ -683,7 +760,7 @@ fn reach_one(r: &Reach, id: &str, mut d: Delivery, stamp: u64) -> Landing {
         }
         Find::Unreachable => {
             d.state = FAILED.into();
-            d.why = Some("relayDown".into());
+            d.why = Some(crate::outbox::WHY_DIRECTORY_DOWN.into());
             return Landing::Row { id: id.to_string(), row: d, card: None };
         }
         Find::Conflict => {
@@ -692,7 +769,7 @@ fn reach_one(r: &Reach, id: &str, mut d: Delivery, stamp: u64) -> Landing {
             return Landing::Row { id: id.to_string(), row: d, card: None };
         }
     };
-    let sent = book::deliver(&r.letter, &r.keys, &c.key, &targets_of(&c.inbox), &r.comm, r.now);
+    let sent = book::deliver_over(w, &r.letter, &r.keys, &c.key, &targets_of(&c.inbox), &r.comm, r.now).await;
     let (state, why) = match &sent {
         Ok(s) if s.delivered() => (DELIVERED, None),
         Ok(s) => (FAILED, Some(why_word(s.why().map(|x| x.name).unwrap_or(crate::refuse::RELAY_DOWN)))),
@@ -703,21 +780,36 @@ fn reach_one(r: &Reach, id: &str, mut d: Delivery, stamp: u64) -> Landing {
     Landing::Row { id: id.to_string(), row: d, card: Some(c) }
 }
 
-fn jobs_for(r: &std::sync::Arc<Reach>, id: &str, rows: Vec<Delivery>, own: Option<Vec<String>>, stamp: u64) -> Vec<Job> {
-    let mut jobs: Vec<Job> = Vec::new();
-    for d in rows {
-        let (r, id) = (r.clone(), id.to_string());
-        jobs.push(Box::new(move || reach_one(&r, &id, d, stamp)));
+enum To {
+    Row(Delivery),
+    Own(Vec<String>),
+}
+
+pub struct Reaching {
+    r: std::sync::Arc<Reach>,
+    id: String,
+    to: To,
+    stamp: u64,
+}
+
+impl Reaching {
+    pub async fn run<W: Wire>(self, w: &W) -> Landing {
+        let Reaching { r, id, to, stamp } = self;
+        match to {
+            To::Row(d) => reach_one(w, &r, &id, d, stamp).await,
+            To::Own(mine) => {
+                let ok = match crate::event::xonly(&r.comm) {
+                    Ok(k) => book::deliver_over(w, &r.letter, &r.keys, &k, &mine, &r.comm, r.now).await.is_ok_and(|s| s.delivered()),
+                    Err(_) => false,
+                };
+                Landing::Own { id, ok }
+            }
+        }
     }
-    if let Some(mine) = own {
-        let (r, id) = (r.clone(), id.to_string());
-        jobs.push(Box::new(move || {
-            let me = crate::event::xonly(&r.comm).ok();
-            let ok = me.is_some_and(|k| book::deliver(&r.letter, &r.keys, &k, &mine, &r.comm, r.now).is_ok_and(|s| s.delivered()));
-            Landing::Own { id, ok }
-        }));
-    }
-    jobs
+}
+
+fn reaching(r: &std::sync::Arc<Reach>, id: &str, rows: Vec<Delivery>, own: Option<Vec<String>>, stamp: u64) -> Vec<Reaching> {
+    rows.into_iter().map(To::Row).chain(own.map(To::Own)).map(|to| Reaching { r: r.clone(), id: id.to_string(), to, stamp }).collect()
 }
 
 fn land(h: &dyn Host, owner: &str, c: &CaseRef, l: Landing) {
@@ -734,7 +826,14 @@ fn land(h: &dyn Host, owner: &str, c: &CaseRef, l: Landing) {
                 let _ = change_mine(h, owner, |m| m.keep_card(card));
             }
         }
-        Landing::Own { .. } => {}
+        Landing::Own { id, ok } => {
+            let _g = guard();
+            if let Ok(Some(mut b)) = load(h, owner, &case_record(&c.case))
+                && b.owes_own(&id, !ok)
+            {
+                let _ = b.save(h);
+            }
+        }
     }
 }
 
@@ -904,13 +1003,12 @@ fn mark_rows(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, state: &str, why:
     })
 }
 
-fn upload_first(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, set: &Set, me: &Me) -> Result<Option<Book>, Said> {
+async fn upload_first<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, id: &str, set: &Set, me: &Me) -> Result<Option<Book>, Said> {
     let record = case_record(&c.case);
     let Some(ct) = h.part(owner, Shelf::Post, &record, &sealed_part(id))?.filter(|ct| !ct.is_empty()) else { return Ok(None) };
     let _moving = crate::moving::under(id.to_string());
-    if let Err(r) = book::put_sealed(&ct, &set.files, &me.comm, h.now()) {
-        let w = why_word(r.name);
-        return mark_rows(h, owner, c, id, FAILED, Some(&w)).map(Some);
+    if let Err(r) = book::put_sealed_over(w, &ct, &set.files, &me.comm, h.now()).await {
+        return mark_rows(h, owner, c, id, FAILED, Some(&why_word(r.name))).map(Some);
     }
     let _g = guard();
     if let Some(mut b) = load(h, owner, &record)? {
@@ -921,7 +1019,7 @@ fn upload_first(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, set: &Set, me:
 }
 
 #[allow(clippy::too_many_arguments)]
-fn reach_rows(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, e: &Stored, m: &Members, me: &Me, pick: &dyn Fn(&Delivery) -> bool, own: Option<Vec<String>>, fan: &dyn Fan) -> Result<Book, Said> {
+async fn reach_rows<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, id: &str, e: &Stored, m: &Members, me: &Me, pick: &dyn Fn(&Delivery) -> bool, own: Option<Vec<String>>) -> Result<Book, Said> {
     let mut todo: Vec<Delivery> = Vec::new();
     settle_rows(h, owner, c, id, |b| {
         let (due, mut ds): (Vec<Delivery>, Vec<Delivery>) = b.deliveries(id).into_iter().partition(|r| pick(r));
@@ -934,19 +1032,32 @@ fn reach_rows(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, e: &Stored, m: &
         }
         ds.extend(todo.iter().cloned());
         b.set_deliveries(id, ds);
+        if own.is_some() {
+            b.owes_own(id, true);
+        }
     })?;
     let stamp = h.stamp();
     let reach = std::sync::Arc::new(Reach { letter: e.letter.clone(), keys: e.keys.clone(), comm: me.comm, now: h.now(), dir: directory() });
-    fan.all(jobs_for(&reach, id, todo, own, stamp), &mut |l| land(h, owner, c, l));
+    need_kept(w).await?;
+    w.landings(reaching(&reach, id, todo, own, stamp), &mut |l| land(h, owner, c, l)).await;
     settle_rows(h, owner, c, id, |b| b.queued.retain(|q| q != id))
 }
 
+pub(crate) async fn need_kept<W: Wire>(w: &W) -> Result<(), Said> {
+    if w.kept().await { Ok(()) } else { Err(no(E_STORE, "what is to go out was not stored here first")) }
+}
+
+#[cfg(feature = "net")]
 pub fn deliver(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, fan: &dyn Fan) -> Result<Sent, Said> {
+    now(deliver_over(&Desk(fan), h, owner, c, id))
+}
+
+pub async fn deliver_over<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, id: &str) -> Result<Sent, Said> {
     need_on(h)?;
     let b = book_of(h, owner, c)?;
-    let Some((content, stand)) = b.halves(id) else { return one_out(h, owner, c, id, fan) };
+    let Some((content, stand)) = b.halves(id) else { return one_out(w, h, owner, c, id).await };
     if b.sending(&content) {
-        match one_out(h, owner, c, &content, fan)? {
+        match one_out(w, h, owner, c, &content).await? {
             Sent::Pending(_) => return Ok(Sent::Pending(out_of(&book_of(h, owner, c)?, id))),
             Sent::Done(o) if o.to.iter().any(|d| d.state == NOT_CURRENT) && !o.reached() => {
                 return mark_rows(h, owner, c, &stand, NOT_CURRENT, None).map(|b| Sent::Done(out_of(&b, id)));
@@ -958,11 +1069,11 @@ pub fn deliver(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, fan: &dyn Fan) 
     if !b.reached(&content) || !b.sending(&stand) || crate::halt::on() {
         return Ok(Sent::Done(out_of(&b, id)));
     }
-    let _ = one_out(h, owner, c, &stand, fan);
+    let _ = one_out(w, h, owner, c, &stand).await;
     Ok(Sent::Done(out_of(&book_of(h, owner, c)?, id)))
 }
 
-fn one_out(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, fan: &dyn Fan) -> Result<Sent, Said> {
+async fn one_out<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, id: &str) -> Result<Sent, Said> {
     let set = need_on(h)?;
     let b = book_of(h, owner, c)?;
     let e = b.entry(id).cloned().ok_or_else(|| no(E_NO_MESSAGE, id))?;
@@ -981,17 +1092,23 @@ fn one_out(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, fan: &dyn Fan) -> R
         return mark_rows(h, owner, c, id, FAILED, Some(NOT_MEMBER)).map(|b| Sent::Done(out_of(&b, id)));
     }
     let me = Me::of(h, owner)?;
-    if let Some(b) = upload_first(h, owner, c, id, &set, &me)? {
+    need_kept(w).await?;
+    if let Some(b) = upload_first(w, h, owner, c, id, &set, &me).await? {
         return Ok(Sent::Done(out_of(&b, id)));
     }
     let own = Some(book::targets(&directory(), &set.inbox));
-    let b = reach_rows(h, owner, c, id, &e, &m, &me, &|r: &Delivery| r.state == SENDING, own, fan)?;
+    let b = reach_rows(w, h, owner, c, id, &e, &m, &me, &|r: &Delivery| r.state == SENDING, own).await?;
     Ok(Sent::Done(out_of(&b, id)))
 }
 
+#[cfg(feature = "net")]
 pub fn send(h: &dyn Host, owner: &str, c: &CaseRef, line_word: &str, text: &str, file: Option<(String, Vec<u8>)>) -> Result<Out, Said> {
+    now(send_over(&Desk(&InTurn), h, owner, c, line_word, text, file))
+}
+
+pub async fn send_over<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, line_word: &str, text: &str, file: Option<(String, Vec<u8>)>) -> Result<Out, Said> {
     let entered = enter(h, owner, c, Entry::note(line_word, text, file))?;
-    match deliver(h, owner, c, &entered.id, &InTurn)? {
+    match deliver_over(w, h, owner, c, &entered.id).await? {
         Sent::Done(o) => {
             if o.handed_over() {
                 return Err(no(E_NOT_CURRENT, format!("{owner} is no longer this seat's key on chain {}; message {} was not sent", c.case.chain, o.id)));
@@ -1002,23 +1119,29 @@ pub fn send(h: &dyn Host, owner: &str, c: &CaseRef, line_word: &str, text: &str,
     }
 }
 
+#[cfg(feature = "net")]
 pub fn resume(h: &dyn Host, owner: &str, fan: &dyn Fan) -> usize {
-    resume_of(h, owner, None, fan)
+    now(resume_over(&Desk(fan), h, owner))
+}
+
+pub async fn resume_over<W: Wire>(w: &W, h: &dyn Host, owner: &str) -> usize {
+    resume_of(w, h, owner, None).await
 }
 
 
-fn resume_of(h: &dyn Host, owner: &str, only: Option<&Case>, fan: &dyn Fan) -> usize {
+async fn resume_of<W: Wire>(w: &W, h: &dyn Host, owner: &str, only: Option<&Case>) -> usize {
     let Ok(all) = books(h, owner) else { return 0 };
     let mut n = 0;
     for b in all {
         let Some(case) = b.case.clone().filter(|c| only.is_none_or(|o| o == c)) else { continue };
         let c = CaseRef { case, title: b.title.clone(), seat: b.seat.clone() };
+        own_again(w, h, owner, &c, &b).await;
         let ids: Vec<String> = b.entries.iter().filter(|e| e.mine && b.sending(&e.letter.id_hex())).map(|e| e.letter.id_hex()).filter(|id| !b.waits(id)).collect();
         for id in ids {
             if crate::halt::on() {
                 return n;
             }
-            if matches!(deliver(h, owner, &c, &id, fan), Ok(Sent::Done(_))) {
+            if matches!(deliver_over(w, h, owner, &c, &id).await, Ok(Sent::Done(_))) {
                 n += 1;
             }
         }
@@ -1026,16 +1149,38 @@ fn resume_of(h: &dyn Host, owner: &str, only: Option<&Case>, fan: &dyn Fan) -> u
     n
 }
 
+async fn own_again<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, b: &Book) {
+    let owed: Vec<Stored> = b.own.iter().filter(|id| !b.sending(id)).filter_map(|id| b.entry(id).cloned()).collect();
+    let (Some(set), Ok(me)) = (h.set().filter(|_| !owed.is_empty()), Me::of(h, owner)) else { return };
+    if need_kept(w).await.is_err() {
+        return;
+    }
+    let to = book::targets(&directory(), &set.inbox);
+    for e in owed {
+        if crate::halt::on() {
+            return;
+        }
+        let reach = std::sync::Arc::new(Reach { letter: e.letter.clone(), keys: e.keys.clone(), comm: me.comm, now: h.now(), dir: directory() });
+        w.landings(reaching(&reach, &e.letter.id_hex(), Vec::new(), Some(to.clone()), h.stamp()), &mut |l| land(h, owner, c, l)).await;
+    }
+}
+
 pub fn told_anywhere(h: &dyn Host, owner: &str, set: &Set) -> bool {
     let mine = mine_of(h, owner);
     book::targets(&directory(), &set.inbox).iter().any(|t| mine.told_at(owner, t).is_some())
 }
 
+#[cfg(feature = "net")]
 pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String, bool)> {
     publish_told(h, owner, set, force).into_iter().map(|(u, why)| (u, why.is_none())).collect()
 }
 
+#[cfg(feature = "net")]
 pub fn publish_told(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String, Option<Said>)> {
+    now(publish_told_over(&Desk(&InTurn), h, owner, set, force))
+}
+
+pub async fn publish_told_over<W: Wire>(w: &W, h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String, Option<Said>)> {
     let now = h.now();
     let targets = book::targets(&directory(), &set.inbox);
     let self_rec = mine_of(h, owner);
@@ -1044,11 +1189,15 @@ pub fn publish_told(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(S
         return Vec::new();
     }
     let Ok(m) = Me::of(h, owner) else { return Vec::new() };
-    let Ok(evs) = book::statements(h, owner, &m, set.on, &set.inbox, &set.files, now) else { return Vec::new() };
-    let mut sess = Session::directory(&due, now);
+    let mut sess = Round::directory(w, &due, now);
+    let set = &with_elsewhere(&mut sess, h, &m, set, &self_rec).await;
+    let Ok(evs) = book::statements(h, owner, &m, set.on, &set.inbox, &set.files, now) else {
+        sess.close();
+        return Vec::new();
+    };
     let mut out: Vec<(String, Option<Said>)> = due.iter().map(|u| (u.clone(), None)).collect();
     for e in &evs {
-        for (url, r) in sess.publish_all(e, Some(&m.comm)) {
+        for (url, r) in sess.publish_all(e, Some(&m.comm)).await {
             let why = match r {
                 Ok(crate::relay::Put::Taken) => continue,
                 Ok(crate::relay::Put::Refused(why)) => (crate::refuse::RELAY_REFUSED.to_string(), why),
@@ -1067,19 +1216,44 @@ pub fn publish_told(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(S
         for (u, why) in &out {
             if why.is_none() {
                 self_rec.told(owner, u, now);
+                self_rec.lists = Some((set.inbox.clone(), set.files.clone()));
             }
         }
     });
     out
 }
 
+const ELSEWHERE_MOST: usize = 8;
+
+async fn with_elsewhere<W: Wire>(sess: &mut Round<'_, W>, h: &dyn Host, me: &Me, set: &Set, had: &Mine) -> Set {
+    if had.lists.is_none() && !had.published.is_empty() {
+        return set.clone();
+    }
+    let (inbox, files) = sess.lists(&me.key).await;
+    let (last_inbox, last_files) = had.lists.clone().unwrap_or_default();
+    let with = |mine: &[String], theirs: Vec<String>, last: &[String]| {
+        let new = theirs.into_iter().filter(|u| !mine.contains(u) && !last.contains(u)).take(ELSEWHERE_MOST);
+        mine.iter().cloned().chain(new).collect::<Vec<String>>()
+    };
+    let wide = Set { on: set.on, inbox: with(&set.inbox, inbox, &last_inbox), files: with(&set.files, files, &last_files) };
+    if wide != *set && h.widen(&wide).is_err() {
+        return set.clone();
+    }
+    wide
+}
+
+#[cfg(feature = "net")]
 pub fn publish_every(h: &dyn Host, set: &Set, force: bool) -> Vec<(String, Option<Said>)> {
+    now(publish_every_over(&Desk(&InTurn), h, set, force))
+}
+
+pub async fn publish_every_over<W: Wire>(w: &W, h: &dyn Host, set: &Set, force: bool) -> Vec<(String, Option<Said>)> {
     let mut out: Vec<(String, Option<Said>)> = Vec::new();
     let mut owners: Vec<String> = h.locals().into_iter().map(|(o, _)| o).collect();
     owners.sort();
     owners.dedup();
     for owner in owners {
-        for (u, why) in publish_told(h, &owner, set, force) {
+        for (u, why) in publish_told_over(w, h, &owner, set, force).await {
             match out.iter_mut().find(|(x, _)| *x == u) {
                 Some(x) => x.1 = x.1.take().or(why),
                 None => out.push((u, why)),
@@ -1096,27 +1270,38 @@ pub struct Pulled {
     pub closing: bool,
 }
 
+#[cfg(feature = "net")]
 pub fn pull_all(h: &dyn Host, ob: Option<&dyn Outbox>) -> Result<Pulled, Said> {
-    pull_of(h, ob, None)
+    now(pull_all_over(&Desk(&InTurn), h, ob))
 }
 
+pub async fn pull_all_over<W: Wire>(w: &W, h: &dyn Host, ob: Option<&dyn Outbox>) -> Result<Pulled, Said> {
+    pull_of(w, h, ob, None).await
+}
+
+#[cfg(feature = "net")]
 pub fn pull_case(h: &dyn Host, ob: Option<&dyn Outbox>, case: &Case) -> Result<Pulled, Said> {
-    pull_of(h, ob, Some(case))
+    now(pull_case_over(&Desk(&InTurn), h, ob, case))
 }
 
-fn pull_of(h: &dyn Host, ob: Option<&dyn Outbox>, only: Option<&Case>) -> Result<Pulled, Said> {
+pub async fn pull_case_over<W: Wire>(w: &W, h: &dyn Host, ob: Option<&dyn Outbox>, case: &Case) -> Result<Pulled, Said> {
+    pull_of(w, h, ob, Some(case)).await
+}
+
+async fn pull_of<W: Wire>(w: &W, h: &dyn Host, ob: Option<&dyn Outbox>, only: Option<&Case>) -> Result<Pulled, Said> {
     let mut total = Pulled { kept: 0, reached: 0, down: Vec::new(), closing: false };
-    let Some(set) = h.set() else { return Ok(total) };
+    let Some(mut set) = h.set() else { return Ok(total) };
     for (owner, seat) in h.locals() {
         if !set.on || crate::halt::on() {
             break;
         }
         let Ok(ring) = Ring::of(h, &owner) else { continue };
-        let _ = publish(h, &owner, &set, false);
-        let p = pull_one(h, &owner, &seat, &ring, &set, only)?;
-        resume_of(h, &owner, only, &InTurn);
+        let _ = publish_told_over(w, h, &owner, &set, false).await;
+        set = h.set().unwrap_or(set);
+        let p = pull_one(w, h, &owner, &seat, &ring, &set, only).await?;
+        resume_of(w, h, &owner, only).await;
         if let Some(ob) = ob {
-            crate::outbox::tick_of(h, ob, &owner, &set, only);
+            crate::outbox::tick_of(w, h, ob, &owner, &set, only).await;
         }
         total.kept += p.kept;
         total.reached = total.reached.max(p.reached);
@@ -1129,16 +1314,39 @@ fn pull_of(h: &dyn Host, ob: Option<&dyn Outbox>, only: Option<&Case>) -> Result
     Ok(total)
 }
 
-fn pull_one(h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, only: Option<&Case>) -> Result<Pulled, Said> {
+async fn pull_one<W: Wire>(w: &W, h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, only: Option<&Case>) -> Result<Pulled, Said> {
     let now = h.now();
     let relays = book::targets(&directory(), &set.inbox);
     let marks = mine_of(h, owner);
     let formers = ring.formers();
-    let got = book::pull(&ring.comms(), &relays, &|u| marks.since_at(&formers, u), now);
+    let got = book::pull_over(w, &ring.comms(), &relays, &|u| marks.since_at(&formers, u), now).await;
     let arrived = h.stamp();
-    let kept = take(h, owner, seat, ring, set, got.wraps.iter().cloned().map(|w| (w, arrived)).collect(), only)?;
+    let mut kept = take(w, h, owner, seat, ring, set, just_in(got.wraps, arrived, false), only).await?;
     change_mine(h, owner, |m| m.answered_for(&formers, &got.answered, now))?;
+    if !got.closing {
+        kept += bring_back(w, h, owner, seat, ring, set, only).await?;
+    }
     Ok(Pulled { kept, reached: got.reached, down: got.down.iter().map(|(u, r)| format!("{u} · {}", r.name)).collect(), closing: got.closing })
+}
+
+pub(crate) async fn bring_back_all<W: Wire>(w: &W, h: &dyn Host, owner: &str, seat: &str, set: &Set) -> usize {
+    let Ok(ring) = Ring::of(h, owner) else { return 0 };
+    bring_back(w, h, owner, seat, &ring, set, None).await.unwrap_or(0)
+}
+
+
+async fn bring_back<W: Wire>(w: &W, h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, only: Option<&Case>) -> Result<usize, Said> {
+    let Some(opened) = h.first_opened(owner, only) else { return Ok(0) };
+    let mine = mine_of(h, owner);
+    let relays: Vec<String> = book::targets(&directory(), &set.inbox).into_iter().filter(|u| opened < mine.asked_from(u)).collect();
+    if relays.is_empty() {
+        return Ok(0);
+    }
+    let got = book::pull_back_over(w, &ring.comms(), &relays, opened, h.now()).await;
+    let arrived = h.stamp();
+    let kept = take(w, h, owner, seat, ring, set, just_in(got.wraps, arrived, true), only).await?;
+    change_mine(h, owner, |m| m.asked_back(&got.answered, opened))?;
+    Ok(kept)
 }
 
 pub fn caught_up(h: &dyn Host, url: &str) {
@@ -1149,22 +1357,32 @@ pub fn caught_up(h: &dyn Host, url: &str) {
     }
 }
 
+#[cfg(feature = "net")]
 pub fn take_pushed(h: &dyn Host, wraps: Vec<Event>) -> Result<usize, Said> {
+    now(take_pushed_over(&Desk(&InTurn), h, wraps))
+}
+
+pub async fn take_pushed_over<W: Wire>(w: &W, h: &dyn Host, wraps: Vec<Event>) -> Result<usize, Said> {
     let Some(set) = h.set() else { return Ok(0) };
     let arrived = h.stamp();
     let mut kept = 0;
     for (owner, seat) in h.locals() {
         let Ok(ring) = Ring::of(h, &owner) else { continue };
-        let mine: Vec<(Event, u64)> = wraps.iter().filter(|w| w.tag("p").iter().any(|t| t.get(1).is_some_and(|k| ring.holds(k)))).cloned().map(|w| (w, arrived)).collect();
+        let mine = just_in(wraps.iter().filter(|e| e.tag("p").iter().any(|t| t.get(1).is_some_and(|k| ring.holds(k)))).cloned(), arrived, false);
         if mine.is_empty() {
             continue;
         }
-        kept += take(h, &owner, &seat, &ring, &set, mine, None)?;
+        kept += take(w, h, &owner, &seat, &ring, &set, mine, None).await?;
     }
     Ok(kept)
 }
 
+#[cfg(feature = "net")]
 pub fn rejudge(h: &dyn Host) -> usize {
+    now(rejudge_over(&Desk(&InTurn), h))
+}
+
+pub async fn rejudge_over<W: Wire>(w: &W, h: &dyn Host) -> usize {
     let Some(set) = h.set() else { return 0 };
     let mut kept = 0;
     for (owner, seat) in h.locals() {
@@ -1172,36 +1390,36 @@ pub fn rejudge(h: &dyn Host) -> usize {
             continue;
         }
         let Ok(ring) = Ring::of(h, &owner) else { continue };
-        kept += take(h, &owner, &seat, &ring, &set, Vec::new(), None).unwrap_or(0);
+        kept += take(w, h, &owner, &seat, &ring, &set, Vec::new(), None).await.unwrap_or(0);
     }
     kept
 }
 
 struct Opened {
-    wrap: Event,
+    from: Waited,
     keys: Vec<[u8; 32]>,
     letter: Letter,
-    arrived: u64,
 }
 
-fn take(h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, wraps: Vec<(Event, u64)>, only: Option<&Case>) -> Result<usize, Said> {
+#[allow(clippy::too_many_arguments)]
+async fn take<W: Wire>(over: &W, h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, wraps: Vec<Waited>, only: Option<&Case>) -> Result<usize, Said> {
     let now = h.now();
     let comms = ring.comms();
     let Mine { wait: waited, seen, .. } = mine_of(h, owner);
-    let taken: Vec<[u8; 32]> = waited.iter().map(|(w, _)| w.id).collect();
+    let taken: Vec<[u8; 32]> = waited.iter().map(|w| w.wrap.id).collect();
     let mut all = wraps;
     all.extend(waited);
     let mut opened: Vec<Opened> = Vec::new();
     let mut dropped: Vec<String> = Vec::new();
-    let mut waits: Vec<(Event, u64)> = Vec::new();
-    for (w, arrived) in all {
-        let wid = w.id_hex();
-        if seen.contains(&wid) || opened.iter().any(|o| o.wrap.id == w.id) {
+    let mut waits: Vec<Waited> = Vec::new();
+    for w in all {
+        let wid = w.wrap.id_hex();
+        if seen.contains(&wid) || opened.iter().any(|o| o.from.wrap.id == w.wrap.id) {
             continue;
         }
-        match book::unwrap(&w, &comms) {
-            Unwrapped::Letter { letter, .. } if only.is_some_and(|c| *c != letter.case) => waits.push((w, arrived)),
-            Unwrapped::Letter { opened: o, letter, .. } => opened.push(Opened { wrap: w, keys: o.keys, letter: *letter, arrived }),
+        match book::unwrap(&w.wrap, &comms) {
+            Unwrapped::Letter { letter, .. } if only.is_some_and(|c| *c != letter.case) => waits.push(w),
+            Unwrapped::Letter { opened: o, letter, .. } => opened.push(Opened { from: w, keys: o.keys, letter: *letter }),
             Unwrapped::Drop("keys") => {}
             Unwrapped::Drop(_) => dropped.push(wid),
         }
@@ -1216,8 +1434,8 @@ fn take(h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, wraps: Ve
     let (who, answered) = if senders.is_empty() {
         (std::collections::BTreeMap::new(), 0)
     } else {
-        let mut dir = Session::directory(&directory(), now);
-        let x = dir.senders(&senders);
+        let mut dir = Round::directory(over, &directory(), now);
+        let x = dir.senders(&senders).await;
         dir.close();
         x
     };
@@ -1226,12 +1444,13 @@ fn take(h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, wraps: Ve
     {
         let _g = guard();
         for o in opened {
-            let wid = o.wrap.id_hex();
+            let wid = o.from.wrap.id_hex();
+            let (arrived, back) = (o.from.arrived, o.from.back);
             let addrs = who.get(&o.letter.event.pubkey).cloned().unwrap_or_default();
             let sender = match addrs.as_slice() {
                 [a] => a.clone(),
                 [] if answered == 0 => {
-                    waits.push((o.wrap, o.arrived));
+                    waits.push(o.from);
                     continue;
                 }
                 _ => {
@@ -1241,16 +1460,16 @@ fn take(h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, wraps: Ve
             };
             let l = o.letter;
             let cref = CaseRef { case: l.case.clone(), title: h.title(&l.case), seat: seat.to_string() };
-            let m = match h.facts(owner, &cref.case, o.arrived) {
+            let m = match h.facts(owner, &cref.case, arrived) {
                 Known::Is(f) => f.value,
                 Known::NotYet => {
                     h.ask(owner, &Want::Case(cref.case.clone()));
-                    waits.push((o.wrap, o.arrived));
+                    waits.push(o.from);
                     continue;
                 }
                 Known::No(s) if !crate::host::settled(&s) => {
                     h.ask(owner, &Want::Case(cref.case.clone()));
-                    waits.push((o.wrap, o.arrived));
+                    waits.push(o.from);
                     continue;
                 }
                 Known::No(_) => {
@@ -1269,7 +1488,7 @@ fn take(h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, wraps: Ve
                 b.set_member(&sender, l.kind == Type::Closed, l.event.created_at);
             }
             if b.closed && !matches!(l.kind, Type::Closed | Type::Opened) {
-                if !sender.eq_ignore_ascii_case(owner) {
+                if !back && !sender.eq_ignore_ascii_case(owner) {
                     replies.push((cref, Line::Group, Type::Closed));
                 }
                 b.save(h)?;
@@ -1285,22 +1504,25 @@ fn take(h: &dyn Host, owner: &str, seat: &str, ring: &Ring, set: &Set, wraps: Ve
                 b.save(h)?;
                 continue;
             }
-            b.push(l.line.clone(), l.event.clone(), o.keys, &sender, sender.eq_ignore_ascii_case(owner), now, o.arrived);
+            b.push(l.line.clone(), l.event.clone(), o.keys, &sender, sender.eq_ignore_ascii_case(owner), now, arrived);
+            if back {
+                b.in_order();
+            }
             b.save(h)?;
             kept += 1;
         }
         let mut m = mine_of(h, owner);
-        m.wait.retain(|(w, _)| !taken.contains(&w.id));
+        m.wait.retain(|w| !taken.contains(&w.wrap.id));
         m.seen.extend(dropped);
-        for (w, at) in waits {
-            if !m.wait.iter().any(|(x, _)| x.id == w.id) {
-                m.wait.push((w, at));
+        for w in waits {
+            if !m.wait.iter().any(|x| x.wrap.id == w.wrap.id) {
+                m.wait.push(w);
             }
         }
         save_mine(h, owner, &m)?;
     }
     for (c, line, kind) in replies {
-        let _ = simple(h, owner, &ring.now, set, &c, &line, kind, None);
+        let _ = simple_over(over, h, owner, &ring.now, set, &c, &line, kind, None).await;
     }
     Ok(kept)
 }
@@ -1318,15 +1540,21 @@ fn receipt_landed(b: &mut Book, l: &Letter, sender: &str) {
 }
 
 
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
-pub fn simple(h: &dyn Host, owner: &str, _me: &Me, _set: &Set, c: &CaseRef, line: &Line, kind: Type, replying: Option<(&Stored, Vec<[u8; 32]>)>) -> Result<String, Said> {
+pub fn simple(h: &dyn Host, owner: &str, me: &Me, set: &Set, c: &CaseRef, line: &Line, kind: Type, replying: Option<(&Stored, Vec<[u8; 32]>)>) -> Result<String, Said> {
+    now(simple_over(&Desk(&InTurn), h, owner, me, set, c, line, kind, replying))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn simple_over<W: Wire>(w: &W, h: &dyn Host, owner: &str, _me: &Me, _set: &Set, c: &CaseRef, line: &Line, kind: Type, replying: Option<(&Stored, Vec<[u8; 32]>)>) -> Result<String, Said> {
     let mut e = Entry { kind, line: line_word_of(line), text: String::new(), file: None, replies: None, only: None, hide: None };
     if let Some((s, got)) = replying {
         e.replies = Some((s.letter.clone(), got, letter::read(&s.letter).and_then(|l| l.manifest)));
         e.only = Some(s.from.clone());
     }
     let entered = enter(h, owner, c, e)?;
-    match deliver(h, owner, c, &entered.id, &InTurn)? {
+    match deliver_over(w, h, owner, c, &entered.id).await? {
         Sent::Done(o) if o.to.is_empty() || o.reached() => Ok(o.id),
         Sent::Done(o) => Err(no(E_UNSENT, format!("no relay took message {}", o.id))),
         Sent::Pending(o) => Ok(o.id),
@@ -1385,7 +1613,12 @@ pub struct Switched {
     pub told: Sent,
 }
 
+#[cfg(feature = "net")]
 pub fn receiving(h: &dyn Host, owner: &str, c: &CaseRef, on: bool) -> Result<Switched, Said> {
+    now(receiving_over(&Desk(&InTurn), h, owner, c, on))
+}
+
+pub async fn receiving_over<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, on: bool) -> Result<Switched, Said> {
     need_on(h)?;
     Me::of(h, owner)?;
     match stands(h, owner, c.case.chain, h.stamp()) {
@@ -1403,7 +1636,7 @@ pub fn receiving(h: &dyn Host, owner: &str, c: &CaseRef, on: bool) -> Result<Swi
     })?;
     let e = Entry { kind: if on { Type::Opened } else { Type::Closed }, line: line_word_of(&Line::Group), text: String::new(), file: None, replies: None, only: None, hide: None };
     let entered = enter(h, owner, c, e)?;
-    let told = deliver(h, owner, c, &entered.id, &InTurn)?;
+    let told = deliver_over(w, h, owner, c, &entered.id).await?;
     Ok(Switched { book, told })
 }
 
@@ -1412,7 +1645,12 @@ pub struct Fetched {
     pub plain: Vec<u8>,
 }
 
+#[cfg(feature = "net")]
 pub fn fetch_file(h: &dyn Host, owner: &str, c: &CaseRef, id: &str) -> Result<(Stored, Fetched), Said> {
+    now(fetch_file_over(&Desk(&InTurn), h, owner, c, id))
+}
+
+pub async fn fetch_file_over<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, id: &str) -> Result<(Stored, Fetched), Said> {
     need_on(h)?;
     let b = book_of(h, owner, c)?;
     let e = b.entry(id).cloned().ok_or_else(|| no(E_NO_MESSAGE, id))?;
@@ -1426,8 +1664,8 @@ pub fn fetch_file(h: &dyn Host, owner: &str, c: &CaseRef, id: &str) -> Result<(S
     let also = match mine_of(h, owner).card(&e.from, h.stamp()) {
         Some(c) => c.files.clone(),
         None => {
-            let mut d = Session::directory(&directory(), now);
-            let f = match d.find(&e.from) {
+            let mut d = Round::directory(w, &directory(), now);
+            let f = match d.find(&e.from).await {
                 Find::Open { files, .. } => files,
                 _ => Vec::new(),
             };
@@ -1435,7 +1673,7 @@ pub fn fetch_file(h: &dyn Host, owner: &str, c: &CaseRef, id: &str) -> Result<(S
             f
         }
     };
-    match book::get_file(&blob, &key, &also, &me.comm, now) {
+    match book::get_file_over(w, &blob, &key, &also, &me.comm, now).await {
         Ok(plain) => Ok((e, Fetched { blob, plain })),
         Err(r) => {
             let state = if r.name == crate::refuse::FILE_HASH { "bad" } else { "gone" };
@@ -1448,7 +1686,12 @@ pub fn fetch_file(h: &dyn Host, owner: &str, c: &CaseRef, id: &str) -> Result<(S
     }
 }
 
+#[cfg(feature = "net")]
 pub fn fetched(h: &dyn Host, owner: &str, c: &CaseRef, e: &Stored, f: &Fetched, shown: &str) -> Result<String, Said> {
+    now(fetched_over(&Desk(&InTurn), h, owner, c, e, f, shown))
+}
+
+pub async fn fetched_over<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, e: &Stored, f: &Fetched, shown: &str) -> Result<String, Said> {
     let id = e.letter.id_hex();
     change(h, owner, c, |b| {
         b.set_file(&id, "fetched", Some(shown.to_string()));
@@ -1459,7 +1702,7 @@ pub fn fetched(h: &dyn Host, owner: &str, c: &CaseRef, e: &Stored, f: &Fetched, 
     }
     let set = need_on(h)?;
     let me = Me::of(h, owner)?;
-    Ok(match simple(h, owner, &me, &set, c, &e.line, Type::Receipt, Some((e, vec![f.blob.ox]))) {
+    Ok(match simple_over(w, h, owner, &me, &set, c, &e.line, Type::Receipt, Some((e, vec![f.blob.ox]))).await {
         Ok(_) => "sent".into(),
         Err((n, d)) => format!("failed: {n}: {d}"),
     })
@@ -1478,7 +1721,12 @@ fn seat_member<'a>(m: &'a Members, r: &Delivery) -> Option<&'a member::Member> {
     }
 }
 
+#[cfg(feature = "net")]
 pub fn resend(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, only: Option<&str>, fan: &dyn Fan) -> Result<Sent, Said> {
+    now(resend_over(&Desk(fan), h, owner, c, id, only))
+}
+
+pub async fn resend_over<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, id: &str, only: Option<&str>) -> Result<Sent, Said> {
     need_on(h)?;
     {
         let _g = guard();
@@ -1502,7 +1750,7 @@ pub fn resend(h: &dyn Host, owner: &str, c: &CaseRef, id: &str, only: Option<&st
             b.save(h)?;
         }
     }
-    deliver(h, owner, c, id, fan)
+    deliver_over(w, h, owner, c, id).await
 }
 
 fn resealed(b: &mut Book, id: &str, pick: &dyn Fn(&Delivery) -> bool) -> bool {
@@ -1540,12 +1788,18 @@ pub fn station(list: &mut Vec<String>, url: &str, add: bool, relay: bool) -> Res
     }
 }
 
+#[cfg(feature = "net")]
 pub fn bindings_of(pubkeys: &[[u8; 32]], now: u64) -> Vec<Event> {
     bindings_asked(pubkeys, now).0
 }
 
+#[cfg(feature = "net")]
 pub fn bindings_asked(pubkeys: &[[u8; 32]], now: u64) -> (Vec<Event>, bool) {
-    let mut dir = Session::directory(&directory(), now);
+    crate::wire::now(bindings_asked_over(&Desk(&InTurn), pubkeys, now))
+}
+
+pub async fn bindings_asked_over<W: Wire>(w: &W, pubkeys: &[[u8; 32]], now: u64) -> (Vec<Event>, bool) {
+    let mut dir = Round::directory(w, &directory(), now);
     let mut out = Vec::new();
     let mut answered = true;
     let mut seen: Vec<[u8; 32]> = Vec::new();
@@ -1555,7 +1809,7 @@ pub fn bindings_asked(pubkeys: &[[u8; 32]], now: u64) -> (Vec<Event>, bool) {
         }
         seen.push(*k);
         let f = crate::relay::filter(&[crate::KIND_BINDING], &[hexs::lower(k)], &[], None);
-        let (evs, n) = dir.query_all(&f, &[]);
+        let (evs, n) = dir.query_all(&f, &[]).await;
         answered &= n > 0;
         if let Some(b) = evs.into_iter().filter(|e| crate::key::read(e).is_some()).max_by_key(|e| e.created_at) {
             out.push(b);

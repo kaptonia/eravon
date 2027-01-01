@@ -44,6 +44,11 @@ impl PayLink {
             self.import.said = Some(Said::bad("E_APP_SCRIPT", crate::house::i18n::t(crate::house::i18n::Key::PlOrderFileFirst)));
             return;
         };
+        if let Some(shut) = shut_on(s.data(), me, &bytes) {
+            self.import.done = None;
+            self.import.said = Some(shut);
+            return;
+        }
         self.land(eravon_import::import::run(s, me, &bytes, crate::house::seam::WRITER, now), word);
     }
 
@@ -62,3 +67,8 @@ impl PayLink {
     }
 }
 
+pub(crate) fn shut_on(data: &str, me: &str, bytes: &[u8]) -> Option<Said> {
+    let chain = k3::pack::pack(bytes).ok()?.chain_id;
+    let home = eravon_vault::store::home_settings(data, me).ok().flatten()?;
+    eravon_vault::chains::open_on(&home, chain).err().map(|x| closed_said(chain, x))
+}

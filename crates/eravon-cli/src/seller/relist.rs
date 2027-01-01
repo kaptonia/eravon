@@ -35,11 +35,15 @@ fn filter_of(f: &Flags) -> R<rl::Filter> {
     Ok(rl::Filter { candidate: f.many("--candidate").into_iter().next(), reason, ids: f.many("--id") })
 }
 
+pub fn fault_out(i: &rl::Item) -> Out {
+    i.fault.as_ref().map_or(Out::Null, |(n, w)| Out::O(vec![("detail", Out::S(w.clone())), ("token", Out::S(n.clone()))]))
+}
+
 fn item_out(i: &rl::Item) -> Out {
     Out::O(vec![
         ("auto", Out::B(i.auto)),
         ("chainId", Out::N(i.chain)),
-        ("fault", i.fault.as_ref().map_or(Out::Null, |(n, w)| Out::O(vec![("detail", Out::S(w.clone())), ("token", Out::S(n.clone()))]))),
+        ("fault", fault_out(i)),
         ("feesNew", Out::A(i.fees_new.iter().map(fee_out).collect())),
         ("feesOld", Out::A(i.fees_old.iter().map(fee_out).collect())),
         ("id", Out::S(i.id.clone())),

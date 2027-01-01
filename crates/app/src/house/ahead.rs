@@ -1,13 +1,14 @@
-use std::cmp::Ordering;
-
 use eravon_literals::constants as k7;
 use eravon_literals::json::Out;
 use eravon_terms::u256::U256;
 use eravon_wallet::ahead as wa;
-use eravon_wallet::gasless::{self as gl, Offer};
+use eravon_wallet::gasless as gl;
 
 use crate::house::i18n::{filln_in, get, Key, Lang};
 use crate::house::seller::Said;
+
+pub use eravon_wallet::fuel::{read, rounded, unread, Fuel, Need, E_AHEAD_UNDER};
+use eravon_wallet::fuel::over;
 
 pub trait Swaps {
     fn begin(&self, f: &Fuel, kind: &str, body: Out) -> Result<String, Said>;
@@ -47,111 +48,13 @@ pub const FOR_REVOKE: &str = "revoke";
 pub const FOR_RELIST: &str = "relist";
 pub const SELLER: [&str; 4] = [FOR_POST, FOR_RESTOCK, FOR_REVOKE, FOR_RELIST];
 
-pub const E_AHEAD_UNDER: &str = "E_AHEAD_UNDER";
 const USDC_UNITS: u64 = 6;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Fuel {
-    pub chain: u64,
-    pub on: bool,
-    pub typed: Option<String>,
-    pub need: U256,
-    pub have: U256,
-    pub path: U256,
-    pub want: U256,
-    pub goods: U256,
-    pub usdc: U256,
-    pub deposit: Option<U256>,
-    pub got: Result<Offer, Said>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Need {
-    pub chain: u64,
-    pub need: U256,
-    pub have: U256,
-    pub path: U256,
-    pub goods: U256,
-    pub deposit: Option<U256>,
-}
-
-fn over(a: &U256, b: &U256) -> bool {
-    a.cmp_u(b) == Ordering::Greater
-}
-
-fn less(a: &U256, b: &U256) -> U256 {
-    if over(a, b) { a.overflowing_sub(b).0 } else { U256::ZERO }
-}
-
-impl Need {
-    pub fn short(&self) -> bool {
-        over(&self.need, &self.have)
-    }
-
-    pub fn floor(&self) -> U256 {
-        less(&self.need, &self.have)
-    }
-}
-
-impl Fuel {
-    pub fn supported(&self) -> bool {
-        gl::usdc_on(self.chain).is_some()
-    }
-
-    pub fn floor(&self) -> U256 {
-        less(&self.need, &self.have)
-    }
-
-    pub fn total(&self) -> Option<U256> {
-        self.got.as_ref().ok().map(|o| self.goods.overflowing_add(&o.sell).0)
-    }
-
-    pub fn gap(&self) -> Option<U256> {
-        self.total().filter(|t| over(t, &self.usdc)).map(|t| less(&t, &self.usdc))
-    }
-
-    pub fn deposit_left(&self) -> bool {
-        matches!((&self.deposit, self.total()), (Some(d), Some(t)) if over(d, &less(&self.usdc, &t)))
-    }
-
-    pub fn ready(&self) -> bool {
-        self.on && self.got.is_ok() && self.gap().is_none()
-    }
-
-    pub fn stops(&self) -> bool {
-        self.on && !self.ready()
-    }
-}
-
-fn wei_of(text: &str) -> Result<U256, Said> {
-    let raw = eravon_literals::units::units_of(text.trim(), k7::NATIVE_DECIMALS).map_err(|e| Said::bad(eravon_cli::former::AMOUNT, e))?;
-    U256::from_dec(&raw).ok_or_else(|| Said::bad(eravon_cli::former::AMOUNT, text.to_string()))
-}
-
-pub fn unread(n: &Need, typed: Option<&str>, on: bool, why: Said) -> Fuel {
-    let floor = n.floor();
-    Fuel { chain: n.chain, on, typed: typed.map(str::to_string), need: n.need, have: n.have, path: n.path, want: rounded(if over(&n.floor(), &n.path) { &floor } else { &n.path }), goods: n.goods, usdc: U256::ZERO, deposit: n.deposit, got: Err(why) }
-}
-
-pub fn read(w: &eravon_cli::shared::Wire, me: &str, n: &Need, held: &U256, typed: Option<&str>, on: bool) -> Fuel {
-    let mut f = unread(n, typed, on, Said::bad(gl::E_GL_CHAIN, String::new()));
-    let Some(usdc) = gl::usdc_on(n.chain) else {
-        f.on = false;
-        return f;
-    };
-    let bad = |e: eravon_cli::fault::Fault| crate::house::wallet::bad(eravon_wallet::fault::lift(e));
-    f.got = (|| {
-        let have = U256::from_be(&eravon_standard::chain::erc20_balance(&w.t, &w.table, usdc, me).map_err(|e| Said::bad(&e.name(), e.detail()))?.value);
-        f.usdc = less(&have, held);
-        if let Some(t) = typed {
-            f.want = wei_of(t)?;
-        }
-        if over(&n.floor(), &f.want) || f.want.is_zero() {
-            return Err(Said::bad(E_AHEAD_UNDER, n.floor().to_dec()));
-        }
-        wa::offer_for(w, me, &f.want, k7::SLIPPAGE_DEFAULT_BPS).map_err(bad)
-    })();
-    f
+pub fn asked(n: &Need, from_link: Option<&U256>, typed: Option<&str>, read: &mut dyn FnMut(Option<&str>) -> Fuel) -> Fuel {
+    let wei = from_link.filter(|g| typed.is_none() && !g.is_zero() && !over(&n.floor(), g) && gl::usdc_on(n.chain).is_some());
+    let Some(wei) = wei else { return read(typed) };
+    let f = read(Some(&eravon_literals::units::units_text(&wei.to_dec(), k7::NATIVE_DECIMALS, false)));
+    if f.got.is_ok() && f.gap().is_none() { f } else { read(None) }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -220,16 +123,6 @@ pub fn common_notes(buyer: bool, lang: Lang) -> [String; 2] {
     [if buyer { Key::AheadLaterBuyer } else { Key::AheadLaterSeller }, Key::GlSay].map(|k| get(lang, k).0)
 }
 
-pub fn rounded(want: &U256) -> U256 {
-    let text = want.to_dec();
-    if text.len() <= 3 {
-        return *want;
-    }
-    let step = U256::from_dec(&format!("1{}", "0".repeat(text.len() - 2))).unwrap_or(U256::ONE);
-    let cut = U256::from_dec(&format!("{}{}", &text[..2], "0".repeat(text.len() - 2))).unwrap_or(*want);
-    if over(want, &cut) { cut.overflowing_add(&step).0 } else { cut }
-}
-
 impl View {
     pub fn out(&self) -> Out {
         let s = |x: &str| Out::S(x.to_string());
@@ -248,12 +141,14 @@ impl View {
 pub const STAGE_NONE: u64 = 0;
 pub const STAGE_SWAP: u64 = 1;
 pub const STAGE_SWAPPED: u64 = 2;
+pub const STAGE_GOING: u64 = 3;
 
 pub const fn stage_word(stage: u64, buyer: bool) -> Option<Key> {
     match (stage, buyer) {
         (STAGE_SWAP, _) => Some(Key::AheadSwapping),
         (STAGE_SWAPPED, true) => Some(Key::AheadPaying),
         (STAGE_SWAPPED, false) => Some(Key::AheadPosting),
+        (STAGE_GOING, _) => Some(Key::AheadGoing),
         _ => None,
     }
 }
@@ -335,6 +230,8 @@ pub fn waiting(data: &str, flows: Option<&crate::house::flows::Flows>, me: &str,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eravon_wallet::fuel::wei_of;
+    use eravon_wallet::gasless::Offer;
 
     fn u(x: u64) -> U256 {
         U256::from_u64(x)
@@ -379,6 +276,39 @@ mod tests {
         assert_eq!(view(&f, false, Lang::En).notes.len(), 1);
         let f = Fuel { deposit: Some(u(4_000_000)), ..fuel(8453, 0, 5_500_000, 1_000_000) };
         assert!(!f.deposit_left());
+    }
+
+    #[test]
+    fn what_a_link_asks_to_keep_is_where_the_cell_starts_and_a_number_that_does_not_fit_is_as_if_not_there() {
+        let n = Need { chain: 8453, need: u(2_000_000_000_000), have: u(500_000_000_000), path: u(2_900_000_000_000), goods: u(10_000_000), deposit: None };
+        let run = |n: &Need, link: Option<u64>, typed: Option<&str>, most: u64| {
+            let mut tried = Vec::new();
+            let got = asked(n, link.map(u).as_ref(), typed, &mut |t| {
+                tried.push(t.map(str::to_string));
+                let want = t.map_or(n.path, |t| wei_of(t).expect("eth"));
+                let got = if over(&want, &u(most)) { Err(Said::bad(gl::E_GL_LOW, String::new())) } else { Ok(Offer { chain: n.chain, sell: u(if want == n.path { 1_000_000 } else { 3_000_000 }), buy: want, least: want, fee: u(1), cap: u(3), valid_to: 9 }) };
+                Fuel { typed: t.map(str::to_string), want, usdc: u(20_000_000), got, ..fuel(n.chain, 10_000_000, 0, 0) }
+            });
+            (got, tried)
+        };
+        let (f, tried) = run(&n, Some(7_000_000_000_000), None, u64::MAX);
+        assert_eq!((f.want, f.typed.as_deref(), tried.len()), (u(7_000_000_000_000), Some("0.000007"), 1), "victim: a buyer who set the amount at the shop and finds Eravon back at its own");
+        for (link, why) in [(None, "no number"), (Some(0), "off is the switch's to say"), (Some(1_499_999_999_999), "under what this step lacks")] {
+            let (f, tried) = run(&n, link, None, u64::MAX);
+            assert_eq!((f.typed, tried), (None, vec![None]), "{why}");
+        }
+        assert_eq!(run(&n, Some(1_500_000_000_000), None, u64::MAX).0.want, u(1_500_000_000_000), "just what it lacks");
+        let (f, tried) = run(&n, Some(9_000_000_000_000_000_000), None, 8_000_000_000_000);
+        assert!(f.ready() && f.typed.is_none() && tried.len() == 2, "victim: a buyer held at the card by a number a website made up");
+        let poor = Need { goods: u(18_000_000), ..n.clone() };
+        let mut first = true;
+        let f = asked(&poor, Some(&u(7_000_000_000_000)), None, &mut |t| {
+            let sell = if std::mem::take(&mut first) { 3_000_000 } else { 1_000_000 };
+            Fuel { typed: t.map(str::to_string), ..fuel(8453, 18_000_000, 20_000_000, sell) }
+        });
+        assert!(f.gap().is_none() && f.typed.is_none(), "victim: a buyer whose USDC would not cover the goods and the swap the website asked for");
+        assert_eq!(run(&n, Some(7_000_000_000_000), Some("0.000003"), u64::MAX).0.typed.as_deref(), Some("0.000003"), "what the buyer types stands over the link");
+        assert_eq!(run(&Need { chain: 10, ..n }, Some(7_000_000_000_000), None, u64::MAX).1, vec![None], "a chain with no such swap");
     }
 
     #[test]

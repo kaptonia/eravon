@@ -3,7 +3,9 @@
 pub mod accounts;
 mod forms;
 pub mod add;
+pub mod agent;
 pub mod backup;
+pub mod bound;
 pub mod cryptx;
 pub mod vfault;
 pub mod derive;

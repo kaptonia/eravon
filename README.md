@@ -4,9 +4,11 @@
 
 版本 0.1.7。`main` 是开发中的，稳定版在 `stable` 分支与[发布页](https://github.com/kaptonia/eravon/releases)。
 
+最新预览版 [0.1.7.1](https://github.com/kaptonia/eravon/releases/tag/v0.1.7.1)（未锚定），桌面各包、Linux 命令行包与网页静态包都有，不带安卓 APK。
+
 Eravon 让卖家经付款链接出售商品：货款在链上托管到订单完结，条款里写明的一位判官或一个判官行会在发生争议时裁决。卖家在桌面客户端里发布商品、跟进订单；买家在同一个桌面客户端或安卓手机版里打开付款链接，逐项核验后付款；手机版只有买家端。每笔订单由它自己的一个 Eravon 标准合约实例结算，这个合约没有所有者，也没有任何特权地址；买卖双方之间不经任何服务器或账户。
 
-命令行 `eravon` 提供与窗口相同的卖家与买家操作，一个动作一个动词（`seller-<动词>`、`buyer-<动词>`），每个动词在标准输出上答一个 JSON。带 `--desktop <数据目录>` 时，动词交给正在运行、持着那个目录的桌面客户端去做，要签字或发送的请求先在窗口里弹出，由你同意；在应用的「设置 > 命令行与 AI 控制」里打开「经凭据操作」之后，命令行与 AI 应用可以在桌面没开着这一家时，凭各自的程序钥写本机数据。`eravon mcp` 让 AI 应用经模型上下文协议（MCP）调用这些动词；口令、私钥与助记词从不作为参数，替人跑腿的程序也从不持有钱包或私钥。
+命令行 `eravon` 提供与窗口相同的卖家与买家操作，一个动作一个动词（`seller-<动词>`、`buyer-<动词>`），每个动词在标准输出上答一个 JSON。带 `--desktop <数据目录>` 时，动词交给正在运行、持着那个目录的桌面客户端去做，要签字或发送的请求先在窗口里弹出，由你同意；在应用的「设置 > 命令行与 AI 控制」里打开「经凭据操作」之后，命令行与 AI 应用可以在桌面没开着这一家时，凭各自的程序钥写本机数据。`eravon mcp` 让 AI 应用经模型上下文协议（MCP）调用这些动词；口令、私钥与助记词从不作为参数，替人跑腿的程序从不持有你的钱包与助记词；你可以另给 Grok Bot 一把专用钥匙，见用户手册「命令行」一章。
 
 ## 下载
 
@@ -136,7 +138,7 @@ cargo build --release
 cargo build --release --locked -p app --no-default-features --bin eravon
 ```
 
-它的动词、JSON 输出、退出码与 `--data`、`--now`、`--passcode-file` 都与桌面包里的 `eravon` 一样；`--desktop` 仍交给本机正在运行的桌面客户端，服务器上没有，便照常拒绝。`packaging/linux/build-server.sh` 用 zig 和 `cargo-zigbuild` 把它打成 x86_64 与 aarch64 的静态（musl）程序，见“打包”。
+它的动词、JSON 输出、退出码与 `--data`、`--now`、`--passcode-file` 都与桌面包里的 `eravon` 一样；`--desktop` 仍交给本机正在运行的桌面客户端，服务器上没有，便照常拒绝。云电脑上的 Grok Bot 用 `agent-pair` 与 `agent-import` 接一把专用钥匙，见用户手册「命令行」一章。`packaging/linux/build-server.sh` 用 zig 和 `cargo-zigbuild` 把它打成 x86_64 与 aarch64 的静态（musl）程序，见“打包”。
 
 ### 安卓
 
@@ -147,7 +149,7 @@ cd android
 ./gradlew --no-daemon assembleRelease
 ```
 
-出未签名的 `android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk`；`assembleDebug` 出用本机调试钥签的包。手机库在 `android/rust/`（自带工作区与锁档），Kotlin 宿主在 `android/app/`。
+出未签名的 `android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk`；`assembleDebug` 出用本机调试钥签的包。手机库在 `mobile/`（自带工作区与锁档），Kotlin 宿主在 `android/app/`。
 
 ## 测试
 
@@ -177,7 +179,8 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `crates/app` | 桌面客户端 `eravon-app` 与命令行程序 `eravon`（入口 `src/bin/eravon.rs`）：卖家席与买家席、金库与钥、商品与付款链接、订单、争议、导出、钱包与设置 |
 | `crates/eravon-cli` | 命令行 `eravon` 的动词：每个卖家与买家操作一个动词，以及 `contract` 与 `mcp` |
 | `crates/eravon-terms`、`eravon-link`、`eravon-dossier` | 三份文书规范的核验：条款文档与要约、链接载荷与回执、案件卷宗；各带一个检查程序（`ert`、`erl`、`erd`） |
-| `crates/eravon-standard`、`eravon-chain`、`eravon-scan`、`eravon-send`、`eravon-net` | 链访问：标准合约的唯一适配层、节点表与多节点一致读、链上扫描、交易的发送、唯一的传输层（HTTP、HTTPS 与代理） |
+| `crates/eravon-order-form` | 签单、造回执与订单文件，买家钥的派生路径与退款地址的校验：命令行、窗口与网页版同用一份 |
+| `crates/eravon-standard`、`eravon-standard-abi`、`eravon-chain`、`eravon-scan`、`eravon-send`、`eravon-net` | 链访问：标准合约的唯一适配层（其中合约接口的编码单成一箱，不读链）、节点表与多节点一致读、链上扫描、交易的发送、唯一的传输层（HTTP、HTTPS 与代理） |
 | `crates/eravon-store`、`eravon-vault`、`eravon-seal`、`eravon-glue`、`eravon-os` | 存储与钥：密钥库、口令与恢复、本机文件的加封、落盘的原语、随操作系统而异的几样 |
 | `crates/eravon-goods`、`eravon-cands`、`eravon-payways`、`eravon-watch`、`eravon-orders`、`eravon-deliver`、`eravon-dispute`、`eravon-pay`、`eravon-import`、`eravon-after`、`eravon-wallet`、`eravon-home`、`eravon-export`、`eravon-statement`、`eravon-recheck` | 各产品区，一区一个 crate：商品与付款链接、判官与行会、付款方式与开案设置、到款与部署、订单、交付、争议、买家付款、导入、售后、钱包、首页与通知、卷宗导出、对账单、卷宗的链上复核 |
 | `crates/eravon-galeed`、`eravon-galeed-scan`、`eravon-roster`、`eravon-evidence`、`eravon-face`、`eravon-zikaron` | 家族库之上的薄层：`galeed/1` 与判官账本、行会名录与候选池、证据清单、身份的面，以及只读的 ZIKARON 披露包 |
@@ -186,7 +189,10 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `crates/eravon-pack` | 打包件：第三方许可声明生成器、让包里不带构建机信息的几步、Windows 包的排布、AppImage 运行时的核对 |
 | `vendor/` | 产品所依的 galeed 与 ZIKARON 家族库的冻结快照 |
 | `base/` | 产品实现的规范（`base/docs/`）及其参考实现与一致性语料，标准合约连同钉定的身份与测试，产品所读的 Galeed 合约与一致性套件。语料里有一份文件不在仓库里，因为 Windows 检不出它的名字：`base/eravon-conformance/dossier-corpus/dossiers/d032_ok_file_name_dots/...`；语料旁的 `gen.py` 会写出它 |
-| `android/` | 安卓宿主工程（Kotlin）与手机库（`android/rust/`，UniFFI 绑定） |
+| `mobile/` | 手机库：安卓版调用的那一层（UniFFI 绑定），自带工作区与锁档 |
+| `web/` | 网页版的核心：身份、恢复文件、读链核对、签单与订单，编成一个 WebAssembly 模块，自带工作区与锁档；说明在 `web/README.md` |
+| `webui/` | 网页版的界面：手写的 HTML、CSS 与脚本，和 `web/` 编出的模块一起放到网站上；怎样放、怎样打包见 `webui/README.md` |
+| `android/` | 安卓宿主工程（Kotlin）与打包 |
 | `examples/` | 接入示例：`shop-return/` 是一个最小的商家后台（手册 5.13 节） |
 | `packaging/` | macOS 与 Linux 的打包脚本与图标 |
 | `docs/` | 用户手册（中英两份）、投诉文件的格式（`complaint.md`）与工程说明 |

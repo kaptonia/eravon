@@ -7,19 +7,25 @@ publish.workspace = true
 description = "Wallet: balances of the current key, receive address and QR code, transfers out, transaction receipts and their records"
 
 [dependencies]
+eravon-buyer = { path = "../eravon-buyer", default-features = false }
+eravon-chain-page = { path = "../eravon-chain-page" }
 eravon-literals = { path = "../eravon-literals" }
 eravon-terms = { path = "../eravon-terms" }
-eravon-standard = { path = "../eravon-standard" }
-eravon-chain = { path = "../eravon-chain" }
-eravon-scan = { path = "../eravon-scan" }
-eravon-store = { path = "../eravon-store" }
-eravon-vault = { path = "../eravon-vault" }
-eravon-cli = { path = "../eravon-cli" }
-eravon-watch = { path = "../eravon-watch" }
-eravon-send = { path = "../eravon-send" }
-eravon-addrbook = { path = "../eravon-addrbook" }
-eravon-ethbridge = { path = "../eravon-ethbridge" }
+eravon-standard = { path = "../eravon-standard", default-features = false }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-scan = { path = "../eravon-scan", default-features = false }
+eravon-store = { path = "../eravon-store", optional = true }
+eravon-vault = { path = "../eravon-vault", optional = true }
+eravon-cli = { path = "../eravon-cli", optional = true }
+eravon-watch = { path = "../eravon-watch", default-features = false }
+eravon-send = { path = "../eravon-send", optional = true }
+eravon-addrbook = { path = "../eravon-addrbook", optional = true }
+eravon-ethbridge = { path = "../eravon-ethbridge", optional = true }
 eravon-qr = { path = "../eravon-qr" }
+
+[features]
+default = ["net"]
+net = ["dep:eravon-chain", "dep:eravon-store", "dep:eravon-vault", "dep:eravon-cli", "dep:eravon-send", "dep:eravon-addrbook", "dep:eravon-ethbridge", "eravon-buyer/net", "eravon-standard/net", "eravon-scan/net", "eravon-watch/net"]
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }

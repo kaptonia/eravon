@@ -1,9 +1,10 @@
 mod dossier;
 mod flow;
 mod num;
-pub mod pack;
 mod pdf;
 mod statement;
+
+pub use eravon_cli::pack;
 
 use crate::house::i18n::{Key, Lang};
 use crate::house::seller::Said;

@@ -2,6 +2,8 @@
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 pub mod action;
+pub mod agent;
+pub mod agent_found;
 pub mod app_name;
 pub mod auditx;
 pub mod chainpages;
@@ -34,8 +36,10 @@ pub mod proxycells;
 pub mod same_power;
 pub use eravon_qr as qr;
 pub mod shell;
+pub mod shown;
 pub mod steps;
 pub mod task;
+pub mod turn;
 pub mod update;
 pub mod update_phone;
 #[cfg(feature = "desktop")]

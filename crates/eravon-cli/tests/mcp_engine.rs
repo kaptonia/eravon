@@ -132,7 +132,6 @@ fn a_row_of_the_desktops_verbs_can_be_offered_as_a_read_through_the_desktop() {
     assert_eq!(hint(tool(&mcp::listed(&table()), "seller-order-label"), "readOnlyHint"), Some(false), "none named: it writes");
 }
 
-
 #[test]
 fn a_parameters_type_and_words_come_from_the_flags_kind() {
     let t = table();
@@ -148,6 +147,13 @@ fn a_parameters_type_and_words_come_from_the_flags_kind() {
     let by_number = argv(Value::Int(7)).expect("a whole number is taken as one");
     assert_eq!(by_number, argv(Value::Str("7".into())).expect("and as its digits"));
     assert!(by_number.windows(2).any(|w| w == ["--chain", "7"]), "{by_number:?}");
+}
+
+#[test]
+fn what_an_entry_itself_must_have_is_required_beside_the_home() {
+    let list = mcp::listed(&eravon_cli::mcptools::TABLE);
+    assert_eq!(required_names(tool(&list, "seller-refund")), ["desktop", "instance"], "victim: an AI told of one missing flag a call");
+    assert_eq!(required_names(tool(&list, "seller-settle-offer")), ["desktop", "buyer-bps", "expiry", "instance"]);
 }
 
 #[test]

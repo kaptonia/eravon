@@ -2,15 +2,18 @@ use crate::event::{self, Event};
 use crate::json::{self, Value};
 use crate::observe::{self, Role};
 use crate::refuse::{self, Refusal, R};
-use crate::ws::{self, Client, Stop};
-use std::time::{Duration, Instant};
+use crate::wire::{Line, Stop, Wire};
+use std::time::Duration;
+
+#[cfg(feature = "net")]
+pub use crate::net::{Live, Relay};
 
 pub const OPEN_WITHIN: Duration = Duration::from_secs(10);
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
-pub struct Relay {
+pub struct Talk<L: Line> {
     pub url: String,
-    client: Client<eravon_net::Line>,
+    line: L,
     challenge: Option<String>,
     authed: Vec<[u8; 32]>,
     pub refused_keys: Vec<[u8; 32]>,
@@ -64,55 +67,54 @@ pub enum Put {
     Refused(String),
 }
 
-pub fn unanswered(url: &str, e: &Refusal) {
+pub fn unanswered(url: &str, e: &Refusal, now_ms: u64) {
     if e.name == refuse::RELAY_DOWN && !closing(e) {
-        crate::resting::silent(url);
+        crate::resting::silent(url, now_ms);
     }
 }
 
-impl Relay {
-    pub fn open(url: &str) -> R<Relay> {
-        Relay::open_as(url, Role::Inbox)
-    }
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
 
-    pub fn open_as(url: &str, role: Role) -> R<Relay> {
+impl<L: Line> Talk<L> {
+    pub async fn open<W: Wire<Line = L>>(w: &W, url: &str, role: Role) -> R<Talk<L>> {
         let asked = observe::ask(url, role, observe::OPEN);
-        let r = Relay::opened(url, role);
+        let r = Talk::opened(w, url, role).await;
         if let Err(e) = &r {
-            unanswered(url, e);
+            unanswered(url, e, w.now_ms());
         }
         observe::done(asked, &r);
         r
     }
 
-    fn opened(url: &str, role: Role) -> R<Relay> {
+    async fn opened<W: Wire<Line = L>>(w: &W, url: &str, role: Role) -> R<Talk<L>> {
         if crate::halt::on() {
             return Err(down(url, "the program is locking"));
         }
-        let t = crate::file::ws_target(url)?;
-        let limits = eravon_net::Limits { deadline: OPEN_WITHIN, max_answer: ws::MESSAGE_LIMIT };
-        let line = eravon_net::line(&t, &limits).map_err(|f| match f {
-            eravon_net::Fail::Closed => down(url, "the program is closing"),
-            f => down(url, format!("{f:?}")),
-        })?;
-        let client = ws::handshake(line, &t.authority(), &t.path, OPEN_WITHIN).map_err(|w| down(url, w))?;
-        Ok(Relay { url: url.to_string(), client, challenge: None, authed: Vec::new(), refused_keys: Vec::new(), sub: 0, role })
+        crate::file::ws_target(url)?;
+        let line = w.open(url, OPEN_WITHIN).await.map_err(|s| closed_or(url, s))?;
+        Ok(Talk { url: url.to_string(), line, challenge: None, authed: Vec::new(), refused_keys: Vec::new(), sub: 0, role })
     }
 
-    fn send(&mut self, v: &Value) -> R<()> {
+    fn until(&self, wait: Duration) -> u64 {
+        self.line.now_ms().saturating_add(millis(wait))
+    }
+
+    fn left(&self, until: u64) -> Duration {
+        Duration::from_millis(until.saturating_sub(self.line.now_ms()))
+    }
+
+    async fn send(&mut self, v: &Value) -> R<()> {
         let text = json::wire(v);
         if text.len() > crate::MESSAGE_MAX {
             return Err(Refusal::new(refuse::TOO_LONG, format!("{} bytes pass the relay bound of {}", text.len(), crate::MESSAGE_MAX)));
         }
-        self.client.send_text(&text).map_err(|w| down(&self.url, w))
+        self.line.send(&text).await.map_err(|w| down(&self.url, w))
     }
 
-    fn hear(&mut self, wait: Duration) -> R<Option<Said>> {
-        self.hear_wire(wait)
-    }
-
-    fn hear_wire(&mut self, wait: Duration) -> R<Option<Said>> {
-        match self.client.recv(wait) {
+    async fn hear(&mut self, wait: Duration) -> R<Option<Said>> {
+        match self.line.recv(wait).await {
             Ok(Some(t)) => {
                 let s = said(&t);
                 if let Some(Said::Auth(c)) = &s {
@@ -126,9 +128,9 @@ impl Relay {
         }
     }
 
-    pub fn auth(&mut self, sk: &[u8; 32], now: u64) -> R<bool> {
+    pub async fn auth(&mut self, sk: &[u8; 32], now: u64) -> R<bool> {
         let asked = observe::ask(&self.url, self.role, observe::AUTH);
-        let r = self.authed_by(sk, now);
+        let r = self.authed_by(sk, now).await;
         match (&r, asked) {
             (Ok(false), Some(a)) => observe::said(a, observe::REFUSED, Some(refuse::AUTH_REFUSED)),
             (_, a) => observe::done(a, &r),
@@ -136,29 +138,29 @@ impl Relay {
         r
     }
 
-    fn authed_by(&mut self, sk: &[u8; 32], now: u64) -> R<bool> {
+    async fn authed_by(&mut self, sk: &[u8; 32], now: u64) -> R<bool> {
         let me = event::xonly(sk)?;
         if self.authed.contains(&me) {
             return Ok(true);
         }
-        let until = Instant::now() + ANSWER_WITHIN;
+        let until = self.until(ANSWER_WITHIN);
         while self.challenge.is_none() {
-            let left = until.saturating_duration_since(Instant::now());
+            let left = self.left(until);
             if left.is_zero() {
                 return Ok(false);
             }
-            self.hear(left.min(Duration::from_millis(500)))?;
+            self.hear(left.min(Duration::from_millis(500))).await?;
         }
         let c = self.challenge.clone().unwrap_or_default();
         let e = event::sign(sk, now, crate::KIND_AUTH, vec![vec!["relay".into(), self.url.clone()], vec!["challenge".into(), c]], String::new())?;
         let id = e.id_hex();
-        self.send(&Value::Arr(vec![Value::s("AUTH"), e.value()]))?;
+        self.send(&Value::Arr(vec![Value::s("AUTH"), e.value()])).await?;
         loop {
-            let left = until.saturating_duration_since(Instant::now());
+            let left = self.left(until);
             if left.is_zero() {
                 return Ok(false);
             }
-            if let Some(Said::Ok(i, ok, _)) = self.hear(left)?
+            if let Some(Said::Ok(i, ok, _)) = self.hear(left).await?
                 && i == id
             {
                 if ok {
@@ -171,9 +173,9 @@ impl Relay {
         }
     }
 
-    pub fn publish(&mut self, e: &Event, auth: Option<&[u8; 32]>, now: u64) -> R<Put> {
+    pub async fn publish(&mut self, e: &Event, auth: Option<&[u8; 32]>, now: u64) -> R<Put> {
         let asked = observe::ask(&self.url, self.role, observe::PUBLISH);
-        let r = self.published(e, auth, now);
+        let r = self.published(e, auth, now).await;
         if r.is_ok() {
             crate::resting::answered(&self.url);
         }
@@ -184,17 +186,17 @@ impl Relay {
         r
     }
 
-    fn published(&mut self, e: &Event, auth: Option<&[u8; 32]>, now: u64) -> R<Put> {
+    async fn published(&mut self, e: &Event, auth: Option<&[u8; 32]>, now: u64) -> R<Put> {
         let mut tried_auth = false;
         loop {
-            self.send(&Value::Arr(vec![Value::s("EVENT"), e.value()]))?;
-            let until = Instant::now() + ANSWER_WITHIN;
+            self.send(&Value::Arr(vec![Value::s("EVENT"), e.value()])).await?;
+            let until = self.until(ANSWER_WITHIN);
             let answer = loop {
-                let left = until.saturating_duration_since(Instant::now());
+                let left = self.left(until);
                 if left.is_zero() {
                     return Err(down(&self.url, "no OK for the event in time"));
                 }
-                if let Some(Said::Ok(i, ok, msg)) = self.hear(left)?
+                if let Some(Said::Ok(i, ok, msg)) = self.hear(left).await?
                     && i == e.id_hex()
                 {
                     break (ok, msg);
@@ -206,7 +208,7 @@ impl Relay {
                 (false, m) if m.starts_with("auth-required:") && !tried_auth => {
                     tried_auth = true;
                     let Some(k) = auth else { return Ok(Put::Refused(m)) };
-                    if !self.auth(k, now)? {
+                    if !self.auth(k, now).await? {
                         return Ok(Put::Refused(m));
                     }
                 }
@@ -215,9 +217,9 @@ impl Relay {
         }
     }
 
-    pub fn query(&mut self, filter: Value, keys: &[[u8; 32]], now: u64, wait: Duration) -> R<(Vec<Event>, bool)> {
+    pub async fn query(&mut self, filter: Value, keys: &[[u8; 32]], now: u64, wait: Duration) -> R<(Vec<Event>, bool)> {
         let asked = observe::ask(&self.url, self.role, observe::QUERY);
-        let r = self.queried(filter, keys, now, wait);
+        let r = self.queried(filter, keys, now, wait).await;
         if r.as_ref().is_ok_and(|(_, whole)| *whole) {
             crate::resting::answered(&self.url);
         }
@@ -225,28 +227,28 @@ impl Relay {
         r
     }
 
-    fn queried(&mut self, filter: Value, keys: &[[u8; 32]], now: u64, wait: Duration) -> R<(Vec<Event>, bool)> {
+    async fn queried(&mut self, filter: Value, keys: &[[u8; 32]], now: u64, wait: Duration) -> R<(Vec<Event>, bool)> {
         let mut tried_auth = false;
         loop {
             self.sub += 1;
             let id = format!("q{}", self.sub);
-            self.send(&Value::Arr(vec![Value::s("REQ"), Value::s(&id), filter.clone()]))?;
-            let until = Instant::now() + wait;
+            self.send(&Value::Arr(vec![Value::s("REQ"), Value::s(&id), filter.clone()])).await?;
+            let until = self.until(wait);
             let mut got: Vec<Event> = Vec::new();
             let closed = loop {
-                let left = until.saturating_duration_since(Instant::now());
+                let left = self.left(until);
                 if left.is_zero() {
-                    let _ = self.send(&Value::Arr(vec![Value::s("CLOSE"), Value::s(&id)]));
+                    let _ = self.send(&Value::Arr(vec![Value::s("CLOSE"), Value::s(&id)])).await;
                     return Ok((got, false));
                 }
-                match self.hear(left)? {
+                match self.hear(left).await? {
                     Some(Said::Event(s, e)) if s == id => {
                         if got.len() < 5000 {
                             got.push(e);
                         }
                     }
                     Some(Said::Eose(s)) if s == id => {
-                        let _ = self.send(&Value::Arr(vec![Value::s("CLOSE"), Value::s(&id)]));
+                        let _ = self.send(&Value::Arr(vec![Value::s("CLOSE"), Value::s(&id)])).await;
                         return Ok((got, true));
                     }
                     Some(Said::Closed(s, why)) if s == id => break why,
@@ -257,7 +259,7 @@ impl Relay {
                 tried_auth = true;
                 let mut any = false;
                 for k in keys {
-                    any |= self.auth(k, now)?;
+                    any |= self.auth(k, now).await?;
                 }
                 if any {
                     continue;
@@ -270,17 +272,17 @@ impl Relay {
         }
     }
 
-    pub fn subscribe(&mut self, filter: &Value) -> R<String> {
+    pub async fn subscribe(&mut self, filter: &Value) -> R<String> {
         let asked = observe::ask(&self.url, self.role, observe::SUBSCRIBE);
         self.sub += 1;
         let id = format!("s{}", self.sub);
-        let r = self.send(&Value::Arr(vec![Value::s("REQ"), Value::s(&id), filter.clone()])).map(|()| id);
+        let r = self.send(&Value::Arr(vec![Value::s("REQ"), Value::s(&id), filter.clone()])).await.map(|()| id);
         observe::done(asked, &r);
         r
     }
 
     pub fn close(self) {
-        self.client.close();
+        self.line.close();
     }
 }
 
@@ -290,8 +292,8 @@ pub enum Heard {
     CaughtUp,
 }
 
-pub struct Live {
-    pub relay: Relay,
+pub struct Ear<L: Line> {
+    pub relay: Talk<L>,
     filter: Value,
     keys: Vec<[u8; 32]>,
     sub: String,
@@ -299,19 +301,19 @@ pub struct Live {
     now: u64,
 }
 
-impl Live {
-    pub fn open(url: &str, filter: Value, keys: Vec<[u8; 32]>, now: u64) -> R<Live> {
-        let mut relay = Relay::open_as(url, Role::Inbox)?;
-        let sub = relay.subscribe(&filter)?;
-        Ok(Live { relay, filter, keys, sub, tried_auth: false, now })
+impl<L: Line> Ear<L> {
+    pub async fn open<W: Wire<Line = L>>(w: &W, url: &str, filter: Value, keys: Vec<[u8; 32]>, now: u64) -> R<Ear<L>> {
+        let mut relay = Talk::open(w, url, Role::Inbox).await?;
+        let sub = relay.subscribe(&filter).await?;
+        Ok(Ear { relay, filter, keys, sub, tried_auth: false, now })
     }
 
-    pub fn take(&mut self, wait: Duration) -> R<Vec<Heard>> {
+    pub async fn take(&mut self, wait: Duration) -> R<Vec<Heard>> {
         let mut out = Vec::new();
-        let until = Instant::now() + wait;
+        let until = self.relay.until(wait);
         loop {
-            let left = until.saturating_duration_since(Instant::now());
-            let heard = self.relay.hear_wire(if out.is_empty() { left } else { Duration::ZERO })?;
+            let left = self.relay.left(until);
+            let heard = self.relay.hear(if out.is_empty() { left } else { Duration::ZERO }).await?;
             match heard {
                 Some(Said::Event(s, e)) if s == self.sub => out.push(Heard::Wrap(e)),
                 Some(Said::Eose(s)) if s == self.sub => {
@@ -323,10 +325,10 @@ impl Live {
                         self.tried_auth = true;
                         let mut any = false;
                         for k in self.keys.clone() {
-                            any |= self.relay.auth(&k, self.now)?;
+                            any |= self.relay.auth(&k, self.now).await?;
                         }
                         if any {
-                            self.sub = self.relay.subscribe(&self.filter)?;
+                            self.sub = self.relay.subscribe(&self.filter).await?;
                             continue;
                         }
                     }
@@ -336,7 +338,7 @@ impl Live {
                 Some(_) => {}
                 None => return Ok(out),
             }
-            if Instant::now() >= until && !out.is_empty() {
+            if self.relay.left(until).is_zero() && !out.is_empty() {
                 return Ok(out);
             }
         }
@@ -359,6 +361,16 @@ pub fn filter(kinds: &[u32], authors: &[String], tags: &[(&str, Vec<String>)], s
         m.push(("since".into(), Value::n(s)));
     }
     Value::Obj(m)
+}
+
+pub fn until(filter: Value, at: u64) -> Value {
+    match filter {
+        Value::Obj(mut m) => {
+            m.push(("until".into(), Value::n(at)));
+            Value::Obj(m)
+        }
+        v => v,
+    }
 }
 
 #[cfg(test)]

@@ -30,6 +30,7 @@ pub enum Form {
     AppImage,
     Zip,
     Msi,
+    Apk,
     Source,
 }
 
@@ -122,6 +123,7 @@ pub fn form_for(os: &str, appimage: bool, installed: bool) -> Option<Form> {
         "linux" => Some(Form::Deb),
         "windows" if installed => Some(Form::Msi),
         "windows" => Some(Form::Zip),
+        "android" => Some(Form::Apk),
         _ => None,
     }
 }

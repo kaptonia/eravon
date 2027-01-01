@@ -1,0 +1,22 @@
+[package]
+name = "eravon-web-post"
+version = "0.1.7"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT"
+publish = false
+description = "Case messages in a page: the stations asked through the browser, the books sealed in what it keeps, and the work that goes on between steps"
+
+[dependencies]
+eravon-casepost = { path = "../../crates/eravon-casepost", default-features = false }
+eravon-evidence-case = { path = "../../crates/eravon-evidence-case" }
+eravon-shipto = { path = "../../crates/eravon-shipto" }
+eravon = { path = "../../crates/eravon" }
+hkdf = "0.12"
+sha2 = "0.10"
+
+[dev-dependencies]
+eravon-casepost = { path = "../../crates/eravon-casepost", features = ["testing"] }
+eravon-net = { path = "../../crates/eravon-net" }
+galeed = { path = "../../vendor/galeed-crates/crates/galeed" }
+galeed-evidence = { path = "../../vendor/galeed-crates/crates/galeed-evidence" }

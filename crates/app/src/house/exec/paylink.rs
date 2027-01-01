@@ -196,8 +196,9 @@ fn pay(sh: &mut Shell, a: &Act) -> Said {
 }
 
 fn gas(sh: &mut Shell, a: &Act) -> Said {
-    let held = sh.desk.sh.paylink.as_ref().ok_or_else(|| "先打开付款链接页".to_string())?.fuel.clone();
-    let on = a.opt("on").map_or(held.as_ref().is_none_or(|f| f.on), |v| v == "true");
+    let pl = sh.desk.sh.paylink.as_ref().ok_or_else(|| "先打开付款链接页".to_string())?;
+    let held = pl.fuel.clone();
+    let on = a.opt("on").map_or(pl.fuel_on(), |v| v == "true");
     let typed = match a.opt("eth") {
         Some(v) => Some(v.trim().to_string()).filter(|v| !v.is_empty()),
         None => held.filter(|_| a.opt("on").is_some()).and_then(|f| f.typed),

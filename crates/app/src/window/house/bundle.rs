@@ -210,7 +210,7 @@ fn gap_said(lang: crate::lang::Lang, g: &Gap, v: &View) -> (String, String) {
     let f = |k: K, a: &[&str]| crate::house::i18n::filln_in(lang, k, a);
     match g {
         Gap::Payout => (t(K::BundlePayoutMissing), t(K::HomeGoWallet)),
-        Gap::Fund => (crate::house::refusal::line(lang, eravon_goods::goods::E_GOODS_FUND, ""), t(K::HomeGoWallet)),
+        Gap::Fund => (t(K::WlVaultUnset), t(K::HomeGoWallet)),
         Gap::Deposit { chain, lacks } => (f(K::BundleDepositShortN, &[&chain_said(*chain), lacks]), t(K::HomeGoWallet)),
         Gap::Node(c) => (f(K::BundleNodeN, &[&chain_said(*c)]), t(K::GoSettingsNetwork)),
         Gap::Token { product, chain } => (f(K::BundleTokenN, &[product, &v.token, &chain_said(*chain)]), t(K::GoSettingsTokens)),

@@ -127,6 +127,10 @@ pub fn payable(data: &str, me: &str, id: &str, now: u64) -> Result<Vec<Version>,
     Ok(versions(data, me, id)?.into_iter().filter(|v| !v.revoked && v.outside.is_some_and(|until| until >= now)).collect())
 }
 
+pub(super) fn signed_with(terms: &[u8], me: &str) -> bool {
+    eravon_terms::doc::terms(terms).is_ok_and(|t| t.seller_key.eq_ignore_ascii_case(me))
+}
+
 pub fn terms_doc(data: &str, me: &str, terms_hash: &str) -> Option<Vec<u8>> {
     let want = super::limit::bare(terms_hash);
     let (owner, r) = super::records(data, me).ok()?.into_iter().find(|(_, r)| r.kind == Kind::TermsDocument && r.field(field::TERMS_HASH).is_some_and(|h| super::limit::bare(h) == want))?;

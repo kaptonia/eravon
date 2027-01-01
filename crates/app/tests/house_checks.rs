@@ -136,9 +136,9 @@ fn a_read_floor_is_written_wherever_this_home_reads_its_own_transaction_landed()
     assert_eq!(count("send::landed("), vec![("app/src/house/post/auto.rs".to_string(), 1), ("eravon-cli/src/deskops/direct.rs".to_string(), 2), ("eravon-pay/src/pay.rs".to_string(), 1), ("eravon-wallet/src/flows.rs".to_string(), 1), ("eravon-wallet/src/gasless.rs".to_string(), 1), ("eravon-wallet/src/swap.rs".to_string(), 1), ("eravon-wallet/src/tx.rs".to_string(), 1)], "an automatic delivery's claim looked at again, a direct send checked later, a payment sent before, a move of money in flight, a gas-free swap found in the logs, the approval of a swap carried on, a wallet transaction read back");
     let send = code_only(&read_src_file("eravon-cli/src/send.rs").expect("读得出"));
     assert!(body_of(&send, "fn waited(").is_some_and(|b| b.contains("landed(w, r.block)")), "the receipt a send waited for is kept");
-    let reading_only = ["eravon-after/src/act.rs", "eravon-cli/src/buyer/order.rs", "eravon-cli/src/deskops/follow.rs", "eravon-export/src/assemble.rs", "eravon-home/src/activity.rs", "eravon-recheck/src/check.rs", "eravon-recheck/src/read.rs", "eravon-scan/src/bin/erx.rs", "eravon-scan/src/board.rs", "eravon-scan/src/evidence.rs"];
+    let reading_only = ["eravon-after/src/act.rs", "eravon-buyer/src/buyer/order.rs", "eravon-buyer/src/deskops/follow.rs", "eravon-export/src/assemble.rs", "eravon-home/src/activity.rs", "eravon-recheck/src/check.rs", "eravon-recheck/src/read.rs", "eravon-scan/src/bin/erx.rs", "eravon-scan/src/board.rs", "eravon-scan/src/evidence.rs"];
     for (name, code) in shipped() {
-        if name.starts_with("eravon-chain/") || name.starts_with("eravon-send/") || !(code.contains("sending::receipt(") || code.contains("M_GET_RECEIPT") || code.contains("board::by_tx(")) {
+        if name.starts_with("eravon-chain/") || name.starts_with("eravon-chain-page/") || name.starts_with("eravon-send/") || !(code.contains("sending::receipt(") || code.contains("M_GET_RECEIPT") || code.contains("board::by_tx(")) {
             continue;
         }
         let keeps = code.contains("landed_here(") || code.contains("send::landed(") || code.contains("landed(w,");
@@ -398,8 +398,8 @@ fn every_signer_signs_the_order_its_collision_question_predicts() {
     );
     assert_eq!(
         call_sites("key_pick("),
-        vec!["app/src/house/paylink/import.rs::bump".to_string(), "eravon-cli/src/buyer/order.rs::order_sign".to_string(), "eravon-pay/src/pay.rs::afford".to_string(), "eravon-pay/src/pay.rs::pay".to_string()],
-        "both signers, the page's question and the quantity's check before the first order share one derivation"
+        vec!["app/src/house/paylink/import.rs::bump".to_string(), "eravon-buyer/src/page/sign.rs::readies".to_string(), "eravon-cli/src/buyer/order.rs::order_sign".to_string(), "eravon-pay/src/pay.rs::afford".to_string(), "eravon-pay/src/pay.rs::pay".to_string()],
+        "every signer, the web page among them, the page's question and the quantity's check before the first order share one derivation"
     );
     assert_eq!(
         call_sites("signing_key("),
@@ -424,12 +424,13 @@ fn a_candidates_choosability_is_decided_in_one_place() {
             + code.matches(".choosable = ").count()
     };
     assert_eq!(sets("pub choosable: bool,\nlist.push(Cand { choosable: ok_gate && chain_note.is_none() });\nfor x in o.cands.iter_mut() { x.choosable = false; }"), 2, "the counter-example: a second setter is seen");
-    let setters: Vec<(String, usize)> = shipped().into_iter().filter(|(n, _)| n.starts_with("app/src/") || n.starts_with("eravon-cli/src/")).map(|(n, c)| (n, sets(&c))).filter(|(_, k)| *k > 0).collect();
-    assert_eq!(setters, vec![("eravon-cli/src/deskops/paypage.rs".to_string(), 1)], "the row sets choosable once");
-    let paypage = code_only(&read_src_file("eravon-cli/src/deskops/paypage.rs").expect("读得出"));
+    let setters: Vec<(String, usize)> = shipped().into_iter().filter(|(n, _)| n.starts_with("app/src/") || n.starts_with("eravon-cli/src/") || n.starts_with("eravon-buyer/src/")).map(|(n, c)| (n, sets(&c))).filter(|(_, k)| *k > 0).collect();
+    assert_eq!(setters, vec![("eravon-buyer/src/deskops/paypage.rs".to_string(), 1)], "the row sets choosable once");
+    let paypage = code_only(&read_src_file("eravon-buyer/src/deskops/paypage.rs").expect("读得出"));
+    let checking = code_only(&read_src_file("eravon-cli/src/deskops/paypage.rs").expect("读得出"));
     assert!(body_of(&paypage, "pub fn page(").expect("paypage::page").contains("choosable: ok_gate && chain_note.is_none(),"), "from the offline gate and the chain notes");
     assert_eq!(call_sites("(h.candidates)("), vec!["eravon-cli/src/deskops/paypage.rs::verify_listing".to_string()], "the page reads each candidate once");
-    assert!(!body_of(&paypage, "pub fn verify_listing(").expect("paypage::verify_listing").contains("quote_bytes_of("), "and does not read a candidate a second time");
+    assert!(!body_of(&checking, "pub fn verify_listing(").expect("paypage::verify_listing").contains("quote_bytes_of("), "and does not read a candidate a second time");
     let verify = code_only(&read_src_file("app/src/house/paylink/verify.rs").expect("读得出"));
     assert!(verify.contains("candidates: eravon_pay::check::candidates_on,"), "the window's reading is the shared one");
     let cands = body_of(&paypage, "pub fn candidates(").expect("paypage::candidates");
@@ -676,8 +677,8 @@ fn each_readme_lists_the_newest_document_of_every_specification_the_base_lock_pi
 fn a_test_sets_and_reads_the_user_folder_by_the_products_own_variable_name() {
     let root = crates().join("..");
     let mut dirs: Vec<PathBuf> = Vec::new();
-    for base in [root.join("crates"), root.join("android").join("rust")] {
-        for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
+    for base in [root.join("crates"), root.join("mobile")] {
+        for e in std::fs::read_dir(&base).unwrap_or_else(|e| panic!("{}: {e}", base.display())).flatten() {
             dirs.push(e.path().join("tests"));
         }
     }
@@ -713,7 +714,7 @@ fn a_test_sets_and_reads_the_user_folder_by_the_products_own_variable_name() {
 fn a_refusal_on_the_command_line_is_built_only_where_it_gets_its_reason() {
     let rows: [(&str, &str); 7] = [
         ("eravon-cli/src/buyer/order.rs", "act_row"),
-        ("eravon-cli/src/buyer/standing.rs", "out"),
+        ("eravon-buyer/src/buyer/standing.rs", "out"),
         ("eravon-cli/src/deskops/candsview.rs", "judge_out"),
         ("eravon-cli/src/deskops/candsview.rs", "guild_out"),
         ("eravon-cli/src/deskops/chain.rs", "out"),
@@ -722,7 +723,7 @@ fn a_refusal_on_the_command_line_is_built_only_where_it_gets_its_reason() {
     ];
     let root = crates();
     let mut files: Vec<PathBuf> = Vec::new();
-    let mut dirs = vec![root.join("eravon-cli").join("src")];
+    let mut dirs = vec![root.join("eravon-cli").join("src"), root.join("eravon-buyer").join("src")];
     while let Some(d) = dirs.pop() {
         for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
             let p = e.path();
@@ -760,11 +761,19 @@ fn a_refusal_on_the_command_line_is_built_only_where_it_gets_its_reason() {
     assert!(stale.is_empty(), "a row named here no longer says ok: {stale:?}");
 }
 
+fn private_tree(root: &Path) -> bool {
+    root.join("lang-gate.json").is_file()
+}
+
 #[test]
 fn a_child_started_with_a_cleared_environment_is_still_held_to_loopback() {
     let root = crates().join("..");
-    let folders = |base: PathBuf, leaf: &str| -> Vec<PathBuf> { std::fs::read_dir(base).into_iter().flatten().flatten().map(|e| e.path().join(leaf)).filter(|p| p.is_dir()).collect() };
-    let mut dirs = [folders(crates(), "tests"), folders(root.join("android").join("rust"), "tests"), folders(root.join("tools"), "src"), folders(root.join("tools"), "tests")].concat();
+    let folders = |base: PathBuf, leaf: &str| -> Vec<PathBuf> { std::fs::read_dir(&base).unwrap_or_else(|e| panic!("{}: {e}", base.display())).flatten().map(|e| e.path().join(leaf)).filter(|p| p.is_dir()).collect() };
+    let private = private_tree(&root);
+    let mut dirs = [folders(crates(), "tests"), folders(root.join("mobile"), "tests")].concat();
+    if private {
+        dirs.extend([folders(root.join("tools"), "src"), folders(root.join("tools"), "tests")].concat());
+    }
     let cleared = concat!(".env_", "clear()");
     let (mut seen, mut off) = (0, Vec::new());
     while let Some(dir) = dirs.pop() {
@@ -787,8 +796,7 @@ fn a_child_started_with_a_cleared_environment_is_still_held_to_loopback() {
             }
         }
     }
-    let tools = root.join("tools").join("Cargo.toml").is_file();
-    assert!((seen > 0 || !tools) && off.is_empty(), "victim: whoever's public node a program started without the switch asks: {seen} {off:#?}");
+    assert!((seen > 0 || !private) && off.is_empty(), "victim: whoever's public node a program started without the switch asks: {seen} {off:#?}");
 }
 
 #[test]
@@ -800,7 +808,11 @@ fn wherever_this_products_loopback_switch_is_given_the_one_the_transport_reads_i
     for name in [own, read] {
         assert!(config.lines().any(|l| l.trim() == format!("{name} = \"1\"")), "{name} in .cargo/config.toml");
     }
-    let mut dirs: Vec<PathBuf> = ["tools", "android", "staging-feature", "packaging", ".github"].iter().map(|d| root.join(d)).collect();
+    let kept_back: &[&str] = if private_tree(&root) { &["tools", "staging-feature"] } else { &[] };
+    let mut dirs: Vec<PathBuf> = ["mobile", "android", "packaging", ".github"].iter().chain(kept_back).map(|d| root.join(d)).collect();
+    for d in &dirs {
+        assert!(d.is_dir(), "a folder this looks through is where it says: {}", d.display());
+    }
     dirs.extend(std::fs::read_dir(crates()).expect("the crates").flatten().map(|e| e.path().join("tests")));
     let mut off = Vec::new();
     while let Some(d) = dirs.pop() {

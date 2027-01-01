@@ -55,7 +55,7 @@ fn a_link_it_cannot_read_is_refused_by_name() {
 #[test]
 fn it_is_taken_for_no_other_link_and_no_other_link_for_it() {
     let l = link(&single(1_800_000_000));
-    assert!(prove_of(&l).is_none() && login_of(&l).is_none() && consent_of(&l).is_none() && eravon_cli::deskops::launch::order_of(&l).is_none());
+    assert!(prove_of(&l).is_none() && login_of(&l).is_none() && consent_of(&l).is_none() && eravon_cli::deskops::orderlink::order_of(&l).is_none());
     for other in ["eravon://open?e=AAAA", "eravon://launch?e=AAAA", "eravon://order?i=0x1&c=1", "eravon://prove?a=1", "eravon://login?n=1", "eravon://consent?c=1", "eravon://receipts?r=x", &single(1_800_000_000)] {
         assert!(receipt_of(other).is_none(), "{other}");
         assert_eq!(pasted(other).expect("as it was"), other);

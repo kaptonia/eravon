@@ -153,6 +153,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
             t.signed.clone()
         }
         (None, Some(pick)) => {
+            eravon_vault::bound::order(i.s.data(), &me, i.payout, c.w.chain_id)?;
             let mut key = eravon_cli::buyer::signing_key(i.s, &me, pick)?;
             let seq = eravon_cli::buyer::pool_seq_on(&c.w, p, n as u64)?;
             let signed = eravon_cli::buyer::sign_order(&eravon_cli::buyer::SignIn {

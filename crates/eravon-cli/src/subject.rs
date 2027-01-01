@@ -24,7 +24,13 @@ pub fn of(data: &str, seat: Seat, verb: &str, args: &[(String, String)]) -> Subj
         },
     };
     if PRODUCT_IDS.contains(&verb) {
-        let Some(id) = arg("id") else { return out };
+        let Some(id) = arg("id") else {
+            if out.chains.is_empty() {
+                out.chains.extend(arg("link").into_iter().flat_map(str::split_whitespace).filter_map(|l| link_chain(l).ok()));
+                out.chains.dedup();
+            }
+            return out;
+        };
         let mut rows = eravon_goods::goods::list(data, &me, "").unwrap_or_default();
         if let Some(i) = rows.iter().position(|r| r.id == id) {
             let r = rows.swap_remove(i);

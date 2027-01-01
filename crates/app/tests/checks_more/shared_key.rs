@@ -86,7 +86,7 @@ fn words_written_down_do_not_let_go_of_a_key_they_do_not_give() {
     assert!(row(&id).backed_words, "the words are on record as written down");
     assert_eq!(deleted(&id), Err(Some(Known::DeleteUnbacked)), "victim: one whose words are on paper and whose seat's key is not in them");
     assert!(slot().is_some(), "refused: nothing went");
-    let dir = std::env::temp_dir().join(format!("ev-shared-key-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-shared-key-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a folder");
     let file = |k: [u8; 32], name: &str| {
@@ -107,8 +107,8 @@ fn words_written_down_do_not_let_go_of_a_key_they_do_not_give() {
 }
 
 #[test]
-fn deleting_an_identity_halfway_takes_the_words_taking_over_too() {
-    if super::alone_in(module_path!(), "deleting_an_identity_halfway_takes_the_words_taking_over_too") {
+fn deleting_an_identity_halfway_through_a_change_of_words_takes_the_words_taking_over_too() {
+    if super::alone_in(module_path!(), "deleting_an_identity_halfway_through_a_change_of_words_takes_the_words_taking_over_too") {
         return;
     }
     super::vault_open();

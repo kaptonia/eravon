@@ -168,6 +168,8 @@ const S_PLATFORM: &[&str] = &["chosen by this product: URL scheme and bundle ide
 const S_LAUNCH: &[&str] = &["chosen by this product: how another app calls it to pay and is returned to"];
 const S_ORDER: &[&str] = &["chosen by this product: how another app opens one order by its address"];
 const S_WEB: &[&str] = &["chosen by this product: how a website asks a user to prove an address, or to sign in with one"];
+const S_WEB_BUYER: &[&str] = &["chosen by this product: how the buyer's page asks a marketplace for the receipts it keeps for an address"];
+const S_AGENT: &[&str] = &["chosen by this product: how the web wallet hands a key made for an agent to the command line, and registers it with a marketplace"];
 const S_RECEIPT_LINK: &[&str] = &["chosen by this product: how a marketplace hands a paid order's receipt to the seller's program to open the case"];
 const S_CONSENT: &[&str] = &["chosen by this product: how a website asks a broker to consent to a replaced declaration (galeed.payout/1 §3.4, §5.3)"];
 const S_NAMES: &[&str] = &["chosen by this product: key store format and file name derivation"];
@@ -196,6 +198,9 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::DOC_CHELEK_PROPOSAL, "eravon_literals::literals::DOC_CHELEK_PROPOSAL", Role::DocumentVersion, S_CHELEK_PROPOSAL),
     e(lit::TEXT_ADDRESS, "eravon_literals::literals::TEXT_ADDRESS", Role::DocumentVersion, S_WEB),
     e(lit::TEXT_LOGIN, "eravon_literals::literals::TEXT_LOGIN", Role::DocumentVersion, S_WEB),
+    e(lit::TEXT_RECEIPTS, "eravon_literals::literals::TEXT_RECEIPTS", Role::DocumentVersion, S_WEB_BUYER),
+    e(lit::TEXT_KEY, "eravon_literals::literals::TEXT_KEY", Role::DocumentVersion, S_AGENT),
+    e(lit::TEXT_AGENT_KEY, "eravon_literals::literals::TEXT_AGENT_KEY", Role::DocumentVersion, S_AGENT),
     e(lit::DOC_COMPLAINT, "eravon_literals::literals::DOC_COMPLAINT", Role::DocumentVersion, S_COMPLAINT),
     e(lit::TYPE_OUTCOME, "eravon_literals::literals::TYPE_OUTCOME", Role::TypedDataType, S_TYPE_712),
     e(lit::TYPE_OFFER, "eravon_literals::literals::TYPE_OFFER", Role::TypedDataType, S_TYPE_712),
@@ -272,6 +277,8 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::PREFIX_ORDER, "eravon_literals::literals::PREFIX_ORDER", Role::PlatformIdentifier, S_ORDER),
     e(lit::PREFIX_PROVE, "eravon_literals::literals::PREFIX_PROVE", Role::PlatformIdentifier, S_WEB),
     e(lit::PREFIX_LOGIN, "eravon_literals::literals::PREFIX_LOGIN", Role::PlatformIdentifier, S_WEB),
+    e(lit::PREFIX_KEY, "eravon_literals::literals::PREFIX_KEY", Role::PlatformIdentifier, S_AGENT),
+    e(lit::BACK_AGENT_KEY, "eravon_literals::literals::BACK_AGENT_KEY", Role::PlatformIdentifier, S_AGENT),
     e(lit::PREFIX_CONSENT, "eravon_literals::literals::PREFIX_CONSENT", Role::PlatformIdentifier, S_CONSENT),
     e(lit::PREFIX_RECEIPT_LINK, "eravon_literals::literals::PREFIX_RECEIPT_LINK", Role::PlatformIdentifier, S_RECEIPT_LINK),
     e(lit::BACK_CONSENT_SENT, "eravon_literals::literals::BACK_CONSENT_SENT", Role::PlatformIdentifier, S_CONSENT),
@@ -284,6 +291,7 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::BACK_PROOF, "eravon_literals::literals::BACK_PROOF", Role::PlatformIdentifier, S_WEB),
     e(lit::LAUNCH_BACK, "eravon_literals::literals::LAUNCH_BACK", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::LAUNCH_SHIP, "eravon_literals::literals::LAUNCH_SHIP", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::LAUNCH_GAS, "eravon_literals::literals::LAUNCH_GAS", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_STATUS, "eravon_literals::literals::BACK_STATUS", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_RECEIPT, "eravon_literals::literals::BACK_RECEIPT", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_CHAIN, "eravon_literals::literals::BACK_CHAIN", Role::PlatformIdentifier, S_LAUNCH),
@@ -394,6 +402,7 @@ const FULL_ENTRIES: &[Entry] = &[
     e("eravon-menu-card", "eravon_ui::menu::CARD", Role::ProductName, S_PRODUCT),
     e("eravon-page-bar-floor", "eravon_ui::formparts::FLOOR", Role::ProductName, S_PRODUCT),
     e("eravon-backup-", "eravon_vault::seam::BACKUP_STEM", Role::ProductName, S_PRODUCT),
+    e(lit::WEB_RECOVERY_STEM, "eravon_literals::literals::WEB_RECOVERY_STEM", Role::ProductName, S_PRODUCT),
     e("eravon-logic.abi.json", "eravon_standard::proposal::LOGIC_ABI_NAME", Role::ProductName, S_PRODUCT),
     e("eravon-instance.abi.json", "eravon_standard::proposal::INSTANCE_ABI_NAME", Role::ProductName, S_PRODUCT),
     e("eravon-board.abi.json", "eravon_standard::proposal::BOARD_ABI_NAME", Role::ProductName, S_PRODUCT),
@@ -424,6 +433,7 @@ const FULL_ENTRIES: &[Entry] = &[
     e("eravon.store.archive/1", "eravon_store::seam::V_ARCHIVE", Role::DocumentForm, S_FORMS),
     e("eravon.store.lock/1", "eravon_store::seam::V_LOCK", Role::DocumentForm, S_FORMS),
     e("eravon.store.backup-pack/1", "eravon_store::seam::V_BACKUP_PACK", Role::DocumentForm, S_FORMS),
+    e(lit::WEB_RECOVERY, "eravon_literals::literals::WEB_RECOVERY", Role::DocumentForm, S_FORMS),
     e("eravon.store.mirror/1", "eravon_store::seam::V_MIRROR", Role::DocumentForm, S_FORMS),
     e(crate::trace::V_TRACE_DOC, "eravon_literals::trace::V_TRACE_DOC", Role::DocumentForm, S_FORMS),
     e("eravon.app.launch/1", "app::house::bundle::V_LAUNCH", Role::DocumentForm, S_FORMS),
@@ -460,12 +470,13 @@ const FULL_ENTRIES: &[Entry] = &[
     e(crate::constants::COW_HOST_VAR, "eravon_literals::constants::COW_HOST_VAR", Role::Environment, S_ENV),
     e(crate::constants::POST_STATIONS_VAR, "eravon_literals::constants::POST_STATIONS_VAR", Role::Environment, S_ENV),
     e(crate::constants::UPDATE_HOST_VAR, "eravon_literals::constants::UPDATE_HOST_VAR", Role::Environment, S_ENV),
-    e(eravon_os::DATA_VAR, "eravon_os::DATA_VAR", Role::Environment, S_ENV),
+    e("ERAVON_DATA", "eravon_os::DATA_VAR", Role::Environment, S_ENV),
 ];
 
 pub const PAIRS: &[(&str, &[Role])] = &[
     ("ERAVON", &[Role::TypedDataDomain, Role::ProductName, Role::RequestProductName]),
     ("eravon/1", &[Role::DeploySalt, Role::DocumentForm]),
+    ("eravon.receipts/1", &[Role::DocumentForm, Role::DocumentVersion]),
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -476,10 +487,14 @@ pub struct DerivationPath {
 }
 
 const S_DERIVE: &[&str] = &["BIP-44", "chosen by this product: project number 2' and two keys"];
+const S_DERIVE_AGENT: &[&str] = &["BIP-44", "chosen by this product: keys made for an agent, and the key that changes what is registered for them; the next key of a row is the next number"];
 
 pub const DERIVATION_PATHS: &[DerivationPath] = &[
     DerivationPath { path: "m/44'/60'/2'/0/0", role: "seller-reputation", sources: S_DERIVE },
     DerivationPath { path: "m/44'/60'/2'/1/0", role: "buyer", sources: S_DERIVE },
+    DerivationPath { path: "m/44'/60'/2'/2/{i}", role: "agent-seller", sources: S_DERIVE_AGENT },
+    DerivationPath { path: "m/44'/60'/2'/3/{i}", role: "agent-buyer", sources: S_DERIVE_AGENT },
+    DerivationPath { path: "m/44'/60'/2'/4/{i}", role: "agent-owner", sources: S_DERIVE_AGENT },
 ];
 
 pub fn self_check() -> Result<(), &'static str> {
@@ -577,14 +592,14 @@ mod tests {
     #[test]
     fn counts_match_the_claim() {
         let n = |r: Role| ENTRIES.iter().filter(|x| x.role == r).count();
-        assert_eq!(n(Role::DocumentVersion), 11, "七文书字面、公司提案文件字面、投诉档字面、地址证明与登录两段签名文字");
+        assert_eq!(n(Role::DocumentVersion), 14, "七文书字面、公司提案文件字面、投诉档字面、地址证明与登录两段签名文字、网页取回执的签名文字、专用钥匙的登记与更换两段签名文字");
         assert_eq!(n(Role::TypedDataType), 10, "十类型串");
         assert_eq!(n(Role::TransportPrefix), 3, "运输三前缀:付款链接、回执与一批回执");
         assert_eq!(n(Role::TransactionKind), 23, "卷宗二十三个交易 kind");
         assert_eq!(n(Role::TerminalName), 6, "六终端名");
         assert_eq!(n(Role::ZikaronSeam), 11, "ZIKARON 接点十一条字面(借读,进 foreign 节):七条发现与索引,单档记录包的首行,更新读的发布页、发布者根与标准登记处");
         assert_eq!(n(Role::DeploySalt), 4, "四段部署盐原像(逻辑、名单簿、验证器、公告板)");
-        assert_eq!(n(Role::PlatformIdentifier), 26, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径、回跳参数与寄送一格十二条,订单链接的前缀一条,地址证明与登录链接的前缀两条与回跳参数五条,同意链接的前缀一条与回跳参数三条,开案链接的前缀一条");
+        assert_eq!(n(Role::PlatformIdentifier), 29, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径、回跳参数、寄送一格与以后的手续费一格十三条,订单链接的前缀一条,地址证明与登录链接的前缀两条与回跳参数五条,同意链接的前缀一条与回跳参数三条,开案链接的前缀一条,专用钥匙那一行的前缀一条与回跳参数一条");
         assert_eq!(n(Role::LocalData), 20, "本机数据钥 info、备份魔数与后缀、封存魔数(两版)、封存层的删除标与主人域、位置域与位置摘要钥 info、密钥库格式字面第 2 版、绑定钥 info、金库的绑定域与成员和名两枚 info、命令行凭据域、直发记录封钥 info、已结单记录的形、块时刻记录与标准发射者记录的形,家设置里本家链附属格的成员名");
         assert_eq!(n(Role::LocalDataKind), lit::LOCAL_DATA_KINDS.len(), "档种类名表逐条登记");
         assert_eq!(n(Role::NameKind), lit::NAME_KINDS.len(), "出名函数的种类标签表逐条登记");

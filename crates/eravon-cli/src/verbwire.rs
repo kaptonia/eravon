@@ -49,6 +49,8 @@ pub fn run(a: &Args) -> Answer {
     f.all_kinds = crate::schema::all_kinds(verb);
     f.lays_seat = crate::schema::lays_seat(verb);
     f.web = crate::deskops::web::by_hand(verb);
+    f.verb = verb.to_string();
+    f.signs = crate::schema::puts_its_key(seat, verb, f.pairs());
     unsaid_secrets(&f);
     judge(seat, verb, &f).unwrap_or_else(|m| misused(m, &argv));
     crate::home::run_signs(crate::schema::signs(seat, verb, f.pairs()));

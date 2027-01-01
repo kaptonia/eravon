@@ -1,7 +1,8 @@
-use crate::book::{self, Find, Me, Session};
+use crate::book::{self, Find, Me, Round};
 use crate::host::{said, Host, Keys, Known, Said, Set, Shelf, Store};
 use crate::letter::{Case, Draft, Line, Type};
 use crate::member::Members;
+use crate::wire::Wire;
 
 pub const STAGED: &str = "staged";
 pub const WAITING: &str = "waiting";
@@ -22,6 +23,7 @@ pub const WHY_JUDGE_CLOSED: &str = "judgeClosed";
 pub const WHY_JUDGE_NOT_SET_UP: &str = "judgeNotSetUp";
 pub const WHY_CONFLICT: &str = "conflict";
 pub const WHY_RELAY_DOWN: &str = "relayDown";
+pub const WHY_DIRECTORY_DOWN: &str = "directoryDown";
 pub const WHY_FILES_MEDIA: &str = "filesMedia";
 pub const WHY_TOO_LARGE: &str = "tooLarge";
 pub const WHY_FILES_TOO_LARGE: &str = "filesTooLarge";
@@ -277,7 +279,13 @@ fn unread(st: &dyn Store, me: &str, s: &mut Staged, e: Said) -> Result<(), Said>
     save(st, me, s)
 }
 
+#[cfg(feature = "net")]
 pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me: &str, s: &mut Staged, now: u64) -> Result<(), Said> {
+    crate::wire::now(tick_over(&crate::net::Desk(&crate::host::InTurn), st, keys, ob, at, me, s, now))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn tick_over<W: Wire>(w: &W, st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me: &str, s: &mut Staged, now: u64) -> Result<(), Said> {
     let phase = match ob.phase(me, s) {
         Known::Is(p) => p,
         Known::NotYet => return Ok(()),
@@ -344,19 +352,19 @@ pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me:
         return save(st, me, s);
     };
     let me_key = Me::of(keys, me)?;
-    let mut dir = Session::directory(&at.directory, now);
-    let found = dir.find(&judge);
+    let mut dir = Round::directory(w, &at.directory, now);
+    let found = dir.find(&judge).await;
     dir.close();
     let (key, inbox) = match found {
         Find::Open { key, inbox, .. } => (key, inbox),
         other => {
-            let w = match other {
+            let why = match other {
                 Find::Off { .. } => WHY_JUDGE_CLOSED,
                 Find::NotSetUp => WHY_JUDGE_NOT_SET_UP,
                 Find::Conflict => WHY_CONFLICT,
-                _ => WHY_RELAY_DOWN,
+                _ => WHY_DIRECTORY_DOWN,
             };
-            stop(s, w);
+            stop(s, why);
             return save(st, me, s);
         }
     };
@@ -364,20 +372,21 @@ pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me:
     let mut d = Draft::new(&case, &Line::Party(party), Type::Evidence);
     d.manifest = Some(s.manifest.clone());
     let mut fkeys = Vec::new();
+    crate::post::need_kept(w).await?;
     for (name, bytes) in &s.sealed {
-        match book::put_file(name, bytes, &at.files, &me_key.comm, now) {
+        match book::put_file_over(w, name, bytes, &at.files, &me_key.comm, now).await {
             Ok((b, k)) => {
                 d.blobs.push(b);
                 fkeys.push(k);
             }
             Err(r) => {
-                let w = match r.name {
+                let why = match r.name {
                     crate::refuse::FILES_MEDIA => WHY_FILES_MEDIA,
                     crate::refuse::TOO_LARGE => WHY_TOO_LARGE,
                     crate::refuse::FILES_TOO_LARGE => WHY_FILES_TOO_LARGE,
                     _ => WHY_FILES_DOWN,
                 };
-                stop_named(s, w, r.name);
+                stop_named(s, why, r.name);
                 return save(st, me, s);
             }
         }
@@ -385,8 +394,8 @@ pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me:
     d.to = vec![key, me_key.key];
     let letter = d.sign(&me_key.comm, now).map_err(said)?;
     let relays = if inbox.is_empty() { at.directory.clone() } else { book::targets(&at.directory, &inbox) };
-    let sent = book::deliver(&letter, &fkeys, &key, &relays, &me_key.comm, now).map_err(said)?;
-    let _ = book::deliver(&letter, &fkeys, &me_key.key, &book::targets(&at.directory, &at.inbox), &me_key.comm, now);
+    let sent = book::deliver_over(w, &letter, &fkeys, &key, &relays, &me_key.comm, now).await.map_err(said)?;
+    let _ = book::deliver_over(w, &letter, &fkeys, &me_key.key, &book::targets(&at.directory, &at.inbox), &me_key.comm, now).await;
     if sent.delivered() {
         if !s.judge.is_empty() && !s.judge.eq_ignore_ascii_case(&judge) {
             s.was_judge = std::mem::take(&mut s.judge);
@@ -402,11 +411,16 @@ pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me:
     save(st, me, s)
 }
 
+#[cfg(feature = "net")]
 pub fn tick_all(h: &dyn Host, ob: &dyn Outbox, me: &str, set: &Set) {
-    tick_of(h, ob, me, set, None)
+    crate::wire::now(tick_all_over(&crate::net::Desk(&crate::host::InTurn), h, ob, me, set))
 }
 
-pub(crate) fn tick_of(h: &dyn Host, ob: &dyn Outbox, me: &str, set: &Set, only: Option<&Case>) {
+pub async fn tick_all_over<W: Wire>(w: &W, h: &dyn Host, ob: &dyn Outbox, me: &str, set: &Set) {
+    tick_of(w, h, ob, me, set, None).await
+}
+
+pub(crate) async fn tick_of<W: Wire>(w: &W, h: &dyn Host, ob: &dyn Outbox, me: &str, set: &Set, only: Option<&Case>) {
     let Ok(staged) = list(h, me) else { return };
     let at = stations(set.inbox.clone(), set.files.clone());
     let now = h.now();
@@ -415,7 +429,7 @@ pub(crate) fn tick_of(h: &dyn Host, ob: &dyn Outbox, me: &str, set: &Set, only: 
         if crate::halt::on() {
             return;
         }
-        if let Err(e) = tick(h, h, ob, &at, me, &mut s, now) {
+        if let Err(e) = tick_over(w, h, h, ob, &at, me, &mut s, now).await {
             s.why_name = e.0;
             let _ = save(h, me, &s);
         }

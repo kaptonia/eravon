@@ -76,7 +76,7 @@ mod gate_on_chain_tests {
     }
 
     fn view(chain: u64, id: &str) -> g1::View {
-        let row = g1::Row { id: id.into(), name: "x".into(), description: String::new(), price: String::new(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 0, listed: true, pending: vec![g1::POST.to_string()], series: None, chain, group: "g".into(), every: false, created: 0, revoked: false, posted_before: false, revoking: false, editing: false, fees_new: false, company: false, fault: None };
+        let row = g1::Row { id: id.into(), name: "x".into(), description: String::new(), price: String::new(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 0, listed: true, pending: vec![g1::POST.to_string()], series: None, chain, group: "g".into(), every: false, created: 0, revoked: false, posted_before: false, past: false, older_until: 0, revoking: false, editing: false, fees_new: false, company: false, fault: None };
         g1::View { row, draft: eravon_goods::draft::Draft::default(), links: Vec::new(), rekeyed: 0, revoked: None, link_state: String::new(), pending: vec![g1::POST.to_string()], company: None, editing: false, fees_signed: Vec::new(), fees_new: Vec::new(), fault: None, sent: None }
     }
 
@@ -186,7 +186,8 @@ mod gate_on_chain_tests {
         let mut gd = sh.desk.sh.seller.goods.clone().expect("goods");
         let key = crate::house::orders::Key::of(&sh.desk.session, "0x00000000000000000000000000000000000000a1");
         let blocked = vec![(1, unread.clone()), (SECOND, unread.clone())];
-        gd.revoke("", "0x00000000000000000000000000000000000000a1", 0, &key, &|| true, "w", Ok(String::new()), "at", &blocked, None, None);
+        let done = std::sync::atomic::AtomicU64::new(0);
+        gd.revoke(&crate::house::seller::goods::Taking { data: "", addr: "0x00000000000000000000000000000000000000a1", now: 0, key: &key, live: &|| true, word: "w", at_word: "at", dir: Ok(String::new()), blocked: &blocked, done: &done }, &crate::house::seller::goods::Of::Shown, None);
         let said = gd.said.expect("said");
         assert!(said.name == "E_APP_WRITE" && said.detail.ends_with(&unread) && said.detail.starts_with(&crate::house::coin::chain_name(1, None)), "a piece on a chain held is named with its chain, not sent: {said:?}");
     }

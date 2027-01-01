@@ -145,6 +145,10 @@ impl<T: Till> Filler<T> {
             None => {
                 let first = self.till.quote(w, s, None);
                 match before {
+                    0 if first.gap().is_some() => {
+                        let least = self.till.quote(w, s, Some(&first.floor().mul_div_small(3, 2).unwrap_or(first.want)));
+                        if least.got.is_ok() && least.gap().is_none() { least } else { first }
+                    }
                     0 => first,
                     n => self.till.quote(w, s, Some(&first.want.mul_div_small(1 << n, 1).unwrap_or(first.want))),
                 }
@@ -431,6 +435,7 @@ mod tests {
     struct Fake {
         log: RefCell<Vec<String>>,
         usdc: u64,
+        by_want: bool,
         ends: RefCell<Vec<Result<bool, Said>>>,
     }
 
@@ -442,7 +447,7 @@ mod tests {
         fn quote(&self, _w: &Wire, s: &Short, want: Option<&U256>) -> Fuel {
             let n = need_of(s, want.copied().unwrap_or(u(100)));
             self.log.borrow_mut().push(format!("quote {}", n.path.to_dec()));
-            Fuel { chain: s.chain, on: true, typed: None, need: n.need, have: n.have, path: n.path, want: n.path, goods: n.goods, usdc: u(self.usdc), deposit: None, got: Ok(offer(5, n.path.0[0])) }
+            Fuel { chain: s.chain, on: true, typed: None, need: n.need, have: n.have, path: n.path, want: n.path, goods: n.goods, usdc: u(self.usdc), deposit: None, got: Ok(offer(if self.by_want { n.path.0[0] } else { 5 }, n.path.0[0])) }
         }
 
         fn begin(&self, _w: &Wire, _s: &Short, f: &Fuel) -> Result<String, Said> {
@@ -460,7 +465,7 @@ mod tests {
     }
 
     fn filler(usdc: u64, agreed: Option<Fuel>, ends: Vec<Result<bool, Said>>) -> Filler<Fake> {
-        Filler { till: Fake { log: Default::default(), usdc, ends: RefCell::new(ends) }, agreed, stage: Default::default(), done: Default::default() }
+        Filler { till: Fake { log: Default::default(), usdc, by_want: false, ends: RefCell::new(ends) }, agreed, stage: Default::default(), done: Default::default() }
     }
 
     fn short(need: u64, moves: u64) -> Short {
@@ -507,6 +512,19 @@ mod tests {
         assert_eq!(names(Err(refused.clone())), gl::E_GL_CHAIN, "victim: a buyer who asked to pay gas-free and is told they have no ETH");
         assert!(refused.detail().contains("Ethereum and Base only") && refused.detail().contains("1039329264904"), "{}", refused.detail());
         assert!(f.till.log.borrow().is_empty(), "nothing asked of the third party");
+    }
+
+    #[test]
+    fn usdc_that_does_not_reach_for_the_steps_ahead_still_pays_for_this_one() {
+        use eravon_cli::topup::Fill;
+        let w = wire();
+        let mut f = filler(70, None, vec![]);
+        f.till.by_want = true;
+        assert_eq!(names(f.fill(&w, &short(40, 0))), "ok", "victim: one whose agent holds five dollars, needs thirty cents and sends nothing");
+        assert_eq!(*f.till.log.borrow(), ["quote 100", "quote 60", "swap 60"]);
+        let mut f = filler(50, None, vec![]);
+        f.till.by_want = true;
+        assert_eq!(names(f.fill(&w, &short(40, 0))), eravon_wallet::swap::E_SWAP_OVER, "not enough for this step either");
     }
 
     #[test]

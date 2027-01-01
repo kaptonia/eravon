@@ -10,16 +10,21 @@ description = "Arrival watch and deployment: pasted receipts bound, budget addre
 eravon-galeed = { path = "../eravon-galeed" }
 eravon-terms = { path = "../eravon-terms" }
 eravon-link = { path = "../eravon-link" }
-eravon-standard = { path = "../eravon-standard" }
-eravon-chain = { path = "../eravon-chain" }
-eravon-scan = { path = "../eravon-scan" }
-eravon-store = { path = "../eravon-store" }
-eravon-os = { path = "../eravon-os" }
-eravon-vault = { path = "../eravon-vault" }
+eravon-standard = { path = "../eravon-standard", default-features = false }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-chain-page = { path = "../eravon-chain-page" }
+eravon-scan = { path = "../eravon-scan", default-features = false }
+eravon-store = { path = "../eravon-store", optional = true }
+eravon-os = { path = "../eravon-os", optional = true }
+eravon-vault = { path = "../eravon-vault", optional = true }
 eravon-literals = { path = "../eravon-literals" }
 eravon-roster = { path = "../eravon-roster" }
-eravon-cands = { path = "../eravon-cands" }
-eravon-goods = { path = "../eravon-goods" }
+eravon-cands = { path = "../eravon-cands", default-features = false }
+eravon-goods = { path = "../eravon-goods", default-features = false }
+
+[features]
+default = ["net"]
+net = ["dep:eravon-chain", "dep:eravon-store", "dep:eravon-os", "dep:eravon-vault", "eravon-goods/net", "eravon-standard/net", "eravon-scan/net", "eravon-cands/net"]
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }

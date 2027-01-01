@@ -678,6 +678,7 @@ pub(crate) fn record_value(r: &k1::audit::Record) -> Value {
     Value::Obj(m)
 }
 
+#[cfg(feature = "net")]
 pub(crate) fn record_read(v: &Value) -> Option<k1::audit::Record> {
     let int = |k: &str| match v.get(k) {
         Some(Value::Int(n)) => Some(*n),

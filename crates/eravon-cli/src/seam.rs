@@ -176,6 +176,7 @@ pub const SELLER_VERBS: &[&str] = &[
     "wallet-send",
     "wallet-former-move",
     "candidate-rename",
+    "settings-unlisted",
     "product-listed",
     "product-post",
     "product-revoke",

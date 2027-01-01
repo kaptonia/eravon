@@ -2,6 +2,7 @@ use eravon_galeed::Value;
 use eravon_terms::quote::Quote;
 use eravon_terms::u256::U256;
 
+#[cfg(feature = "net")]
 pub const EXAMPLE_WHOLE: u64 = 1200;
 
 #[derive(Clone, Debug)]
@@ -75,6 +76,7 @@ pub fn decode(spelling: &str) -> Result<Quote, String> {
     eravon_terms::quote::decode(&bytes).map_err(|e| format!("{e:?}"))
 }
 
+#[cfg(feature = "net")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cells {
     pub premium: String,
@@ -89,10 +91,12 @@ pub struct Cells {
     pub example_lawsuit: String,
 }
 
+#[cfg(feature = "net")]
 fn pct(bps: u64) -> String {
     format!("{}.{:02}%", bps / 100, bps % 100)
 }
 
+#[cfg(feature = "net")]
 fn human(chain: u64, v: &U256, token: &str, decimals: Option<u64>, w: &eravon_vault::tokens::Words) -> String {
     use eravon_vault::tokens;
     let rows = tokens::current();
@@ -100,15 +104,18 @@ fn human(chain: u64, v: &U256, token: &str, decimals: Option<u64>, w: &eravon_va
     tokens::amount(&v.to_dec(), d, &tokens::name(&rows, chain, token, w), tokens::Form::Full, w)
 }
 
+#[cfg(feature = "net")]
 fn decimals_in(decimals: &[(String, Option<u64>)], token: &str) -> Option<u64> {
     decimals.iter().find(|(t, _)| t.eq_ignore_ascii_case(token)).and_then(|(_, d)| *d)
 }
 
+#[cfg(feature = "net")]
 fn say(lang: eravon_vault::lang::Lang, k: eravon_vault::lang::Key) -> &'static str {
     let (zh, en) = eravon_vault::lang::both(k);
     if lang == eravon_vault::lang::Lang::Zh { zh } else { en }
 }
 
+#[cfg(feature = "net")]
 pub fn lasts(lang: eravon_vault::lang::Lang, secs: u64) -> String {
     use eravon_vault::lang::Key as K;
     let (d, h, m) = (secs / 86_400, secs % 86_400 / 3_600, secs % 3_600 / 60);
@@ -116,6 +123,7 @@ pub fn lasts(lang: eravon_vault::lang::Lang, secs: u64) -> String {
     if out.is_empty() { format!("0 {}", say(lang, K::CliLastsMinutes)) } else { out.join(" ") }
 }
 
+#[cfg(feature = "net")]
 pub fn cells(chain: u64, q: &Quote, token: &str, all: &[(String, Option<u64>)], lang: eravon_vault::lang::Lang) -> Cells {
     use eravon_vault::lang::Key as K;
     let w = eravon_vault::lang::units(lang);
@@ -161,6 +169,7 @@ pub fn cells(chain: u64, q: &Quote, token: &str, all: &[(String, Option<u64>)], 
     }
 }
 
+#[cfg(feature = "net")]
 fn example_quote(q: &Quote) -> Quote {
     q.clone()
 }

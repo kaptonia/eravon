@@ -10,18 +10,24 @@ description = "Scanner: Opened scans by key with proxyCodeHash checks per emitte
 eravon-galeed = { path = "../eravon-galeed" }
 eravon-galeed-scan = { path = "../eravon-galeed-scan" }
 eravon-terms = { path = "../eravon-terms" }
-eravon-standard = { path = "../eravon-standard" }
-eravon-chain = { path = "../eravon-chain" }
+eravon-standard = { path = "../eravon-standard", default-features = false }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-chain-page = { path = "../eravon-chain-page" }
 eravon-literals = { path = "../eravon-literals" }
 eravon-link = { path = "../eravon-link" }
-eravon-os = { path = "../eravon-os" }
-eravon-send = { path = "../eravon-send" }
-eravon-seal = { path = "../eravon-seal" }
-eravon-store = { path = "../eravon-store" }
+eravon-os = { path = "../eravon-os", optional = true }
+eravon-send = { path = "../eravon-send", optional = true }
+eravon-seal = { path = "../eravon-seal", optional = true }
+eravon-store = { path = "../eravon-store", optional = true }
 
 [dev-dependencies]
 galeed = { path = "../../vendor/galeed-crates/crates/galeed" }
 
+[features]
+default = ["net"]
+net = ["dep:eravon-chain", "dep:eravon-os", "dep:eravon-send", "dep:eravon-seal", "dep:eravon-store", "eravon-standard/net"]
+
 [[bin]]
 name = "erx"
 path = "src/bin/erx.rs"
+required-features = ["net"]

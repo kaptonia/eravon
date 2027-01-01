@@ -69,8 +69,8 @@ fn the_count_online_takes_only_chains_read_and_up() {
     assert_eq!(cp::order(vec![(7, 2u8), (5, 0), (6, 1), (8, 2)], |c| c.1), vec![(5, 0), (6, 1), (7, 2), (8, 2)], "ranked, and kept in their order within a rank");
 }
 
-fn r39_author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
-    let at = std::env::temp_dir().join(format!("eravon-r39-{}-{tag}", std::process::id()));
+fn author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
+    let at = std::env::temp_dir().join(format!("eravon-author-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&at);
     std::fs::create_dir_all(&at).expect("a scratch folder");
     super::vault_open();
@@ -87,7 +87,7 @@ fn each_chain_shows_its_own_gas_and_the_writing_chain_the_reading_the_sync_shows
         return;
     }
     use eravon_seal::ground::{Chain, Standing};
-    let (mut s, _) = r39_author("gas");
+    let (mut s, _) = author("gas");
     s.settings.put_chain(Chain::new(10, Standing::Watch, [0x11; 20], 0));
     s.settings.put_chain(Chain::new(777_777, Standing::Watch, [0x22; 20], 0));
     s.settings.put_chain(Chain::new(8453, Standing::Watch, [0x33; 20], 0));
@@ -120,9 +120,9 @@ fn a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_a
     }
     use eravon_seal::ground::{Chain, Standing};
     eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
-    let (mut s, _) = r39_author("rest-gas");
+    let (mut s, _) = author("rest-gas");
     s.settings.put_chain(Chain::new(777_777, Standing::Watch, [0x22; 20], 0));
-    let added = app::action::apply(&mut s, app::action::Action::AddRest { chain: "777777".into(), base: "https://127.0.0.1:1/v2/api".into(), key: app::secret::Secret::of("r39-rest-gas") });
+    let added = app::action::apply(&mut s, app::action::Action::AddRest { chain: "777777".into(), base: "https://127.0.0.1:1/v2/api".into(), key: app::secret::Secret::of("rest-gas-key") });
     assert!(matches!(added, app::action::Applied::RestAdded { .. }), "{added:?}");
     let no_nodes = app::lang::t(app::lang::Key::FaultWhatNoEndpoint).to_string();
     for on in [true, false] {
@@ -166,7 +166,7 @@ fn a_test_home_draws_both_its_chains_and_offers_no_removal_on_either() {
     if super::alone_in(module_path!(), "a_test_home_draws_both_its_chains_and_offers_no_removal_on_either") {
         return;
     }
-    let (mut s, _) = r39_author("test-home");
+    let (mut s, _) = author("test-home");
     eravon_vault::chains::lay_factory(&mut s.settings, true);
     let ctx = eravon_ui::egui::Context::default();
     let _ = eravon_ui::skin::dress(&ctx);

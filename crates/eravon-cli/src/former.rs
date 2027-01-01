@@ -7,13 +7,10 @@ use crate::fault::{Fault, R};
 use crate::send::Opts;
 use crate::shared::Wire;
 
-pub const AMOUNT: &str = "E_P7_AMOUNT";
+pub use eravon_buyer::former::{p7, AMOUNT};
+
 pub const FEE: &str = "E_P7_FORMER_FEE";
 pub const STALE: &str = "E_P7_STALE";
-
-pub fn p7(token: &str, why: impl Into<String>) -> Fault {
-    Fault::Down { layer: "P7", token: token.to_string(), why: why.into() }
-}
 
 fn p7_of(f: &Fault) -> Option<&str> {
     match f {

@@ -1,19 +1,13 @@
+pub use crate::wire::{Stop, MESSAGE_LIMIT, PING_EVERY, PONG_WITHIN};
 use crate::{b64, sha1};
 use std::time::{Duration, Instant};
 
 pub const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-pub const MESSAGE_LIMIT: usize = 1 << 20;
 pub const HEAD_LIMIT: usize = 16 * 1024;
 
 pub trait Pipe {
     fn put(&mut self, b: &[u8], within: Duration) -> Result<(), String>;
     fn take(&mut self, buf: &mut [u8], wait: Duration) -> Result<Option<usize>, Stop>;
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Stop {
-    Closed,
-    Broke(String),
 }
 
 impl Pipe for eravon_net::Line {
@@ -212,8 +206,6 @@ pub struct Client<P: Pipe> {
 }
 
 pub const WRITE_WITHIN: Duration = Duration::from_secs(10);
-pub const PING_EVERY: Duration = Duration::from_secs(45);
-pub const PONG_WITHIN: Duration = Duration::from_secs(20);
 
 fn head_value<'a>(head: &'a str, name: &str) -> Vec<&'a str> {
     head.lines().skip(1).filter_map(|l| l.split_once(':')).filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()).collect()
@@ -225,7 +217,7 @@ fn has_token(head: &str, name: &str, token: &str) -> bool {
 
 pub fn handshake<P: Pipe>(mut pipe: P, host: &str, path: &str, wait: Duration) -> Result<Client<P>, String> {
     let mut nonce = [0u8; 16];
-    crate::refuse::random(&mut nonce).map_err(|r| r.said())?;
+    eravon_os::fill_random(&mut nonce).map_err(|e| format!("{}: {e}", crate::refuse::ENTROPY))?;
     let key = b64::std_encode(&nonce);
     let req = format!(
         "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n",
@@ -276,7 +268,7 @@ pub fn handshake<P: Pipe>(mut pipe: P, host: &str, path: &str, wait: Duration) -
 impl<P: Pipe> Client<P> {
     fn mask() -> [u8; 4] {
         let mut k = [0u8; 4];
-        let _ = crate::refuse::random(&mut k);
+        let _ = eravon_os::fill_random(&mut k);
         k
     }
 

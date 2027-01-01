@@ -1,13 +1,19 @@
 use eravon_cli::fault::{Fault as Cf, R as CR};
-use eravon_cli::send::{Leg, Opts, Via};
-use eravon_cli::shared::{Flags, Wire};
+use eravon_cli::send::Opts;
+#[cfg(feature = "net")]
+use eravon_cli::send::{Leg, Via};
+#[cfg(feature = "net")]
+use eravon_cli::shared::Flags;
+use eravon_cli::shared::Wire;
 use eravon_literals::constants::{self as k7, Protocol};
 use eravon_literals::json::Out;
 use eravon_standard as a1;
 use eravon_terms::u256::U256;
 
 use crate::fault::{Fault, R};
+#[cfg(feature = "net")]
 use crate::send::{Done, Sent};
+#[cfg(feature = "net")]
 use crate::tx::{self, Keep, Kind, Tag};
 
 pub const E_SWAP_NO_CONTRACT: &str = "E_SWAP_NO_CONTRACT";
@@ -424,12 +430,14 @@ fn swap_call(w: &Wire, me: &str, q: &Quote, least: &U256, deadline: u64, permit:
     Ok((a1::call::uni_multicall(router, deadline, steps)?, value))
 }
 
+#[cfg(feature = "net")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
     pub min_out: Option<U256>,
     pub legs: Option<usize>,
 }
 
+#[cfg(feature = "net")]
 pub struct SwapAsk<'a> {
     pub flags: &'a Flags,
     pub pay: Option<String>,
@@ -441,6 +449,7 @@ pub struct SwapAsk<'a> {
     pub held: U256,
 }
 
+#[cfg(feature = "net")]
 fn amount_in(k: &Keep<'_>, w: &Wire, a: &SwapAsk<'_>) -> CR<U256> {
     let d = || match a.pay.as_deref() {
         None => Some(k7::NATIVE_DECIMALS),
@@ -452,6 +461,7 @@ fn amount_in(k: &Keep<'_>, w: &Wire, a: &SwapAsk<'_>) -> CR<U256> {
     Ok(v)
 }
 
+#[cfg(feature = "net")]
 fn within(w: &Wire, me: &str, a: &SwapAsk<'_>, amount: &U256, call: &a1::call::Call, value: &str) -> CR<()> {
     let avail = match a.pay.as_deref() {
         Some(t) => {
@@ -470,14 +480,17 @@ fn within(w: &Wire, me: &str, a: &SwapAsk<'_>, amount: &U256, call: &a1::call::C
     Ok(())
 }
 
+#[cfg(feature = "net")]
 fn flow_on<'a>(flows: &'a [eravon_store::settings::Flow], chain: u64) -> Option<&'a eravon_store::settings::Flow> {
     flows.iter().find(|f| matches!(k7::FlowKind::of(&f.kind), Some(k7::FlowKind::Swap | k7::FlowKind::Gasless)) && f.from == chain && !f.handed && f.kept(crate::gasless::KEEP_ENDED).is_none())
 }
 
+#[cfg(feature = "net")]
 pub fn resumable(f: &eravon_store::settings::Flow, pay: Option<&str>) -> bool {
     f.coin.eq_ignore_ascii_case(&coin_key(pay)) && !f.steps.iter().any(|s| s.state == crate::flows::SENT || (s.state == crate::flows::SIGNING && !s.tx.is_empty()))
 }
 
+#[cfg(feature = "net")]
 fn post(k: &Keep<'_>, w: &Wire, me: &str, key: &dyn Fn() -> CR<[u8; 32]>, o: &Opts, call: &a1::call::Call, value: &str, tag: &Tag, note: &dyn Fn(&str) -> CR<()>) -> CR<eravon_cli::send::Delivered> {
     eravon_store::mirror::need_writable(k.data)?;
     let d = eravon_cli::send::direct_noted(key, &tx::named(k, o, call, tag), w, eravon_cli::send::Sender { data: k.data, who: me }, call, value, note)?;
@@ -485,6 +498,7 @@ fn post(k: &Keep<'_>, w: &Wire, me: &str, key: &dyn Fn() -> CR<[u8; 32]>, o: &Op
     Ok(d)
 }
 
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
 pub fn swap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: &str, a: &SwapAsk<'_>, now: u64, still: &dyn Fn() -> bool) -> CR<(Done, Quote)> {
     mark();
@@ -656,12 +670,14 @@ pub fn swap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
     Ok((Done { rows, sent: Some(Sent { tx: last, amount: amount.to_dec() }), unkept: None }, q))
 }
 
+#[cfg(feature = "net")]
 fn half(k: &Keep<'_>, w: &Wire, me: &str, now: u64, id: &str, e: Cf) -> Cf {
     let wire = w.clone();
     let one = move |c: u64| if c == wire.chain_id { Ok(wire.clone()) } else { Err(format!("链 {c} 不在这一笔里")) };
     crate::flows::half_of(k.data, me, &one, &crate::flows::ask_circle, now, id, e)
 }
 
+#[cfg(feature = "net")]
 fn txs_said(txs: &[Out]) -> Vec<(String, &'static str)> {
     txs.iter()
         .filter_map(|t| match t {
@@ -674,6 +690,7 @@ fn txs_said(txs: &[Out]) -> Vec<(String, &'static str)> {
         .collect()
 }
 
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
 pub fn wrap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: &str, f: &Flags, unwrap: bool, held: crate::send::HeldOn<'_>, still: &dyn Fn() -> bool) -> CR<Done> {
     mark();
@@ -738,12 +755,14 @@ pub fn wrap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
     Ok(Done { rows, sent: Some(Sent { tx: d.tx_hash.clone(), amount: amount.to_dec() }), unkept })
 }
 
+#[cfg(feature = "net")]
 pub struct Take<'a> {
     pub token: &'a str,
     pub spender: Option<&'a str>,
     pub signer: Option<&'a str>,
 }
 
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
 pub fn revoke_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: &str, f: &Flags, take: &Take<'_>, still: &dyn Fn() -> bool) -> CR<Done> {
     mark();
@@ -812,6 +831,7 @@ pub fn revoke_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me
     Ok(Done { rows, sent: Some(Sent { tx: d.tx_hash.clone(), amount: "0".into() }), unkept })
 }
 
+#[cfg(feature = "net")]
 pub fn all_of(w: &Wire, me: &str, pay: Option<&str>, get: Option<&str>, held: &U256) -> CR<U256> {
     mark();
     if let Some(t) = pay {
@@ -846,6 +866,7 @@ pub fn read_quote(w: &Wire, me: &str, pay: Option<&str>, get: Option<&str>, amou
     quote(w, me, pay, get, amount).map_err(lift)
 }
 
+#[cfg(feature = "net")]
 #[cfg(test)]
 mod tests {
     use super::*;

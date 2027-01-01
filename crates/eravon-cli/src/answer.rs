@@ -1,5 +1,6 @@
 use eravon_literals::json::Out;
 
+pub use eravon_buyer::answer::hex;
 use crate::fault::Fault;
 
 pub const EXIT_OK: u8 = 0;
@@ -57,11 +58,3 @@ pub fn strs<S: AsRef<str>>(xs: impl IntoIterator<Item = S>) -> Out {
     Out::A(xs.into_iter().map(|x| Out::S(x.as_ref().to_string())).collect())
 }
 
-pub fn hex(b: &[u8]) -> String {
-    let mut s = String::with_capacity(2 + b.len() * 2);
-    s.push_str("0x");
-    for x in b {
-        s.push_str(&format!("{x:02x}"));
-    }
-    s
-}

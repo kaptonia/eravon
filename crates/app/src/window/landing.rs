@@ -3,7 +3,7 @@ use crate::landing::{self, Back};
 
 impl Win {
     pub(super) fn land(&mut self, ctx: &egui::Context, now: f64) {
-        let landed = self.shell.drain_at(now);
+        let landed = turn::landed(&mut self.shell, now);
         self.paths_landed(ctx, &landed);
         self.sync_landed(&landed, now);
         let claimed: Vec<_> = landed.into_iter().filter(|o| !landing::goes_back(o.kind, Back::Said)).filter(|o| self.ux.claim(o.kind).is_some()).collect();

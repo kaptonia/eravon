@@ -14,9 +14,10 @@ fn a_passcode_part_filled_moves_on_by_itself() {
 
 #[test]
 fn an_identity_is_named_in_one_place_everywhere() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window");
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let dir = src.join("window");
     let mut got: Vec<(String, usize)> = Vec::new();
-    for e in std::fs::read_dir(&dir).expect("window").flatten() {
+    for e in std::fs::read_dir(&dir).expect("window").chain(std::fs::read_dir(src.join("shown")).expect("shown")).flatten() {
         let p = e.path();
         if p.is_dir() {
             continue;
@@ -28,9 +29,11 @@ fn an_identity_is_named_in_one_place_everywhere() {
         }
     }
     got.sort();
-    assert_eq!(got, vec![("chrome.rs".to_string(), 1), ("identity.rs".to_string(), 1)], "where \"unnamed\" is written");
+    assert_eq!(got, vec![("home.rs".to_string(), 1), ("words.rs".to_string(), 1)], "where \"unnamed\" is written");
     let chrome = super::code_only(&std::fs::read_to_string(dir.join("chrome.rs")).expect("chrome"));
-    assert_eq!(chrome.matches("super::identity::id_name(").count(), 2, "the chip and its menu");
+    assert_eq!(chrome.matches("super::identity::id_name(").count(), 1, "the chip's menu");
+    let home = super::code_only(&std::fs::read_to_string(src.join("shown/home.rs")).expect("home"));
+    assert_eq!(home.matches(".map(id_name)").count() + home.matches("id_name(").count(), 1, "the chip");
 }
 
 #[test]

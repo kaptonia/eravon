@@ -283,20 +283,7 @@ pub fn shares(amount: &k2::u256::U256, buyer_bps: u64) -> Option<[k2::u256::U256
     (!short).then_some([buyer, seller])
 }
 
-pub fn opened(w: &Wire<'_>, instance: &str) -> Result<(String, String, String, u64), Why> {
-    let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, eravon_chain::read::Deployed::Look, 0, eravon_chain::seam::Upto::Latest))
-        .map_err(|e| why(e.name(), e.detail()))?;
-    let t0 = a1::sol::OPENED.topic0();
-    for row in &rows {
-        let l = eravon_scan::log::Log::read(row).map_err(|e| why(&e.name(), e.detail()))?;
-        if l.topics.first() == Some(&t0) && l.topics.len() == 4 && a1::chain::placed(w.table.on, w.logic, instance, &l.topics[1]) {
-            let a = |i: usize| l.topic_address(i).map_err(|e| why(&e.name(), e.detail()));
-            let case = l.topic_hex(1).map_err(|e| why(&e.name(), e.detail()))?;
-            return Ok((case, a(2)?, a(3)?, l.block));
-        }
-    }
-    Err(why("E_DISPUTE_NOT_OPEN", format!("订单尚未开启({instance})")))
-}
+pub use crate::view::opened;
 
 pub fn send_settle(
     data: &str,

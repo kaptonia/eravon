@@ -1,7 +1,10 @@
+#[cfg(feature = "net")]
 use eravon_literals::json::Out;
 
+#[cfg(feature = "net")]
 use crate::resolve::Resolved;
 
+#[cfg(feature = "net")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made {
     pub listing: Vec<u8>,
@@ -11,18 +14,21 @@ pub struct Made {
 
 pub type Why = (String, String);
 
+#[cfg(feature = "net")]
 pub const E_GOODS_LINK_UNPOSTED: &str = "E_GOODS_LINK_UNPOSTED";
 
 fn hex(b: &[u8]) -> String {
     eravon_galeed::hash::hex_encode(b)
 }
 
+#[cfg(feature = "net")]
 pub fn make(terms_bytes: &[u8], sigs: &[String], resolved: &Resolved) -> Result<Made, Why> {
     let listing = listing(terms_bytes, sigs, &resolved.guilds)?;
     let t = eravon_terms::doc::terms(terms_bytes).map_err(|f| (f.token.name().to_string(), "无法读取条款".to_string()))?;
     Ok(Made { listing, expiry: t.expiry, terms_hash: t.terms_hash })
 }
 
+#[cfg(feature = "net")]
 pub fn post_call(terms_hash: &[u8; 32], listing: &[u8]) -> Result<eravon_standard::call::Call, Why> {
     eravon_standard::call::post(eravon_literals::constants::BOARD, terms_hash, listing).map_err(|f| (f.name(), f.detail()))
 }
@@ -47,6 +53,7 @@ pub fn link_of(chain_id: u64, tx: &str, document: &[u8]) -> Result<String, Why> 
     Ok(eravon_link::transport::encode_link(&bytes))
 }
 
+#[cfg(feature = "net")]
 pub fn listing(terms_bytes: &[u8], sigs: &[String], guilds_now: &[crate::resolve::GuildEl]) -> Result<Vec<u8>, Why> {
     let t = eravon_terms::doc::terms(terms_bytes).map_err(|f| (f.token.name().to_string(), "无法读取条款".to_string()))?;
     let order = Out::O(vec![
@@ -122,6 +129,7 @@ pub fn listing(terms_bytes: &[u8], sigs: &[String], guilds_now: &[crate::resolve
     eravon_link::build::listing(&parts).map_err(|f| (f.token.name().to_string(), "清单格式无效".to_string()))
 }
 
+#[cfg(feature = "net")]
 fn block_list<'a>(block: &'a eravon_galeed::Value, k: &str) -> &'a [eravon_galeed::Value] {
     match block.get(k) {
         Some(eravon_galeed::Value::Arr(a)) => a.as_slice(),
@@ -129,17 +137,22 @@ fn block_list<'a>(block: &'a eravon_galeed::Value, k: &str) -> &'a [eravon_galee
     }
 }
 
+#[cfg(feature = "net")]
 fn member(el: &eravon_galeed::Value, k: &str) -> String {
     el.get(k).and_then(eravon_galeed::Value::as_str).unwrap_or_default().to_string()
 }
 
+#[cfg(feature = "net")]
 pub fn qr_fits(link: &str) -> bool {
     link.len() <= eravon_literals::constants::QR_BYTE_BUDGET
 }
 
+#[cfg(feature = "net")]
 pub const E_GOODS_QR_OVER: &str = "E_GOODS_QR_OVER";
+#[cfg(feature = "net")]
 pub const E_GOODS_QR_SELFCHECK: &str = "E_GOODS_QR_SELFCHECK";
 
+#[cfg(feature = "net")]
 pub fn qr_made(link: &str) -> Result<(usize, Vec<bool>), Why> {
     let over = || (E_GOODS_QR_OVER.to_string(), format!("链接过长({} 字节),超过二维码容量 {} 字节", link.len(), eravon_literals::constants::QR_BYTE_BUDGET));
     if !qr_fits(link) {
@@ -152,10 +165,12 @@ pub fn qr_made(link: &str) -> Result<(usize, Vec<bool>), Why> {
     }
 }
 
+#[cfg(feature = "net")]
 pub fn qr_modules(link: &str) -> Option<(usize, Vec<bool>)> {
     qr_made(link).ok()
 }
 
+#[cfg(feature = "net")]
 pub fn qr_pixels(link: &str) -> Result<(usize, Vec<u8>), Why> {
     let (w, cells) = qr_made(link)?;
     const SCALE: usize = 4;
@@ -176,6 +191,7 @@ pub fn qr_pixels(link: &str) -> Result<(usize, Vec<u8>), Why> {
     Ok((side, px))
 }
 
+#[cfg(feature = "net")]
 pub fn qr_png(link: &str, path: &str) -> Result<usize, Why> {
     let (side, px) = qr_pixels(link)?;
     let file = std::fs::File::create(path).map_err(|e| ("E_GOODS_IO".to_string(), format!("写不进 {path}:{e}")))?;

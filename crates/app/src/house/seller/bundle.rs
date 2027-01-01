@@ -322,7 +322,7 @@ impl Goods {
             return;
         }
         self.bundle_refused = None;
-        self.reload(data, addr);
+        self.reload(data, addr, now);
     }
 
     fn bundle_build(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, plan: db::Plan, path: &str) -> Result<(), (String, Vec<String>)> {
@@ -543,7 +543,7 @@ impl Goods {
             r.stop = stop.or(before.filter(|b| shut.contains(&b.chain)));
             r.held = went.iter().filter(|w| !w.held.is_empty()).map(|w| w.leg.id.clone()).collect();
         }
-        self.reload(data, addr);
+        self.reload(data, addr, now);
     }
 
     pub fn bundle_publish(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, key: &crate::house::orders::Key) {

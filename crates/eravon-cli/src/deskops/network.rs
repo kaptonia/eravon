@@ -18,6 +18,17 @@ pub fn set_past_cases(data: &str, writer: &str, now: u64, on: bool) -> Result<()
     eravon_vault::store::write_global(s.data(), &g).map_err(No::store)
 }
 
+pub fn set_unlisted(data: &str, writer: &str, now: u64, on: bool) -> Result<(), No> {
+    let s = eravon_vault::store::open_write(data, writer, now).map_err(No::store)?;
+    let mut g = eravon_vault::store::global_to_change(s.data()).map_err(No::store)?;
+    g.show_unlisted = on;
+    eravon_vault::store::write_global(s.data(), &g).map_err(No::store)
+}
+
+pub fn shows_unlisted(data: &str) -> bool {
+    eravon_vault::store::read_global(data).is_ok_and(|g| g.show_unlisted)
+}
+
 pub fn set_zikaron(data: &str, writer: &str, now: u64, me: &str, dir: &str) -> Result<(), No> {
     let dir = dir.trim().to_string();
     write_identity(data, writer, now, me, |t| t.zikaron_dir = dir)

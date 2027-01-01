@@ -1,13 +1,13 @@
 use super::*;
 
+pub(super) use crate::shown::words::{appearance_label, cli_anchor_label, id_kind_key, id_seat_key, id_seat_row_key, size_say, zone_label};
+
 impl Win {
     pub(super) fn landing_ok(given: &str) -> bool {
         crate::home::landing(given).is_ok()
     }
 
 }
-
-pub(super) use crate::house::notice::applied::{appearance_label, cli_anchor_label, id_seat_key};
 
 pub(super) fn joined(words: &[crate::secret::Secret]) -> crate::secret::Secret {
     let mut out = crate::secret::Secret::new();
@@ -18,20 +18,6 @@ pub(super) fn joined(words: &[crate::secret::Secret]) -> crate::secret::Secret {
         out.push_str(w.expose().trim());
     }
     out
-}
-
-pub(super) fn id_seat_row_key(r: crate::roles::Role) -> Key {
-    match r {
-        crate::roles::Role::Author => Key::IdSeatRowAuthor,
-        crate::roles::Role::Grantee => Key::IdSeatRowGrantee,
-    }
-}
-
-pub(super) fn id_kind_key(k: crate::identity::Kind) -> Key {
-    match k {
-        crate::identity::Kind::Words => Key::IdKindWords,
-        crate::identity::Kind::Existing => Key::IdKindExisting,
-    }
 }
 
 pub const ARGS_LINE: &str = "E_ARGS the window takes no arguments";
@@ -71,6 +57,7 @@ pub(super) fn fresh_win(shell: Shell, typed: Typed, ux: Ux) -> Win {
         typed,
         reaped: None,
         faults_told: 0,
+        beat: Default::default(),
         ux,
         asker: crate::platform::ask_path,
         hx: house::Hx::default(),
@@ -339,13 +326,3 @@ pub struct RailWalk {
     pub from_elsewhere: Option<String>,
     pub forward: Option<String>,
 }
-
-pub(super) use crate::house::shown::figure::size_say;
-
-pub(super) fn zone_label(z: crate::when::Zone) -> &'static str {
-    match z {
-        crate::when::Zone::Utc => t(Key::ZoneUtc),
-        crate::when::Zone::System => t(Key::ZoneSystem),
-    }
-}
-

@@ -44,10 +44,49 @@ fn address_of_key(vk: &VerifyingKey) -> [u8; 20] {
 
 pub fn recover_address(digest: &[u8; 32], r: &[u8; 32], s: &[u8; 32], recid: u8) -> Option<[u8; 20]> {
     crate::marks::mark(crate::marks::Feature::K1);
+    let mut asked = [0u8; 97];
+    asked[..32].copy_from_slice(digest);
+    asked[32..64].copy_from_slice(r);
+    asked[64..96].copy_from_slice(s);
+    asked[96] = recid;
+    if let Some(a) = RECOVERED.lock().unwrap_or_else(|e| e.into_inner()).get(&asked) {
+        return Some(a);
+    }
     let sig = Signature::from_scalars(*r, *s).ok()?;
     let rid = RecoveryId::from_byte(recid)?;
     let vk = VerifyingKey::recover_from_prehash(digest, &sig, rid).ok()?;
-    Some(address_of_key(&vk))
+    let a = address_of_key(&vk);
+    RECOVERED.lock().unwrap_or_else(|e| e.into_inner()).put(asked, a);
+    Some(a)
+}
+
+type Asked = [u8; 97];
+
+struct Recovered {
+    now: std::collections::BTreeMap<Asked, [u8; 20]>,
+    before: std::collections::BTreeMap<Asked, [u8; 20]>,
+}
+
+static RECOVERED: std::sync::Mutex<Recovered> = std::sync::Mutex::new(Recovered { now: std::collections::BTreeMap::new(), before: std::collections::BTreeMap::new() });
+
+const RECOVERED_HELD: usize = 32_768;
+
+impl Recovered {
+    fn get(&mut self, asked: &Asked) -> Option<[u8; 20]> {
+        if let Some(a) = self.now.get(asked) {
+            return Some(*a);
+        }
+        let a = self.before.get(asked).copied()?;
+        self.put(*asked, a);
+        Some(a)
+    }
+
+    fn put(&mut self, asked: Asked, a: [u8; 20]) {
+        if self.now.len() >= RECOVERED_HELD {
+            self.before = std::mem::take(&mut self.now);
+        }
+        self.now.insert(asked, a);
+    }
 }
 
 pub fn sign_digest(privkey: &[u8; 32], digest: &[u8; 32]) -> Option<([u8; 32], [u8; 32], u8)> {
@@ -125,6 +164,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_is_held_of_the_recoveries_is_bounded_and_the_last_used_stays() {
+        let mut held = Recovered { now: Default::default(), before: Default::default() };
+        let asked = |n: usize| -> Asked {
+            let mut a = [0u8; 97];
+            a[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            a
+        };
+        held.put(asked(0), [7; 20]);
+        for n in 1..=3 * RECOVERED_HELD {
+            held.put(asked(n), [1; 20]);
+            assert_eq!(held.get(&asked(0)), Some([7; 20]), "asked all along, it stays");
+            assert!(held.now.len() + held.before.len() <= 2 * RECOVERED_HELD);
+        }
+        assert_eq!(held.get(&asked(1)), None, "not asked since, it went");
+    }
+
+    #[test]
     fn sign_then_recover_round_trip() {
         let mut kb = [0u8; 32];
         kb[31] = 1;
@@ -134,6 +190,10 @@ mod tests {
         assert!(sig.v == 27 || sig.v == 28);
         assert!(is_low_s(&sig.s));
         assert_eq!(k.sign(&d), sig, "RFC 6979:同钥同摘要同签名");
+        let of = |d: &[u8; 32], v: u8| recover_address(d, &sig.r, &sig.s, v - 27);
+        assert_eq!((of(&d, sig.v), of(&d, sig.v)), (Some(k.address()), Some(k.address())), "asked again, the same answer");
+        assert_ne!(of(&sha256(b"another"), sig.v), Some(k.address()), "another digest is another question");
+        assert_ne!(of(&d, 55 - sig.v), Some(k.address()), "another parity is another question");
         assert_eq!(recover_address(&d, &sig.r, &sig.s, sig.v - 27), Some(k.address()));
         assert_ne!(recover_address(&d, &sig.r, &sig.s, 1 - (sig.v - 27)), Some(k.address()));
     }
@@ -213,8 +273,14 @@ impl MnemonicError {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
     galeed_os::random(n)
+}
+
+#[cfg(all(target_arch = "wasm32", not(feature = "browser-random")))]
+pub fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
+    Err(std::io::Error::other(format!("no random source for {n} bytes")))
 }
 
 pub const ENTROPY_LEN: usize = 16;
@@ -1296,4 +1362,11 @@ mod vault_tests {
         scrub(&mut secret[..]);
         assert_eq!(secret, [0u8; 32], "用过即清");
     }
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "browser-random"))]
+pub fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
+    let mut b = vec![0u8; n];
+    getrandom::fill(&mut b).map_err(|e| std::io::Error::other(format!("no random source for {n} bytes: {e}")))?;
+    Ok(b)
 }

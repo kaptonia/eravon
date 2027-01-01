@@ -8,14 +8,21 @@ description = "Standard adapter: the only adapter programmed against the Eravon 
 
 [dependencies]
 eravon-terms = { path = "../eravon-terms" }
-eravon-chain = { path = "../eravon-chain" }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-chain-page = { path = "../eravon-chain-page" }
+eravon-standard-abi = { path = "../eravon-standard-abi" }
 eravon-literals = { path = "../eravon-literals" }
-eravon-store = { path = "../eravon-store" }
-eravon-vault = { path = "../eravon-vault" }
+eravon-store = { path = "../eravon-store", optional = true }
+eravon-vault = { path = "../eravon-vault", optional = true }
+
+[features]
+default = ["net"]
+net = ["dep:eravon-chain", "dep:eravon-store", "dep:eravon-vault"]
 
 [[bin]]
 name = "era"
 path = "src/bin/era.rs"
+required-features = ["net"]
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }

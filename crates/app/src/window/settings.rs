@@ -1,4 +1,5 @@
 use super::*;
+use crate::shown::settings::Point;
 
 impl Win {
     pub(super) fn settings_home(&mut self, ui: &mut egui::Ui, now: f64) {
@@ -39,9 +40,8 @@ impl Win {
         let zone_now = zones.iter().position(|z| *z == crate::when::zone()).unwrap_or(0);
         let lang_cells: Vec<seg::Cell> = langs.iter().map(|l| seg::Cell::from(l.label())).collect();
         let zone_cells: Vec<seg::Cell> = zones.iter().map(|z| seg::Cell::from(zone_label(*z))).collect();
-        let example = fill1(Key::ZoneExample, &crate::when::when(wall_secs()));
         let (mut pick_lang, mut pick_zone) = (None, None);
-        let zone_say = if crate::when::zone() == crate::when::Zone::System && !crate::when::system_read() { t(Key::ZoneSystemUnread).to_string() } else { example };
+        let zone_say = self.seen().zone_said();
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
                 f.row_with(ui, None, t(Key::Language), "", card::Value::None, |ui| pick_lang = seg::seg(ui, "set-lang", &lang_cells, cur));
@@ -441,16 +441,20 @@ impl Win {
         let all = [skin::Appearance::Light, skin::Appearance::Dark, skin::Appearance::System];
         let cur = all.iter().position(|a| *a == self.appearance()).unwrap_or(0);
         let cells: Vec<seg::Cell> = all.iter().map(|a| seg::Cell::from(appearance_label(a.as_str()))).collect();
-        let mut pick = None;
+        let (mut pick, mut own) = (None, None);
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
                 f.row_with(ui, None, &crate::house::i18n::t(crate::house::i18n::Key::SetTheme), "", card::Value::None, |ui| pick = seg::seg(ui, "set-appearance", &cells, cur));
+                own = self.own_display_rows(ui, f);
             });
         });
         if let Some(i) = pick {
             if i != cur {
                 self.act(Action::SetAppearance { appearance: all[i].as_str().to_string() }, now);
             }
+        }
+        if let Some(p) = own {
+            self.own_chain_pressed(p, now);
         }
     }
 
@@ -473,17 +477,11 @@ impl Win {
 
     fn set_data(&mut self, ui: &mut egui::Ui, now: f64) {
         self.measure_if_due(now);
-        let ids = self.shell.identities.as_ref().map(|r| r.rows.len()).unwrap_or(0);
-        let archive = self.shell.archive.clone();
-        let content = match archive.as_ref() {
-            Some(a) => crate::lang::filln(Key::BackupContent, &[&ids.to_string(), "0", &a.records.to_string()]),
-            None => t(Key::SetNotRead).to_string(),
-        };
-        let usage = archive.as_ref().map(|a| size_say(a.bytes)).unwrap_or_else(|| t(Key::SetNotRead).to_string());
+        let d = self.seen().data();
         let seat_ok = !self.shell.seat_unseated();
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
-                let _ = f.info(ui, t(Key::DataContent), if archive.is_some() { card::Show::Text(&content) } else { card::Show::Empty(&content) });
+                let _ = f.info(ui, t(Key::DataContent), if d.measured { card::Show::Text(&d.content) } else { card::Show::Empty(&d.content) });
                 let _ = f.info(ui, t(Key::DataProtect), card::Show::Mark(Mark::Ok, t(Key::DataProtectOn)));
             });
         });
@@ -491,12 +489,11 @@ impl Win {
             eravon_ui::callout::callout(ui, t(Key::IdSeatEmptyNote));
         }
         self.backup_group(ui, now);
-        let root = self.shell.home.as_ref().map(|h| h.root().display().to_string());
         let measure_phase = self.phase_of(crate::task::Kind::Archive);
         let (mut open, mut measure) = (None, false);
         stagger(ui, 2, |ui| {
             card::form(ui, |ui, f| {
-                let path = root.clone().unwrap_or_else(|| t(Key::HomeNotOpen).to_string());
+                let path = d.root.clone().unwrap_or_else(|| t(Key::HomeNotOpen).to_string());
                 if f.act_path(ui, t(Key::SetHomeOfSeat), &path, key::Key::new(t(Key::SetChangeHome), Role::Secondary).enabled(seat_ok)).clicked() {
                     open = Some(DirSheet::Home);
                 }
@@ -504,36 +501,14 @@ impl Win {
                 if f.act_value(ui, t(Key::MigrateLabel), "", "", key::Key::new(t(Key::DoMigrate), Role::Secondary).enabled(seat_ok && self.shell.home.is_some()).phase(moving)).clicked() {
                     open = Some(DirSheet::Migrate);
                 }
-                measure = f.act_value(ui, t(Key::SetUsage), "", &usage, key::Key::new(t(Key::DoMeasure), Role::Secondary).enabled(seat_ok).phase(measure_phase)).clicked();
+                measure = f.act_value(ui, t(Key::SetUsage), "", &d.usage, key::Key::new(t(Key::DoMeasure), Role::Secondary).enabled(seat_ok).phase(measure_phase)).clicked();
             });
             self.stage_line(ui, crate::task::Kind::Archive);
             self.stage_line(ui, crate::task::Kind::Migrate);
         });
-        let lock = match self.shell.lock.as_ref() {
-            None => t(Key::HomeNoLock).to_string(),
-            Some(l) => format!("{} \u{b7} {}", l.mode().as_str(), l.holder()),
-        };
-        let miss = self.shell.home.as_ref().map(|h| h.missing()).unwrap_or_default();
-        let last = self.shell.machine.backup.clone();
-        let none = || Val::text(t(Key::SetNone));
-        stagger(ui, 4, |ui| {
-            details_card(
-                ui,
-                "data-details",
-                &[
-                    (t(Key::SetHomeOfSeat), root.clone().map(Val::mono).unwrap_or_else(|| Val::text(t(Key::HomeNotOpen)))),
-                    (t(Key::DataContent), Val::text(content.clone())),
-                    (t(Key::DataEncrypt), Val::figure(t(Key::DataEncryptHow).to_string())),
-                    (t(Key::DataBackupFile), last.as_ref().map(|b| Val::mono(b.path.clone())).unwrap_or_else(none)),
-                    (t(Key::DataBackupHow), Val::figure(t(Key::DataBackupHowSay).to_string())),
-                    (t(Key::HomeWhere), Val::text(t(Key::HomeWhereNote))),
-                    (t(Key::HomeInstance), Val::mono(lock.clone())),
-                    (t(Key::HomeMissingRooms), if miss.is_empty() { Val::text(t(Key::Nothing)) } else { Val::mono(miss.join(" ")) }),
-                ],
-            )
-        });
-        if let Some(d) = open {
-            self.dir_open(d);
+        stagger(ui, 4, |ui| details_card(ui, "data-details", &d.details));
+        if let Some(sheet) = open {
+            self.dir_open(sheet);
         }
         if measure {
             self.act(Action::Measure, now);
@@ -616,16 +591,6 @@ impl Win {
         }
     }
 
-    pub(super) fn backup_point(&self) -> (Mark, String) {
-        let last = self.shell.machine.backup.as_ref();
-        match (crate::firstrun::backup_point(last, self.shell.items_now, self.shell.machine.backup_failed), last) {
-            (crate::firstrun::Shade::Red, _) => (Mark::Bad, t(Key::GapBackupFailed).to_string()),
-            (crate::firstrun::Shade::Amber | crate::firstrun::Shade::Green, Some(b)) => (Mark::Ok, crate::when::when(b.at)),
-            (crate::firstrun::Shade::Grey, Some(b)) => (Mark::Todo, crate::when::when(b.at)),
-            _ => (Mark::Todo, t(Key::GapBackupNever).to_string()),
-        }
-    }
-
     fn set_about(&mut self, ui: &mut egui::Ui, now: f64) {
         let unseated = self.shell.seat_unseated();
         let last = self.shell.last.as_ref().map(|x| x.outcome());
@@ -635,8 +600,8 @@ impl Win {
             card::form(ui, |ui, f| f.summary(ui, Glyph::Info, card::Tint::Blue, &title, None, build_kind(), |_| ()));
         });
         self.update_card(ui, now);
-        let points = self.checklist();
-        let goes: Vec<Point> = vec![Point::Step(crate::nav::Step::Key), Point::Step(crate::nav::Step::Pin), Point::Backup];
+        let points = self.seen().checklist();
+        let goes = self.seen().checks_go();
         let mut go = None;
         let (mut again, mut self_check) = (false, false);
         stagger(ui, 1, |ui| {
@@ -678,31 +643,8 @@ impl Win {
             Some(Point::Backup) => self.bk_open(Bk::Export),
             None => {}
         }
-        let fonts: Vec<String> = eravon_ui::fonts::Role::ALL
-            .iter()
-            .map(|role| match self.shell.fonts.face(*role) {
-                Some(f) => {
-                    let place = t(if f.place == eravon_ui::fonts::Place::Embedded { Key::FontEmbedded } else { Key::FontFromSystem });
-                    match f.licence() {
-                        Some(l) => format!("{} {} \u{b7} {} \u{b7} {place} \u{b7} {l}", role.as_str(), f.file, f.index),
-                        None => format!("{} {} \u{b7} {} \u{b7} {place}", role.as_str(), f.file, f.index),
-                    }
-                }
-                None => format!("{} {}", role.as_str(), t(Key::Missing)),
-            })
-            .collect();
-        let sink = match trace::sink() {
-            Sink::Memory => t(Key::TraceMemory).to_string(),
-            Sink::File(p) => width::file_name(&p.display().to_string()),
-        };
-        let flying = self.shell.tasks.flying();
+        let mut rows: Vec<(&str, Val)> = self.seen().about_details();
         let extra = self.house_version_rows();
-        let mut rows: Vec<(&str, Val)> = vec![
-            (t(Key::BuildKind), Val::figure(build_kind().to_string())),
-            (t(Key::FontGroup), Val::figure(fonts.join("\n"))),
-            (t(Key::TraceSink), Val::mono(sink)),
-            (t(Key::TaskInFlight), if flying.is_empty() { Val::text(t(Key::Nothing)) } else { Val::figure(flying.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(" ")) }),
-        ];
         rows.extend(extra.iter().map(|(k, v)| (k.as_str(), v.clone())));
         stagger(ui, 2, |ui| details_card(ui, "about-details", &rows));
         stagger(ui, 3, |ui| {
@@ -737,23 +679,6 @@ impl Win {
             self.act(Action::SelfCheck, now);
         }
     }
-
-    pub(super) fn checklist(&self) -> Vec<(Mark, &'static str, String)> {
-        let key_mark = if self.shell.anchor.is_some() { Mark::Ok } else { Mark::Bad };
-        let pin_mark = if self.shell.vault.absent() { Mark::Bad } else { Mark::Ok };
-        let (backup, backup_say) = self.backup_point();
-        vec![
-            (key_mark, t(Key::PointAnchorKey), t(Key::GuideMakeKey).to_string()),
-            (pin_mark, t(Key::IdPin), t(Key::GuideSetPin).to_string()),
-            (backup, t(Key::WizBackupTitle), backup_say),
-        ]
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Point {
-    Step(crate::nav::Step),
-    Backup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -802,8 +727,6 @@ fn cli_span_said(span: Span, now: u64, zone: crate::when::Zone) -> (String, bool
         Span::Lasts(Lasts::Secs(s)) => (cli_expiry_said(Some(now + s), zone), false),
     }
 }
-
-pub(super) use crate::house::notice::applied::cli_expiry_said;
 
 #[cfg(test)]
 mod cli_lasts_tests {

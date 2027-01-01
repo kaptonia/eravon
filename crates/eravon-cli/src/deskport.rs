@@ -35,12 +35,19 @@ pub struct Asked {
 pub trait Port: Send + Sync {
     fn act(&self, a: &Asked) -> R<Out>;
     fn place(&self, data: &str);
+    fn agent(&self, a: &crate::agentverbs::Asked) -> R<Out>;
 }
 
 static PORT: OnceLock<&'static dyn Port> = OnceLock::new();
 
 pub fn install(p: &'static dyn Port) {
     let _ = PORT.set(p);
+}
+
+pub fn agent(a: &crate::agentverbs::Asked) -> Option<R<Out>> {
+    let p = PORT.get()?;
+    p.place(&a.data);
+    Some(p.agent(a))
 }
 
 pub fn routed(seat: eravon_store::vault::Seat, verb: &str) -> bool {
@@ -68,7 +75,7 @@ pub fn local_seated(verb: &str) -> bool {
     crate::verbwire::split(verb).is_some_and(|(seat, v)| local(v) || (seat == crate::seam::SEAT_SELLER && SELLER_LOCAL.contains(&v)) || (seat == crate::seam::SEAT_BUYER && BUYER_LOCAL.contains(&v)))
 }
 
-pub const FLAGS: [&str; 79] = ["--address", "--after", "--amount", "--amount-text", "--asks", "--base", "--candidate", "--chain", "--chain-kind", "--check", "--city", "--coins", "--count", "--country", "--customs-id", "--deadline-mins", "--default", "--district", "--endpoint", "--file", "--flow", "--from-block", "--from-chain", "--from-token", "--gas-limit", "--gasless", "--hidden", "--id", "--identity", "--instance", "--label", "--line", "--line1", "--line2", "--link", "--listing", "--max-fee", "--message", "--messages", "--name", "--new-home", "--new-label", "--nodes", "--note", "--on", "--out", "--payout", "--phone", "--postcode", "--preset", "--priority-fee", "--proxy", "--q", "--queue", "--receipt", "--region", "--registry", "--rest-key-file", "--role", "--roots", "--scan", "--send", "--slippage-bps", "--table", "--terms", "--text", "--through", "--to", "--to-again", "--to-chain", "--to-token", "--token", "--tx", "--units-text", "--unread", "--url", "--via", "--wait", "--was"];
+pub const FLAGS: [&str; 80] = ["--seen", "--address", "--after", "--amount", "--amount-text", "--asks", "--base", "--candidate", "--chain", "--chain-kind", "--check", "--city", "--coins", "--count", "--country", "--customs-id", "--deadline-mins", "--default", "--district", "--endpoint", "--file", "--flow", "--from-block", "--from-chain", "--from-token", "--gas-limit", "--gasless", "--hidden", "--id", "--identity", "--instance", "--label", "--line", "--line1", "--line2", "--link", "--listing", "--max-fee", "--message", "--messages", "--name", "--new-home", "--new-label", "--nodes", "--note", "--on", "--out", "--payout", "--phone", "--postcode", "--preset", "--priority-fee", "--proxy", "--q", "--queue", "--receipt", "--region", "--registry", "--rest-key-file", "--role", "--roots", "--scan", "--send", "--slippage-bps", "--table", "--terms", "--text", "--through", "--to", "--to-again", "--to-chain", "--to-token", "--token", "--tx", "--units-text", "--unread", "--url", "--via", "--wait", "--was"];
 
 pub const NODE_FLAGS: [&str; 4] = ["endpoint", "table", "proxy", "roots"];
 

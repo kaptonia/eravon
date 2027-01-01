@@ -1,5 +1,7 @@
 use eravon_literals::literals as lit;
+#[cfg(feature = "net")]
 use eravon_store::record::{Kind, Record};
+#[cfg(feature = "net")]
 use eravon_store::seam::Box_;
 
 use crate::{Why, why};
@@ -175,6 +177,7 @@ impl Order {
         f
     }
 
+    #[cfg(feature = "net")]
     pub fn of(r: &Record) -> Result<Order, Why> {
         let get = |k: &str| {
             r.fields
@@ -314,6 +317,7 @@ pub struct Broadcast {
     pub gas_limit: u64,
 }
 
+#[cfg(feature = "net")]
 fn store_why(e: eravon_store::fault::Fault) -> Why {
     why(e.name(), e.detail())
 }
@@ -328,6 +332,17 @@ pub fn still_acting(w: &crate::Wire<'_>, key: &str, instance: &str, case_id: &st
     let acting = eravon_standard::chain::acting_key(w.t, w.table, key, g.trial()).map_err(|e| why(&e.name(), e.detail()))?;
     Ok(acting.eq_ignore_ascii_case(key))
 }
+
+pub const PENDING_DEPLOY: &str = "deploy";
+pub const PENDING_INIT: &str = "init";
+
+pub const OPEN_OFF_NOTE: &str = "已到账,待开案";
+
+pub const LIMIT_FULL_SAYS: &str = "该商品的下单次数已满";
+
+pub const SEND_REFUSED: &str = "E_SEND_REFUSED";
+pub const SEND_BUSY: &str = "E_SEND_BUSY";
+pub const SEND_IN_THE_WAY: &str = "E_SEND_IN_THE_WAY";
 
 pub const CHAIN: &str = "chainId";
 
@@ -351,6 +366,7 @@ impl Order {
     }
 }
 
+#[cfg(feature = "net")]
 pub fn stamp_chain(data: &str, writer: &str, now: u64, me: &str, chain: u64) -> Result<usize, Why> {
     let bare: Vec<Order> = all(data, me)?.into_iter().filter(|o| crate::poll::known_chain(data, me, o).is_none()).collect();
     for o in &bare {
@@ -361,6 +377,7 @@ pub fn stamp_chain(data: &str, writer: &str, now: u64, me: &str, chain: u64) -> 
     Ok(bare.len())
 }
 
+#[cfg(feature = "net")]
 pub fn record_id(data: &str, me: &str, case_id: &str, chain: u64) -> String {
     let base = case_id.get(2..18).unwrap_or(case_id).to_string();
     match load(data, me, &base) {
@@ -369,6 +386,7 @@ pub fn record_id(data: &str, me: &str, case_id: &str, chain: u64) -> String {
     }
 }
 
+#[cfg(feature = "net")]
 pub fn owner_of(data: &str, me: &str, id: &str) -> String {
     let Ok(s) = eravon_vault::store::open_read(data) else { return me.to_string() };
     for o in eravon_vault::store::archive_of(data, me).unwrap_or_else(|_| vec![me.to_string()]) {
@@ -379,6 +397,7 @@ pub fn owner_of(data: &str, me: &str, id: &str) -> String {
     me.to_string()
 }
 
+#[cfg(feature = "net")]
 pub fn load(data: &str, me: &str, id: &str) -> Result<Order, Why> {
     let s = eravon_vault::store::open_read(data).map_err(store_why)?;
     let r = s.get(&owner_of(data, me, id), Box_::Orders, id).map_err(store_why)?;
@@ -391,6 +410,7 @@ pub fn load(data: &str, me: &str, id: &str) -> Result<Order, Why> {
     Order::of(&r)
 }
 
+#[cfg(feature = "net")]
 pub fn all(data: &str, me: &str) -> Result<Vec<Order>, Why> {
     let s = eravon_vault::store::open_read(data).map_err(store_why)?;
     let mut out = Vec::new();
@@ -407,11 +427,13 @@ pub fn all(data: &str, me: &str) -> Result<Vec<Order>, Why> {
     Ok(out)
 }
 
+#[cfg(feature = "net")]
 pub fn part(data: &str, me: &str, id: &str, name: &str) -> Result<Vec<u8>, Why> {
     let s = eravon_vault::store::open_read(data).map_err(store_why)?;
     s.part(&owner_of(data, me, id), Box_::Orders, id, name).map_err(store_why)
 }
 
+#[cfg(feature = "net")]
 pub fn save(
     data: &str,
     writer: &str,

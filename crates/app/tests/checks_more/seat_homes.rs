@@ -51,7 +51,7 @@ fn a_change_of_data_folder_moves_the_seats_home_and_one_that_does_not_open_moves
     settled(&mut shell, Kind::Vault);
     let old = seat_home().expect("the seat's home");
     let picked_before = app::home::where_is().ok();
-    let base = std::env::temp_dir().join(format!("eravon-sh-k4-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("eravon-seat-homes-folder-{}", std::process::id()));
     let broken = base.join("broken");
     let h = app::home::Home::open_or_create(&broken.display().to_string()).expect("a home laid");
     std::fs::write(h.dir(app::home::Slot::Settings).join(app::settings::FILE), b"not settings").expect("settings spoiled");
@@ -81,7 +81,7 @@ fn a_change_of_data_folder_that_does_not_open_moves_no_other_seat_back() {
     assert!(!matches!(started, Applied::Trouble(_)), "{started:?}");
     settled(&mut shell, Kind::Vault);
     let author = seat_home().expect("the author seat's home");
-    let base = std::env::temp_dir().join(format!("eravon-sh-other-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("eravon-seat-homes-other-{}", std::process::id()));
     let other = base.join("grantee");
     let h = app::home::Home::open_or_create(&other.display().to_string()).expect("a home laid");
     std::fs::write(h.dir(app::home::Slot::Settings).join(app::settings::FILE), b"not settings").expect("settings spoiled");

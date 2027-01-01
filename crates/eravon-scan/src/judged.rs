@@ -1,25 +1,32 @@
 use std::collections::BTreeMap;
+#[cfg(feature = "net")]
 use std::sync::{Arc, Mutex};
 
 use eravon_galeed as k1;
+#[cfg(feature = "net")]
 use eravon_galeed::Value;
 
 pub const FILE: &str = "anchors.json";
 
 pub const FORM: &str = "eravon.judged-anchors/1";
 
+#[cfg(feature = "net")]
 pub type Room = dyn eravon_send::checked::Room<Fail = eravon_seal::Trouble>;
 
+#[cfg(feature = "net")]
 static ROOM: Mutex<Option<Arc<dyn Fn() -> Option<Arc<Room>> + Send + Sync>>> = Mutex::new(None);
 
+#[cfg(feature = "net")]
 pub fn keep_in(room: Option<Arc<Room>>) {
     *ROOM.lock().unwrap_or_else(|e| e.into_inner()) = room.map(|r| Arc::new(move || Some(r.clone())) as Arc<dyn Fn() -> Option<Arc<Room>> + Send + Sync>);
 }
 
+#[cfg(feature = "net")]
 pub fn keep_by(find: fn() -> Option<Arc<Room>>) {
     *ROOM.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(find));
 }
 
+#[cfg(feature = "net")]
 fn room() -> Option<Arc<Room>> {
     if eravon_chain::recall::current().is_some() {
         return None;
@@ -27,16 +34,19 @@ fn room() -> Option<Arc<Room>> {
     room_read()
 }
 
+#[cfg(feature = "net")]
 fn room_read() -> Option<Arc<Room>> {
     eravon_chain::action::keeper()?;
     let find = ROOM.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     find()
 }
 
+#[cfg(feature = "net")]
 pub fn kept(file: &str) -> Option<Vec<u8>> {
     room()?.read(file)
 }
 
+#[cfg(feature = "net")]
 pub fn keep(file: &str, merge: impl FnOnce(Option<Vec<u8>>) -> Option<Vec<u8>>) {
     let Some(r) = room() else { return };
     let _held = r.hold(file);
@@ -44,6 +54,22 @@ pub fn keep(file: &str, merge: impl FnOnce(Option<Vec<u8>>) -> Option<Vec<u8>>) 
         let _ = r.put(file, &bytes);
     }
 }
+
+#[cfg(not(feature = "net"))]
+pub fn kept(_file: &str) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(feature = "net"))]
+pub fn keep(_file: &str, _merge: impl FnOnce(Option<Vec<u8>>) -> Option<Vec<u8>>) {}
+
+#[cfg(not(feature = "net"))]
+pub fn known() -> Record {
+    Record::default()
+}
+
+#[cfg(not(feature = "net"))]
+pub fn add(_new: &Record) {}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Key {
@@ -71,10 +97,12 @@ pub struct Record {
     pub codes: BTreeMap<(u64, String, u64), String>,
 }
 
+#[cfg(feature = "net")]
 pub fn known() -> Record {
     room_read().and_then(|r| r.read(FILE)).map(|b| read(&b)).unwrap_or_default()
 }
 
+#[cfg(feature = "net")]
 pub fn add(new: &Record) {
     if new.anchors.is_empty() && new.codes.is_empty() {
         return;
@@ -97,6 +125,7 @@ pub fn add(new: &Record) {
     }
 }
 
+#[cfg(feature = "net")]
 fn write(all: &Record) -> Option<Vec<u8>> {
     let anchors = all
         .anchors
@@ -135,6 +164,7 @@ fn write(all: &Record) -> Option<Vec<u8>> {
     .ok()
 }
 
+#[cfg(feature = "net")]
 fn read(bytes: &[u8]) -> Record {
     let mut out = Record::default();
     let Ok(v) = k1::canon::read(bytes) else { return out };
@@ -166,7 +196,7 @@ fn read(bytes: &[u8]) -> Record {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "net"))]
 mod tests {
     use super::*;
 

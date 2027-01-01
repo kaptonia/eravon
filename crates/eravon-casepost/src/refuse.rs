@@ -74,8 +74,25 @@ pub const NAMES: [&str; 27] = [
     ENTROPY,
 ];
 
+#[cfg(any(feature = "testing", not(feature = "net")))]
+static SOURCE: std::sync::RwLock<Option<fn(&mut [u8]) -> bool>> = std::sync::RwLock::new(None);
+
+#[cfg(any(feature = "testing", not(feature = "net")))]
+pub fn set_random(f: Option<fn(&mut [u8]) -> bool>) {
+    if let Ok(mut g) = SOURCE.write() {
+        *g = f;
+    }
+}
+
 pub fn random(buf: &mut [u8]) -> R<()> {
-    eravon_os::fill_random(buf).map_err(|e| Refusal::new(ENTROPY, e.to_string()))
+    #[cfg(any(feature = "testing", not(feature = "net")))]
+    if let Some(f) = SOURCE.read().ok().and_then(|g| *g) {
+        return f(buf).then_some(()).ok_or_else(|| Refusal::new(ENTROPY, "the source gave none"));
+    }
+    #[cfg(feature = "net")]
+    return eravon_os::fill_random(buf).map_err(|e| Refusal::new(ENTROPY, e.to_string()));
+    #[cfg(not(feature = "net"))]
+    Err(Refusal::new(ENTROPY, "no source was set"))
 }
 
 #[cfg(test)]

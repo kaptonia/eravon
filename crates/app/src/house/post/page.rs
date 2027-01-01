@@ -495,7 +495,33 @@ pub fn list(a: &Ask, c: &CaseRef, line_word: &str, after: u64, count: usize, unr
         Some(f) if line == Line::Group && one.is_none() && !unread && after == 0 => chain_rows(a, m.as_ref(), f),
         _ => Vec::new(),
     };
-    Ok(merged(sh.list(&line, after, count, unread, one), extra))
+    Ok(with_owed(merged(sh.list(&line, after, count, unread, one), extra), book.own.len()))
+}
+
+pub const OWN_OWED: &str = "ownCopyOwed";
+
+fn with_owed(o: Out, owed: usize) -> Out {
+    let Out::O(mut m) = o else { return o };
+    if owed > 0 {
+        m.push((OWN_OWED, Out::N(owed as u64)));
+        m.sort_by(|a, b| a.0.cmp(b.0));
+    }
+    Out::O(m)
+}
+
+pub const E_MSG_NEWER: &str = "E_MSG_NEWER";
+
+pub fn nothing_newer(a: &Ask, c: &CaseRef, line_word: &str, seen: u64) -> Result<(), String> {
+    let book = ops::book_of(&a.data, &a.me, c)?;
+    let line = match a.members(c) {
+        Some(m) => ops::line_of(line_word, &m, &a.me)?,
+        None => Line::Group,
+    };
+    let newer = book.entries.iter().filter(|e| e.line == line && e.seq > seen && eravon_casepost::letter::read(&e.letter).is_some_and(|l| l.kind != eravon_casepost::letter::Type::Receipt)).count();
+    if newer == 0 {
+        return Ok(());
+    }
+    Err(ops::no(E_MSG_NEWER, format!("{newer} newer on this line, nothing was sent: read them with --after {seen}, then send with the cursor of that answer in --seen")))
 }
 
 pub fn open_order(sh: &crate::shell::Shell) -> String {
@@ -522,6 +548,12 @@ pub fn kept(data: &str, me: &str, c: &CaseRef, line_word: &str, labels: &rows::N
 }
 
 pub fn inbox(a: &Ask) -> Result<(u64, Out), String> {
+    let (n, o) = inbox_rows(a)?;
+    let owed = super::keep::books(&a.data, &a.me).map_or(0, |all| all.iter().map(|b| b.own.len()).sum());
+    Ok((n, with_owed(o, owed)))
+}
+
+fn inbox_rows(a: &Ask) -> Result<(u64, Out), String> {
     let pulled = a.pulled(None);
     let books = super::keep::books(&a.data, &a.me)?;
     let labels = a.labels();

@@ -56,20 +56,37 @@ impl Win {
         if input::search(ui, &mut q, &t(crate::house::i18n::Key::GoodsSearchHint), w).changed() {
             self.step(Step::GoodsSearch, &[("q", &q)]);
         }
+        let taking = !gd.took.is_empty() && self.shell.key_busy(crate::task::Kind::Goods, Step::PdRevoke);
+        if taking {
+            let done = self.shell.desk.ahead_done.load(std::sync::atomic::Ordering::SeqCst);
+            let total = crate::house::seller::goods::went(&gd.took).1;
+            if total > 0 {
+                states::okline(ui, mark::Mark::Busy, &crate::house::i18n::filln(crate::house::i18n::Key::GoodsDownOfN, &[&done.to_string(), &total.to_string()]));
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        } else if gd.took.iter().any(|x| matches!(x.got, Some(Err(_)))) {
+            self.took_card(ui, &gd);
+        }
         let mut open: Option<String> = None;
+        let mut again: Option<String> = None;
+        let mut picked: Option<String> = None;
         match &gd.rows {
             Err(s) => states::err_box(ui, "goods", &t(crate::house::i18n::Key::GoodsListFailed), &t(crate::house::sync::unsynced_next(s)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
             Ok(_) => {
                 let groups = &gd.groups;
-                let behind = |g: &eravon_goods::goods::Group| !matches!(g.state, eravon_goods::goods::PieceState::FeesNew | eravon_goods::goods::PieceState::Unrevoked) && g.pieces.iter().any(|p| gd.unrenewed.iter().any(|(id, _)| *id == p.row.id));
+                let behind = |g: &eravon_goods::goods::Group| !matches!(g.state, eravon_goods::goods::PieceState::FeesNew | eravon_goods::goods::PieceState::Unrevoked | eravon_goods::goods::PieceState::Past) && g.pieces.iter().any(|p| gd.unrenewed.iter().any(|(id, _)| *id == p.row.id));
                 let heads = [t(crate::house::i18n::Key::PlTitle), t(crate::house::i18n::Key::GoodsPrice), t(crate::house::i18n::Key::SetZkState), t(crate::house::i18n::Key::CandsJudges)];
-                let cols = [
+                let mut cols = vec![
                     table::col(&heads[0], eravon_ui::house::REST),
                     table::col(&heads[2], table::Col::Auto { min: eravon_ui::house::COL_STATE, max: f32::MAX }),
                     table::col(&heads[3], table::Col::Px(eravon_ui::house::COL_JUDGES)),
                     table::col_r(&heads[1], table::Col::Px(eravon_ui::house::COL_PRICE)),
-                    table::CHEV,
                 ];
+                let back = gd.picks.is_none() && groups.iter().any(eravon_goods::goods::put_away);
+                if back {
+                    cols.push(table::col_r("", table::Col::Auto { min: eravon_ui::house::COL_NARROW, max: f32::MAX }));
+                }
+                cols.push(if gd.picks.is_some() { table::col("", table::Col::Px(eravon_ui::tokens::SWITCH_W)) } else { table::CHEV });
                 let make = |i: usize| {
                         let g = &groups[i];
                         let r = g.lead_row();
@@ -78,24 +95,174 @@ impl Win {
                         let (word, tone) = group_word(lang, g.state, g.count, g.total, g.pieces.iter().any(|p| p.state == g.state && p.row.posted_before));
                         let (word, tone) = if behind(g) { (t(crate::house::i18n::Key::GoodsNotRenewed), eravon_ui::palette::Tone::Warn) } else { (word, tone) };
                         let names = if r.cands.is_empty() { "—".to_string() } else { r.cands.join(&t(crate::house::i18n::Key::ListJoin)) };
-                        table::Row { cells: vec![table::Cell::Text({
+                        let mut cells = vec![table::Cell::Text({
                             let body = crate::house::seller::goods::list_line(&eravon_goods::refs::read(&r.description).body);
                             let mut head = name.to_string();
                             if let Some(sr) = &r.series {
                                 head = format!("{head} · {}", crate::house::i18n::filln(crate::house::i18n::Key::GoodsSeriesStage, &[&sr.stage.to_string(), &sr.stages.to_string()]));
                             }
                             if body.trim().is_empty() { head } else { format!("{} · {}", head, body.trim()) }
-                        }), table::Cell::Pill(word, tone), table::Cell::Text(names), table::Cell::Mono(price), table::Cell::Chev], click: true, gone: false, on: false }
+                        }), table::Cell::Pill(word, tone), table::Cell::Text(names), table::Cell::Mono(price)];
+                        if back {
+                            cells.push(if eravon_goods::goods::put_away(g) { table::Cell::Key(t(crate::house::i18n::Key::GoodsNewVersion)) } else { table::Cell::Empty });
+                        }
+                        let can = !taking && crate::house::seller::goods::pickable(g);
+                        cells.push(match &gd.picks {
+                            Some(p) => table::Cell::Switch(p.contains(&g.id), can),
+                            None => table::Cell::Chev,
+                        });
+                        table::Row { cells, click: gd.picks.is_none() || can, gone: false, on: false }
                 };
-                let none = t(crate::house::i18n::Key::HomeNone);
-                if let Some(i) = table::table_with(ui, "goods", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&none), groups.len(), make).clicked {
-                    open = Some(groups[i].lead_row().id.clone());
+                let none = if gd.hidden > 0 { crate::house::i18n::filln(crate::house::i18n::Key::GoodsHiddenN, &[&gd.hidden.to_string()]) } else { t(crate::house::i18n::Key::HomeNone) };
+                let hit = table::table_with(ui, "goods", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&none), groups.len(), make);
+                again = hit.key.map(|(i, _)| groups[i].lead_row().id.clone());
+                if let Some(i) = hit.clicked {
+                    if gd.picks.is_some() {
+                        picked = Some(groups[i].id.clone());
+                    } else {
+                        open = Some(groups[i].lead_row().id.clone());
+                    }
                 }
             }
         }
-        if let Some(id) = open {
+        if let Some(id) = picked {
+            self.step(Step::GoodsPick, &[("id", &id)]);
+        } else if let Some(id) = again {
+            self.step(Step::PeOpen, &[("id", &id)]);
+        } else if let Some(id) = open {
             self.step(Step::PdOpen, &[("id", &id)]);
         }
+        if gd.picks.is_some() || !gd.took.is_empty() && !taking {
+            self.pick_foot(ui, &gd, taking);
+        }
+    }
+
+    fn took_card(&self, ui: &mut egui::Ui, gd: &crate::house::seller::Goods) {
+        let lang = crate::lang::lang();
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let (n, total) = crate::house::seller::goods::went(&gd.took);
+        card::section(ui, &crate::house::i18n::filln(crate::house::i18n::Key::GoodsDownOfN, &[&n.to_string(), &total.to_string()]), "", |ui| {
+            card::form(ui, |ui, f| {
+                for x in &gd.took {
+                    let name = if x.down.name.trim().is_empty() { t(crate::house::i18n::Key::GoodsUnnamed) } else { x.down.name.clone() };
+                    let title = format!("{name} · {}", crate::house::coin::chain_name(x.down.chain, None));
+                    f.key(("goods-took", x.down.chain, &x.down.id));
+                    match &x.got {
+                        Some(Ok(None)) => {
+                            f.info(ui, &title, card::Show::Mark(mark::Mark::Ok, &t(crate::house::i18n::Key::GoodsLinkOff)));
+                        }
+                        Some(Ok(Some(_))) => {
+                            f.info(ui, &title, card::Show::Mark(mark::Mark::Ok, &t(crate::house::i18n::Key::OrdersCompanyExportKey)));
+                        }
+                        Some(Err(e)) => {
+                            f.info(ui, &title, card::Show::Mark(mark::Mark::Bad, &t(crate::house::i18n::Key::GoodsUnrevoked)));
+                            f.info_words(ui, &name, &crate::house::refusal::line(lang, &e.name, &e.detail));
+                        }
+                        None => {}
+                    }
+                }
+            });
+        });
+    }
+
+    fn pick_foot(&mut self, ui: &mut egui::Ui, gd: &crate::house::seller::Goods, taking: bool) {
+        let lang = crate::lang::lang();
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let picks = gd.picks.clone().unwrap_or_default();
+        let n = picks.len();
+        let ok = if n == 0 { t(crate::house::i18n::Key::GoodsRevokeTitle) } else { crate::house::i18n::filln(crate::house::i18n::Key::GoodsRevokeN, &[&n.to_string()]) };
+        let told = if n == 0 { t(crate::house::i18n::Key::GoodsSelNone) } else { crate::house::i18n::filln(crate::house::i18n::Key::GoodsSelN, &[&n.to_string()]) };
+        let mut ask = false;
+        let leave = if gd.picks.is_some() { t(crate::house::i18n::Key::CfBack) } else { t(crate::house::i18n::Key::ToastClose) };
+        let close = Self::page_foot(ui, (&leave, Role::Secondary, !taking), |ui| {
+            if gd.picks.is_none() {
+                return;
+            }
+            ask = key::show(ui, key::Key::new(&ok, Role::Commit).enabled(n > 0 && !taking).phase(if taking { key::Phase::Busy { frac: None } } else { key::Phase::Idle })).clicked();
+            eravon_ui::house::foot_line(ui, &told, false);
+        });
+        if ask {
+            self.ask_revoke(None);
+        }
+        if close {
+            self.shell.desk.goods_confirm = None;
+            self.step(Step::GoodsPick, &[("on", "false")]);
+            return;
+        }
+        if self.shell.desk.goods_confirm != Some(crate::house::seam::STEP_PD_REVOKE) || taking {
+            return;
+        }
+        let ids = picks.join(",");
+        let of = crate::house::seller::goods::Of::Picked(picks);
+        let all = gd.revoking(&self.shell.desk.data, &self.shell.goods_key(), self.shell.desk.now(), &of);
+        let mut names: Vec<(&str, String)> = Vec::new();
+        for d in &all {
+            if !names.iter().any(|(g, _)| *g == d.group) {
+                names.push((&d.group, if d.name.trim().is_empty() { t(crate::house::i18n::Key::GoodsUnnamed) } else { d.name.clone() }));
+            }
+        }
+        let own = |g: &str| gd.revoke_gas.as_ref().is_none_or(|rows| rows.iter().any(|r| all.iter().any(|d| d.group == g && d.id == r.id)));
+        let company = names.iter().filter(|(g, _)| !own(g)).count();
+        let mut what = vec![(crate::house::i18n::filln(crate::house::i18n::Key::BundleProductsN, &[&names.len().to_string()]), names.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>().join(&t(crate::house::i18n::Key::ListJoin)))];
+        if let Some(rows) = gd.revoke_gas.as_ref().filter(|r| !r.is_empty()) {
+            what.push((t(crate::house::i18n::Key::FlowTxs), rows.len().to_string()));
+        }
+        if company > 0 {
+            what.push((t(crate::house::i18n::Key::OrdersCompanyExportKey), crate::house::i18n::filln(crate::house::i18n::Key::BundleProductsN, &[&company.to_string()])));
+        }
+        match self.revoke_sheet(ui.ctx(), &[("ids", &ids)], &what, &ok) {
+            Some(true) => {
+                self.shell.desk.goods_confirm = None;
+                self.step(Step::PdRevoke, &[("ids", &ids)]);
+            }
+            Some(false) => self.shell.desk.goods_confirm = None,
+            None => {}
+        }
+    }
+
+    fn revoke_sheet(&mut self, ctx: &egui::Context, args: &[(&str, &str)], what: &[(String, String)], ok: &str) -> Option<bool> {
+        let lang = crate::lang::lang();
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let busy = |w: &Win| w.shell.key_busy(crate::task::Kind::Goods, Step::PdRevoke);
+        if self.shell.desk.sh.seller.goods.as_ref().is_some_and(|g| g.revoke_gas.is_none()) && !busy(self) {
+            let mut asks = vec![("ask", "true")];
+            asks.extend_from_slice(args);
+            self.step(Step::PdRevoke, &asks);
+            if !busy(self) {
+                return Some(false);
+            }
+        }
+        let gas = self.shell.desk.sh.seller.goods.as_ref().and_then(|g| g.revoke_gas.clone());
+        let unread = gas.as_ref().is_some_and(|g| g.is_empty() || g.iter().any(|r| r.got.is_err()));
+        let ready = gas.is_some() && !busy(self) && (unread || self.may_send());
+        let reading = self.fuel_busy();
+        let per = gas.as_deref().map(crate::house::seller::goods::gas_by_chain);
+        let home: Vec<(u64, String)> = eravon_vault::chains::trade_chains(&self.shell.settings).into_iter().map(|c| (c, crate::house::coin::chain_name(c, self.shell.settings.chain(c).and_then(|x| x.name.as_deref())))).collect();
+        let name_on = |c: u64| home.iter().find(|(x, _)| *x == c).map_or_else(|| crate::house::coin::chain_name(c, None), |(_, n)| n.clone());
+        let mut asked = None;
+        let (_, go, back) = Self::sheet_with(ctx, "goods-confirm", eravon_ui::metrics::MODAL_W, |ui, keys| {
+            Self::sheet_head(ui, &t(crate::house::i18n::Key::GoodsRevokeTitle), "");
+            card::form(ui, |ui, f| {
+                for (k, v) in what {
+                    f.info_words(ui, k, v);
+                }
+                f.info(ui, &t(crate::house::i18n::Key::GoodsRevokeAfter), card::Show::Text(&t(crate::house::i18n::Key::GoodsRevokeAfterSay)));
+                f.info(ui, &t(crate::house::i18n::Key::OrdersSentDeploy), card::Show::Text(&t(crate::house::i18n::Key::GoodsRevokeOpenSay)));
+            });
+            match &per {
+                Some(per) => {
+                    gas_forms(ui, lang, crate::house::i18n::Key::FlowTxs, per, &name_on, &mut |ui, c| super::ahead::under(ui, &self.shell, c, !reading, &mut asked));
+                    super::ahead::common(ui, &self.shell);
+                }
+                None => eravon_ui::states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO),
+            }
+            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((ok, Role::Commit, ready)));
+        });
+        if let Some((chain, a)) = asked {
+            self.fuel_ask(Step::PeGas, chain, a);
+            return None;
+        }
+        if go { Some(true) } else { back.then_some(false) }
     }
 
     pub(super) fn goods_shown(&mut self, ui: &mut egui::Ui) {
@@ -127,8 +294,11 @@ impl Win {
         let pills = if !sending.is_empty() && s.state.0 == eravon_goods::goods::PieceState::Unsent { Vec::new() } else { vec![hero_pill(&word, tone)] };
         self.hero_keys(ui, &name, &format!("{} · {price}", t(crate::house::i18n::Key::NavGoods)), &pills);
         let behind = self.shell.desk.sh.seller.goods.as_ref().and_then(|g| g.unrenewed.iter().find(|(id, _)| s.pieces.iter().any(|p| p.id == *id))).map(|(_, f)| f.clone());
-        if let Some(f) = behind
-            && states::banner(ui, states::Banner::Warn, &crate::house::seller::relist::not_renewed(lang, &f), |ui| key::key(ui, &t(crate::house::i18n::Key::RelistTitle), Role::Secondary, true).clicked())
+        let past = s.pieces.iter().any(|p| p.view.as_ref().is_ok_and(|x| x.row.past));
+        let past_told = behind.is_none() && s.pieces.iter().all(|p| p.view.as_ref().is_ok_and(|x| x.row.past));
+        let why = behind.map(|f| crate::house::seller::relist::not_renewed(lang, &f, &crate::house::seller::relist::cand_rows(&self.shell.desk.data, &self.shell.desk.addr))).or_else(|| past.then(|| t(crate::house::i18n::Key::ErrEA1PASTLISTING)));
+        if let Some(why) = why
+            && states::banner(ui, states::Banner::Warn, &why, |ui| key::key(ui, &t(crate::house::i18n::Key::RelistTitle), Role::Secondary, true).clicked())
         {
             self.step(Step::RelistOpen, &[]);
         }
@@ -182,6 +352,10 @@ impl Win {
                             [why, more].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
                         } else if pv.ended_with_the_key() {
                             t(crate::house::i18n::Key::RelistStateRekeyed)
+                        } else if pv.row.past && past_told {
+                            String::new()
+                        } else if pv.row.past {
+                            t(crate::house::i18n::Key::ErrEA1PASTLISTING)
                         } else {
                             pv.given_link().unwrap_or_default()
                         };
@@ -399,58 +573,30 @@ impl Win {
                     Placed::Close => self.shell.desk.goods_confirm = None,
                     Placed::Open => {}
                 }
-            } else {
-                let (title, ok) = if c == crate::house::seam::STEP_PD_DELETE {
-                    (t(crate::house::i18n::Key::GoodsDeleteTitle), t(crate::house::i18n::Key::SetRemove))
-                } else {
-                    (t(crate::house::i18n::Key::GoodsRevokeTitle), t(crate::house::i18n::Key::GoodsRevokeTitle))
-                };
-                let revoke = c == crate::house::seam::STEP_PD_REVOKE;
-                let waits = |w: &Win| revoke && w.shell.desk.sh.seller.goods.as_ref().is_some_and(|g| g.revoke_gas.is_none());
-                if waits(self) && !self.shell.key_busy(crate::task::Kind::Goods, Step::PdRevoke) {
-                    let old = self.shell.desk.goods_old.clone();
-                    let mut asks = vec![("ask", "true")];
-                    asks.extend(old.as_deref().map(|v| ("version", v)));
-                    self.step(Step::PdRevoke, &asks);
-                    if !self.shell.key_busy(crate::task::Kind::Goods, Step::PdRevoke) {
-                        self.shell.desk.goods_confirm = None;
-                        return;
-                    }
-                }
-                let gas = self.shell.desk.sh.seller.goods.as_ref().and_then(|g| g.revoke_gas.clone()).filter(|_| revoke);
-                let unread = gas.as_ref().is_some_and(|g| g.is_empty() || g.iter().any(|r| r.got.is_err()));
-                let ready = !revoke || (gas.is_some() && !self.shell.key_busy(crate::task::Kind::Goods, Step::PdRevoke) && (unread || self.may_send()));
-                let mut asked = None;
-                let reading = self.fuel_busy();
-                let going = match self.shell.desk.goods_old.as_deref().and_then(|v| s.old.iter().find(|o| o.tid == v)) {
+            } else if c == crate::house::seam::STEP_PD_REVOKE {
+                let old = self.shell.desk.goods_old.clone();
+                let going = match old.as_deref().and_then(|v| s.old.iter().find(|o| o.tid == v)) {
                     Some(o) => format!("{name} · v{} · {}", o.version, old_price(lang, o)),
                     None => format!("{name} · {price}"),
                 };
-                let per = gas.as_deref().map(crate::house::seller::goods::gas_by_chain);
-                let (_, go, back) = Self::sheet_with(ui.ctx(), "goods-confirm", eravon_ui::metrics::MODAL_W, |ui, keys| {
-                    Self::sheet_head(ui, &title, "");
-                    card::form(ui, |ui, f| {
-                        if revoke {
-                            f.info(ui, &t(crate::house::i18n::Key::NavGoods), card::Show::Text(&going));
-                            f.info(ui, &t(crate::house::i18n::Key::GoodsRevokeAfter), card::Show::Text(&t(crate::house::i18n::Key::GoodsRevokeAfterSay)));
-                            f.info(ui, &t(crate::house::i18n::Key::OrdersSentDeploy), card::Show::Text(&t(crate::house::i18n::Key::GoodsRevokeOpenSay)));
-                        } else {
-                            f.info(ui, &t(crate::house::i18n::Key::NavGoods), card::Show::Text(&name));
-                        }
-                    });
-                    match &per {
-                        Some(per) => {
-                            gas_forms(ui, lang, crate::house::i18n::Key::FlowTxs, per, &chain_said, &mut |ui, c| super::ahead::under(ui, &self.shell, c, !reading, &mut asked));
-                            super::ahead::common(ui, &self.shell);
-                        }
-                        None if revoke => eravon_ui::states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO),
-                        None => {}
+                let args: Vec<(&str, &str)> = old.as_deref().map(|v| ("version", v)).into_iter().collect();
+                match self.revoke_sheet(ui.ctx(), &args, &[(t(crate::house::i18n::Key::NavGoods), going)], &t(crate::house::i18n::Key::GoodsRevokeTitle)) {
+                    Some(true) => {
+                        self.shell.desk.goods_confirm = None;
+                        act = Some(c);
                     }
-                    Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&ok, Role::Commit, ready)));
+                    Some(false) => self.shell.desk.goods_confirm = None,
+                    None => {}
+                }
+            } else {
+                let (_, go, back) = Self::sheet_with(ui.ctx(), "goods-confirm", eravon_ui::metrics::MODAL_W, |ui, keys| {
+                    Self::sheet_head(ui, &t(crate::house::i18n::Key::GoodsDeleteTitle), "");
+                    card::form(ui, |ui, f| {
+                        f.info(ui, &t(crate::house::i18n::Key::NavGoods), card::Show::Text(&name));
+                    });
+                    Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::SetRemove), Role::Commit, true)));
                 });
-                if let Some((chain, a)) = asked {
-                    self.fuel_ask(Step::PeGas, chain, a);
-                } else if go {
+                if go {
                     self.shell.desk.goods_confirm = None;
                     act = Some(c);
                 } else if back {
@@ -1293,6 +1439,7 @@ pub(super) fn group_word(lang: crate::lang::Lang, st: eravon_goods::goods::Piece
         P::Unsent if before => (K::RelistStateReady, K::GoodsNAgain, Tone::Warn),
         P::Unsent => (K::GoodsUnsent, K::GoodsNUnsent, Tone::Warn),
         P::Unrevoked => (K::GoodsUnrevoked, K::GoodsNUnrevoked, Tone::Warn),
+        P::Past => (K::GoodsPast, K::GoodsNPast, Tone::Warn),
         P::ToSign => (K::GoodsPending, K::GoodsNToSign, Tone::Warn),
         P::Company => (K::GoodsLinkAwaiting, K::GoodsNCompany, Tone::Warn),
         P::Held => (K::GoodsHeld, K::GoodsNHeld, Tone::Warn),

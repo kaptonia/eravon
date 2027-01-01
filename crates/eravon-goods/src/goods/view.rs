@@ -84,7 +84,7 @@ impl View {
 }
 
 pub fn view(data: &str, me: &str, id: &str, now: u64) -> Result<View, Fault> {
-    let row = list(data, me, "")?.into_iter().find(|r| r.id == id).ok_or_else(|| Fault::Missing(id.to_string()))?;
+    let row = list(data, me, "")?.into_iter().find(|r| r.id == id).ok_or_else(|| Fault::Missing(id.to_string()))?.as_of(now);
     let d = load(data, me, id)?;
     let s = eravon_vault::store::open_read(data)?;
     let owner = owner_in(&s, data, me, id)?;
@@ -102,7 +102,7 @@ pub fn view(data: &str, me: &str, id: &str, now: u64) -> Result<View, Fault> {
             let version: u64 = r.field(field::VERSION).and_then(|x| x.parse().ok()).unwrap_or(0);
             if expiry >= now && ended.contains(&version) {
                 rekeyed += 1;
-            } else if expiry >= now && selling.contains(&version) {
+            } else if expiry >= now && selling.contains(&version) && !signed_on_past(&s, me, &format!("terms-{id}-v{version}")) {
                 links.push(LinkRow {
                     version,
                     link: link.to_string(),
@@ -115,12 +115,12 @@ pub fn view(data: &str, me: &str, id: &str, now: u64) -> Result<View, Fault> {
         links.sort_by(|a, b| b.version.cmp(&a.version));
     }
     Ok(View {
+        revoked: rec.field(field::REVOKED).filter(|_| row.revoked).map(str::to_string),
         row,
         draft: d,
         links,
         rekeyed,
         link_state: rec.field(field::LINK_STATE).unwrap_or_default().to_string(),
-        revoked: rec.field(field::REVOKED).map(str::to_string),
         editing: rec.field(field::EDITING).is_some(),
         fees_signed: rec.field(field::FEES_SIGNED).and_then(crate::resolve::fees_of_text).unwrap_or_default(),
         fees_new: rec.field(field::FEES_NEW).and_then(crate::resolve::fees_of_text).unwrap_or_default(),
@@ -413,12 +413,26 @@ pub struct Row {
     pub company: bool,
     pub fault: Option<SendFault>,
     pub posted_before: bool,
+    pub past: bool,
+    pub older_until: u64,
 }
 
 impl Row {
     pub fn take_down_failed(&self) -> bool {
         self.fault.as_ref().is_some_and(|f| f.kind == Sent::Revoke)
     }
+
+    pub fn as_of(mut self, now: u64) -> Row {
+        if self.revoked && still_paid(self.older_until, now) {
+            self.revoked = false;
+            self.listed = true;
+        }
+        self
+    }
+}
+
+fn still_paid(older_until: u64, now: u64) -> bool {
+    older_until > 0 && older_until >= now
 }
 
 pub fn chain_of(s: &eravon_vault::store::Store, owner: &str, r: &eravon_store::record::Record) -> Option<u64> {
@@ -550,12 +564,18 @@ pub fn signed_words(data: &str, me: &str) -> Result<Vec<eravon_cands::view::Sign
 pub fn selling_on(data: &str, me: &str, chain: u64, now: u64) -> Result<usize, Fault> {
     let s = eravon_vault::store::open_read(data)?;
     let shelf = super::relist::Shelf::of(data, me)?;
+    let recs = records(data, me)?;
+    let older = older_ends(&s, me, &recs);
     let mut n = 0;
-    for (owner, r) in records(data, me)?.into_iter().filter(|(_, r)| r.kind == Kind::Product) {
-        if chain_of(&s, &owner, &r) != Some(chain) || r.field(field::DRAFT) != Some("false") || r.field(field::REVOKED).is_some() {
+    for (owner, r) in recs.into_iter().filter(|(_, r)| r.kind == Kind::Product) {
+        if chain_of(&s, &owner, &r) != Some(chain) || r.field(field::DRAFT) != Some("false") {
             continue;
         }
-        let live = shelf.has_live_link(&owner, &r.id, now);
+        let live = if r.field(field::REVOKED).is_some() {
+            older.get(&(owner, r.id)).is_some_and(|until| still_paid(*until, now))
+        } else {
+            shelf.has_live_link(&owner, &r.id, now)
+        };
         if live {
             n += 1;
         }
@@ -567,6 +587,10 @@ pub fn row_on_sale(r: &Row) -> bool {
     !r.draft && r.listed && !r.revoked
 }
 
+
+fn signed_on_past(s: &eravon_vault::store::Store, owner: &str, tid: &str) -> bool {
+    s.part(owner, Box_::Products, tid, PART_TERMS).ok().and_then(|b| eravon_terms::doc::terms(&b).ok()).is_some_and(|t| crate::resign::standard_moved(&t.logic))
+}
 
 fn on_sale(r: &eravon_store::record::Record) -> bool {
     r.field(field::DRAFT) == Some("false") && r.field(field::LISTED) != Some("false") && r.field(field::REVOKED).is_none()
@@ -584,6 +608,7 @@ pub fn list(data: &str, me: &str, query: &str) -> Result<Vec<Row>, Fault> {
         .filter(|(_, r)| r.kind == Kind::Payload && r.field(field::POSTED_TX).is_some())
         .filter_map(|(owner, r)| Some((owner.clone(), r.id.strip_prefix("listing-")?.rsplit_once("-v")?.0.to_string())))
         .collect();
+    let older = older_ends(&s, me, &recs);
     let mut out = Vec::new();
     for (owner, r) in recs.into_iter().filter(|(_, r)| r.kind == Kind::Product) {
         let b = match s.part(&owner, Box_::Products, &r.id, PART_DRAFT) {
@@ -617,6 +642,8 @@ pub fn list(data: &str, me: &str, query: &str) -> Result<Vec<Row>, Fault> {
             company: r.field(field::COMPANY) == Some("awaiting"),
             fault: SendFault::of(&r),
             posted_before: posted.contains(&(owner.clone(), r.id.clone())),
+            past: on_sale(&r) && r.field(field::TERMS_ID).is_some_and(|tid| signed_on_past(&s, &owner, tid)),
+            older_until: older.get(&(owner, r.id)).copied().unwrap_or(0),
         });
     }
     if !q.is_empty() {
@@ -624,6 +651,34 @@ pub fn list(data: &str, me: &str, query: &str) -> Result<Vec<Row>, Fault> {
         out.retain(|r| hit.contains(&r.group));
     }
     Ok(out)
+}
+
+fn older_ends(s: &eravon_vault::store::Store, me: &str, recs: &[(String, eravon_store::record::Record)]) -> std::collections::HashMap<(String, String), u64> {
+    let mut down = std::collections::HashMap::new();
+    let mut up = std::collections::HashSet::new();
+    for (owner, r) in recs {
+        match r.kind {
+            Kind::Product if r.field(field::REVOKED).is_some() && r.field(field::COMPANY).is_none() => {
+                down.insert((owner.as_str(), r.id.as_str()), r.field(field::TERMS_ID).unwrap_or_default());
+            }
+            Kind::TermsDocument if r.field(field::REVOKED).is_none() => {
+                up.insert((owner.as_str(), r.id.as_str()));
+            }
+            _ => {}
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    for (owner, r) in recs.iter().filter(|(_, r)| r.kind == Kind::Payload && r.field(field::POSTED_TX).is_some() && r.field(field::POSTED_HASH).is_some()) {
+        let Some(version) = r.id.strip_prefix("listing-") else { continue };
+        let Some((id, _)) = version.rsplit_once("-v") else { continue };
+        let tid = format!("terms-{version}");
+        if down.get(&(owner.as_str(), id)).is_some_and(|head| *head != tid) && up.contains(&(owner.as_str(), tid.as_str())) && s.part(owner, Box_::Products, &tid, PART_TERMS).is_ok_and(|b| super::relist::signed_with(&b, me)) {
+            let until = r.field(field::EXPIRY).and_then(|x| x.parse().ok()).unwrap_or(0);
+            let at = out.entry((owner.clone(), id.to_string())).or_insert(0);
+            *at = until.max(*at);
+        }
+    }
+    out
 }
 
 fn cand_table(s: &eravon_vault::store::Store, me: &str) -> Result<Vec<(String, String, String, u64)>, Fault> {

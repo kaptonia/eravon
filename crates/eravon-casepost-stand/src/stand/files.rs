@@ -3,14 +3,13 @@ use eravon_casepost::json::{self, Value};
 use eravon_casepost::{b64, file, hexs};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 type Store = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
 pub fn start(k: &super::Knobs) -> std::io::Result<String> {
-    let l = TcpListener::bind("127.0.0.1:0")?;
+    let l = k.listen()?;
     let port = l.local_addr()?.port();
     let url = if k.tls.0.is_some() { format!("https://localhost:{port}") } else { format!("http://127.0.0.1:{port}") };
     let store: Store = Arc::new(Mutex::new(BTreeMap::new()));
@@ -80,7 +79,41 @@ fn token(auth: Option<&str>, verb: &str, x: &str) -> Option<String> {
     ok.then(|| e.pubkey_hex())
 }
 
+struct Copied<S> {
+    s: S,
+    out: Vec<u8>,
+}
+
+impl<S: Read> Read for Copied<S> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        self.s.read(b)
+    }
+}
+
+impl<S: Write> Write for Copied<S> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let n = self.s.write(b)?;
+        self.out.extend_from_slice(&b[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.s.flush()
+    }
+}
+
 fn serve<S: Read + Write>(mut s: S, store: &Store, k: &super::Knobs, url: &str) {
+    let Some(tape) = &k.tape else {
+        served(&mut s, store, k, url);
+        return;
+    };
+    let mut c = Copied { s, out: Vec::new() };
+    if let Some((head, body)) = served(&mut c, store, k, url) {
+        tape.ask(url, &head, &body, &c.out);
+    }
+}
+
+fn served<S: Read + Write>(s: &mut S, store: &Store, k: &super::Knobs, url: &str) -> Option<(String, Vec<u8>)> {
     let hold = k.files_ms.load(std::sync::atomic::Ordering::SeqCst);
     if hold > 0 {
         std::thread::sleep(Duration::from_millis(hold));
@@ -92,11 +125,11 @@ fn serve<S: Read + Write>(mut s: S, store: &Store, k: &super::Knobs, url: &str) 
             break i;
         }
         match s.read(&mut buf) {
-            Ok(0) | Err(_) => return,
+            Ok(0) | Err(_) => return None,
             Ok(n) => raw.extend_from_slice(&buf[..n]),
         }
         if raw.len() > 65536 {
-            return;
+            return None;
         }
     };
     let text = String::from_utf8_lossy(&raw[..end]).to_string();
@@ -109,7 +142,7 @@ fn serve<S: Read + Write>(mut s: S, store: &Store, k: &super::Knobs, url: &str) 
     while body.len() < length {
         let into: &mut [u8] = if k.pace_ms > 0 { &mut small } else { &mut buf };
         match s.read(into) {
-            Ok(0) | Err(_) => return,
+            Ok(0) | Err(_) => return None,
             Ok(n) => body.extend_from_slice(&into[..n]),
         }
         if k.pace_ms > 0 {
@@ -117,6 +150,7 @@ fn serve<S: Read + Write>(mut s: S, store: &Store, k: &super::Knobs, url: &str) 
         }
     }
     body.truncate(length);
+    let asked = k.tape.is_some().then(|| (text.clone(), body.clone()));
     let too_big = |n: u64| k.files_max.is_some_and(|m| n > m);
     match (method.as_str(), path.as_str()) {
         ("HEAD", "/upload") => {
@@ -124,13 +158,13 @@ fn serve<S: Read + Write>(mut s: S, store: &Store, k: &super::Knobs, url: &str) 
             let n: u64 = header("x-content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
             let x = header("x-sha-256").unwrap_or_default();
             if k.media_only && !(ty.starts_with("image/") || ty.starts_with("audio/") || ty.starts_with("video/")) {
-                bare(&mut s, "415 Unsupported Media Type", 0, "only images, audio and video");
+                bare(s, "415 Unsupported Media Type", 0, "only images, audio and video");
             } else if too_big(n) {
-                bare(&mut s, "413 Payload Too Large", 0, "too large");
+                bare(s, "413 Payload Too Large", 0, "too large");
             } else if !k.files_keys.is_empty() && token(header("authorization").as_deref(), "upload", &x).is_none_or(|p| !k.files_keys.contains(&p)) {
-                bare(&mut s, "401 Unauthorized", 0, "this key may not upload");
+                bare(s, "401 Unauthorized", 0, "this key may not upload");
             } else {
-                bare(&mut s, "200 OK", 0, "");
+                bare(s, "200 OK", 0, "");
             }
         }
         ("PUT", "/upload") => {
@@ -138,11 +172,11 @@ fn serve<S: Read + Write>(mut s: S, store: &Store, k: &super::Knobs, url: &str) 
             let ty = header("content-type").unwrap_or_default();
             let who = token(header("authorization").as_deref(), "upload", &x);
             if k.media_only && !(ty.starts_with("image/") || ty.starts_with("audio/") || ty.starts_with("video/")) {
-                answer(&mut s, "415 Unsupported Media Type", &[("X-Reason", "only images, audio and video".into())], b"");
+                answer(s, "415 Unsupported Media Type", &[("X-Reason", "only images, audio and video".into())], b"");
             } else if too_big(body.len() as u64) {
-                answer(&mut s, "413 Payload Too Large", &[("X-Reason", "too large".into())], b"");
+                answer(s, "413 Payload Too Large", &[("X-Reason", "too large".into())], b"");
             } else if who.as_ref().is_none_or(|p| !k.files_keys.is_empty() && !k.files_keys.contains(p)) {
-                answer(&mut s, "401 Unauthorized", &[("X-Reason", "no valid upload token for this key".into())], b"");
+                answer(s, "401 Unauthorized", &[("X-Reason", "no valid upload token for this key".into())], b"");
             } else {
                 let size = body.len() as u64;
                 store.lock().unwrap_or_else(|p| p.into_inner()).insert(x.clone(), body);
@@ -151,9 +185,9 @@ fn serve<S: Read + Write>(mut s: S, store: &Store, k: &super::Knobs, url: &str) 
                     ("sha256".into(), Value::Str(x)),
                     ("size".into(), Value::n(size)),
                     ("type".into(), Value::s("application/octet-stream")),
-                    ("uploaded".into(), Value::n(super::now())),
+                    ("uploaded".into(), Value::n(k.now())),
                 ]);
-                answer(&mut s, "201 Created", &[("Content-Type", "application/json".into())], json::wire(&v).as_bytes());
+                answer(s, "201 Created", &[("Content-Type", "application/json".into())], json::wire(&v).as_bytes());
             }
         }
         ("GET" | "HEAD", p) => {
@@ -161,22 +195,23 @@ fn serve<S: Read + Write>(mut s: S, store: &Store, k: &super::Knobs, url: &str) 
             let got = store.lock().unwrap_or_else(|p| p.into_inner()).get(&x).cloned();
             let signed = || token(header("authorization").as_deref(), "get", &x).is_some_and(|p| k.get_keys.contains(&p));
             match got {
-                Some(_) if !k.gone && !k.get_keys.is_empty() && !signed() => answer(&mut s, "401 Unauthorized", &[("X-Reason", "this file is fetched with a signed token".into())], b""),
+                Some(_) if !k.gone && !k.get_keys.is_empty() && !signed() => answer(s, "401 Unauthorized", &[("X-Reason", "this file is fetched with a signed token".into())], b""),
                 Some(mut b) if !k.gone => {
                     if k.swap_bytes && !b.is_empty() {
                         b[0] ^= 1;
                     }
                     if method == "HEAD" {
-                        bare(&mut s, "200 OK", b.len(), "");
+                        bare(s, "200 OK", b.len(), "");
                     } else {
                         let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\n\r\n", b.len()).as_bytes());
-                        paced(&mut s, &b, k.pace_ms);
+                        paced(s, &b, k.pace_ms);
                         let _ = s.flush();
                     }
                 }
-                _ => answer(&mut s, "404 Not Found", &[], b""),
+                _ => answer(s, "404 Not Found", &[], b""),
             }
         }
-        _ => answer(&mut s, "405 Method Not Allowed", &[], b""),
+        _ => answer(s, "405 Method Not Allowed", &[], b""),
     }
+    asked
 }

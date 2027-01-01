@@ -27,31 +27,38 @@ pub struct Deal {
     pub prev_until: Option<u64>,
 }
 
+#[cfg(feature = "net")]
 pub fn past_held(data: &str, me: &str, o: &Order) -> bool {
     made_logic(data, me, o).is_some_and(|l| a1::chain::past_gate(&l).is_err())
 }
 
+#[cfg(feature = "net")]
 pub fn generation_at(w: &Wire<'_>, data: &str, me: &str, instance: &str, case_id: &str, o: Option<&Order>) -> Result<eravon_literals::constants::Generation, Why> {
     let listing = o.and_then(|o| listed_logic(data, me, o));
     a1::chain::case_generation(w.t, w.table, instance, w.logic, a1::chain::CaseOf::Text(case_id), listing.as_deref()).map_err(a1w)
 }
 
+#[cfg(feature = "net")]
 pub fn listed_logic(data: &str, me: &str, o: &Order) -> Option<String> {
     order::part(data, me, &o.id, &order::part_listing()).ok().and_then(|b| k3::listing::listing(&b).ok()).map(|p| p.logic)
 }
 
+#[cfg(feature = "net")]
 pub fn listed_chain(data: &str, me: &str, o: &Order) -> Option<u64> {
     order::part(data, me, &o.id, &order::part_listing()).ok().and_then(|b| k3::listing::listing(&b).ok()).map(|p| p.chain_id)
 }
 
+#[cfg(feature = "net")]
 pub fn order_chain(data: &str, me: &str, o: &Order) -> u64 {
     known_chain(data, me, o).or_else(|| eravon_vault::store::network(data, me).ok()).unwrap_or(eravon_literals::constants::default_network().chain_id)
 }
 
+#[cfg(feature = "net")]
 pub fn known_chain(data: &str, me: &str, o: &Order) -> Option<u64> {
     o.chain().or_else(|| listed_chain(data, me, o))
 }
 
+#[cfg(feature = "net")]
 pub fn made_logic(data: &str, me: &str, o: &Order) -> Option<String> {
     let chain = order_chain(data, me, o);
     if eravon_literals::constants::past_rows(chain).is_empty() {
@@ -78,6 +85,7 @@ pub fn sig_bytes(v: &k1::Value) -> Result<Vec<u8>, Why> {
     }
 }
 
+#[cfg(feature = "net")]
 pub fn deal(data: &str, me: &str, o: &Order, w: &Wire<'_>) -> Result<Deal, Why> {
     let listing = order::part(data, me, &o.id, &order::part_listing())?;
     let receipt = order::part(data, me, &o.id, &order::part_receipt())?;
@@ -87,6 +95,7 @@ pub fn deal(data: &str, me: &str, o: &Order, w: &Wire<'_>) -> Result<Deal, Why> 
     deal_of(data, me, o, &p, &r, &terms, w)
 }
 
+#[cfg(feature = "net")]
 pub fn deal_of(data: &str, me: &str, o: &Order, p: &k3::listing::Listing, r: &k3::receipt::Receipt, terms: &[u8], w: &Wire<'_>) -> Result<Deal, Why> {
     let c = o.candidate as usize;
     let (sig, guild_addr) = if c < p.judges.len() {

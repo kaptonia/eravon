@@ -4,12 +4,13 @@ use crate::shared::{Flags, Wire};
 use eravon_literals::json::Out;
 use eravon_standard as a1;
 
+pub use eravon_buyer::deskops::consent::KIND;
+
 pub const E_CONSENT_LINK_FORM: &str = "E_CONSENT_LINK_FORM";
 pub const E_CONSENT_CHAIN: &str = "E_CONSENT_CHAIN";
 pub const E_CONSENT_NOT_HELD: &str = "E_CONSENT_NOT_HELD";
 
 pub const VERB: &str = "consent-send";
-pub const KIND: &str = "consent";
 
 const PUBLISH: a1::sol::Fun = a1::sol::Fun { name: "publish", sig: "publish(bytes)" };
 

@@ -44,8 +44,8 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 let ss = order::bytes_of("卖家签名", &flag(f, "--sig-seller")?)?;
                 let sb = order::bytes_of("买家签名", &flag(f, "--sig-buyer")?)?;
                 let urls: Vec<String> = f.many("--endpoint").iter().map(|x| (*x).to_string()).collect();
-                let w = wire(f)?;
-                let table = if urls.is_empty() { None } else { Some(Table::new(super::read::era_chain(f), urls)?) };
+                let w = wire(f).chained()?;
+                let table = if urls.is_empty() { None } else { Some(Table::new(super::read::era_chain(f), urls).chained()?) };
                 let mut registry = |who: &str, d: &[u8; 32]| match &table {
                     Some(t) => a1::consent::registered(&w, t, &logic, who, d),
                     None => a1::consent::RegRead {
@@ -69,8 +69,8 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
             }
             "sender" => {
                 let urls: Vec<String> = f.many("--endpoint").iter().map(|x| (*x).to_string()).collect();
-                let w = wire(f)?;
-                let t = Table::new(super::read::era_chain(f), urls)?;
+                let w = wire(f).chained()?;
+                let t = Table::new(super::read::era_chain(f), urls).chained()?;
                 let call = a1::call::Call { to: order::addr_norm("收件地址", &flag(f, "--to")?)?, data: order::bytes_of("calldata", &flag(f, "--data")?)? };
                 a1::gate::sender_current(&w, &t, &flag(f, "--sender")?, &call)?;
                 Ok(ok(vec![("gate", Out::S(a1::precheck::GATE_CURRENT.into()))]))
@@ -80,8 +80,8 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 Ok(ok(vec![("gate", Out::S("window".into()))]))
             }
             "price" => {
-                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
-                let w = wire(f)?;
+                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect()).chained()?;
+                let w = wire(f).chained()?;
                 let (now, source) = match f.one("--now") {
                     Some(_) => (numf(f, "--now")?, "given"),
                     None => (a1::precheck::chain_now(&w, &t)?, "chain"),
@@ -100,8 +100,8 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 ]))
             }
             "verifier" => {
-                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
-                let w = wire(f)?;
+                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect()).chained()?;
+                let w = wire(f).chained()?;
                 let (got, _want) = a1::precheck::verifier_there(&w, &t)?;
                 Ok(ok(vec![
                     ("codeHash", Out::S(got)),
@@ -110,8 +110,8 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 ]))
             }
             "deposit" => {
-                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
-                let w = wire(f)?;
+                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect()).chained()?;
+                let w = wire(f).chained()?;
                 let (chain, logic) = {
                     let (c, l, _) = super::read::standard_of(f);
                     let c = match f.one("--chain") {
@@ -120,7 +120,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                     };
                     (c, f.one("--logic").unwrap_or(l).to_string())
                 };
-                a2::read::chain_guard(&w, &t, chain)?;
+                a2::read::chain_guard(&w, &t, chain).chained()?;
                 let o = read_order(&flag(f, "--order")?)?;
                 let quote = order::bytes_of("报价", &flag(f, "--quote")?)?;
                 let p = a1::precheck::priced(&w, &t, &logic, &o, &quote)?;
@@ -133,8 +133,8 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 ]))
             }
             "funds" => {
-                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
-                let w = wire(f)?;
+                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect()).chained()?;
+                let w = wire(f).chained()?;
                 let path = flag(f, "--order")?;
                 let (chain, logic) = {
                     let (c, l, _) = super::read::standard_of(f);
@@ -144,7 +144,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                     };
                     (c, f.one("--logic").unwrap_or(l).to_string())
                 };
-                a2::read::chain_guard(&w, &t, chain)?;
+                a2::read::chain_guard(&w, &t, chain).chained()?;
                 let o = read_order(&path)?;
                 let d = o.derive(chain, &logic)?;
                 let got = a1::precheck::funded(&w, &t, &o, &d.instance)?;
@@ -154,8 +154,8 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                 Ok(ok(m))
             }
             "allowance" => {
-                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect())?;
-                let w = wire(f)?;
+                let t = Table::new(super::read::era_chain(f), f.many("--endpoint").iter().map(|x| (*x).to_string()).collect()).chained()?;
+                let w = wire(f).chained()?;
                 let (chain, _) = {
                     let (c, l, _) = super::read::standard_of(f);
                     let c = match f.one("--chain") {
@@ -164,7 +164,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                     };
                     (c, l)
                 };
-                a2::read::chain_guard(&w, &t, chain)?;
+                a2::read::chain_guard(&w, &t, chain).chained()?;
                 let token = flag(f, "--token")?;
                 let decimals = || a1::chain::erc20_decimals(&w, &t, &token).map(|d| d as u8);
                 let need_w = match amount_arg(f, "--need", "--need-text", decimals) {

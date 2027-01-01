@@ -69,8 +69,29 @@ fn a_price_still_too_low_names_the_one_in_the_way_and_the_next_run_offers_more()
     n.set(Scene { refuse: true, refused_with: Some("replacement transaction underpriced".into()), ..scene(&h, L1 * 21 / 10) });
     let two = send(&h, &n, TO, None);
     assert_eq!((two.code, two.get("reason").as_str(), two.get("tx")), (1, "E_SEND_IN_THE_WAY", one.get("txHash")), "victim: one told only the node's words, who tries the same thing again and again: {} {}", two.text, two.err);
+    let said = two.get("detail");
+    assert!(said.contains("等先前那一笔上链或被节点丢掉之后再试") && !said.contains("加价"), "victim: one who presses again, sees the same refusal and takes the promised higher price for broken: {said}");
     send(&h, &n, TO, None);
-    assert!(n.broadcasts() == 3 && replaces(at(&n, 2).1, at(&n, 1).1), "each run raises the price");
+    assert!(n.broadcasts() == 3 && replaces(at(&n, 2).1, at(&n, 1).1), "a run after it still offers more");
+}
+
+#[test]
+fn sending_a_whole_balance_again_from_the_list_says_to_send_all_once_more() {
+    let h = Home::new("stuck-list");
+    let n = node();
+    let again = |tx: &str| h.run(&["buyer-direct-resend", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--endpoint", &n.url, "--chain", "10", "--tx", tx, "--wait", "0", "--passcode", PIN], |_| {});
+    n.set(scene(&h, L1));
+    let one = send(&h, &n, TO, None);
+    n.set(scene(&h, L1 * 21 / 10));
+    let r = again(&one.get("txHash"));
+    assert_eq!((r.code, r.get("downToken").as_str(), n.broadcasts()), (1, "E_TX_ALL_SHORT", 1), "victim: one told only that the fee is short, who does not know that All gets past it: {} {}", r.text, r.err);
+    let h = Home::new("stuck-list-part");
+    let n = node();
+    n.set(scene(&h, L1));
+    let one = send(&h, &n, TO, Some("1000000000000"));
+    n.set(Scene { natives: vec![(h.address.to_ascii_lowercase(), "\"0x5\"".into())], ..scene(&h, L1) });
+    let r = h.run(&["buyer-direct-resend", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--endpoint", &n.url, "--chain", "10", "--tx", &one.get("txHash"), "--wait", "0", "--passcode", PIN], |_| {});
+    assert!(r.code == 1 && r.get("downToken") != "E_TX_ALL_SHORT", "an amount written out that the balance does not hold is short, and not all: {} {}", r.text, r.err);
 }
 
 #[test]

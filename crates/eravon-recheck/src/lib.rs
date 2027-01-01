@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "net"), allow(dead_code, unused_imports))]
+
+#[cfg(not(feature = "net"))]
+extern crate eravon_chain_page as eravon_chain;
 
 pub mod check;
 pub mod dossier;

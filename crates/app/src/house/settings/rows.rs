@@ -17,6 +17,7 @@ impl Settings {
             ("me", s(&self.me)),
             ("chains", Out::A(self.chains.iter().map(|c| Out::N(*c)).collect())),
             ("pastCases", Out::B(eravon_literals::constants::past_switch())),
+            ("unlistedGoods", Out::B(self.unlisted)),
             ("notifyAll", Out::B(self.notify_all)),
             ("notifyOthers", Out::B(self.notify_others)),
             ("seat", s(self.seat.name())),

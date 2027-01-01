@@ -286,3 +286,18 @@ pub fn post_read(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<Option<P
     }
     Ok(Some(PostRead { roles, parties: parties.iter().map(|p| p.to_ascii_lowercase()).collect(), seats: seat_rows, current, phase }))
 }
+
+pub fn opened(w: &Wire<'_>, instance: &str) -> Result<(String, String, String, u64), Why> {
+    let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, eravon_chain::read::Deployed::Look, 0, eravon_chain::seam::Upto::Latest))
+        .map_err(|e| why(e.name(), e.detail()))?;
+    let t0 = a1::sol::OPENED.topic0();
+    for row in &rows {
+        let l = eravon_scan::log::Log::read(row).map_err(|e| why(&e.name(), e.detail()))?;
+        if l.topics.first() == Some(&t0) && l.topics.len() == 4 && a1::chain::placed(w.table.on, w.logic, instance, &l.topics[1]) {
+            let a = |i: usize| l.topic_address(i).map_err(|e| why(&e.name(), e.detail()));
+            let case = l.topic_hex(1).map_err(|e| why(&e.name(), e.detail()))?;
+            return Ok((case, a(2)?, a(3)?, l.block));
+        }
+    }
+    Err(why("E_DISPUTE_NOT_OPEN", format!("订单尚未开启({instance})")))
+}

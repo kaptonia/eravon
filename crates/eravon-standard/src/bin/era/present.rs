@@ -27,8 +27,8 @@ pub(super) fn present(f: &Flags) -> Result<Out, Misuse> {
     let t = table(f)?;
     let tokens: Vec<String> = f.many("--token").iter().map(|x| x.to_ascii_lowercase()).collect();
     ans((|| {
-        let t = t?;
-        let w = wire(f)?;
+        let t = t.chained()?;
+        let w = wire(f).chained()?;
         let p = a1::present::check(&w, &t, &tokens);
         let verdicts = p
             .verdicts

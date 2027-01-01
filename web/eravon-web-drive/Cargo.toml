@@ -1,0 +1,12 @@
+[package]
+name = "eravon-web-drive"
+version = "0.1.7"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT"
+publish = false
+description = "The web client's core on a desk: takes steps line by line and asks only servers on this machine"
+
+[dependencies]
+eravon-literals = { path = "../../crates/eravon-literals" }
+eravon-web-core = { path = "../eravon-web-core" }

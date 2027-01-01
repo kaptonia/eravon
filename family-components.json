@@ -5,14 +5,14 @@
  "components": [
   {
    "id": "transport",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
-    "previous": 18
+    "previous": 19
    },
    "vendored": {
     "path": "vendor/zikaron-crates",
-    "commit": "a56bc6c7fe8de62edb7c095659fa176ae24debf5"
+    "commit": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75"
    },
    "home": [
     "crates/app/src/proxycells.rs",
@@ -47,14 +47,14 @@
   },
   {
    "id": "node-answer",
-   "familyVersion": 23,
+   "familyVersion": 24,
    "origin": {
     "by": "ZIKARON",
-    "previous": 21
+    "previous": 23
    },
    "vendored": {
     "path": "vendor/zikaron-crates",
-    "commit": "84019c62314185d9f5691d777c56cc0015b2de62"
+    "commit": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75"
    },
    "home": [
     "crates/app/tests/asking.rs",
@@ -156,58 +156,6 @@
      "name": "the_app_cell_and_the_command_line_read_an_item_alike"
     },
     {
-     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
-     "name": "a_lock_let_go_while_children_start_is_taken_again_as_a_writer"
-    },
-    {
-     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
-     "name": "a_lock_past_the_process_limit_is_refused_by_name_at_the_app"
-    },
-    {
-     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
-     "name": "an_item_on_disk_whose_address_does_not_read_is_kept"
-    },
-    {
-     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
-     "name": "the_node_cell_reads_an_address_as_the_command_line_does"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "a_node_line_typed_wrong_is_refused_without_its_key"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "a_restored_backup_brings_no_failed_mark_back"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "every_share_of_the_backup_package_is_transcribed_in_one_place"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "importing_an_identity_again_is_answered_by_name"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_backup_lamp_has_four_colours"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_bar_says_a_mark_that_does_not_read_as_such"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_english_first_layer_has_no_cjk"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_gates_own_mouths_name_the_passcode_they_hand_and_forget_it"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_words_shown_are_secrets_and_are_let_go"
-    },
-    {
      "path": "crates/app/tests/checks_more/homes_landing.rs",
      "name": "a_backup_never_covers_one_of_the_same_name"
     },
@@ -248,6 +196,58 @@
      "name": "which_kinds_are_renamed_is_judged_once"
     },
     {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "a_node_line_typed_wrong_is_refused_without_its_key"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "a_restored_backup_brings_no_failed_mark_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "every_share_of_the_backup_package_is_transcribed_in_one_place"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "importing_an_identity_again_is_answered_by_name"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_backup_lamp_has_four_colours"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_bar_says_a_mark_that_does_not_read_as_such"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_english_first_layer_has_no_cjk"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_gates_own_mouths_name_the_passcode_they_hand_and_forget_it"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_words_shown_are_secrets_and_are_let_go"
+    },
+    {
+     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
+     "name": "a_lock_let_go_while_children_start_is_taken_again_as_a_writer"
+    },
+    {
+     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
+     "name": "a_lock_past_the_process_limit_is_refused_by_name_at_the_app"
+    },
+    {
+     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
+     "name": "an_item_on_disk_whose_address_does_not_read_is_kept"
+    },
+    {
+     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
+     "name": "the_node_cell_reads_an_address_as_the_command_line_does"
+    },
+    {
      "path": "crates/eravon-send/src/node.rs",
      "name": "a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_public_node"
     },
@@ -272,14 +272,14 @@
   },
   {
    "id": "log-scan",
-   "familyVersion": 26,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
-    "previous": 24
+    "previous": 26
    },
    "vendored": {
     "path": "vendor/zikaron-crates",
-    "commit": "79849f3f0d2920654147617ae736f74a0891bfa6"
+    "commit": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75"
    },
    "home": [
     "crates/app/tests/checks_more/foreign_home.rs",
@@ -341,14 +341,14 @@
   },
   {
    "id": "tx-send",
-   "familyVersion": 33,
+   "familyVersion": 34,
    "origin": {
     "by": "ZIKARON",
-    "previous": 31
+    "previous": 33
    },
    "vendored": {
     "path": "vendor/zikaron-crates",
-    "commit": "84019c62314185d9f5691d777c56cc0015b2de62"
+    "commit": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75"
    },
    "home": [
     "crates/app/src/action/mod.rs",
@@ -358,7 +358,7 @@
     "crates/app/tests/asking.rs",
     "crates/app/tests/checks_more/send_gates.rs",
     "crates/app/tests/checks_more/estimate_refusals.rs",
-    "crates/app/tests/checks_more/window_capture.rs",
+    "crates/app/tests/checks_more/send_sheets.rs",
     "crates/app/tests/checks_more/wizard_way_out.rs",
     "crates/app/tests/estimate_family.rs",
     "crates/app/tests/gas_shapes.rs",
@@ -368,7 +368,7 @@
     "crates/eravon-send/src/lib.rs",
     "crates/eravon-send/src/sent.rs",
     "crates/eravon-send/tests/closure.rs",
-    "crates/eravon-send/tests/r30b1_send_nodes.rs",
+    "crates/eravon-send/tests/send_nodes.rs",
     "crates/eravon-vault/src/chainx.rs",
     "crates/eravon-vault/src/key.rs"
    ],
@@ -438,18 +438,6 @@
      "name": "the_questions_outside_a_read_still_ask_a_node_it_passed_over"
     },
     {
-     "path": "crates/app/tests/checks_more/send_gates.rs",
-     "name": "already_taken_answers_are_asked_by_hash_and_no_new_nonce_is_signed"
-    },
-    {
-     "path": "crates/app/tests/checks_more/send_gates.rs",
-     "name": "one_signing_the_same_bytes_to_every_node_and_the_echo_must_match"
-    },
-    {
-     "path": "crates/app/tests/checks_more/send_gates.rs",
-     "name": "the_balance_gate_refuses_by_name_and_nothing_is_broadcast"
-    },
-    {
      "path": "crates/app/tests/checks_more/estimate_refusals.rs",
      "name": "a_code_written_as_text_is_said_as_the_nodes_refusal_not_the_estimates"
     },
@@ -472,6 +460,18 @@
     {
      "path": "crates/app/tests/checks_more/estimate_refusals.rs",
      "name": "an_internal_error_code_is_the_estimate_refused"
+    },
+    {
+     "path": "crates/app/tests/checks_more/send_gates.rs",
+     "name": "already_taken_answers_are_asked_by_hash_and_no_new_nonce_is_signed"
+    },
+    {
+     "path": "crates/app/tests/checks_more/send_gates.rs",
+     "name": "one_signing_the_same_bytes_to_every_node_and_the_echo_must_match"
+    },
+    {
+     "path": "crates/app/tests/checks_more/send_gates.rs",
+     "name": "the_balance_gate_refuses_by_name_and_nothing_is_broadcast"
     },
     {
      "path": "crates/app/tests/checks_more/wizard_way_out.rs",
@@ -806,15 +806,15 @@
      "name": "an_answer_no_balance_can_be_is_no_answer"
     },
     {
-     "path": "crates/eravon-send/tests/r30b1_send_nodes.rs",
+     "path": "crates/eravon-send/tests/send_nodes.rs",
      "name": "a_node_saying_the_pinned_block_is_not_there_yet_is_waited_for_as_a_node_behind"
     },
     {
-     "path": "crates/eravon-send/tests/r30b1_send_nodes.rs",
+     "path": "crates/eravon-send/tests/send_nodes.rs",
      "name": "a_receipts_data_fee_is_kept_only_when_more_than_one_place_gives_it_alike_and_never_unreads_the_receipt"
     },
     {
-     "path": "crates/eravon-send/tests/r30b1_send_nodes.rs",
+     "path": "crates/eravon-send/tests/send_nodes.rs",
      "name": "two_nodes_whose_fee_histories_differ_give_the_lower_number"
     },
     {
@@ -826,14 +826,14 @@
   },
   {
    "id": "node-agreement",
-   "familyVersion": 28,
+   "familyVersion": 29,
    "origin": {
     "by": "ZIKARON",
-    "previous": 26
+    "previous": 28
    },
    "vendored": {
     "path": "vendor/zikaron-crates",
-    "commit": "79849f3f0d2920654147617ae736f74a0891bfa6"
+    "commit": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75"
    },
    "home": [
     "crates/app/src/shell.rs",
@@ -844,7 +844,7 @@
     "crates/app/tests/heads_unread.rs",
     "crates/eravon-send/tests/both_down.rs",
     "crates/eravon-send/tests/late_chain.rs",
-    "crates/eravon-send/tests/r30b1_send_nodes.rs",
+    "crates/eravon-send/tests/send_nodes.rs",
     "crates/eravon-send/tests/rest_rows.rs",
     "crates/eravon-vault/src/chainx.rs"
    ],
@@ -1078,20 +1078,20 @@
      "name": "the_wait_for_a_second_node_goes_with_the_action_to_every_thread_that_works_for_it"
     },
     {
-     "path": "crates/eravon-send/tests/r30b1_send_nodes.rs",
+     "path": "crates/eravon-send/tests/rest_rows.rs",
+     "name": "a_rest_row_that_gave_nothing_is_asked_nothing_more_in_the_read"
+    },
+    {
+     "path": "crates/eravon-send/tests/send_nodes.rs",
      "name": "a_node_saying_the_pinned_block_is_not_there_yet_is_waited_for_as_a_node_behind"
     },
     {
-     "path": "crates/eravon-send/tests/r30b1_send_nodes.rs",
+     "path": "crates/eravon-send/tests/send_nodes.rs",
      "name": "a_receipts_data_fee_is_kept_only_when_more_than_one_place_gives_it_alike_and_never_unreads_the_receipt"
     },
     {
-     "path": "crates/eravon-send/tests/r30b1_send_nodes.rs",
+     "path": "crates/eravon-send/tests/send_nodes.rs",
      "name": "two_nodes_whose_fee_histories_differ_give_the_lower_number"
-    },
-    {
-     "path": "crates/eravon-send/tests/rest_rows.rs",
-     "name": "a_rest_row_that_gave_nothing_is_asked_nothing_more_in_the_read"
     },
     {
      "path": "crates/eravon-vault/src/chainx.rs",
@@ -1102,10 +1102,10 @@
   },
   {
    "id": "os-platform",
-   "familyVersion": 14,
+   "familyVersion": 15,
    "origin": {
     "by": "ZIKARON",
-    "previous": 12
+    "previous": 14
    },
    "home": [
     "crates/app/tests/checks_more/node_cell_locks.rs",
@@ -1418,19 +1418,20 @@
   },
   {
    "id": "durable-write",
-   "familyVersion": 23,
+   "familyVersion": 24,
    "origin": {
     "by": "ZIKARON",
-    "previous": 21
+    "previous": 23
    },
    "home": [
-    "crates/app/tests/checks_more/gaps.rs",
-    "crates/app/tests/checks_more/keystore_sync.rs",
     "crates/app/tests/checks_more/backup_index.rs",
     "crates/app/tests/checks_more/foreign_home.rs",
+    "crates/app/tests/checks_more/gaps.rs",
     "crates/app/tests/checks_more/homes_landing.rs",
+    "crates/app/tests/checks_more/input_shapes.rs",
     "crates/app/tests/checks_more/local_writes.rs",
     "crates/app/tests/checks_more/proxy_locked.rs",
+    "crates/app/tests/checks_more/shared_key.rs",
     "crates/app/tests/checks_more/walks_live.rs",
     "crates/app/tests/cli.rs",
     "crates/eravon-glue/Cargo.toml",
@@ -1460,50 +1461,6 @@
     "crates/eravon-vault/src/settings.rs"
    ],
    "tests": [
-    {
-     "path": "crates/app/tests/checks_more/gaps.rs",
-     "name": "a_double_click_on_the_handle_of_a_maximized_window_puts_it_back"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps.rs",
-     "name": "a_home_label_is_read_anew_when_another_home_takes_its_folder_and_alike_through_another_path"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps.rs",
-     "name": "a_relabelled_home_on_a_coarse_time_volume_reads_by_its_new_number"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps.rs",
-     "name": "an_existing_lock_file_open_to_others_is_left_as_it_is"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps.rs",
-     "name": "an_inner_frame_of_another_owner_is_swapped_garbage_framing_is_unopenable_an_unknown_tag_is_another_kind"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps.rs",
-     "name": "eight_first_writers_of_a_fresh_home_give_it_one_number"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps.rs",
-     "name": "heads_sixty_four_apart_are_taken_and_sixty_five_apart_refused"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps.rs",
-     "name": "no_source_outside_machine_rs_writes_the_machine_settings_whole"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps.rs",
-     "name": "two_nodes_with_different_troubles_say_the_first_nodes_code"
-    },
-    {
-     "path": "crates/app/tests/checks_more/keystore_sync.rs",
-     "name": "a_keystore_whose_p_is_text_or_a_fraction_is_said_as_its_shape"
-    },
-    {
-     "path": "crates/app/tests/checks_more/keystore_sync.rs",
-     "name": "a_write_whose_directory_sync_fails_has_still_renamed_the_file_into_place"
-    },
     {
      "path": "crates/app/tests/checks_more/backup_index.rs",
      "name": "a_backup_seals_its_index_and_says_no_id_in_the_clear"
@@ -1543,6 +1500,42 @@
     {
      "path": "crates/app/tests/checks_more/foreign_home.rs",
      "name": "a_writer_mark_that_does_not_read_opens_read_only_and_is_kept"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "a_double_click_on_the_handle_of_a_maximized_window_puts_it_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "a_home_label_is_read_anew_when_another_home_takes_its_folder_and_alike_through_another_path"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "a_relabelled_home_on_a_coarse_time_volume_reads_by_its_new_number"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "an_existing_lock_file_open_to_others_is_left_as_it_is"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "an_inner_frame_of_another_owner_is_swapped_garbage_framing_is_unopenable_an_unknown_tag_is_another_kind"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "eight_first_writers_of_a_fresh_home_give_it_one_number"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "heads_sixty_four_apart_are_taken_and_sixty_five_apart_refused"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "no_source_outside_machine_rs_writes_the_machine_settings_whole"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "two_nodes_with_different_troubles_say_the_first_nodes_code"
     },
     {
      "path": "crates/app/tests/checks_more/homes_landing.rs",
@@ -1585,6 +1578,14 @@
      "name": "which_kinds_are_renamed_is_judged_once"
     },
     {
+     "path": "crates/app/tests/checks_more/input_shapes.rs",
+     "name": "a_keystore_whose_p_is_text_or_a_fraction_is_said_as_its_shape"
+    },
+    {
+     "path": "crates/app/tests/checks_more/input_shapes.rs",
+     "name": "a_write_whose_directory_sync_fails_has_still_renamed_the_file_into_place"
+    },
+    {
      "path": "crates/app/tests/checks_more/local_writes.rs",
      "name": "a_write_that_does_not_land_leaves_no_temporary_file"
     },
@@ -1603,6 +1604,22 @@
     {
      "path": "crates/app/tests/checks_more/proxy_locked.rs",
      "name": "a_locked_vault_keeps_the_route_last_read_without_its_password"
+    },
+    {
+     "path": "crates/app/tests/checks_more/shared_key.rs",
+     "name": "deleting_an_identity_halfway_through_a_change_of_words_takes_the_words_taking_over_too"
+    },
+    {
+     "path": "crates/app/tests/checks_more/shared_key.rs",
+     "name": "deleting_an_identity_leaves_the_key_another_identity_stands_on"
+    },
+    {
+     "path": "crates/app/tests/checks_more/shared_key.rs",
+     "name": "deleting_the_keys_own_identity_leaves_it_to_the_one_that_follows"
+    },
+    {
+     "path": "crates/app/tests/checks_more/shared_key.rs",
+     "name": "words_written_down_do_not_let_go_of_a_key_they_do_not_give"
     },
     {
      "path": "crates/app/tests/checks_more/walks_live.rs",
@@ -2017,10 +2034,10 @@
   },
   {
    "id": "single-writer",
-   "familyVersion": 25,
+   "familyVersion": 26,
    "origin": {
     "by": "ZIKARON",
-    "previous": 23
+    "previous": 25
    },
    "home": [
     "crates/app/src/action/home.rs",
@@ -2053,36 +2070,12 @@
      "name": "the_config_copied_carries_the_key_just_made"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "a_backup_counts_only_once_read_back_and_reopened"
+     "path": "crates/app/tests/checks_more/foreign_home.rs",
+     "name": "a_home_copied_from_another_machine_is_refused_and_not_written"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "a_wrong_count_missing_or_not_an_integer_refuses_the_whole_vault"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "each_seal_authenticates_its_parameters_and_salt"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "every_backup_read_refusal_is_named_and_touches_no_vault_or_count"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "every_ledger_write_is_refused_as_read_only_in_both_reader_modes"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "stored_parameters_below_the_factory_floor_are_refused_by_name_and_not_counted"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "the_backup_envelope_is_magic_head_and_ciphertext_bound_to_both_lines"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "the_wrong_count_is_written_before_the_derivation_and_none_runs_without_it"
+     "path": "crates/app/tests/checks_more/foreign_home.rs",
+     "name": "a_writer_mark_that_does_not_read_opens_read_only_and_is_kept"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -2121,30 +2114,6 @@
      "name": "two_nodes_with_different_troubles_say_the_first_nodes_code"
     },
     {
-     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
-     "name": "a_lock_let_go_while_children_start_is_taken_again_as_a_writer"
-    },
-    {
-     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
-     "name": "a_lock_past_the_process_limit_is_refused_by_name_at_the_app"
-    },
-    {
-     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
-     "name": "an_item_on_disk_whose_address_does_not_read_is_kept"
-    },
-    {
-     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
-     "name": "the_node_cell_reads_an_address_as_the_command_line_does"
-    },
-    {
-     "path": "crates/app/tests/checks_more/foreign_home.rs",
-     "name": "a_home_copied_from_another_machine_is_refused_and_not_written"
-    },
-    {
-     "path": "crates/app/tests/checks_more/foreign_home.rs",
-     "name": "a_writer_mark_that_does_not_read_opens_read_only_and_is_kept"
-    },
-    {
      "path": "crates/app/tests/checks_more/identity_secrets.rs",
      "name": "a_node_line_typed_wrong_is_refused_without_its_key"
     },
@@ -2181,6 +2150,22 @@
      "name": "the_words_shown_are_secrets_and_are_let_go"
     },
     {
+     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
+     "name": "a_lock_let_go_while_children_start_is_taken_again_as_a_writer"
+    },
+    {
+     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
+     "name": "a_lock_past_the_process_limit_is_refused_by_name_at_the_app"
+    },
+    {
+     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
+     "name": "an_item_on_disk_whose_address_does_not_read_is_kept"
+    },
+    {
+     "path": "crates/app/tests/checks_more/node_cell_locks.rs",
+     "name": "the_node_cell_reads_an_address_as_the_command_line_does"
+    },
+    {
      "path": "crates/app/tests/checks_more/seat_homes.rs",
      "name": "a_change_of_data_folder_moves_the_seats_home_and_one_that_does_not_open_moves_nothing"
     },
@@ -2199,6 +2184,38 @@
     {
      "path": "crates/app/tests/checks_more/seat_homes.rs",
      "name": "passes_not_drawn_are_not_counted_as_drawn_and_a_language_set_in_a_turn_still_fades"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "a_backup_counts_only_once_read_back_and_reopened"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "a_wrong_count_missing_or_not_an_integer_refuses_the_whole_vault"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "each_seal_authenticates_its_parameters_and_salt"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "every_backup_read_refusal_is_named_and_touches_no_vault_or_count"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "every_ledger_write_is_refused_as_read_only_in_both_reader_modes"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "stored_parameters_below_the_factory_floor_are_refused_by_name_and_not_counted"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "the_backup_envelope_is_magic_head_and_ciphertext_bound_to_both_lines"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "the_wrong_count_is_written_before_the_derivation_and_none_runs_without_it"
     },
     {
      "path": "crates/eravon-os/src/lib.rs",
@@ -2353,10 +2370,10 @@
   },
   {
    "id": "local-seal",
-   "familyVersion": 15,
+   "familyVersion": 16,
    "origin": {
     "by": "ZIKARON",
-    "previous": 14
+    "previous": 15
    },
    "home": [
     "crates/app/local-data-standard.md",
@@ -2374,6 +2391,38 @@
     "crates/eravon-vault/src/names.rs"
    ],
    "tests": [
+    {
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "a_backup_seals_its_index_and_says_no_id_in_the_clear"
+    },
+    {
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "a_new_master_key_seals_the_index_again"
+    },
+    {
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "a_restore_cut_in_its_set_aside_lands_the_index_with_the_rest"
+    },
+    {
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "an_index_that_does_not_read_is_the_older_reading_and_never_written_over"
+    },
+    {
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "another_backups_index_is_the_older_reading"
+    },
+    {
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "locked_an_index_is_not_guessed"
+    },
+    {
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "no_index_is_the_older_reading"
+    },
+    {
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "the_app_cell_and_the_command_line_read_an_item_alike"
+    },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
      "name": "a_double_click_on_the_handle_of_a_maximized_window_puts_it_back"
@@ -2409,38 +2458,6 @@
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
      "name": "two_nodes_with_different_troubles_say_the_first_nodes_code"
-    },
-    {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "a_backup_seals_its_index_and_says_no_id_in_the_clear"
-    },
-    {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "a_new_master_key_seals_the_index_again"
-    },
-    {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "a_restore_cut_in_its_set_aside_lands_the_index_with_the_rest"
-    },
-    {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "an_index_that_does_not_read_is_the_older_reading_and_never_written_over"
-    },
-    {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "another_backups_index_is_the_older_reading"
-    },
-    {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "locked_an_index_is_not_guessed"
-    },
-    {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "no_index_is_the_older_reading"
-    },
-    {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "the_app_cell_and_the_command_line_read_an_item_alike"
     },
     {
      "path": "crates/app/tests/checks_more/homes_landing.rs",
@@ -2547,10 +2564,10 @@
   },
   {
    "id": "passcode-gate",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
-    "previous": 17
+    "previous": 19
    },
    "home": [
     "crates/app/src/action/mod.rs",
@@ -2595,38 +2612,6 @@
      "name": "the_twelfth_word_typed_key_by_key_keeps_the_focus"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "a_backup_counts_only_once_read_back_and_reopened"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "a_wrong_count_missing_or_not_an_integer_refuses_the_whole_vault"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "each_seal_authenticates_its_parameters_and_salt"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "every_backup_read_refusal_is_named_and_touches_no_vault_or_count"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "every_ledger_write_is_refused_as_read_only_in_both_reader_modes"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "stored_parameters_below_the_factory_floor_are_refused_by_name_and_not_counted"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "the_backup_envelope_is_magic_head_and_ciphertext_bound_to_both_lines"
-    },
-    {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "the_wrong_count_is_written_before_the_derivation_and_none_runs_without_it"
-    },
-    {
      "path": "crates/app/tests/checks_more/backup_index.rs",
      "name": "a_backup_seals_its_index_and_says_no_id_in_the_clear"
     },
@@ -2657,6 +2642,74 @@
     {
      "path": "crates/app/tests/checks_more/backup_index.rs",
      "name": "the_app_cell_and_the_command_line_read_an_item_alike"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_backup_picked_anew_leaves_the_last_ones_failure_behind"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_backup_that_fails_anywhere_in_its_task_is_recorded"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_lock_nobody_calls_off_falls_when_the_write_ends"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_lock_waiting_for_a_write_is_called_off_by_the_passcode_typed_after_it"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_passcode_action_whose_vault_locks_meanwhile_is_not_done"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_passcode_changed_under_a_lock_leaves_it_locked"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "checking_the_passcode_opens_nothing"
+    },
+    {
+     "path": "crates/app/tests/checks_more/homes_landing.rs",
+     "name": "a_backup_never_covers_one_of_the_same_name"
+    },
+    {
+     "path": "crates/app/tests/checks_more/homes_landing.rs",
+     "name": "a_home_laid_incomplete_is_judged_in_one_place"
+    },
+    {
+     "path": "crates/app/tests/checks_more/homes_landing.rs",
+     "name": "a_key_file_written_is_never_below_the_backup_floor"
+    },
+    {
+     "path": "crates/app/tests/checks_more/homes_landing.rs",
+     "name": "a_named_landing_never_covers_what_is_there"
+    },
+    {
+     "path": "crates/app/tests/checks_more/homes_landing.rs",
+     "name": "a_node_address_gives_its_written_form_to_nobody_outside"
+    },
+    {
+     "path": "crates/app/tests/checks_more/homes_landing.rs",
+     "name": "a_node_address_is_said_without_its_key"
+    },
+    {
+     "path": "crates/app/tests/checks_more/homes_landing.rs",
+     "name": "a_passcode_handed_is_moved_out_and_handed_once"
+    },
+    {
+     "path": "crates/app/tests/checks_more/homes_landing.rs",
+     "name": "every_keyed_kind_is_renamed_by_the_one_naming"
+    },
+    {
+     "path": "crates/app/tests/checks_more/homes_landing.rs",
+     "name": "the_apps_node_channels_are_kept_apart_by_place"
+    },
+    {
+     "path": "crates/app/tests/checks_more/homes_landing.rs",
+     "name": "which_kinds_are_renamed_is_judged_once"
     },
     {
      "path": "crates/app/tests/checks_more/identity_secrets.rs",
@@ -2695,74 +2748,6 @@
      "name": "the_words_shown_are_secrets_and_are_let_go"
     },
     {
-     "path": "crates/app/tests/checks_more/homes_landing.rs",
-     "name": "a_backup_never_covers_one_of_the_same_name"
-    },
-    {
-     "path": "crates/app/tests/checks_more/homes_landing.rs",
-     "name": "a_home_laid_incomplete_is_judged_in_one_place"
-    },
-    {
-     "path": "crates/app/tests/checks_more/homes_landing.rs",
-     "name": "a_key_file_written_is_never_below_the_backup_floor"
-    },
-    {
-     "path": "crates/app/tests/checks_more/homes_landing.rs",
-     "name": "a_named_landing_never_covers_what_is_there"
-    },
-    {
-     "path": "crates/app/tests/checks_more/homes_landing.rs",
-     "name": "a_node_address_gives_its_written_form_to_nobody_outside"
-    },
-    {
-     "path": "crates/app/tests/checks_more/homes_landing.rs",
-     "name": "a_node_address_is_said_without_its_key"
-    },
-    {
-     "path": "crates/app/tests/checks_more/homes_landing.rs",
-     "name": "a_passcode_handed_is_moved_out_and_handed_once"
-    },
-    {
-     "path": "crates/app/tests/checks_more/homes_landing.rs",
-     "name": "every_keyed_kind_is_renamed_by_the_one_naming"
-    },
-    {
-     "path": "crates/app/tests/checks_more/homes_landing.rs",
-     "name": "the_apps_node_channels_are_kept_apart_by_place"
-    },
-    {
-     "path": "crates/app/tests/checks_more/homes_landing.rs",
-     "name": "which_kinds_are_renamed_is_judged_once"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_backup_picked_anew_leaves_the_last_ones_failure_behind"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_backup_that_fails_anywhere_in_its_task_is_recorded"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_lock_nobody_calls_off_falls_when_the_write_ends"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_lock_waiting_for_a_write_is_called_off_by_the_passcode_typed_after_it"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_passcode_action_whose_vault_locks_meanwhile_is_not_done"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_passcode_changed_under_a_lock_leaves_it_locked"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "checking_the_passcode_opens_nothing"
-    },
-    {
      "path": "crates/app/tests/checks_more/recovery_seals.rs",
      "name": "a_recovery_word_primary_recovers_with_its_words_or_either_seat_key"
     },
@@ -2773,6 +2758,38 @@
     {
      "path": "crates/app/tests/checks_more/recovery_seals.rs",
      "name": "seals_other_than_the_primarys_set_are_refused"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "a_backup_counts_only_once_read_back_and_reopened"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "a_wrong_count_missing_or_not_an_integer_refuses_the_whole_vault"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "each_seal_authenticates_its_parameters_and_salt"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "every_backup_read_refusal_is_named_and_touches_no_vault_or_count"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "every_ledger_write_is_refused_as_read_only_in_both_reader_modes"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "stored_parameters_below_the_factory_floor_are_refused_by_name_and_not_counted"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "the_backup_envelope_is_magic_head_and_ciphertext_bound_to_both_lines"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "the_wrong_count_is_written_before_the_derivation_and_none_runs_without_it"
     },
     {
      "path": "crates/app/tests/family_literals.rs",
@@ -2795,14 +2812,14 @@
   },
   {
    "id": "key-file",
-   "familyVersion": 12,
+   "familyVersion": 13,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 12
    },
    "home": [
     "crates/app/src/action/identity.rs",
-    "crates/app/tests/checks_more/keystore_sync.rs",
+    "crates/app/tests/checks_more/input_shapes.rs",
     "crates/app/tests/checks_more/homes_landing.rs",
     "crates/app/tests/checks_more/seat_homes.rs",
     "crates/app/tests/checks_more/seat_landing.rs",
@@ -2814,14 +2831,6 @@
     "crates/eravon-vault/src/keystore.rs"
    ],
    "tests": [
-    {
-     "path": "crates/app/tests/checks_more/keystore_sync.rs",
-     "name": "a_keystore_whose_p_is_text_or_a_fraction_is_said_as_its_shape"
-    },
-    {
-     "path": "crates/app/tests/checks_more/keystore_sync.rs",
-     "name": "a_write_whose_directory_sync_fails_has_still_renamed_the_file_into_place"
-    },
     {
      "path": "crates/app/tests/checks_more/homes_landing.rs",
      "name": "a_backup_never_covers_one_of_the_same_name"
@@ -2861,6 +2870,14 @@
     {
      "path": "crates/app/tests/checks_more/homes_landing.rs",
      "name": "which_kinds_are_renamed_is_judged_once"
+    },
+    {
+     "path": "crates/app/tests/checks_more/input_shapes.rs",
+     "name": "a_keystore_whose_p_is_text_or_a_fraction_is_said_as_its_shape"
+    },
+    {
+     "path": "crates/app/tests/checks_more/input_shapes.rs",
+     "name": "a_write_whose_directory_sync_fails_has_still_renamed_the_file_into_place"
     },
     {
      "path": "crates/app/tests/checks_more/seat_homes.rs",
@@ -2971,10 +2988,10 @@
   },
   {
    "id": "machine-backup",
-   "familyVersion": 20,
+   "familyVersion": 21,
    "origin": {
     "by": "ZIKARON",
-    "previous": 18
+    "previous": 20
    },
    "home": [
     "crates/app/src/action/identity.rs",
@@ -3004,36 +3021,36 @@
      "name": "the_sheet_that_views_a_backup_asks_to_read_it_and_nothing_else"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "a_backup_counts_only_once_read_back_and_reopened"
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "a_backup_seals_its_index_and_says_no_id_in_the_clear"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "a_wrong_count_missing_or_not_an_integer_refuses_the_whole_vault"
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "a_new_master_key_seals_the_index_again"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "each_seal_authenticates_its_parameters_and_salt"
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "a_restore_cut_in_its_set_aside_lands_the_index_with_the_rest"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "every_backup_read_refusal_is_named_and_touches_no_vault_or_count"
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "an_index_that_does_not_read_is_the_older_reading_and_never_written_over"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "every_ledger_write_is_refused_as_read_only_in_both_reader_modes"
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "another_backups_index_is_the_older_reading"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "stored_parameters_below_the_factory_floor_are_refused_by_name_and_not_counted"
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "locked_an_index_is_not_guessed"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "the_backup_envelope_is_magic_head_and_ciphertext_bound_to_both_lines"
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "no_index_is_the_older_reading"
     },
     {
-     "path": "crates/app/tests/checks_more/vault_gates.rs",
-     "name": "the_wrong_count_is_written_before_the_derivation_and_none_runs_without_it"
+     "path": "crates/app/tests/checks_more/backup_index.rs",
+     "name": "the_app_cell_and_the_command_line_read_an_item_alike"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -3072,72 +3089,32 @@
      "name": "two_nodes_with_different_troubles_say_the_first_nodes_code"
     },
     {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "a_backup_seals_its_index_and_says_no_id_in_the_clear"
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_backup_picked_anew_leaves_the_last_ones_failure_behind"
     },
     {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "a_new_master_key_seals_the_index_again"
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_backup_that_fails_anywhere_in_its_task_is_recorded"
     },
     {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "a_restore_cut_in_its_set_aside_lands_the_index_with_the_rest"
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_lock_nobody_calls_off_falls_when_the_write_ends"
     },
     {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "an_index_that_does_not_read_is_the_older_reading_and_never_written_over"
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_lock_waiting_for_a_write_is_called_off_by_the_passcode_typed_after_it"
     },
     {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "another_backups_index_is_the_older_reading"
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_passcode_action_whose_vault_locks_meanwhile_is_not_done"
     },
     {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "locked_an_index_is_not_guessed"
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_passcode_changed_under_a_lock_leaves_it_locked"
     },
     {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "no_index_is_the_older_reading"
-    },
-    {
-     "path": "crates/app/tests/checks_more/backup_index.rs",
-     "name": "the_app_cell_and_the_command_line_read_an_item_alike"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "a_node_line_typed_wrong_is_refused_without_its_key"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "a_restored_backup_brings_no_failed_mark_back"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "every_share_of_the_backup_package_is_transcribed_in_one_place"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "importing_an_identity_again_is_answered_by_name"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_backup_lamp_has_four_colours"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_bar_says_a_mark_that_does_not_read_as_such"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_english_first_layer_has_no_cjk"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_gates_own_mouths_name_the_passcode_they_hand_and_forget_it"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_words_shown_are_secrets_and_are_let_go"
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "checking_the_passcode_opens_nothing"
     },
     {
      "path": "crates/app/tests/checks_more/homes_landing.rs",
@@ -3180,32 +3157,72 @@
      "name": "which_kinds_are_renamed_is_judged_once"
     },
     {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_backup_picked_anew_leaves_the_last_ones_failure_behind"
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "a_node_line_typed_wrong_is_refused_without_its_key"
     },
     {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_backup_that_fails_anywhere_in_its_task_is_recorded"
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "a_restored_backup_brings_no_failed_mark_back"
     },
     {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_lock_nobody_calls_off_falls_when_the_write_ends"
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "every_share_of_the_backup_package_is_transcribed_in_one_place"
     },
     {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_lock_waiting_for_a_write_is_called_off_by_the_passcode_typed_after_it"
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "importing_an_identity_again_is_answered_by_name"
     },
     {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_passcode_action_whose_vault_locks_meanwhile_is_not_done"
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_backup_lamp_has_four_colours"
     },
     {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "a_passcode_changed_under_a_lock_leaves_it_locked"
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_bar_says_a_mark_that_does_not_read_as_such"
     },
     {
-     "path": "crates/app/tests/checks_more/gate_landing.rs",
-     "name": "checking_the_passcode_opens_nothing"
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_english_first_layer_has_no_cjk"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_gates_own_mouths_name_the_passcode_they_hand_and_forget_it"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_words_shown_are_secrets_and_are_let_go"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "a_backup_counts_only_once_read_back_and_reopened"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "a_wrong_count_missing_or_not_an_integer_refuses_the_whole_vault"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "each_seal_authenticates_its_parameters_and_salt"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "every_backup_read_refusal_is_named_and_touches_no_vault_or_count"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "every_ledger_write_is_refused_as_read_only_in_both_reader_modes"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "stored_parameters_below_the_factory_floor_are_refused_by_name_and_not_counted"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "the_backup_envelope_is_magic_head_and_ciphertext_bound_to_both_lines"
+    },
+    {
+     "path": "crates/app/tests/checks_more/vault_gates.rs",
+     "name": "the_wrong_count_is_written_before_the_derivation_and_none_runs_without_it"
     },
     {
      "path": "crates/eravon-vault/src/backup.rs",
@@ -3280,10 +3297,10 @@
   },
   {
    "id": "ui-kit",
-   "familyVersion": 33,
+   "familyVersion": 34,
    "origin": {
     "by": "ZIKARON",
-    "previous": 32
+    "previous": 33
    },
    "home": [
     "crates/app/Cargo.toml",
@@ -3439,38 +3456,6 @@
      "name": "the_system_zone_becomes_a_posix_rule"
     },
     {
-     "path": "crates/app/src/window/common.rs",
-     "name": "exactly_at_the_fourth_decimal"
-    },
-    {
-     "path": "crates/app/src/window/common.rs",
-     "name": "one_wei_is_not_zero"
-    },
-    {
-     "path": "crates/app/src/window/common.rs",
-     "name": "rounding_up_carries_across_places"
-    },
-    {
-     "path": "crates/app/src/window/common.rs",
-     "name": "six_gwei"
-    },
-    {
-     "path": "crates/app/src/window/common.rs",
-     "name": "small_amounts_keep_three_significant_digits"
-    },
-    {
-     "path": "crates/app/src/window/common.rs",
-     "name": "the_top_of_u128"
-    },
-    {
-     "path": "crates/app/src/window/common.rs",
-     "name": "whole_amounts_keep_four_decimals"
-    },
-    {
-     "path": "crates/app/src/window/common.rs",
-     "name": "zero_is_zero"
-    },
-    {
      "path": "crates/app/src/window/mod.rs",
      "name": "a_place_the_system_gives_is_turned_into_the_frames_points"
     },
@@ -3481,18 +3466,6 @@
     {
      "path": "crates/app/src/window/mod.rs",
      "name": "every_task_kind_has_its_own_name"
-    },
-    {
-     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
-     "name": "a_missing_font_role_is_said_by_name_when_the_shell_boots"
-    },
-    {
-     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
-     "name": "a_qr_code_is_handed_out_only_once_it_reads_back"
-    },
-    {
-     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
-     "name": "quitting_returns_only_after_a_write_in_flight_has_landed"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -3595,16 +3568,16 @@
      "name": "passes_not_drawn_are_not_counted_as_drawn_and_a_language_set_in_a_turn_still_fades"
     },
     {
-     "path": "crates/app/tests/checks_more/wizard_layout.rs",
-     "name": "a_double_click_on_the_handle_of_a_maximized_window_puts_it_back"
+     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
+     "name": "a_missing_font_role_is_said_by_name_when_the_shell_boots"
     },
     {
-     "path": "crates/app/tests/checks_more/wizard_layout.rs",
-     "name": "one_esc_over_the_wizard_closes_only_the_top_layer"
+     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
+     "name": "a_qr_code_is_handed_out_only_once_it_reads_back"
     },
     {
-     "path": "crates/app/tests/checks_more/wizard_layout.rs",
-     "name": "the_wizard_asks_the_one_esc_owner_and_one_esc_goes_to_the_last_opened"
+     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
+     "name": "quitting_returns_only_after_a_write_in_flight_has_landed"
     },
     {
      "path": "crates/app/tests/checks_more/window_habits.rs",
@@ -3637,6 +3610,18 @@
     {
      "path": "crates/app/tests/checks_more/wiring_points.rs",
      "name": "every_registration_point_is_called_by_its_component_and_answered_by_the_product"
+    },
+    {
+     "path": "crates/app/tests/checks_more/wizard_layout.rs",
+     "name": "a_double_click_on_the_handle_of_a_maximized_window_puts_it_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/wizard_layout.rs",
+     "name": "one_esc_over_the_wizard_closes_only_the_top_layer"
+    },
+    {
+     "path": "crates/app/tests/checks_more/wizard_layout.rs",
+     "name": "the_wizard_asks_the_one_esc_owner_and_one_esc_goes_to_the_last_opened"
     },
     {
      "path": "crates/app/tests/data_folder.rs",
@@ -3765,18 +3750,6 @@
     {
      "path": "crates/eravon-ui/src/width.rs",
      "name": "eliding_by_characters_keeps_both_ends_and_never_splits_a_character"
-    },
-    {
-     "path": "crates/eravon-ui/tests/font_focus.rs",
-     "name": "a_missing_font_role_is_handed_back_by_name"
-    },
-    {
-     "path": "crates/eravon-ui/tests/font_focus.rs",
-     "name": "an_input_box_keeps_focus_when_a_row_comes_or_goes_above_it"
-    },
-    {
-     "path": "crates/eravon-ui/tests/font_focus.rs",
-     "name": "twelve_words_typed_one_key_at_a_time_land_like_twelve_words_pasted"
     },
     {
      "path": "crates/eravon-ui/tests/busy_marks.rs",
@@ -3991,20 +3964,16 @@
      "name": "an_empty_field_told_wrong_is_framed_red_and_says_nothing"
     },
     {
-     "path": "crates/eravon-ui/tests/menus_hover.rs",
-     "name": "a_pill_cut_short_shows_its_whole_words_on_hover"
+     "path": "crates/eravon-ui/tests/font_focus.rs",
+     "name": "a_missing_font_role_is_handed_back_by_name"
     },
     {
-     "path": "crates/eravon-ui/tests/menus_hover.rs",
-     "name": "a_table_tag_past_its_cap_is_elided_and_whole_on_hover"
+     "path": "crates/eravon-ui/tests/font_focus.rs",
+     "name": "an_input_box_keeps_focus_when_a_row_comes_or_goes_above_it"
     },
     {
-     "path": "crates/eravon-ui/tests/menus_hover.rs",
-     "name": "esc_closes_an_open_key_menu"
-    },
-    {
-     "path": "crates/eravon-ui/tests/menus_hover.rs",
-     "name": "pressing_the_menus_own_key_while_it_is_open_closes_it_and_it_stays_closed"
+     "path": "crates/eravon-ui/tests/font_focus.rs",
+     "name": "twelve_words_typed_one_key_at_a_time_land_like_twelve_words_pasted"
     },
     {
      "path": "crates/eravon-ui/tests/hand.rs",
@@ -4197,6 +4166,22 @@
     {
      "path": "crates/eravon-ui/tests/layout_rules.rs",
      "name": "no_widget_opens_a_row_in_the_layout_it_was_handed"
+    },
+    {
+     "path": "crates/eravon-ui/tests/menus_hover.rs",
+     "name": "a_pill_cut_short_shows_its_whole_words_on_hover"
+    },
+    {
+     "path": "crates/eravon-ui/tests/menus_hover.rs",
+     "name": "a_table_tag_past_its_cap_is_elided_and_whole_on_hover"
+    },
+    {
+     "path": "crates/eravon-ui/tests/menus_hover.rs",
+     "name": "esc_closes_an_open_key_menu"
+    },
+    {
+     "path": "crates/eravon-ui/tests/menus_hover.rs",
+     "name": "pressing_the_menus_own_key_while_it_is_open_closes_it_and_it_stays_closed"
     },
     {
      "path": "crates/eravon-ui/tests/motion_clock.rs",
@@ -4651,10 +4636,10 @@
   },
   {
    "id": "bilingual-table",
-   "familyVersion": 25,
+   "familyVersion": 26,
    "origin": {
     "by": "ZIKARON",
-    "previous": 23
+    "previous": 25
    },
    "home": [
     "crates/app/tests/checks_more/identity_secrets.rs",
@@ -4731,10 +4716,10 @@
   },
   {
    "id": "app-skeleton",
-   "familyVersion": 27,
+   "familyVersion": 28,
    "origin": {
     "by": "ZIKARON",
-    "previous": 25
+    "previous": 27
    },
    "home": [
     ".cargo/config.toml",
@@ -4779,54 +4764,6 @@
      "name": "what_goes_back_goes_back_both_ways"
     },
     {
-     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
-     "name": "a_missing_font_role_is_said_by_name_when_the_shell_boots"
-    },
-    {
-     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
-     "name": "a_qr_code_is_handed_out_only_once_it_reads_back"
-    },
-    {
-     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
-     "name": "quitting_returns_only_after_a_write_in_flight_has_landed"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "a_node_line_typed_wrong_is_refused_without_its_key"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "a_restored_backup_brings_no_failed_mark_back"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "every_share_of_the_backup_package_is_transcribed_in_one_place"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "importing_an_identity_again_is_answered_by_name"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_backup_lamp_has_four_colours"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_bar_says_a_mark_that_does_not_read_as_such"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_english_first_layer_has_no_cjk"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_gates_own_mouths_name_the_passcode_they_hand_and_forget_it"
-    },
-    {
-     "path": "crates/app/tests/checks_more/identity_secrets.rs",
-     "name": "the_words_shown_are_secrets_and_are_let_go"
-    },
-    {
      "path": "crates/app/tests/checks_more/homes_landing.rs",
      "name": "a_backup_never_covers_one_of_the_same_name"
     },
@@ -4867,6 +4804,42 @@
      "name": "which_kinds_are_renamed_is_judged_once"
     },
     {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "a_node_line_typed_wrong_is_refused_without_its_key"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "a_restored_backup_brings_no_failed_mark_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "every_share_of_the_backup_package_is_transcribed_in_one_place"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "importing_an_identity_again_is_answered_by_name"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_backup_lamp_has_four_colours"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_bar_says_a_mark_that_does_not_read_as_such"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_english_first_layer_has_no_cjk"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_gates_own_mouths_name_the_passcode_they_hand_and_forget_it"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_secrets.rs",
+     "name": "the_words_shown_are_secrets_and_are_let_go"
+    },
+    {
      "path": "crates/app/tests/checks_more/seat_homes.rs",
      "name": "a_change_of_data_folder_moves_the_seats_home_and_one_that_does_not_open_moves_nothing"
     },
@@ -4901,6 +4874,18 @@
     {
      "path": "crates/app/tests/checks_more/seat_switch.rs",
      "name": "an_identity_switch_runs_in_the_background_and_the_last_asked_stands"
+    },
+    {
+     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
+     "name": "a_missing_font_role_is_said_by_name_when_the_shell_boots"
+    },
+    {
+     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
+     "name": "a_qr_code_is_handed_out_only_once_it_reads_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/shell_skeleton.rs",
+     "name": "quitting_returns_only_after_a_write_in_flight_has_landed"
     },
     {
      "path": "crates/app/tests/cli.rs",
@@ -5039,10 +5024,10 @@
   },
   {
    "id": "cli-skeleton",
-   "familyVersion": 27,
+   "familyVersion": 28,
    "origin": {
     "by": "ZIKARON",
-    "previous": 26
+    "previous": 27
    },
    "home": [
     "CLI-SCHEMA.md",
@@ -5332,16 +5317,20 @@
     {
      "path": "crates/eravon-cli/tests/mcp_engine.rs",
      "name": "the_tools_are_read_off_the_verb_table_and_the_table_handed_in"
+    },
+    {
+     "path": "crates/eravon-cli/tests/mcp_engine.rs",
+     "name": "what_an_entry_itself_must_have_is_required_beside_the_home"
     }
    ],
    "nameZh": "命令行骨架与契约自答"
   },
   {
    "id": "packaging-release",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 11
    },
    "home": [
     "LICENSE",
@@ -5446,10 +5435,6 @@
     {
      "path": "crates/eravon-pack/src/windows.rs",
      "name": "the_runtime_is_linked_in_on_msvc_only"
-    },
-    {
-     "path": "crates/eravon-pack/tests/notices_generator.rs",
-     "name": "the_licence_summary_has_exactly_one_generator"
     },
     {
      "path": "crates/eravon-pack/tests/art.rs",
@@ -5652,6 +5637,10 @@
      "name": "the_wizard_pictures_cell_reads_the_two_bitmaps_from_the_package"
     },
     {
+     "path": "crates/eravon-pack/tests/notices_generator.rs",
+     "name": "the_licence_summary_has_exactly_one_generator"
+    },
+    {
      "path": "crates/eravon-pack/tests/packaging.rs",
      "name": "every_package_is_named_by_the_version_the_packaging_tool_says"
     },
@@ -5677,6 +5666,10 @@
     },
     {
      "path": "crates/eravon-pack/tests/packaging.rs",
+     "name": "the_phone_package_is_made_by_hand_alone_and_leaves_unsigned"
+    },
+    {
+     "path": "crates/eravon-pack/tests/packaging.rs",
      "name": "the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_or_by_hand"
     },
     {
@@ -5688,10 +5681,10 @@
   },
   {
    "id": "ci-toolchain",
-   "familyVersion": 10,
+   "familyVersion": 11,
    "origin": {
     "by": "ZIKARON",
-    "previous": 8
+    "previous": 10
    },
    "home": [
     ".github/workflows/package-preview.yml",
@@ -5734,6 +5727,10 @@
     },
     {
      "path": "crates/eravon-pack/tests/packaging.rs",
+     "name": "the_phone_package_is_made_by_hand_alone_and_leaves_unsigned"
+    },
+    {
+     "path": "crates/eravon-pack/tests/packaging.rs",
      "name": "the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_or_by_hand"
     },
     {
@@ -5745,10 +5742,10 @@
   },
   {
    "id": "family-literals",
-   "familyVersion": 12,
+   "familyVersion": 13,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 12
    },
    "home": [
     "crates/app/family-literals.json",
@@ -5777,10 +5774,10 @@
   },
   {
    "id": "structure-pins",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
-    "previous": 21
+    "previous": 22
    },
    "home": [
     "crates/app/tests/checks.rs"
@@ -6163,10 +6160,10 @@
   },
   {
    "id": "cli-desktop",
-   "familyVersion": 32,
+   "familyVersion": 33,
    "origin": {
     "by": "ZIKARON",
-    "previous": 30
+    "previous": 32
    },
    "home": [
     "CLI-SCHEMA.md",
@@ -6181,7 +6178,7 @@
     "crates/app/src/window/mod.rs",
     "crates/app/src/window/network.rs",
     "crates/app/src/window/settings.rs",
-    "crates/app/tests/checks_more/door_lock.rs",
+    "crates/app/tests/checks_more/door_requests.rs",
     "crates/app/tests/checks_more/door_serial.rs",
     "crates/app/tests/checks_more/homes_landing.rs",
     "crates/app/tests/checks_more/bilingual_evidence.rs",
@@ -6242,59 +6239,71 @@
      "name": "the_line_under_the_switch_says_the_expiry_or_why_not"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/bilingual_evidence.rs",
+     "name": "a_desktop_refusal_says_its_evidence_in_each_language_and_the_output_keeps_one"
+    },
+    {
+     "path": "crates/app/tests/checks_more/bilingual_evidence.rs",
+     "name": "a_faults_evidence_of_words_is_kept_in_both_languages"
+    },
+    {
+     "path": "crates/app/tests/checks_more/bilingual_evidence.rs",
+     "name": "every_worded_evidence_is_made_in_both_languages"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "a_door_that_cannot_open_is_kept_by_name"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "a_passcode_action_is_left_to_the_desktop"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "a_reader_keeps_no_door"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "a_request_waiting_when_the_desktop_locks_is_told_it_closed"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "a_save_on_the_window_after_the_door_wrote_the_settings_keeps_what_the_door_wrote"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "a_shell_let_go_of_closes_its_door"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "a_verb_that_signs_goes_where_the_cell_says"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "a_window_not_shown_answers_the_door_and_still_locks"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "each_flag_of_the_door_table_reaches_its_action"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "the_command_line_switch_reads_and_refuses_through_the_action_layer"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "the_door_does_not_hold_off_idle_locking"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "the_door_follows_the_lock_and_the_home"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "two_at_once_are_done_in_turn"
     },
     {
-     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "path": "crates/app/tests/checks_more/door_requests.rs",
      "name": "what_does_not_read_is_answered_and_the_door_stays_open"
     },
     {
@@ -6344,18 +6353,6 @@
     {
      "path": "crates/app/tests/checks_more/homes_landing.rs",
      "name": "which_kinds_are_renamed_is_judged_once"
-    },
-    {
-     "path": "crates/app/tests/checks_more/bilingual_evidence.rs",
-     "name": "a_desktop_refusal_says_its_evidence_in_each_language_and_the_output_keeps_one"
-    },
-    {
-     "path": "crates/app/tests/checks_more/bilingual_evidence.rs",
-     "name": "a_faults_evidence_of_words_is_kept_in_both_languages"
-    },
-    {
-     "path": "crates/app/tests/checks_more/bilingual_evidence.rs",
-     "name": "every_worded_evidence_is_made_in_both_languages"
     },
     {
      "path": "crates/app/tests/cli.rs",
@@ -6822,17 +6819,25 @@
   },
   {
    "id": "qr-code",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     "crates/app/tests/checks_more/shell_skeleton.rs",
-    "crates/app/tests/checks_more/keystore_sync.rs",
+    "crates/app/tests/checks_more/input_shapes.rs",
     "crates/eravon-qr/src/lib.rs"
    ],
    "tests": [
+    {
+     "path": "crates/app/tests/checks_more/input_shapes.rs",
+     "name": "a_keystore_whose_p_is_text_or_a_fraction_is_said_as_its_shape"
+    },
+    {
+     "path": "crates/app/tests/checks_more/input_shapes.rs",
+     "name": "a_write_whose_directory_sync_fails_has_still_renamed_the_file_into_place"
+    },
     {
      "path": "crates/app/tests/checks_more/shell_skeleton.rs",
      "name": "a_missing_font_role_is_said_by_name_when_the_shell_boots"
@@ -6844,14 +6849,6 @@
     {
      "path": "crates/app/tests/checks_more/shell_skeleton.rs",
      "name": "quitting_returns_only_after_a_write_in_flight_has_landed"
-    },
-    {
-     "path": "crates/app/tests/checks_more/keystore_sync.rs",
-     "name": "a_keystore_whose_p_is_text_or_a_fraction_is_said_as_its_shape"
-    },
-    {
-     "path": "crates/app/tests/checks_more/keystore_sync.rs",
-     "name": "a_write_whose_directory_sync_fails_has_still_renamed_the_file_into_place"
     },
     {
      "path": "crates/eravon-qr/src/lib.rs",
@@ -6874,10 +6871,10 @@
   },
   {
    "id": "sealed-layer",
-   "familyVersion": 16,
+   "familyVersion": 17,
    "origin": {
     "by": "ZIKARON",
-    "previous": 14
+    "previous": 16
    },
    "home": [
     "crates/app/tests/checks_more/chain_set.rs",
@@ -7049,10 +7046,10 @@
   },
   {
    "id": "md-editor",
-   "familyVersion": 6,
+   "familyVersion": 8,
    "origin": {
     "by": "GALEED",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     "crates/app/src/md.rs",
@@ -7078,7 +7075,15 @@
     },
     {
      "path": "crates/eravon-ui/src/mdedit.rs",
+     "name": "a_chip_is_drawn_only_where_the_verdict_counts_it_and_goes_whole"
+    },
+    {
+     "path": "crates/eravon-ui/src/mdedit.rs",
      "name": "a_frame_paints_the_text_as_it_was_written_again"
+    },
+    {
+     "path": "crates/eravon-ui/src/mdedit.rs",
+     "name": "a_text_only_read_shows_its_numbers_as_written_and_a_dot_or_a_bar_where_a_marker_is_hidden"
     },
     {
      "path": "crates/eravon-ui/src/mdedit.rs",
@@ -7091,6 +7096,10 @@
     {
      "path": "crates/eravon-ui/src/mdedit.rs",
      "name": "command_b_and_i_format_the_selection_and_type_nothing"
+    },
+    {
+     "path": "crates/eravon-ui/src/mdedit.rs",
+     "name": "editing_a_citations_words_keeps_the_hash_it_hides"
     },
     {
      "path": "crates/eravon-ui/src/mdedit.rs",
@@ -7145,10 +7154,10 @@
   },
   {
    "id": "one-file",
-   "familyVersion": 7,
+   "familyVersion": 8,
    "origin": {
     "by": "ZIKARON",
-    "previous": 6
+    "previous": 7
    },
    "home": [
     "crates/eravon-glue/src/container.rs",
@@ -7286,10 +7295,10 @@
   },
   {
    "id": "page-reads",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     "crates/app/tests/frame_reads.rs",
@@ -7372,24 +7381,16 @@
   },
   {
    "id": "identity-page",
-   "familyVersion": 7,
+   "familyVersion": 8,
    "origin": {
     "by": "ZIKARON",
-    "previous": 6
+    "previous": 7
    },
    "home": [
     "crates/app/src/window/identity.rs",
     "crates/app/tests/checks_more/identity_page.rs"
    ],
    "tests": [
-    {
-     "path": "crates/app/src/window/identity.rs",
-     "name": "a_key_files_backup_is_judged_once"
-    },
-    {
-     "path": "crates/app/src/window/identity.rs",
-     "name": "an_unnamed_identity_is_said_by_its_address_cut_short"
-    },
     {
      "path": "crates/app/tests/checks_more/identity_page.rs",
      "name": "a_passcode_part_filled_moves_on_by_itself"
@@ -7407,10 +7408,10 @@
   },
   {
    "id": "first-run",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     "crates/app/src/steps.rs",
@@ -7431,10 +7432,10 @@
   },
   {
    "id": "deploy-table",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     "crates/eravon-vault/src/deploy.rs"
@@ -7473,10 +7474,10 @@
   },
   {
    "id": "chain-pages",
-   "familyVersion": 9,
+   "familyVersion": 10,
    "origin": {
     "by": "ZIKARON",
-    "previous": 8
+    "previous": 9
    },
    "home": [
     "crates/app/src/chainpages.rs",
@@ -7529,7 +7530,7 @@
    },
    "vendored": {
     "path": "vendor/zikaron-crates",
-    "commit": "a56bc6c7fe8de62edb7c095659fa176ae24debf5"
+    "commit": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75"
    },
    "home": [],
    "tests": [],
@@ -7537,10 +7538,10 @@
   },
   {
    "id": "amount-units",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "GALEED",
-    "previous": null
+    "previous": 1
    },
    "home": [
     "crates/eravon-literals/src/units.rs"
@@ -7660,7 +7661,7 @@
    },
    "vendored": {
     "path": "vendor/zikaron-crates",
-    "commit": "a56bc6c7fe8de62edb7c095659fa176ae24debf5"
+    "commit": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75"
    },
    "home": [
     "crates/eravon-recordkit/src/kitdir.rs",
@@ -7902,10 +7903,10 @@
   },
   {
    "id": "update-check",
-   "familyVersion": 3,
+   "familyVersion": 4,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 3
    },
    "home": [
     "crates/app/src/update.rs",
@@ -7949,6 +7950,10 @@
     {
      "path": "crates/app/tests/update_check.rs",
      "name": "a_package_whose_name_says_preview_or_stable_after_its_version_is_this_machines_too"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "a_phone_takes_its_own_package_and_no_other"
     },
     {
      "path": "crates/app/tests/update_check.rs",
@@ -8176,16 +8181,36 @@
   },
   {
    "id": "case-post",
-   "familyVersion": 3,
+   "familyVersion": 4,
    "origin": {
     "by": "ERAVON",
-    "previous": 2
+    "previous": 3
    },
    "home": [
     "crates/eravon-casepost/",
     "crates/eravon-casepost-stand/"
    ],
    "tests": [
+    {
+     "path": "crates/eravon-casepost-stand/tests/back.rs",
+     "name": "a_station_that_did_not_answer_is_asked_once_it_is_back"
+    },
+    {
+     "path": "crates/eravon-casepost-stand/tests/back.rs",
+     "name": "after_the_key_changed_an_old_letter_to_the_key_before_takes_its_place_and_is_seen_as_new"
+    },
+    {
+     "path": "crates/eravon-casepost-stand/tests/back.rs",
+     "name": "letters_brought_back_to_an_order_closed_for_messages_are_not_answered_one_by_one"
+    },
+    {
+     "path": "crates/eravon-casepost-stand/tests/back.rs",
+     "name": "one_who_starts_over_gets_every_letter_since_the_order_opened_in_the_order_they_were_written_and_asks_for_them_once"
+    },
+    {
+     "path": "crates/eravon-casepost-stand/tests/flow.rs",
+     "name": "a_copy_for_the_other_place_that_holds_the_same_key_is_owed_until_it_is_taken"
+    },
     {
      "path": "crates/eravon-casepost-stand/tests/flow.rs",
      "name": "a_letter_enters_the_book_at_once_with_every_station_down_and_goes_out_later"
@@ -8233,6 +8258,10 @@
     {
      "path": "crates/eravon-casepost-stand/tests/flow.rs",
      "name": "receiving_is_switched_only_by_the_key_in_office_and_a_notice_no_station_took_is_said"
+    },
+    {
+     "path": "crates/eravon-casepost-stand/tests/flow.rs",
+     "name": "two_places_with_one_key_publish_the_relays_of_both_and_a_relay_taken_away_stays_away"
     },
     {
      "path": "crates/eravon-casepost-stand/tests/halt.rs",
@@ -8321,6 +8350,14 @@
     {
      "path": "crates/eravon-casepost-stand/tests/post.rs",
      "name": "the_judge_actor_reads_its_line_fetches_with_both_checks_and_answers_with_a_receipt"
+    },
+    {
+     "path": "crates/eravon-casepost-stand/tests/tape.rs",
+     "name": "every_frame_every_file_and_every_book_is_what_it_was"
+    },
+    {
+     "path": "crates/eravon-casepost/src/address.rs",
+     "name": "an_address_reads_here_as_the_transport_reads_it"
     },
     {
      "path": "crates/eravon-casepost/src/b64.rs",
@@ -8547,10 +8584,10 @@
   },
   {
    "id": "case-chat",
-   "familyVersion": 3,
+   "familyVersion": 4,
    "origin": {
     "by": "ERAVON",
-    "previous": 2
+    "previous": 3
    },
    "home": [
     "crates/app/src/window/house/chatcard.rs"
@@ -8558,7 +8595,19 @@
    "tests": [
     {
      "path": "crates/app/src/window/house/chatcard.rs",
+     "name": "a_letter_just_sent_is_scrolled_into_sight_with_the_line_under_it"
+    },
+    {
+     "path": "crates/app/src/window/house/chatcard.rs",
      "name": "letters_from_others_sit_left_after_the_avatar_mine_sit_right_and_the_input_row_holds_the_card_bottom"
+    },
+    {
+     "path": "crates/app/src/window/house/chatcard.rs",
+     "name": "the_card_keeps_its_height_however_far_the_page_is_scrolled"
+    },
+    {
+     "path": "crates/app/src/window/house/chatcard.rs",
+     "name": "the_card_opened_from_a_tab_scrolled_down_is_as_high_as_from_its_top"
     },
     {
      "path": "crates/app/src/window/house/chatcard.rs",
@@ -8582,6 +8631,174 @@
     }
    ],
    "nameZh": "案内消息的对话卡"
+  },
+  {
+   "id": "android-host",
+   "familyVersion": 2,
+   "origin": {
+    "by": "ERAVON",
+    "previous": 1
+   },
+   "home": [
+    ".github/workflows/android.yml",
+    "android/.gitignore",
+    "android/app/build.gradle.kts",
+    "android/app/src/main/AndroidManifest.xml",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Bio.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/EravonApp.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Install.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Watch.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Words.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Zone.kt",
+    "android/app/src/main/res/values/themes.xml",
+    "android/app/src/main/res/xml/data_extraction_rules.xml",
+    "android/app/src/main/res/xml/shared_files.xml",
+    "android/app/src/test/kotlin/com/kaptonia/eravon/app/InstallReplyTest.kt",
+    "android/app/src/test/kotlin/com/kaptonia/eravon/app/SealedPinTest.kt",
+    "android/app/src/test/kotlin/com/kaptonia/eravon/app/VersionTest.kt",
+    "android/build.gradle.kts",
+    "android/gradle.properties",
+    "android/gradle/verification-metadata.xml",
+    "android/gradle/wrapper/",
+    "android/gradlew",
+    "android/gradlew.bat",
+    "mobile/.cargo/config.toml",
+    "mobile/Cargo.toml",
+    "mobile/eravon-mobile/Cargo.toml",
+    "mobile/eravon-mobile/build.rs",
+    "mobile/uniffi-bindgen/",
+    "android/settings.gradle.kts"
+   ],
+   "tests": [],
+   "nameZh": "安卓宿主"
+  },
+  {
+   "id": "handset-core",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ERAVON",
+    "previous": null
+   },
+   "home": [
+    "mobile/eravon-mobile/src/lib.rs",
+    "mobile/eravon-mobile/tests/common/mod.rs",
+    "mobile/eravon-mobile/tests/delete_names_the_identity.rs",
+    "mobile/eravon-mobile/tests/pin_check.rs",
+    "mobile/eravon-mobile/tests/touch_judges_before_it_counts.rs",
+    "crates/app/src/house/handset/words.rs",
+    "crates/app/src/platform/house/hosted.rs"
+   ],
+   "tests": [
+    {
+     "path": "crates/app/src/platform/house/hosted.rs",
+     "name": "links_open_through_the_hosts_opener_the_last_one_set"
+    },
+    {
+     "path": "crates/app/src/platform/house/hosted.rs",
+     "name": "the_outbox_is_the_hosts_folder_set_once_and_none_set_is_no_folder"
+    },
+    {
+     "path": "mobile/eravon-mobile/src/lib.rs",
+     "name": "starting_again_answers_the_running_engine_and_a_dead_engine_thread_is_said"
+    },
+    {
+     "path": "mobile/eravon-mobile/src/lib.rs",
+     "name": "the_word_table_is_the_whole_key_list_by_variant_name"
+    },
+    {
+     "path": "mobile/eravon-mobile/tests/delete_names_the_identity.rs",
+     "name": "the_deleted_identity_is_named_in_the_notice"
+    },
+    {
+     "path": "mobile/eravon-mobile/tests/pin_check.rs",
+     "name": "a_checked_pin_counts_wrong_tries_clears_on_the_right_one_and_locks_out_at_the_limit"
+    },
+    {
+     "path": "mobile/eravon-mobile/tests/touch_judges_before_it_counts.rs",
+     "name": "a_touch_after_the_idle_time_locks_first_and_only_then_counts_as_the_last_touch"
+    }
+   ],
+   "nameZh": "手机库核"
+  },
+  {
+   "id": "android-kit",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ERAVON",
+    "previous": null
+   },
+   "home": [
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Bits.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Board.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Foot.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Parts.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Qr.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Range.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Scan.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Sym.kt",
+    "android/app/src/main/kotlin/com/kaptonia/eravon/app/Theme.kt",
+    "android/app/src/test/kotlin/com/kaptonia/eravon/app/QrTest.kt"
+   ],
+   "tests": [],
+   "nameZh": "安卓界面件"
+  },
+  {
+   "id": "chain-read-web",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ZIKARON",
+    "previous": null
+   },
+   "vendored": {
+    "path": "vendor/zikaron-crates",
+    "commit": "da7d07d093ce4035e855399b2ef44a4ec2c5956d"
+   },
+   "home": [],
+   "tests": [],
+   "nameZh": "网页读链件"
+  },
+  {
+   "id": "web-unlock",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ZIKARON",
+    "previous": null
+   },
+   "vendored": {
+    "path": "vendor/zikaron-crates",
+    "commit": "da7d07d093ce4035e855399b2ef44a4ec2c5956d"
+   },
+   "home": [
+    "webui/js/web-unlock.js"
+   ],
+   "tests": [],
+   "nameZh": "网页刷脸解锁"
+  },
+  {
+   "id": "web-shell",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ERAVON",
+    "previous": null
+   },
+   "home": [
+    "webui/css/app.css",
+    "webui/css/motion.css",
+    "webui/css/tokens.css",
+    "webui/js/ew.boot.js",
+    "webui/js/ew.core.js",
+    "webui/js/ew.host.js",
+    "webui/js/ew.i18n.js",
+    "webui/js/ew.icons.js",
+    "webui/js/ew.motion.js",
+    "webui/js/ew.router.js",
+    "webui/js/ew.site.js",
+    "webui/js/ew.tap.js",
+    "webui/js/ew.ui.js",
+    "webui/js/ew.wallet.js"
+   ],
+   "tests": [],
+   "nameZh": "网页壳"
   }
  ]
 }

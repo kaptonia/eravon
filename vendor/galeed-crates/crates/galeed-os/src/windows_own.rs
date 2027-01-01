@@ -123,6 +123,31 @@ pub fn file_id(f: &File) -> std::io::Result<Id> {
     Ok((u64::from(info.volume_serial), (u64::from(info.index_high) << 32) | u64::from(info.index_low)))
 }
 
+fn zone_stream(file: &Path) -> std::path::PathBuf {
+    let mut at = file.as_os_str().to_os_string();
+    at.push(":Zone.Identifier");
+    at.into()
+}
+
+pub fn from_outside(file: &Path, _: u64) -> std::io::Result<()> {
+    const ERROR_INVALID_NAME: i32 = 123;
+    const NO_STREAMS: [i32; 4] = [ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER, ERROR_INVALID_NAME];
+    std::fs::metadata(file)?;
+    match std::fs::write(zone_stream(file), b"[ZoneTransfer]\r\nZoneId=3\r\n") {
+        Err(e) if e.raw_os_error().is_some_and(|c| NO_STREAMS.contains(&c)) => Ok(()),
+        done => done,
+    }
+}
+
+pub fn is_from_outside(file: &Path) -> std::io::Result<bool> {
+    std::fs::metadata(file)?;
+    match std::fs::read(zone_stream(file)) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 pub fn id_at(path: &Path) -> std::io::Result<Id> {
     file_id(&open_raw(path, FILE_READ_ATTRIBUTES, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS)?)
 }

@@ -5,6 +5,8 @@
 Version 0.1.7. `main` is under development; stable versions are on the `stable` branch and the
 [releases page](https://github.com/kaptonia/eravon/releases).
 
+Latest preview: [0.1.7.1](https://github.com/kaptonia/eravon/releases/tag/v0.1.7.1) (not anchored), with the desktop packages, the Linux command line packages and the web client as static files; no Android APK.
+
 Eravon lets a seller sell goods through payment links whose funds are held on chain until the order completes, with a
 judge or a guild of judges named in the terms to rule a dispute. The seller publishes products and follows orders in
 the desktop app; the buyer opens the payment link in the same desktop app or the Android app, checks it step by step and pays; the Android app is buyer side only. Every order
@@ -17,7 +19,8 @@ the running desktop app that holds that folder, and a request that signs or send
 to approve; once "With a credential" is on in the app's Settings > Command line and AI control, the command line and AI
 apps can write this machine's data while the desktop does not have that home open, each with a program key of its own.
 `eravon mcp` lets AI apps call these verbs through the Model Context Protocol (MCP); a passcode, a private key or a
-recovery phrase is never a parameter, and a program running errands never holds a wallet or a key.
+recovery phrase is never a parameter, and a program running errands never holds your wallet or your recovery phrase;
+you can give Grok Bot a dedicated key of its own, see the command line chapter of the user manual.
 
 ## Download
 
@@ -212,7 +215,7 @@ cargo build --release --locked -p app --no-default-features --bin eravon
 Its verbs, JSON answers, exit codes and `--data`, `--now` and `--passcode-file` are those of the `eravon` in the
 desktop packages; `--desktop` still hands a verb to a desktop app running on the same machine, and is refused as usual
 where none runs. `packaging/linux/build-server.sh` builds it with zig and `cargo-zigbuild` as static (musl) programs
-for x86_64 and aarch64; see "Packaging".
+for x86_64 and aarch64; see "Packaging". Grok Bot on a cloud computer takes a dedicated key with `agent-pair` and `agent-import`; see the command line chapter of the user manual.
 
 ### Android
 
@@ -223,7 +226,7 @@ cd android
 ./gradlew --no-daemon assembleRelease
 ```
 
-gives the unsigned `android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk`; `assembleDebug` gives one signed with the local debug key. The phone library is in `android/rust/` (its own workspace and lock file), the Kotlin host in `android/app/`.
+gives the unsigned `android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk`; `assembleDebug` gives one signed with the local debug key. The phone library is in `mobile/` (its own workspace and lock file), the Kotlin host in `android/app/`.
 
 ## Test
 
@@ -256,7 +259,8 @@ is made from that folder). Every package carries the third-party notices (`THIRD
 | `crates/app` | The desktop app `eravon-app` and the command-line program `eravon` (entry `src/bin/eravon.rs`): seller and buyer seats, vault and keys, products and payment links, orders, disputes, exports, wallet and settings |
 | `crates/eravon-cli` | The command line `eravon`'s verbs: one verb per seller and buyer action, with `contract` and `mcp` |
 | `crates/eravon-terms`, `eravon-link`, `eravon-dossier` | Checks of the three document specifications: terms documents and offers, link payloads and receipts, case dossiers; each with a check program (`ert`, `erl`, `erd`) |
-| `crates/eravon-standard`, `eravon-chain`, `eravon-scan`, `eravon-send`, `eravon-net` | Chain access: the one adapter to the standard contract, endpoint tables and reads agreed across nodes, chain scans, sending transactions, the one transport (HTTP, HTTPS and proxies) |
+| `crates/eravon-order-form` | Signing an order, its receipt and order file, the buyer's key path and the check of a payout address: one copy for the command line, the window and the web client |
+| `crates/eravon-standard`, `eravon-standard-abi`, `eravon-chain`, `eravon-scan`, `eravon-send`, `eravon-net` | Chain access: the one adapter to the standard contract (the ABI encoding is a crate of its own that reads no chain), endpoint tables and reads agreed across nodes, chain scans, sending transactions, the one transport (HTTP, HTTPS and proxies) |
 | `crates/eravon-store`, `eravon-vault`, `eravon-seal`, `eravon-glue`, `eravon-os` | Storage and keys: the key store, passcode and recovery, sealing local files, storage primitives, what differs by operating system |
 | `crates/eravon-goods`, `eravon-cands`, `eravon-payways`, `eravon-watch`, `eravon-orders`, `eravon-deliver`, `eravon-dispute`, `eravon-pay`, `eravon-import`, `eravon-after`, `eravon-wallet`, `eravon-home`, `eravon-export`, `eravon-statement`, `eravon-recheck` | One crate per product area: products and payment links, judges and guilds, payment methods and opening settings, arrival watch and deployment, orders, delivery, disputes, buyer payment, import, after-sale actions, wallet, home and notifications, dossier export, statements, the dossier's chain re-check |
 | `crates/eravon-galeed`, `eravon-galeed-scan`, `eravon-roster`, `eravon-evidence`, `eravon-face`, `eravon-zikaron` | Thin layers over the family libraries: `galeed/1` and judge ledgers, guild rosters and candidate pools, evidence manifests, an identity's faces, and ZIKARON disclosure kits read only |
@@ -265,7 +269,10 @@ is made from that folder). Every package carries the third-party notices (`THIRD
 | `crates/eravon-pack` | Packaging pieces: the third-party notices generator, the steps that keep the building machine out of a package, laying out the Windows package, checking the AppImage runtime |
 | `vendor/` | Frozen snapshots of the galeed and ZIKARON family libraries the product builds on |
 | `base/` | The specifications the product implements (`base/docs/`) with their reference implementations and conformance corpora, the standard's contracts with their pinned identity and tests, and the Galeed contracts and conformance suite the product reads. One corpus file is not in the repository, because Windows cannot check out its name: `base/eravon-conformance/dossier-corpus/dossiers/d032_ok_file_name_dots/...`; `gen.py` beside the corpus writes it |
-| `android/` | The Android host project (Kotlin) and the phone library (`android/rust/`, UniFFI bindings) |
+| `mobile/` | The phone library: the layer the Android app calls (UniFFI bindings), with its own workspace and lock file |
+| `web/` | The web client's core: the identity, the recovery file, checking a payment link against a chain, signing and following an order, built as one WebAssembly module, with its own workspace and lock file; see `web/README.md` |
+| `webui/` | The web client's pages: HTML, CSS and scripts written by hand, which go on a site together with the module built from `web/`; see `webui/README.md` for how to put them on a site and how to package them |
+| `android/` | The Android host project (Kotlin) and its packaging |
 | `examples/` | Integration example: `shop-return/` is a minimal seller server (manual 5.13) |
 | `packaging/` | Packaging scripts for macOS and Linux, and the icons |
 | `docs/` | The user manual in English and Chinese, the complaint file format (`complaint.md`) and engineering notes |

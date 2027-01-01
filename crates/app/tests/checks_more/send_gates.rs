@@ -125,7 +125,7 @@ fn known_tx(body: &str) -> Reply {
 }
 
 pub(super) fn homes() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("eravon-sg-send-{}", std::process::id()))
+    std::env::temp_dir().join(format!("eravon-send-gates-{}", std::process::id()))
 }
 
 pub(super) fn tidy() {
@@ -186,7 +186,7 @@ fn a_test_run_alone_gets_its_own_process_machine_and_home() {
     eravon_store::writer::machine_at(Some(homes().join("machine")));
     vault_open();
     let machine = app::home::machine_dir().expect("the machine directory");
-    assert!(machine.display().to_string().ends_with(&format!("zk-checks-machine-{}", std::process::id())), "{}", machine.display());
+    assert!(machine.display().to_string().ends_with(&format!("eravon-checks-machine-{}", std::process::id())), "{}", machine.display());
     let dir = homes().join("alone");
     let _ = std::fs::remove_dir_all(&dir);
     let ctx = eravon_ui::egui::Context::default();

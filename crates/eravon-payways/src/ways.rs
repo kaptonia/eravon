@@ -114,6 +114,9 @@ fn lands(judged: &R<()>) -> bool {
 
 fn judge_into(t: &mut Identity, e: &Edit) -> R<()> {
     let judged = judge(e)?;
+    if let Some(b) = eravon_store::bound::Bound::of(t).filter(|_| judged.fund.is_some() || judged.own.is_some()) {
+        return Err(Fault::Store { name: eravon_store::bound::E_BOUND_ADDRESS, detail: b.fund.unwrap_or_default() });
+    }
     apply(t, judged);
     Ok(())
 }
@@ -185,6 +188,11 @@ fn apply(t: &mut Identity, j: Edit) {
     if let Some(b) = j.auto_relist {
         put(t, K_RELIST, In::Bool(b));
     }
+}
+
+pub fn bind(t: &mut Identity, b: &eravon_store::bound::Bound) {
+    b.put(t);
+    apply(t, Edit { fund: b.fund.clone(), ..Edit::default() });
 }
 
 pub fn rows(w: &Ways) -> Vec<(&'static str, eravon_literals::json::Out)> {

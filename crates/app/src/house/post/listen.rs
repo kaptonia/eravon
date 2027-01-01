@@ -2,9 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub const RETRY_FIRST: Duration = Duration::from_secs(1);
-pub const RETRY_MOST: Duration = Duration::from_secs(60);
-pub const TURN_EVERY: Duration = Duration::from_secs(60);
+pub use eravon_casepost::listen::{RETRY_FIRST, RETRY_MOST, TURN_EVERY};
 pub const TAKE_SLICE: Duration = Duration::from_millis(250);
 pub const KEYS_EVERY: Duration = Duration::from_secs(2);
 
@@ -104,7 +102,7 @@ fn station(c: Arc<Ctx>, url: String) {
             Err(_) => {
                 live_is(&url, LIVE_DOWN, (c.clock)());
                 c.rest(retry);
-                retry = (retry * 2).min(RETRY_MOST);
+                retry = eravon_casepost::listen::longer(retry);
                 continue;
             }
         };

@@ -58,7 +58,7 @@ pub fn write_atomic(path: &str, bytes: &[u8]) -> R<()> {
 }
 
 pub(crate) fn write_raw(path: &str, bytes: &[u8]) -> R<()> {
-    named(eravon_literals::durable::put(std::path::Path::new(path), bytes))
+    named(crate::durable::put(std::path::Path::new(path), bytes))
 }
 
 pub fn land_new_only(path: &str, bytes: &[u8]) -> R<bool> {
@@ -101,17 +101,17 @@ pub fn remove_file(path: &str) -> R<bool> {
 }
 
 pub fn retire_dir(dir: &str, hint: &str) -> R<()> {
-    let tomb = named(eravon_literals::durable::temp_beside(std::path::Path::new(dir), hint))?.to_string_lossy().into_owned();
+    let tomb = named(crate::durable::temp_beside(std::path::Path::new(dir), hint))?.to_string_lossy().into_owned();
     gates(dir)?;
     gates(&tomb)?;
-    named(eravon_literals::durable::rename_over(std::path::Path::new(dir), std::path::Path::new(&tomb)))?;
+    named(crate::durable::rename_over(std::path::Path::new(dir), std::path::Path::new(&tomb)))?;
     io("remove directory", &tomb, std::fs::remove_dir_all(&tomb))
 }
 
 pub fn rename(from: &str, to: &str) -> R<()> {
     gates(from)?;
     gates(to)?;
-    named(eravon_literals::durable::rename_over(std::path::Path::new(from), std::path::Path::new(to)))
+    named(crate::durable::rename_over(std::path::Path::new(from), std::path::Path::new(to)))
 }
 
 pub fn remove_dir_all(dir: &str) -> R<()> {
@@ -239,9 +239,9 @@ mod tests {
         for n in ["a", "b", ".DS_Store", "._a"] {
             std::fs::write(format!("{d}/{n}"), b"x").expect("write");
         }
-        let tmp = eravon_literals::durable::temp_name("a").expect("entropy");
+        let tmp = crate::durable::temp_name("a").expect("entropy");
         std::fs::write(format!("{d}/{tmp}"), b"half").expect("write");
-        std::fs::create_dir_all(format!("{d}/{}", eravon_literals::durable::temp_name("b").expect("entropy"))).expect("dir");
+        std::fs::create_dir_all(format!("{d}/{}", crate::durable::temp_name("b").expect("entropy"))).expect("dir");
         assert_eq!(strict_entries(&d, |n| n == "a" || n == "b").expect("told"), ["a", "b"]);
         let e = strict_entries(&d, |n| n == "a").err().expect("b is not told");
         assert_eq!(e.name(), "E_STORE_FORM");

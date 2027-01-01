@@ -35,7 +35,7 @@ pub fn step(a: Step) -> Side {
         | Step::CandAudit | Step::BoEvidenceJudge | Step::BoEvidenceJudgeClose | Step::BoHistory | Step::BoEvidenceSeal | Step::ComplaintOpen |
         Step::ComplaintWrite | Step::CaseJudge | Step::CaseDocs | Step::InnerBack | Step::LapseOpen | Step::PdDoc | Step::PdImageCheck |
         Step::SetSwitch | Step::SetRemove | Step::SetPrimary | Step::SetNew | Step::SetNewReveal | Step::SetNewAsk | Step::SetNewVerify | Step::SetNewClose |
-        Step::SetImport | Step::SetGas | Step::SetPasscode | Step::SetPhrase | Step::SetPhraseClose | Step::SetExport | Step::SetRestore |
+        Step::SetImport | Step::SetGas | Step::SetPasscode | Step::SetPhrase | Step::SetPhraseClose | Step::SetAgents | Step::SetExport | Step::SetRestore |
         Step::SetEndpoints | Step::SetLang | Step::SetZone | Step::SetEvery | Step::QueueDirectCheck | Step::QueueDirectGiveUp | Step::QueueDirectResend |
         Step::QueueDirectOpen | Step::SetWay | Step::SetLook | Step::SetResetup | Step::SetSection | Step::SetTokenAdd | Step::SetToken |
         Step::SetTokenClose | Step::SetTokenRemove | Step::SetTokenDecimals | Step::SetKey | Step::SetSwitchOpen | Step::SetRename |
@@ -57,10 +57,10 @@ pub fn step(a: Step) -> Side {
         Step::CandOpen | Step::CandTab | Step::CandRename | Step::CandRemove | Step::CandBack | Step::PeNew | Step::PeOpen | Step::PeSet |
         Step::PeChains | Step::PeChainToken | Step::PeEvery | Step::PeSeries | Step::PeTierAdd | Step::PeTierDel | Step::PeTierSet | Step::PeCand |
         Step::PeCands | Step::PeTab | Step::PeSave | Step::PePublish | Step::PePublishNow | Step::PePublishGo | Step::PePublishSend |
-        Step::PePublishRead | Step::PeGas | Step::PePublishCancel | Step::PeImport | Step::PeAuto | Step::PeBundleImport | Step::PeBundleOpen | Step::PeBundlePublish | Step::PeBundleKeep | Step::PeBundleRelist | Step::PeBundleLeave | Step::RelistOpen | Step::RelistAsk | Step::RelistSend | Step::RelistClose | Step::RelistAuto | Step::PeLeave | Step::PeAsk | Step::GoodsSearch | Step::PdOpen |
+        Step::PePublishRead | Step::PeGas | Step::PePublishCancel | Step::PeImport | Step::PeAuto | Step::PeBundleImport | Step::PeBundleOpen | Step::PeBundlePublish | Step::PeBundleKeep | Step::PeBundleRelist | Step::PeBundleLeave | Step::RelistOpen | Step::RelistAsk | Step::RelistSend | Step::RelistClose | Step::RelistAuto | Step::PeLeave | Step::PeAsk | Step::GoodsSearch | Step::GoodsPick | Step::PdOpen |
         Step::PdBack | Step::PdCopy | Step::PdPreview | Step::PdQr | Step::PdQrSave | Step::PdQrCopy | Step::PdQrClose | Step::PdList |
         Step::PdPost | Step::PdFeesConfirm | Step::EvidenceJudge | Step::EvidenceJudgeClose | Step::EvidenceSeal | Step::PdRevoke | Step::PdEdit | Step::PdLeft |
-        Step::PdDelete | Step::PdExportProposal | Step::PdCompanyCheck | Step::PeImage | Step::PeImageDel | Step::SetPayout |
+        Step::PdDelete | Step::PdExportProposal | Step::PdCompanyCheck | Step::PeImage | Step::PeImageDel | Step::SetPayout | Step::SetUnlisted |
         Step::HomeCand | Step::OrderInfo | Step::OrderPaste | Step::OrderOpen | Step::OrderPoll | Step::OrderCompanyOpen | Step::OrderDeploy |
         Step::OrderAdvance | Step::OrderScan | Step::PendingBump | Step::PendingVoid | Step::DeliverOpen | Step::DeliverPick | Step::DeliverNote |
         Step::DeliverMethod | Step::DeliverSend | Step::DeliverClose | Step::TodoCopy | Step::OrderTab | Step::OrderListTab |
@@ -161,8 +161,8 @@ mod tests {
     #[test]
     fn every_step_has_one_side_and_the_buyer_side_is_the_closed_list() {
         let n = |s: Side| Step::ALL.iter().filter(|a| step(**a) == s).count();
-        assert_eq!(Step::ALL.len(), 400);
-        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (222, 123, 48, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
+        assert_eq!(Step::ALL.len(), 403);
+        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (223, 125, 48, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
         for (s, want) in [(Step::PePublish, Side::Seller), (Step::PePublishNow, Side::Seller), (Step::BoSheet, Side::Buyer), (Step::BoSheetClose, Side::Buyer), (Step::QueueDirectOpen, Side::Buyer), (Step::PlBack, Side::Buyer), (Step::UrlOpen, Side::Buyer), (Step::OrderBack, Side::Buyer), (Step::BookAdd, Side::Buyer), (Step::OrderLabel, Side::Buyer), (Step::WlTxs, Side::Buyer), (Step::PlBump, Side::Held), (Step::TakeOver, Side::Held), (Step::Word, Side::Desk)] {
             assert_eq!(step(s), want, "{}", s.name());
         }

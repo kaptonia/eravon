@@ -1,0 +1,16 @@
+[package]
+name = "eravon-evidence-case"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Evidence for one case with no disk and no chain read: its manifest, the judge's receiving key as picked, the sealed parts and the call that lodges it"
+
+[dependencies]
+eravon-galeed = { path = "../eravon-galeed" }
+eravon-terms = { path = "../eravon-terms" }
+eravon-standard-abi = { path = "../eravon-standard-abi" }
+eravon-evidence = { path = "../eravon-evidence" }
+eravon-casepost = { path = "../eravon-casepost", default-features = false }
+
+[features]

@@ -142,7 +142,7 @@ fn int(v: &k1::Value, key: &str) -> R<u64> {
     v.get(key).and_then(k2::form::as_int).ok_or_else(|| Fault::Dossier(format!("K4 判过的索引上 {key} 不是数")))
 }
 
-fn rows(v: &k1::Value) -> R<Vec<Row>> {
+pub fn rows(v: &k1::Value) -> R<Vec<Row>> {
     let list = v
         .get("transactions")
         .and_then(k2::form::as_arr)
@@ -152,7 +152,7 @@ fn rows(v: &k1::Value) -> R<Vec<Row>> {
         .collect()
 }
 
-fn terminal(v: &k1::Value) -> R<Option<Terminal>> {
+pub fn terminal(v: &k1::Value) -> R<Option<Terminal>> {
     let Some(t) = v.get("terminal") else { return Ok(None) };
     Ok(Some(Terminal {
         name: text(t, "name")?,

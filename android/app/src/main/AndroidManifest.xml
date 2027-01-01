@@ -40,6 +40,10 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".InstallReply"
+            android:exported="false" />
+
         <service
             android:name=".WatchJob"
             android:exported="false"

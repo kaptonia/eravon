@@ -117,6 +117,14 @@ impl Settings {
         self.reload(data, env);
     }
 
+    pub fn set_unlisted(&mut self, data: &str, env: &Env, on: bool, now: u64, word: &str) {
+        self.said = Some(match eravon_cli::deskops::network::set_unlisted(data, seam::WRITER, now, on) {
+            Ok(()) => ok(word),
+            Err(n) => bad(&n.name, n.detail()),
+        });
+        self.reload(data, env);
+    }
+
     pub fn set_notify_others(&mut self, data: &str, env: &Env, on: bool, word: &str) {
         let done = eravon_vault::store::global_to_change(data).map_err(|e| (e.name(), e.detail())).and_then(|mut g| {
             g.others_off = !on;

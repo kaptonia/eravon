@@ -26,6 +26,60 @@ fn a_letter_taken_while_another_is_being_sent_is_kept() {
     assert_eq!(row_of(&mine, &seller).state, post::DELIVERED, "the buyer's own rows still land: {:?}", mine.to);
 }
 
+fn says_where(h: &Mem) {
+    let set = h.set.borrow().clone();
+    post::publish(h, &h.me, &set, true);
+}
+
+fn at(relay: &str) -> Vec<String> {
+    vec![eravon_casepost::file::relay_url(relay).expect("a relay")]
+}
+
+#[test]
+fn a_copy_for_the_other_place_that_holds_the_same_key_is_owed_until_it_is_taken() {
+    let sc = Scene::new(stand::Knobs::default());
+    let (here, there, seller) = (sc.host(BUYER), sc.host(BUYER), sc.host(SELLER));
+    for h in [&here, &there, &seller] {
+        post::publish(h, &h.me, &h.set.borrow(), true);
+    }
+    let c = sc.cref();
+    let other = stand::start(&stand::Knobs::default()).expect("another stand");
+    stations(&sc, &other.relay);
+    here.set.borrow_mut().inbox = at("ws://127.0.0.1:9");
+    let entered = post::enter(&here, &here.me, &c, post::Entry::note("all", "云电脑上发的", None)).expect("entered");
+    stations(&sc, "ws://127.0.0.1:9");
+    post::deliver(&here, &here.me, &c, &entered.id, &InTurn).expect("tried");
+    let owed = |h: &Mem| post::book_of(h, &h.me, &c).expect("the book").own;
+    assert_eq!(owed(&here), vec![entered.id.clone()], "no station took the copy, and the book says so");
+    stations(&sc, &sc.st.relay);
+    here.set.borrow_mut().inbox = at(&sc.st.relay);
+    post::pull_all(&here, None).expect("the next time it is woken");
+    assert!(owed(&here).is_empty(), "it is taken and no longer owed");
+    post::pull_all(&there, None).expect("the phone pulls");
+    assert!(ids(&there, &c).contains(&entered.id), "victim: a buyer whose agent wrote to the seller and whose own phone never shows it");
+}
+
+#[test]
+fn two_places_with_one_key_publish_the_relays_of_both_and_a_relay_taken_away_stays_away() {
+    let sc = Scene::new(stand::Knobs::default());
+    let other = stand::start(&stand::Knobs::default()).expect("another stand");
+    let (web, cloud, seller) = (sc.host(BUYER), sc.host(BUYER), sc.host(SELLER));
+    web.set.borrow_mut().inbox = at(&other.relay);
+    says_where(&web);
+    says_where(&seller);
+    cloud.now.set(NOW + 3);
+    says_where(&cloud);
+    let all = |h: &Mem| h.set.borrow().inbox.clone();
+    assert!(all(&cloud).contains(&at(&other.relay)[0]) && all(&cloud).contains(&at(&sc.st.relay)[0]), "the second place reads what the first published and keeps both: {:?}", all(&cloud));
+    web.now.set(NOW + eravon_casepost::REPUBLISH_AFTER + 5);
+    post::pull_all(&web, None).expect("the first place, a day later");
+    assert!(all(&web).contains(&at(&sc.st.relay)[0]), "victim: one whose web wallet stops hearing what sellers write because his agent's relays replaced its own: {:?}", all(&web));
+    cloud.set.borrow_mut().inbox = at(&sc.st.relay);
+    cloud.now.set(NOW + eravon_casepost::REPUBLISH_AFTER + 10);
+    says_where(&cloud);
+    assert_eq!(all(&cloud), at(&sc.st.relay), "one taken away here is not brought back by what was published before");
+}
+
 #[test]
 fn a_letter_enters_the_book_at_once_with_every_station_down_and_goes_out_later() {
     let sc = Scene::new(stand::Knobs::default());
@@ -225,7 +279,7 @@ fn a_resend_reaches_one_who_set_up_later_one_whose_station_came_back_and_one_who
     stations(&sc, "ws://127.0.0.1:9");
     let blocked = post::send(&buyer, &buyer.me, &c, "all", "签发时目录站不通", None).expect("sent");
     let jr = blocked.to.iter().find(|d| d.seat == "judge").cloned().expect("the judge's row");
-    assert_eq!((jr.state.as_str(), jr.why.as_deref()), (post::FAILED, Some("relayDown")), "{:?}", blocked.to);
+    assert_eq!((jr.state.as_str(), jr.why.as_deref()), (post::FAILED, Some("directoryDown")), "victim: one who goes to look at the judge's relay while it is the directory that is down: {:?}", blocked.to);
     stations(&sc, &sc.st.relay);
     let back = post::resend(&buyer, &buyer.me, &c, &blocked.id, Some(&judge.me), &InTurn).expect("resent").out();
     assert_eq!(back.to.iter().find(|d| d.seat == "judge").map(|d| d.state.as_str()), Some(post::DELIVERED), "victim: a judge whose station was down when the letter went out: {:?}", back.to);
@@ -289,7 +343,7 @@ fn each_send_reads_the_switch_from_the_directory_and_none_from_a_kept_card() {
     stations(&sc, "ws://127.0.0.1:9");
     let down = post::send(&seller, &seller.me, &c, "all", "目录站不通", None).expect("sent");
     let r = row_of(&down, &buyer);
-    assert_eq!((r.state.as_str(), r.why.as_deref()), (post::FAILED, Some("relayDown")), "victim: one who closed receiving and is written to on a kept card while the directory is down: {:?}", down.to);
+    assert_eq!((r.state.as_str(), r.why.as_deref()), (post::FAILED, Some("directoryDown")), "victim: one who closed receiving and is written to on a kept card while the directory is down: {:?}", down.to);
     stations(&sc, &sc.st.relay);
     let back = post::resend(&seller, &seller.me, &c, &down.id, Some(&buyer.me), &InTurn).expect("resent").out();
     assert_eq!(row_of(&back, &buyer).state, post::DELIVERED, "sent once the directory answers: {:?}", back.to);

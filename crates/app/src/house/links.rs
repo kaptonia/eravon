@@ -72,7 +72,7 @@ impl Shell {
 
     fn take_order(&mut self, u: &str) {
         use crate::house::i18n::{t, Key};
-        use eravon_cli::deskops::launch as l;
+        use eravon_cli::deskops::orderlink as l;
         let said = |sh: &mut Shell, tone: Tone, head: Key, next: Option<Key>, why: &str| {
             sh.desk.sh.toast(Toast { tone, head: t(head), next: next.map(t).unwrap_or_default(), detail: Some(why.to_string()) });
         };
@@ -169,7 +169,7 @@ impl Shell {
     }
 }
 
-fn order_held(data: &str, me: &str, seat: Seat, link: &eravon_cli::deskops::launch::OrderLink) -> bool {
+fn order_held(data: &str, me: &str, seat: Seat, link: &eravon_cli::deskops::orderlink::OrderLink) -> bool {
     let side = match seat {
         Seat::Buyer => eravon_scan::scan::Side::Buyer,
         Seat::Seller => eravon_scan::scan::Side::Seller,

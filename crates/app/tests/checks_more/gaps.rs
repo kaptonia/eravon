@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use super::vault_open;
 
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("zk-gaps-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("eravon-gaps-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
 }

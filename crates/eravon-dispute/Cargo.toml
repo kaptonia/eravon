@@ -10,17 +10,23 @@ description = "Dispute side: refund card and refund(), evidence commits, settlem
 eravon-galeed = { path = "../eravon-galeed" }
 eravon-terms = { path = "../eravon-terms" }
 eravon-link = { path = "../eravon-link" }
-eravon-standard = { path = "../eravon-standard" }
-eravon-chain = { path = "../eravon-chain" }
-eravon-scan = { path = "../eravon-scan" }
-eravon-zikaron = { path = "../eravon-zikaron" }
-eravon-evidence = { path = "../eravon-evidence" }
-eravon-store = { path = "../eravon-store" }
+eravon-standard = { path = "../eravon-standard", default-features = false }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-chain-page = { path = "../eravon-chain-page" }
+eravon-scan = { path = "../eravon-scan", default-features = false }
+eravon-zikaron = { path = "../eravon-zikaron", optional = true }
+eravon-evidence = { path = "../eravon-evidence", optional = true }
+eravon-evidence-case = { path = "../eravon-evidence-case", optional = true }
+eravon-store = { path = "../eravon-store", optional = true }
 eravon-literals = { path = "../eravon-literals" }
-eravon-watch = { path = "../eravon-watch" }
-eravon-cands = { path = "../eravon-cands" }
-eravon-casepost = { path = "../eravon-casepost" }
-eravon-vault = { path = "../eravon-vault" }
+eravon-watch = { path = "../eravon-watch", default-features = false }
+eravon-cands = { path = "../eravon-cands", default-features = false }
+eravon-casepost = { path = "../eravon-casepost", default-features = false }
+eravon-vault = { path = "../eravon-vault", optional = true }
+
+[features]
+default = ["net"]
+net = ["dep:eravon-chain", "dep:eravon-zikaron", "dep:eravon-evidence", "dep:eravon-evidence-case", "dep:eravon-store", "dep:eravon-vault", "eravon-standard/net", "eravon-scan/net", "eravon-watch/net", "eravon-cands/net", "eravon-casepost/net"]
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }

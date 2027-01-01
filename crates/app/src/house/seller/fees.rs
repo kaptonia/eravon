@@ -108,7 +108,8 @@ pub fn said(e: &GoodsEdit, chain: u64, lang: Lang, price: &str, token: &str, add
     }
     let rows: Vec<&eravon_cands::quote::Row> = b.on.iter().filter(|o| o.chain == chain).flat_map(|o| o.quotes.iter()).filter(|r| r.token.eq_ignore_ascii_case(token)).collect();
     if rows.is_empty() {
-        return Err(why(lang, if b.row.kind == "guild" { "E_POOL_NO_QUOTE" } else { "E_GOODS_NO_QUOTE" }, ""));
+        let former = b.on.iter().any(|o| o.chain == chain && o.state.unmoved);
+        return Err(why(lang, if b.row.kind == "guild" { "E_POOL_NO_QUOTE" } else if former { eravon_goods::resolve::E_GOODS_QUOTE_FORMER } else { "E_GOODS_NO_QUOTE" }, ""));
     }
     match b.quote_on(chain, token) {
         Some(q) => Ok(estimate(chain, lang, price, token, Some(q))),

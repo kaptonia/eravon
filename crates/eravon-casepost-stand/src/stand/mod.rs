@@ -2,6 +2,8 @@ pub mod files;
 pub mod judge;
 pub mod keys;
 pub mod relay;
+#[allow(dead_code)]
+pub mod tape;
 
 pub trait Duplex: std::io::Read + std::io::Write + Send {}
 
@@ -34,6 +36,28 @@ pub struct Knobs {
     pub tls: Tls,
     pub pace_ms: u64,
     pub get_keys: Vec<String>,
+    pub hang_up_on: Option<u32>,
+    pub most: Option<usize>,
+    pub clock: Option<u64>,
+    pub at: Option<u16>,
+    pub tape: Option<tape::Tape>,
+}
+
+impl Knobs {
+    pub fn now(&self) -> u64 {
+        self.clock.unwrap_or_else(now)
+    }
+
+    fn listen(&self) -> std::io::Result<std::net::TcpListener> {
+        let Some(port) = self.at else { return std::net::TcpListener::bind("127.0.0.1:0") };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            match std::net::TcpListener::bind(("127.0.0.1", port)) {
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(100)),
+                got => return got,
+            }
+        }
+    }
 }
 
 pub const ROOT_DER: &[u8] = include_bytes!("../../../eravon-net/tests/fixtures/tls/ca.crt.der");

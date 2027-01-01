@@ -34,6 +34,7 @@ pub struct Mem {
     pub clock: Cell<u64>,
     pub now: Cell<u64>,
     pub on_facts: RefCell<Option<Hook>>,
+    pub opened: Cell<Option<u64>>,
 }
 
 pub fn shelf(s: Shelf) -> String {
@@ -84,6 +85,10 @@ impl Host for Mem {
     fn set(&self) -> Option<Set> {
         Some(self.set.borrow().clone())
     }
+    fn widen(&self, set: &Set) -> Result<(), Said> {
+        *self.set.borrow_mut() = set.clone();
+        Ok(())
+    }
     fn facts(&self, _owner: &str, case: &Case, _since: u64) -> Known<Fact<Members>> {
         let hook = self.on_facts.borrow_mut().take();
         if let Some(h) = hook {
@@ -115,6 +120,9 @@ impl Host for Mem {
     fn formers(&self, _owner: &str) -> Vec<String> {
         self.formers.borrow().iter().map(stand::keys::address).collect()
     }
+    fn first_opened(&self, _owner: &str, _only: Option<&Case>) -> Option<u64> {
+        self.opened.get()
+    }
     fn title(&self, case: &Case) -> String {
         case.venue.clone()
     }
@@ -124,6 +132,32 @@ impl Host for Mem {
     fn stamp(&self) -> u64 {
         self.clock.set(self.clock.get() + 1);
         self.clock.get()
+    }
+}
+
+pub fn sample() -> (Case, Reading) {
+    let a = stand::keys::address;
+    let case = Case::new(31337, "0x00000000000000000000000000000000000000ac", "0x11").expect("a case");
+    let reading = Reading { case: case.clone(), roles: "buyer,seller".into(), parties: vec![a(&BUYER), a(&SELLER)], seats: vec![SeatRead { judge: a(&JUDGE), state: member::SEATED, accepted: 1 }], current: vec![] };
+    (case, reading)
+}
+
+pub fn mem(k: [u8; 32], set: Set, reading: Reading) -> Mem {
+    Mem {
+        keys: stand::keys::Raw(k),
+        me: stand::keys::address(&k),
+        formers: RefCell::new(Vec::new()),
+        set: RefCell::new(set),
+        reading: RefCell::new(reading),
+        current: RefCell::new(None),
+        fresh: Cell::new(true),
+        unread: Cell::new(false),
+        asked: RefCell::new(Vec::new()),
+        kept: RefCell::new(BTreeMap::new()),
+        clock: Cell::new(NOW * 1000),
+        now: Cell::new(NOW),
+        on_facts: RefCell::new(None),
+        opened: Cell::new(None),
     }
 }
 
@@ -141,28 +175,12 @@ impl Scene {
         let alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let st = stand::start(&knobs).expect("the local stand listens");
         eravon_casepost::table::set_stations(Some(eravon_casepost::table::Stations { directory: vec![st.relay.clone()], inbox: vec![st.relay.clone()], files: vec![st.files.clone()] }));
-        let a = stand::keys::address;
-        let case = Case::new(31337, "0x00000000000000000000000000000000000000ac", "0x11").expect("a case");
-        let reading = Reading { case: case.clone(), roles: "buyer,seller".into(), parties: vec![a(&BUYER), a(&SELLER)], seats: vec![SeatRead { judge: a(&JUDGE), state: member::SEATED, accepted: 1 }], current: vec![] };
+        let (case, reading) = sample();
         Scene { st, case, reading, _alone: alone }
     }
 
     pub fn host(&self, k: [u8; 32]) -> Mem {
-        Mem {
-            keys: stand::keys::Raw(k),
-            me: stand::keys::address(&k),
-            formers: RefCell::new(Vec::new()),
-            set: RefCell::new(Set { on: true, inbox: vec![self.st.relay.clone()], files: vec![self.st.files.clone()] }),
-            reading: RefCell::new(self.reading.clone()),
-            current: RefCell::new(None),
-            fresh: Cell::new(true),
-            unread: Cell::new(false),
-            asked: RefCell::new(Vec::new()),
-            kept: RefCell::new(BTreeMap::new()),
-            clock: Cell::new(NOW * 1000),
-            now: Cell::new(NOW),
-            on_facts: RefCell::new(None),
-        }
+        mem(k, Set { on: true, inbox: vec![self.st.relay.clone()], files: vec![self.st.files.clone()] }, self.reading.clone())
     }
 
     pub fn cref(&self) -> CaseRef {

@@ -1,0 +1,18 @@
+[package]
+name = "eravon-chain-page"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Reading a chain for a web page: the names and answers of eravon-chain over a book of answers the page has brought, with no socket, no thread and no disk; what the book lacks is noted and the reading is run again"
+
+[dependencies]
+eravon = { path = "../eravon" }
+eravon-literals = { path = "../eravon-literals" }
+zikaron-webread = { path = "../../vendor/zikaron-crates/crates/zikaron-webread" }
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }
+
+[dev-dependencies]
+eravon-chain = { path = "../eravon-chain" }

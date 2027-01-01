@@ -25,11 +25,13 @@ impl Wire {
         Ok(Wire { t, table, registries, now })
     }
 
+    #[cfg(feature = "net")]
     pub fn of(data: &str, addr: &str, injected: &[String], now: u64) -> Result<Wire, Absent> {
         let chain = eravon_vault::store::network(data, addr).map_err(|e| Absent::Unreachable(format!("无法读取身份设置:{}", e.name())))?;
         Wire::of_chain(data, addr, chain, injected, now)
     }
 
+    #[cfg(feature = "net")]
     pub fn of_chain(data: &str, addr: &str, chain: u64, injected: &[String], now: u64) -> Result<Wire, Absent> {
         let registries = registries(injected)?;
         let (nodes, facts) = match eravon_vault::store::reach(data, addr, chain) {

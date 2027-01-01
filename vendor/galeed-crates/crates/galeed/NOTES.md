@@ -152,3 +152,8 @@ r1 批四(K5 检查器与签名放行面;`literals.rs`、`sign.rs`)。
 67. **trim(§8.1)**:sender 不在世系、或该记录时刻其 sender 已退任,即入 `DISCARDED`;`CARRIED_MALFORMED` 只认计入且未丢弃的记录。
 68. **走查闭账(§8.2)**:某位置上有在任钥签的 migration,`auth` 置空,其后访到的条目皆 `AUTHORITY_MISMATCH`。草稿走查同一具。审计答形无顶层 `ok`,退任与闭账的翻转跑器看不见,不设消融口,由收敛闸(核语料)与 crate 单测量。
 69. **退任同秒(§7.4,Court `24353685`,命名 2026-10-30)**:每把钥记退任时刻与**退任位**(`Retirement {at, seq}`:退任那一秒所载、过 §4.3、为继任或迁移、`judge` 为该钥的字节串里最小的 `seq`,任何链、任何 sender 与 verdict,`retirements_of` 一处建)。**已退任**两式(`has_retired` 一处判):块时晚于退任;或等于退任且该记录所载字节过 §4.3、`judge` 为该钥、`seq` 大于退任位。同秒里该钥退任位及以前所签、他钥所签、不过 §4.3 的字节、无字节的记录照早先记录计。trim 以记录 `sender` 问,世系接纳以继任的 `judge` 问,桌面三读者(`app::retire`)喂所见记录与所载字节问同一谓词。判据变化:前钥在交接那一秒所发、载其交接之后位置所签条目的记录,旧判保留(多半 `BROKEN_CHAIN`),新判丢弃(`DISCARDED`)。消融两口:`ablate-k1-retire`(两式皆灭)、`ablate-k1-retire-seq`(只灭同秒那一式)。
+
+## 随机源(src/cryptox.rs)
+
+- **`random_bytes` 照编法三选一,只在这一处选**:本机各平台取系统的;`wasm32` 上缺省恒答错;`wasm32` 开了 `browser-random` 的取页面的 `crypto.getRandomValues`,取不到即答错,不退到别的源。开关连带把 `age` 与曲线库所用的那两份 `getrandom` 也指到同一处,网页端生成钥与加密用的随机数同出一源。缺省关着,本仓没有一处开它;消费者是 ERAVON 的网页买家端。
+- 开着的那一支放在档末,是为了缺省编法的各份产物一个字节不变(源码行号也进产物)。

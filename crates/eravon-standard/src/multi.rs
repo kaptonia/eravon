@@ -6,6 +6,7 @@ use eravon_literals::constants as k7;
 use crate::abi::{self, Ty, Val};
 use crate::call;
 use crate::chain::Read;
+use crate::chained::Chained;
 use crate::fault::{Fault, R};
 use crate::order;
 use crate::sol;
@@ -94,14 +95,14 @@ fn kept<T: Transport>(t: &T, table: &Table, asks: &[Ask]) -> R<Read<Vec<Option<V
         }
     }
     match refused {
-        Some(e) => Err(e.into()),
+        Some(e) => Err(crate::chained::fault(e)),
         None => Ok(Read { value, agreement, endpoints, left }),
     }
 }
 
 fn one<T: Transport>(t: &T, table: &Table, to: &str, asks: &[Ask], at: &str) -> R<Option<Read<Vec<Option<Vec<u8>>>>>> {
     let data = aggregate(asks)?;
-    let (hex, r) = a2::read::call(t, table, to, &order::hex_of(&data), at)?;
+    let (hex, r) = a2::read::call(t, table, to, &order::hex_of(&data), at).chained()?;
     let out = order::bytes_of("答", &hex)?;
     if out.is_empty() {
         return Ok(None);

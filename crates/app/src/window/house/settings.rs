@@ -55,6 +55,17 @@ impl Win {
         let act = self.shell.ensure(crate::house::run::Due::Gas);
         self.house_settle(ui.ctx(), None, act);
         self.house_consent(ui.ctx(), now);
+        self.house_agents(ui);
+    }
+
+    fn house_agents(&mut self, ui: &mut egui::Ui) {
+        let Some(l) = crate::agent_found::line(&self.shell, crate::lang::lang()) else { return };
+        let kind = if l.busy { eravon_ui::states::Banner::Note } else { eravon_ui::states::Banner::Warn };
+        let again = !l.busy;
+        let word = t(Key::IdAgentsAgain);
+        if eravon_ui::states::banner(ui, kind, &l.said, |ui| again && key::key(ui, word, Role::Secondary, true).clicked()) {
+            self.run(Act::of(Step::SetAgents));
+        }
     }
 
     pub(in crate::window) fn house_rotate_open(&mut self) {
@@ -714,13 +725,22 @@ impl Win {
         }
     }
 
-    pub(in crate::window) fn house_global_rows(&self, ui: &mut egui::Ui, f: &mut card::Form) -> Option<super::super::own::OwnChainPress> {
+    pub(in crate::window) fn house_display_rows(&self, ui: &mut egui::Ui, f: &mut card::Form) -> Option<super::super::own::OwnChainPress> {
         let lang = crate::lang::lang();
         let mut press = None;
-        if !crate::house::shown::settings::past_cases_shown(&self.shell.settings) {
+        let t = move |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        if self.shell.desk.seat() == crate::house::shell::Seat::Seller {
+            let on = self.shell.desk.sh.seller.settings.as_ref().is_some_and(|s| s.unlisted);
+            f.key("unlisted");
+            f.row_with(ui, None, &t(crate::house::i18n::Key::SetUnlisted), "", card::Value::None, |ui| {
+                if eravon_ui::toggle::switch(ui, on, self.shell.unlocked()).clicked() {
+                    press = Some(super::super::own::OwnChainPress::Unlisted(!on));
+                }
+            });
+        }
+        if !crate::house::shown::settings::past_cases_shown(&self.shell.settings, &self.shell.desk.data) {
             return press;
         }
-        let t = move |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let past = eravon_literals::constants::past_switch();
         f.key("past-cases");
         f.row_with(ui, None, &t(crate::house::i18n::Key::SetPastCases), "", card::Value::None, |ui| {
@@ -734,6 +754,7 @@ impl Win {
     pub(in crate::window) fn house_chain_pressed(&mut self, p: super::super::own::OwnChainPress) {
         let a = match p {
             super::super::own::OwnChainPress::PastCases(on) => Act::with(Step::SetPastCases, &[("v", if on { "on" } else { "off" })]),
+            super::super::own::OwnChainPress::Unlisted(on) => Act::with(Step::SetUnlisted, &[("v", if on { "on" } else { "off" })]),
             super::super::own::OwnChainPress::Bridge(from, to) => Act::with(Step::FlowDeposit, &[("from-chain", &from.to_string()), ("to-chain", &to.to_string()), ("send", "false"), ("sheet", "open")]),
             super::super::own::OwnChainPress::NetKey(chain, ri, ki) => {
                 let Some(k) = crate::house::flows::net_views(&self.shell, crate::lang::lang(), chain).get(ri).and_then(|r| r.keys.get(ki).cloned()) else { return };

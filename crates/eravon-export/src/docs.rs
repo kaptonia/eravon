@@ -1,5 +1,8 @@
+#[cfg(feature = "net")]
 use eravon_store::record::Record;
+#[cfg(feature = "net")]
 use eravon_store::seam::Box_;
+#[cfg(feature = "net")]
 use eravon_watch::order;
 
 use crate::seam;
@@ -28,10 +31,12 @@ pub enum Side {
 
 const ALL_MISSING: [&str; 3] = [seam::MISSING_POSTED, seam::MISSING_LISTING, seam::MISSING_RECEIPT];
 
+#[cfg(feature = "net")]
 fn store_why(e: eravon_store::fault::Fault) -> Why {
     why(e.name(), e.detail())
 }
 
+#[cfg(feature = "net")]
 pub fn docs(data: &str, owners: &[String], side: Side, record: &str) -> Result<Got, Why> {
     if record.is_empty() {
         return Ok(Got::Missing(ALL_MISSING.to_vec()));
@@ -73,6 +78,7 @@ pub fn docs(data: &str, owners: &[String], side: Side, record: &str) -> Result<G
     Ok(Got::Missing(ALL_MISSING.to_vec()))
 }
 
+#[cfg(feature = "net")]
 fn seller_texts(s: &eravon_vault::store::Store, owners: &[String], listing: &[u8]) -> Result<Vec<Vec<u8>>, Why> {
     let Ok(l) = eravon_link::listing::listing(listing) else { return Ok(Vec::new()) };
     let mut found = None;
@@ -106,7 +112,7 @@ fn seller_texts(s: &eravon_vault::store::Store, owners: &[String], listing: &[u8
 
 const PACK: &str = "pack.json";
 
-fn from_pack(b: &[u8]) -> Result<Got, Why> {
+pub fn from_pack(b: &[u8]) -> Result<Got, Why> {
     let p = eravon_link::pack::pack(b).map_err(|f| why("E_S7_PACK", format!("订单文件判不过:{:?}", f.to_value(true))))?;
     Ok(Got::Docs(Docs {
         posted: Some((p.link.tx.clone(), p.link.hash.clone())),

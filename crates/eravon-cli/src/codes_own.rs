@@ -500,7 +500,7 @@ pub const LOWER: [(&str, &str); 14] = [
     ("eravon-chain", include_str!("../../../vendor/zikaron-crates/crates/zikaron-anchor/src/scan.rs")),
     ("eravon-scan", include_str!("../../eravon-scan/src/fault.rs")),
     ("eravon-store", include_str!("../../eravon-store/src/fault.rs")),
-    ("eravon-standard", include_str!("../../eravon-standard/src/fault.rs")),
+    ("eravon-standard", include_str!("../../eravon-standard-abi/src/fault.rs")),
     ("eravon-recheck", include_str!("../../eravon-recheck/src/fault.rs")),
     ("eravon-zikaron", include_str!("../../eravon-zikaron/src/fault.rs")),
 ];
@@ -518,7 +518,7 @@ pub fn lower_names() -> Vec<&'static str> {
     v
 }
 
-pub const DOWN: [&str; 609] = [
+pub const DOWN: [&str; 628] = [
     "E_A1_PAST_CONTRACT",
     "E_A1_PAST_LISTING",
     "E_A1_READ",
@@ -602,6 +602,9 @@ pub const DOWN: [&str; 609] = [
     "E_BOOK_NAMED",
     "E_BOOK_NOT_IN",
     "E_BOOK_NO_ORDER",
+    "E_BOUND_ADDRESS",
+    "E_BOUND_CHAIN",
+    "E_BOUND_VERB",
     "E_BUNDLE_CANDS_FULL",
     "E_BUNDLE_CANDS_UNREAD",
     "E_BUNDLE_CR",
@@ -680,6 +683,7 @@ pub const DOWN: [&str; 609] = [
     "E_DOC_CLOSED",
     "E_DOC_MISSING",
     "E_DOOR_OTHER_KEY",
+    "E_DRAW_WAITING",
     "E_DUPLICATE_PATH",
     "E_DUP_KEY",
     "E_ENTRYTYPE",
@@ -788,6 +792,7 @@ pub const DOWN: [&str; 609] = [
     "E_GOODS_PENDING",
     "E_GOODS_POST_UNSEEN",
     "E_GOODS_QUOTE",
+    "E_GOODS_QUOTE_FORMER",
     "E_GOODS_QUOTE_MOVED",
     "E_GOODS_QUOTE_UNREAD",
     "E_GOODS_REVOKE_UNSEEN",
@@ -838,7 +843,17 @@ pub const DOWN: [&str; 609] = [
     "E_JUDGE_NONE",
     "E_JUDGE_NOT_LISTED",
     "E_JUDGE_UNREAD",
+    "E_KEY_CHAINS",
     "E_KEY_CHARSET",
+    "E_KEY_HAVE",
+    "E_KEY_HOME",
+    "E_KEY_LINE",
+    "E_KEY_OLDER",
+    "E_KEY_OTHER",
+    "E_KEY_OWNER",
+    "E_KEY_PAIRING",
+    "E_KEY_PASSCODE",
+    "E_KEY_WALLET",
     "E_KIT_CONTENT",
     "E_KIT_ENTRY_BYTES",
     "E_KIT_EXTRA",
@@ -884,6 +899,7 @@ pub const DOWN: [&str; 609] = [
     "E_MSG_HIDDEN_NO_JUDGE",
     "E_MSG_KEY",
     "E_MSG_LINE_ALONE",
+    "E_MSG_NEWER",
     "E_MSG_NOT_CURRENT",
     "E_MSG_NOT_FILE",
     "E_MSG_NOT_MEMBER",
@@ -937,6 +953,7 @@ pub const DOWN: [&str; 609] = [
     "E_ORDERS_STATE",
     "E_ORDER_ID_HELD",
     "E_ORDER_LATE",
+    "E_ORDER_LINKS",
     "E_ORDER_LINK_CHAIN",
     "E_ORDER_LINK_FORM",
     "E_ORDER_OPENBY_BYCALL",
@@ -1015,6 +1032,7 @@ pub const DOWN: [&str; 609] = [
     "E_R2_RECEIPT",
     "E_RECEIPTS_FORM",
     "E_RECEIPT_LINK_FORM",
+    "E_RECEIPT_NO_TERMS",
     "E_RECIPIENT",
     "E_REGISTRY_CROSS_ROLE",
     "E_REGISTRY_DUPLICATE",
@@ -1084,6 +1102,7 @@ pub const DOWN: [&str; 609] = [
     "E_TERMS_EXPORT_NO_NODES",
     "E_TERMS_EXPORT_UNPOSTED",
     "E_TOO_LARGE",
+    "E_TX_ALL_SHORT",
     "E_TX_NOT_LANDED",
     "E_TX_NO_CALL",
     "E_UNACCOUNTED",
@@ -2208,7 +2227,7 @@ mod down_names {
     use std::collections::BTreeSet;
     use std::path::Path;
 
-    const NOT_NAMES: [(&str, &str); 7] = [
+    const NOT_NAMES: [(&str, &str); 9] = [
         ("E_ACTION", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
         ("E_FILE", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
         ("E_LADDER", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
@@ -2216,6 +2235,8 @@ mod down_names {
         ("E_ORDER", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
         ("E_QUOTE", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
         ("E_SIG", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
+        ("E_WEB_LEG", "the page's own, between its sender and the steps it runs again (eravon-buyer page::out); no command line answers it"),
+        ("E_WEB_STORE", "the page's own, a browser that did not store (eravon-buyer page::send); no command line answers it"),
     ];
 
     fn sources(dir: &Path, out: &mut Vec<String>) {

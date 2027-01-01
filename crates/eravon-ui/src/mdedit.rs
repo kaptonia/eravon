@@ -26,6 +26,26 @@ struct Look {
     heading: u8,
     quote: bool,
     list: bool,
+    cite: bool,
+}
+
+pub const CITE_LINK: &str = "evidence:sha256:0x";
+pub const CHIP_OPEN: char = '〔';
+pub const CHIP_CLOSE: char = '〕';
+
+fn cite_end(chars: &[char], i: usize) -> Option<(usize, usize)> {
+    let close = (i + 1..chars.len()).find(|&j| matches!(chars[j], ']' | '['))?;
+    if chars[close] != ']' || close < i + 4 || chars.get(close + 1) != Some(&'(') || chars[i + 1] != CHIP_OPEN || chars[close - 1] != CHIP_CLOSE {
+        return None;
+    }
+    let link: Vec<char> = CITE_LINK.chars().collect();
+    let at = close + 2;
+    if chars.len() < at + link.len() + 65 || chars[at..at + link.len()] != link[..] {
+        return None;
+    }
+    let digits = &chars[at + link.len()..at + link.len() + 64];
+    let end = at + link.len() + 64;
+    (digits.iter().all(|c| c.is_ascii_digit() || ('a'..='f').contains(c)) && chars[end] == ')').then_some((close, end))
 }
 
 fn line_prefix(line: &str) -> (usize, Look) {
@@ -52,6 +72,7 @@ struct Style {
     bold: bool,
     italic: bool,
     code: bool,
+    cite: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -64,6 +85,7 @@ struct Parsed {
     line: Line,
     looks: Vec<Look>,
     at: Vec<usize>,
+    links: Vec<String>,
 }
 
 fn parse(line: &str) -> Parsed {
@@ -76,9 +98,25 @@ fn parse(line: &str) -> Parsed {
     }
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut cite = vec![0u16; n];
+    let mut links: Vec<String> = Vec::new();
     let mut i = skip;
     while i < n {
         match chars[i] {
+            '[' if cite_end(&chars, i).is_some() => {
+                let (close, end) = cite_end(&chars, i).expect("checked");
+                links.push(chars[close + 2..end].iter().collect());
+                let k = links.len() as u16;
+                hidden[i] = true;
+                hidden[i + 1] = true;
+                for h in hidden.iter_mut().take(end + 1).skip(close - 1) {
+                    *h = true;
+                }
+                for c in cite.iter_mut().take(close - 1).skip(i + 2) {
+                    *c = k;
+                }
+                i = end + 1;
+            }
             '`' => match (i + 1..n).find(|&j| chars[j] == '`') {
                 Some(j) => {
                     spans.push((i, j));
@@ -142,19 +180,20 @@ fn parse(line: &str) -> Parsed {
         if toggle_at[j] & 1 != 0 {
             style.italic = !style.italic;
         }
-        let st = Style { code: in_code[j], ..style };
+        let st = Style { code: in_code[j], cite: cite[j], ..style };
         let mut l = base;
         l.hidden = hidden[j];
         l.bold = st.bold;
         l.italic = st.italic;
         l.code = st.code;
+        l.cite = cite[j] > 0;
         looks.push(l);
         if !hidden[j] {
             out.chars.push((chars[j], st));
             at.push(j);
         }
     }
-    Parsed { line: out, looks, at }
+    Parsed { line: out, looks, at, links }
 }
 
 fn boundary(a: Style, b: Style, out: &mut String) {
@@ -173,20 +212,46 @@ fn boundary(a: Style, b: Style, out: &mut String) {
     }
 }
 
-fn write(line: &Line) -> String {
+fn cite_close(cur: Style, links: &[String], out: &mut String) {
+    if cur.cite > 0 {
+        out.push(CHIP_CLOSE);
+        out.push_str("](");
+        out.push_str(links.get(cur.cite as usize - 1).map_or("", String::as_str));
+        out.push(')');
+    }
+}
+
+fn write(line: &Line, links: &[String]) -> String {
     let mut out = line.prefix.clone();
     let mut cur = Style::default();
     let seen: String = line.chars.iter().map(|(c, _)| *c).collect();
     let lead = line.prefix.is_empty() && line_prefix(&seen).0 > 0;
     for (k, &(c, st)) in line.chars.iter().enumerate() {
         let st = if c == '`' { Style { code: false, ..st } } else { st };
+        if st.cite != cur.cite {
+            cite_close(cur, links, &mut out);
+        }
         boundary(cur, st, &mut out);
+        if st.cite != cur.cite && st.cite > 0 {
+            out.push('[');
+            out.push(CHIP_OPEN);
+        }
+        let c = if st.cite > 0 {
+            match c {
+                '[' | CHIP_OPEN => '［',
+                ']' | CHIP_CLOSE => '］',
+                other => other,
+            }
+        } else {
+            c
+        };
         if !st.code && (matches!(c, '*' | '`' | '\\') || (k == 0 && lead && out.is_empty())) {
             out.push('\\');
         }
         out.push(c);
         cur = st;
     }
+    cite_close(cur, links, &mut out);
     boundary(cur, Style::default(), &mut out);
     out
 }
@@ -194,18 +259,26 @@ fn write(line: &Line) -> String {
 struct Doc {
     lines: Vec<Parsed>,
     starts: Vec<usize>,
+    links: Vec<String>,
 }
 
 fn read_doc(src: &str) -> Doc {
     let mut lines = Vec::new();
     let mut starts = Vec::new();
+    let mut links: Vec<String> = Vec::new();
     let mut at = 0;
     for l in src.split('\n') {
         starts.push(at);
         at += l.chars().count() + 1;
-        lines.push(parse(l));
+        let mut p = parse(l);
+        let base = links.len() as u16;
+        for (_, st) in p.line.chars.iter_mut().filter(|(_, st)| st.cite > 0) {
+            st.cite += base;
+        }
+        links.append(&mut p.links);
+        lines.push(p);
     }
-    Doc { lines, starts }
+    Doc { lines, starts, links }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -265,7 +338,7 @@ impl Doc {
     }
 }
 
-fn write_seen(seen: &[Seen], first_prefix: &str) -> String {
+fn write_seen(seen: &[Seen], first_prefix: &str, links: &[String]) -> String {
     let mut lines = vec![Line { prefix: first_prefix.to_string(), chars: Vec::new() }];
     for s in seen {
         match s {
@@ -273,7 +346,7 @@ fn write_seen(seen: &[Seen], first_prefix: &str) -> String {
             Seen::Break(prefix) => lines.push(Line { prefix: prefix.clone(), chars: Vec::new() }),
         }
     }
-    lines.iter().map(write).collect::<Vec<_>>().join("\n")
+    lines.iter().map(|l| write(l, links)).collect::<Vec<_>>().join("\n")
 }
 
 fn line_looks(line: &str) -> Vec<Look> {
@@ -316,11 +389,28 @@ fn reinterpret(old: &str, new: &str, old_sel: (usize, usize), new_sel: (usize, u
     let line_prefix_at = |seen: &[Seen], k: usize| -> String {
         (0..k).rev().find_map(|j| if let Seen::Break(p) = &seen[j] { Some(p.clone()) } else { None }).unwrap_or_else(|| first_prefix.clone())
     };
+    if ins.is_empty() && fb > fa {
+        let chips: Vec<u16> = seen[fa..fb].iter().filter_map(|x| if let Seen::Char(_, s) = x { (s.cite > 0).then_some(s.cite) } else { None }).collect();
+        let of = |k: usize| matches!(seen.get(k), Some(Seen::Char(_, s)) if chips.contains(&s.cite));
+        while fa > 0 && of(fa - 1) {
+            fa -= 1;
+        }
+        while fb < seen.len() && of(fb) {
+            fb += 1;
+        }
+    }
     let mut put: Vec<Seen> = Vec::new();
     let mut st = style_here(&seen, fa);
     if fb > fa {
         if let Some(Seen::Char(_, s0)) = seen.get(fa) {
             st = *s0;
+        }
+    }
+    if st.cite > 0 {
+        let inside = |k: usize| matches!(seen.get(k), Some(Seen::Char(_, s)) if s.cite == st.cite);
+        let within = fb > fa && seen[fa..fb].iter().all(|x| matches!(x, Seen::Char(_, s) if s.cite == st.cite));
+        if !(within || (fa > 0 && inside(fa - 1) && inside(fb))) {
+            st.cite = 0;
         }
     }
     let carried = line_prefix_at(&seen, fa);
@@ -334,7 +424,7 @@ fn reinterpret(old: &str, new: &str, old_sel: (usize, usize), new_sel: (usize, u
     }
     let put_n = put.len();
     seen.splice(fa..fb, put);
-    let text = write_seen(&seen, &first_prefix);
+    let text = write_seen(&seen, &first_prefix, &doc.links);
     let doc = read_doc(&text);
     let sel = if new_sel.0 == new_sel.1 || put_n == 0 {
         let at = doc.raw(fa + put_n, false);
@@ -392,9 +482,9 @@ fn format_of(l: &Look) -> TextFormat {
     };
     TextFormat {
         font_id: font,
-        color: if l.quote { crate::palette::c(C::Ink2) } else { crate::palette::c(C::Ink) },
+        color: if l.cite { crate::palette::c(C::AccentInk) } else if l.quote { crate::palette::c(C::Ink2) } else { crate::palette::c(C::Ink) },
         italics: l.italic || l.quote,
-        background: if l.code { crate::palette::c(C::Tag) } else { Color32::TRANSPARENT },
+        background: if l.cite { crate::palette::c(C::AccentWash) } else if l.code { crate::palette::c(C::Tag) } else { Color32::TRANSPARENT },
         line_height: Some(if l.heading == 1 { 28.0 } else { 24.0 }),
         ..Default::default()
     }
@@ -480,7 +570,7 @@ fn restyle(src: &mut String, a: usize, b: usize, flag: fn(&mut Style) -> &mut bo
             *flag(st) = !all;
         }
     }
-    *src = write_seen(&seen, &first_prefix);
+    *src = write_seen(&seen, &first_prefix, &doc.links);
     let doc = read_doc(src);
     if collapsed {
         let at = doc.raw(cur, false);
@@ -549,6 +639,50 @@ fn apply(src: &mut String, a: usize, b: usize, tool: Tool) -> (usize, usize) {
             let (x, y) = mark_lines(src, a, b, other);
             settle(src, x, y)
         }
+    }
+}
+
+fn cursor_id(id: &str) -> egui::Id {
+    egui::Id::new((ID_HEAD, "cursor", id))
+}
+
+pub fn last_cursor(ctx: &egui::Context, id: &str) -> Option<usize> {
+    ctx.data(|d| d.get_temp(cursor_id(id)))
+}
+
+pub fn insert_at(src: &mut String, at: usize, text: &str) -> usize {
+    let (at, _) = settle(src, at.min(src.chars().count()), at.min(src.chars().count()));
+    let byte = src.char_indices().nth(at).map_or(src.len(), |(b, _)| b);
+    src.insert_str(byte, text);
+    at + text.chars().count()
+}
+
+pub fn md_view(ui: &mut Ui, src: &str) {
+    let job = layout(src, ui.available_width());
+    let galley = ui.fonts_mut(|f| f.layout_job(job.clone()));
+    let at = ui.label(job).rect.min;
+    paint_marks(ui, src, &galley, at);
+}
+
+fn paint_marks(ui: &Ui, src: &str, galley: &egui::Galley, pos: egui::Pos2) {
+    let starts = line_starts(src);
+    let mut at = 0usize;
+    let mut next = starts.iter().peekable();
+    for placed in &galley.rows {
+        while next.peek().is_some_and(|(s, _)| *s < at) {
+            next.next();
+        }
+        if let Some((s, look)) = next.peek() {
+            if *s == at {
+                let r = placed.rect().translate(pos.to_vec2());
+                if look.list {
+                    ui.painter().circle_filled(egui::pos2(r.left() + 6.0, r.center().y), 2.5, crate::palette::c(C::Ink));
+                } else if look.quote {
+                    ui.painter().vline(r.left() + 5.0, r.y_range(), egui::Stroke::new(3.0_f32, crate::palette::c(C::Line)));
+                }
+            }
+        }
+        at += placed.char_count_including_newline();
     }
 }
 
@@ -633,29 +767,12 @@ pub fn md_editor_hinted(ui: &mut Ui, id: &str, src: &mut String, tools: [&str; 7
                         out.state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(fixed.0), CCursor::new(fixed.1))));
                         out.state.clone().store(ui.ctx(), edit_id);
                     }
+                    ui.ctx().data_mut(|d| d.insert_temp(cursor_id(id), fixed.1));
                     if fixed != (sec, pri) || *src != out.galley.job.text {
                         ui.ctx().request_discard("md editor wrote the text or the cursor again");
                     }
                 }
-                let starts = line_starts(src);
-                let mut at = 0usize;
-                let mut next = starts.iter().peekable();
-                for placed in &out.galley.rows {
-                    while next.peek().is_some_and(|(s, _)| *s < at) {
-                        next.next();
-                    }
-                    if let Some((s, look)) = next.peek() {
-                        if *s == at {
-                            let r = placed.rect().translate(out.galley_pos.to_vec2());
-                            if look.list {
-                                ui.painter().circle_filled(egui::pos2(r.left() + 6.0, r.center().y), 2.5, crate::palette::c(C::Ink));
-                            } else if look.quote {
-                                ui.painter().vline(r.left() + 5.0, r.y_range(), egui::Stroke::new(3.0_f32, crate::palette::c(C::Line)));
-                            }
-                        }
-                    }
-                    at += placed.char_count_including_newline();
-                }
+                paint_marks(ui, src, &out.galley, out.galley_pos);
             });
         });
     }
@@ -713,14 +830,14 @@ mod tests {
         let mut id = None;
         let out = ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
-                let edit = ui.make_persistent_id((ID_HEAD, "t45"));
+                let edit = ui.make_persistent_id((ID_HEAD, "b471"));
                 ui.memory_mut(|m| m.request_focus(edit));
                 if let Some((a, b)) = set {
                     let mut st = egui::text_edit::TextEditState::load(ui.ctx(), edit).unwrap_or_default();
                     st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
                     st.store(ui.ctx(), edit);
                 }
-                md_editor(ui, "t45", src, tools, 200.0, |_| {});
+                md_editor(ui, "b471", src, tools, 200.0, |_| {});
                 id = Some(edit);
             });
         });
@@ -893,7 +1010,7 @@ mod tests {
     fn seen_text_that_looks_like_a_prefix_or_a_list_stays_text() {
         for (seen, style) in [("- x", Style::default()), ("> q", Style::default()), ("# h", Style::default()), (" hi", Style { italic: true, ..Style::default() })] {
             let l = Line { prefix: String::new(), chars: seen.chars().map(|c| (c, style)).collect() };
-            assert_eq!(parse(&write(&l)).line, l, "{seen}");
+            assert_eq!(parse(&write(&l, &[])).line, l, "{seen}");
         }
         let mut s = "`a`\\``b`".to_string();
         let len = s.chars().count();
@@ -905,8 +1022,29 @@ mod tests {
     fn written_lines_read_back_as_they_were() {
         for src in ["a ***b*** *c* `d` \\* e", "## **a*b***c", "> `x`**y**", "1. plain"] {
             let p = parse(src);
-            assert_eq!(parse(&write(&p.line)).line, p.line, "{src}");
+            assert_eq!(parse(&write(&p.line, &p.links)).line, p.line, "{src}");
         }
+    }
+
+    #[test]
+    fn a_text_only_read_shows_its_numbers_as_written_and_a_dot_or_a_bar_where_a_marker_is_hidden() {
+        let ctx = ctx_with_fonts();
+        let mut shown = Vec::new();
+        let mut marks = (0, 0);
+        for src in ["3. third\n12. twelfth", "- one\n- two\n> said"] {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))), ..Default::default() };
+            let out = ctx.run_ui(raw, |ui| md_view(ui, src));
+            for c in &out.shapes {
+                match &c.shape {
+                    egui::Shape::Text(t) => shown.push(t.galley.job.sections.iter().filter(|s| s.format.color != Color32::TRANSPARENT).map(|s| &t.galley.job.text[s.byte_range.clone()]).collect::<String>()),
+                    egui::Shape::Circle(_) => marks.0 += 1,
+                    egui::Shape::LineSegment { .. } => marks.1 += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(shown, ["3. third\n12. twelfth", "one\ntwo\nsaid"], "the numbers stand as the signed text has them");
+        assert_eq!(marks, (2, 1), "victim: one reading what they are to sign, a list and a quotation shown as plain lines");
     }
 
     #[test]
@@ -916,5 +1054,52 @@ mod tests {
         let shown: String = text.iter().zip(&looks).filter(|(_, l)| !l.hidden).map(|(c, _)| *c).collect();
         assert_eq!(shown, "a b c d e*f");
         assert!(looks.iter().all(|l| l.heading == 2));
+    }
+}
+
+#[cfg(test)]
+mod cite_tests {
+    use super::*;
+
+    fn cite() -> String {
+        format!("[〔证据 买家-1〕]({CITE_LINK}{})", "ab".repeat(32))
+    }
+
+    #[test]
+    fn editing_a_citations_words_keeps_the_hash_it_hides() {
+        let src = format!("见{}。", cite());
+        let doc = read_doc(&src);
+        assert_eq!(doc.seen().len(), "见证据 买家-1。".chars().count(), "the link and the chip's brackets are hidden; only the words show");
+        let raw = |s: &str, i: usize| s.char_indices().nth(i).map_or(s.len(), |(b, _)| b);
+        let at = src.find('1').expect("the number");
+        let mut typed = src.clone();
+        typed.replace_range(at..at + 1, "2");
+        let n = src[..at].chars().count();
+        let (out, _) = reinterpret(&src, &typed, (n, n + 1), (n + 1, n + 1));
+        assert!(out.contains(&format!("({CITE_LINK}{})", "ab".repeat(32))) && out.contains("买家-2"), "victim: a judge who fixes a citation's words and drops its hash: {out}");
+        let end = src.chars().count() - 1;
+        let mut after = src.clone();
+        after.insert_str(raw(&src, end), "另");
+        let (out, _) = reinterpret(&src, &after, (end, end), (end + 1, end + 1));
+        assert!(out.ends_with("〕](evidence:sha256:0xabababababababababababababababababababababababababababababababab)另。"), "typing after a citation does not join it: {out}");
+    }
+
+    #[test]
+    fn a_chip_is_drawn_only_where_the_verdict_counts_it_and_goes_whole() {
+        let bare = format!("见[证据 买家-1]({CITE_LINK}{})。", "ab".repeat(32));
+        assert_eq!(read_doc(&bare).seen().len(), bare.chars().count(), "a link without the chip brackets is no chip: its words show as typed");
+        let src = format!("见{}。", cite());
+        let raw_end = src.find("。").map(|b| src[..b].chars().count()).expect("the full stop");
+        let mut cut = src.clone();
+        let byte = src.char_indices().nth(raw_end - 1).map(|(b, _)| b).expect("a char");
+        cut.remove(byte);
+        let (out, _) = reinterpret(&src, &cut, (raw_end, raw_end), (raw_end - 1, raw_end - 1));
+        assert_eq!(out, "见。", "victim: a judge who erases a citation and leaves half of it in the verdict");
+        let mut typed = src.clone();
+        let at = src.find('1').expect("the number");
+        typed.replace_range(at..at + 1, "]");
+        let n = src[..at].chars().count();
+        let (out, _) = reinterpret(&src, &typed, (n, n + 1), (n + 1, n + 1));
+        assert!(out.contains("买家-］〕](") , "a bracket typed into a chip does not break it: {out}");
     }
 }

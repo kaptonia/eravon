@@ -19,16 +19,6 @@ pub(super) fn task_long(k: crate::task::Kind) -> bool {
     !matches!(k, Kind::Vault | Kind::Sync | Kind::Home | Kind::BHome | Kind::Remind | Kind::Archive | Kind::Path | Kind::Keep)
 }
 
-pub(super) fn held_amount(wei: u128, say: impl Fn(&str) -> String) -> eravon_ui::layer::Amount {
-    let tip = crate::house::coin::figure_tip(crate::lang::lang(), &wei.to_string(), Some(u64::from(eravon_literals::constants::NATIVE_DECIMALS)));
-    eravon_ui::layer::Amount::new(say(&tip.shown), say(&tip.whole))
-}
-
-pub(super) fn no_amount(words: impl Into<String>) -> eravon_ui::layer::Amount {
-    let w = words.into();
-    eravon_ui::layer::Amount::new(w.clone(), w)
-}
-
 const BUSY_BEAT: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Win {
@@ -128,6 +118,7 @@ impl Win {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum OwnChainPress {
     PastCases(bool),
+    Unlisted(bool),
     Bridge(u64, u64),
     NetKey(u64, usize, usize),
 }
@@ -191,7 +182,7 @@ impl Win {
             return None;
         }
         let c = self.shell.settings.chain(chain)?;
-        Some(c.rest.iter().map(|b| (b.clone(), self.shell.rest_key_said(b), t(super::network::service_label(b)).to_string())).collect())
+        Some(c.rest.iter().map(|b| (b.clone(), self.shell.rest_key_said(b), t(crate::shown::settings::service_label(b)).to_string())).collect())
     }
 
     pub(super) fn own_chain_registry(&self, chain: u64) -> Vec<(String, String)> {
@@ -235,8 +226,8 @@ impl Win {
         self.house_net_frame(ctx, now);
     }
 
-    pub(super) fn own_net_rows(&self, ui: &mut egui::Ui, f: &mut card::Form) -> Option<OwnChainPress> {
-        self.house_global_rows(ui, f)
+    pub(super) fn own_display_rows(&self, ui: &mut egui::Ui, f: &mut card::Form) -> Option<OwnChainPress> {
+        self.house_display_rows(ui, f)
     }
 
     pub(super) fn own_chain_pressed(&mut self, p: OwnChainPress, now: f64) {
@@ -499,18 +490,6 @@ impl Win {
     }
 
     pub(super) fn own_gas_payer(&self) -> Option<crate::key::Address> {
-        self.shell.anchor
-    }
-
-    pub(super) fn own_gas_unit(&self, chain: Option<u64>) -> Option<&'static str> {
-        match chain {
-            Some(c) => eravon_literals::constants::native_of(c),
-            None => Some(eravon_literals::constants::NATIVE_SYMBOL),
-        }
-    }
-
-    pub(super) fn own_id_address(&self, row: Option<&crate::identity::Row>, seat: crate::roles::Role) -> Option<crate::key::Address> {
-        let _ = (row, seat);
         self.shell.anchor
     }
 

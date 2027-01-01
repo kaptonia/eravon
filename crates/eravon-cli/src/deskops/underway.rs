@@ -8,18 +8,9 @@ use std::sync::{Arc, Mutex};
 pub const ROW_DIR: &str = "sent-direct-row";
 pub const UNTOLD_DIR: &str = "sent-direct-untold";
 
-pub const UNTOLD_SECS: u64 = 86_400;
+pub use eravon_buyer::deskops::underway::About;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct About {
-    pub owner: String,
-    pub kind: String,
-    pub order: String,
-    pub token: String,
-    pub amount: String,
-    pub payee: String,
-    pub once: bool,
-}
+pub const UNTOLD_SECS: u64 = 86_400;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {

@@ -1,16 +1,31 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "net"), allow(dead_code, unused_imports))]
+
+#[cfg(not(feature = "net"))]
+extern crate eravon_chain_page as eravon_chain;
 
 pub mod act;
+#[cfg(feature = "net")]
 pub mod kept;
+#[cfg(feature = "net")]
 pub mod limit;
+#[cfg(not(feature = "net"))]
+pub mod limit {
+    pub use crate::order::LIMIT_FULL_SAYS;
+}
+#[cfg(feature = "net")]
 pub mod look;
+#[cfg(feature = "net")]
 pub mod company;
 pub mod order;
+#[cfg(feature = "net")]
 pub mod paste;
 pub mod poll;
 pub mod pool;
+#[cfg(feature = "net")]
 pub mod scan;
 pub mod send;
+#[cfg(feature = "net")]
 pub mod units;
 
 pub type Why = (String, String);
@@ -74,6 +89,7 @@ impl Held {
 
 pub const E_NO_ENDPOINT: &str = "E_WATCH_NO_ENDPOINT";
 
+#[cfg(feature = "net")]
 pub fn wire_parts(
     data: &str,
     me: &str,

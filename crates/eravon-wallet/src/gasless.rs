@@ -7,9 +7,16 @@ use eravon_standard as a1;
 use eravon_store::settings::{Flow, FlowStep};
 use eravon_terms::u256::U256;
 
-use crate::flows::{self as fl, Row, State, Wires};
+use crate::flows as fl;
+#[cfg(feature = "net")]
+use crate::flows::{Row, State, Wires};
+#[cfg(feature = "net")]
 use crate::send::Done;
+#[cfg(feature = "net")]
 use crate::tx::Keep;
+
+#[cfg(not(feature = "net"))]
+pub mod page;
 
 pub const STEP_ORDER: &str = "order";
 pub const KEEP_UID: &str = "uid";
@@ -180,10 +187,12 @@ pub fn low_of(detail: &str) -> Option<U256> {
     U256::from_dec(rest.split_once(LOW_TAIL)?.0)
 }
 
+#[cfg(feature = "net")]
 fn open_on(flows: &[Flow], chain: u64) -> Option<&Flow> {
     flows.iter().find(|f| !f.handed && f.from == chain && matches!(k7::FlowKind::of(&f.kind), Some(k7::FlowKind::Gasless | k7::FlowKind::Swap)) && f.kept(KEEP_ENDED).is_none())
 }
 
+#[cfg(feature = "net")]
 pub struct Ask<'a> {
     pub amount: U256,
     pub slippage: u32,
@@ -193,6 +202,7 @@ pub struct Ask<'a> {
     pub ahead: Option<&'a crate::ahead::Ahead>,
 }
 
+#[cfg(feature = "net")]
 fn sign(s: &eravon_vault::session::Session, me: &str, digest: &[u8; 32]) -> CR<Vec<u8>> {
     let mut sk = s.own_key(me, me).map_err(|e| Cf::Arg(format!("{}:{}", e.name(), e.detail())))?;
     let sig = eravon_cli::shared::sign(&sk, digest);
@@ -209,6 +219,7 @@ fn placed_of(f: &Flow) -> CR<api::Placed> {
     Ok(api::Placed { sell_token: f.coin.clone(), buy_token: k7::COW_BUY_ETH.to_string(), receiver: f.key.clone(), sell_amount: f.amount.clone(), buy_amount: k(KEEP_LEAST), valid_to: k(KEEP_VALID_TO).parse().unwrap_or(0), app_data_hash: app_hash(&app), app_data: app, from: f.key.clone(), signature: k(KEEP_SIG) })
 }
 
+#[cfg(feature = "net")]
 fn submit(w: &Wire, data: &str, me: &str, f: &Flow) -> CR<String> {
     let (at, ..) = at_of(f.from)?;
     eravon_cli::stop::leave()?;
@@ -228,6 +239,7 @@ fn submit(w: &Wire, data: &str, me: &str, f: &Flow) -> CR<String> {
     Ok(uid)
 }
 
+#[cfg(feature = "net")]
 pub fn order_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: &str, a: &Ask<'_>, now: u64, still: &dyn Fn() -> bool) -> CR<Done> {
     eravon_literals::trace::mark(eravon_literals::trace::Feature::P9);
     let (_, settlement, relayer, usdc) = at_of(w.chain_id)?;
@@ -353,6 +365,7 @@ pub fn filled(f: &Flow) -> bool {
     f.kept(KEEP_ENDED) == Some(ENDED_FILLED)
 }
 
+#[cfg(feature = "net")]
 fn ended(data: &str, me: &str, f: &mut Flow, how: &str) {
     f.put(KEEP_ENDED, how);
     let _ = fl::change(data, me, &f.id, |x| x.put(KEEP_ENDED, how));
@@ -363,6 +376,7 @@ fn chain_says_filled(found: Option<&(String, U256, String)>, _service: &str) -> 
 }
 
 
+#[cfg(feature = "net")]
 pub fn judge(data: &str, me: &str, wires: Wires<'_>, now: u64, mut f: Flow) -> Option<Row> {
     let row = |f: Flow, state: State, unread: Option<(String, String)>| {
         let explorer = f.kept(KEEP_FILL_TX).and_then(|tx| k7::explorer_tx(f.from, tx));
@@ -453,10 +467,12 @@ fn verdict(filled: bool, chain_now: u64, valid_to: u64, service: &str, asked: bo
     }
 }
 
+#[cfg(feature = "net")]
 fn waits(token: &str, why: impl Into<String>, r: &Row) -> Cf {
     Cf::Waits { stop: Box::new(p9(token, why)), flow: r.flow.id.clone(), state: r.state.word().to_string(), at: r.flow.next_at }
 }
 
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
 pub fn next_out(k: &Keep<'_>, wires: Wires<'_>, _s: &eravon_vault::session::Session, me: &str, _signer: &str, row: &Row, _f: &eravon_cli::shared::Flags, now: u64, still: &dyn Fn() -> bool) -> CR<Done> {
     if row.state != State::Unsubmitted || row.flow.kept(KEEP_CANCEL_ASKED).is_some() {
@@ -473,6 +489,7 @@ pub fn next_out(k: &Keep<'_>, wires: Wires<'_>, _s: &eravon_vault::session::Sess
     Ok(Done { rows, sent: None, unkept: None })
 }
 
+#[cfg(feature = "net")]
 pub fn cancel_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Session, me: &str, id: &str, send: bool, now: u64) -> CR<Done> {
     let row = fl::look_id(k.data, me, wires, &fl::ask_circle, now, id).map_err(|(n, d)| p9(&n, d))?.ok_or_else(|| p9(crate::cross::E_FLOW_NO_FLOW, format!("no order {id} in flight")))?;
     if k7::FlowKind::of(&row.flow.kind) != Some(k7::FlowKind::Gasless) {

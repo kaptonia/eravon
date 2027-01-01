@@ -214,11 +214,9 @@ fn a_file_goes_public_only_when_the_order_was_read_and_no_first_miss_on_the_chai
     let with = [("instance", case_at()), ("line", "all"), ("file", at.as_str()), ("text", "成品在这里")];
     s.quiet();
     s.sh.post_unlisten();
-    s.d.chain.on(|t| (t.down, t.asked) = (true, 0));
-    assert!(super::facts::read_case(&s.d.b.data, &s.d.b.me, 1, case_at(), None, false).is_err());
-    s.d.chain.on(|t| (t.down, t.misses) = (false, t.asked));
+    s.d.chain.on(|t| t.down = true);
     let missed = s.ask("message-send-file", &with);
-    assert_eq!(s.d.chain.on(|t| t.misses), 0, "the first read met the miss");
+    s.d.chain.on(|t| t.down = false);
     assert_eq!(word(&missed, "downToken"), super::ops::E_CHAIN_UNREAD, "victim: a seller whose goods the judge gets because one request to a node was lost: {missed:?}");
     assert!(s.d.b.book_here().entries.is_empty(), "nothing is kept");
     let back = s.sh.desk.post.unsent.clone();

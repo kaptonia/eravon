@@ -20,6 +20,10 @@ impl Port for Desk {
         by_data(a)
     }
 
+    fn agent(&self, a: &eravon_cli::agentverbs::Asked) -> R<Out> {
+        crate::agent::run(a)
+    }
+
     fn place(&self, data: &str) {
         crate::places::set(crate::places::Places { key_account: crate::places::ACCOUNT.to_string(), machine_dir: Some(std::path::PathBuf::from(data)), user_home: None });
     }

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod address;
 pub mod b64;
 pub mod blossom;
 pub mod book;
@@ -9,6 +10,7 @@ pub mod halt;
 pub mod host;
 pub mod hexs;
 pub mod hidden;
+#[cfg(feature = "net")]
 pub mod http;
 pub mod json;
 pub mod key;
@@ -16,6 +18,8 @@ pub mod letter;
 pub mod listen;
 pub mod member;
 pub mod moving;
+#[cfg(feature = "net")]
+pub mod net;
 pub mod nip44;
 pub mod observe;
 pub mod outbox;
@@ -23,12 +27,15 @@ pub mod post;
 pub mod refuse;
 pub mod relay;
 pub mod resting;
+#[cfg(feature = "net")]
 pub mod sha1;
 pub mod table;
 #[cfg(test)]
 mod testkeys;
 pub mod transcript;
+pub mod wire;
 pub mod wrap;
+#[cfg(feature = "net")]
 pub mod ws;
 
 pub use refuse::Refusal;

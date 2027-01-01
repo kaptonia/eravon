@@ -4,21 +4,12 @@ use eravon_chain::transport::Transport;
 use eravon_terms as k2;
 
 use crate::chain;
+use crate::chained::Chained;
 use crate::fault::{Fault, R};
 use crate::order::Order;
 
-pub const GATE_SIG: &str = "sig";
-pub const GATE_CALLER: &str = "caller";
-pub const GATE_FUNDS: &str = "funds";
-pub const GATE_ALLOWANCE: &str = "allowance";
-pub const GATE_WINDOW: &str = "window";
-pub const GATE_PRICE: &str = "price";
-pub const GATE_VERIFIER: &str = "verifier";
-pub const GATE_BOND: &str = "bond";
-pub const GATE_TERMS: &str = "terms";
-pub const GATE_REVOKED: &str = "revoked";
-pub const GATE_CURRENT: &str = "current";
-pub const GATE_STAGE: &str = "stage";
+
+pub use eravon_standard_abi::gate::{GATE_SIG, GATE_CALLER, GATE_FUNDS, GATE_ALLOWANCE, GATE_WINDOW, GATE_PRICE, GATE_VERIFIER, GATE_BOND, GATE_TERMS, GATE_REVOKED, GATE_CURRENT, GATE_STAGE};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Priced {
@@ -372,7 +363,7 @@ fn in_seat_window(window_end: u64, now: u64) -> bool {
 
 
 pub fn chain_now<T: Transport>(t: &T, table: &Table) -> R<u64> {
-    Ok(a2::clock::now(t, table)?.0.timestamp)
+    Ok(a2::clock::now(t, table).chained()?.0.timestamp)
 }
 
 fn less_than(a: &[u8; 32], b: &[u8; 32]) -> bool {

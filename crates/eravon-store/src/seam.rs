@@ -169,7 +169,7 @@ pub fn trace_path(data: &str) -> String {
 }
 
 pub fn temp_path(target: &str, hint: &str) -> R<String> {
-    eravon_literals::durable::temp_beside(std::path::Path::new(target), hint).map(|p| p.to_string_lossy().into_owned()).map_err(|e| Fault::Io(e.to_string()))
+    crate::durable::temp_beside(std::path::Path::new(target), hint).map(|p| p.to_string_lossy().into_owned()).map_err(|e| Fault::Io(e.to_string()))
 }
 
 pub fn is_temp(name: &str) -> bool {

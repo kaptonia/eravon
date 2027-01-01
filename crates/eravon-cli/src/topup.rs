@@ -1,43 +1,12 @@
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
 use eravon_literals::json::Out;
-use eravon_standard as a1;
 
 use crate::fault::{Fault, R};
-use crate::send::Plan;
-use crate::shared::{Flags, Wire};
+use crate::shared::Flags;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Short {
-    pub chain: u64,
-    pub who: String,
-    pub have: String,
-    pub need: String,
-    pub moves: Vec<(String, String)>,
-}
-
-impl Short {
-    fn of(w: &Wire, who: &str, have: &str, need: &str, calls: &[&a1::call::Call]) -> Short {
-        Short { chain: w.chain_id, who: who.to_ascii_lowercase(), have: have.to_string(), need: need.to_string(), moves: calls.iter().filter_map(|c| moved(c)).collect() }
-    }
-
-    pub fn fault(&self) -> Fault {
-        crate::send::fee_short(self.chain, &self.have, &self.need)
-    }
-}
-
-fn moved(c: &a1::call::Call) -> Option<(String, String)> {
-    let args = c.data.strip_prefix(&a1::sol::ERC20_TRANSFER.selector()[..])?;
-    let amount: [u8; 32] = args.get(32..64)?.try_into().ok()?;
-    Some((c.to.to_ascii_lowercase(), eravon_terms::u256::U256::from_be(&amount).to_dec()))
-}
-
-pub trait Fill {
-    fn fill(&self, w: &Wire, s: &Short) -> R<()>;
-    fn told(&self) -> Option<Out>;
-}
+pub use eravon_buyer::topup::*;
 
 pub trait Port: Sync {
     fn by_flag(&self, c: &crate::home::Ctx) -> R<Rc<dyn Fill>>;
@@ -49,70 +18,59 @@ pub fn install(p: &'static dyn Port) {
     let _ = PORT.set(p);
 }
 
-thread_local! {
-    static HERE: RefCell<Option<Rc<dyn Fill>>> = const { RefCell::new(None) };
-    static LEFT: RefCell<Option<Short>> = const { RefCell::new(None) };
-}
-
-pub fn under<T>(fill: Option<Rc<dyn Fill>>, f: impl FnOnce() -> T) -> (T, Option<Short>) {
-    struct Back(Option<Rc<dyn Fill>>, Option<Short>);
-    impl Drop for Back {
-        fn drop(&mut self) {
-            HERE.with(|h| *h.borrow_mut() = self.0.take());
-            LEFT.with(|l| *l.borrow_mut() = self.1.take());
-        }
-    }
-    let _back = Back(HERE.with(|h| std::mem::replace(&mut *h.borrow_mut(), fill)), LEFT.with(|l| l.borrow_mut().take()));
-    let got = f();
-    (got, LEFT.with(|l| l.borrow_mut().take()))
-}
-
-pub(crate) fn met() {
-    LEFT.with(|l| l.borrow_mut().take());
-}
-
-pub(crate) fn left(w: &Wire, who: &str, have: &str, need: &str, calls: &[&a1::call::Call]) -> Fault {
-    let s = Short::of(w, who, have, need, calls);
-    let f = s.fault();
-    LEFT.with(|l| *l.borrow_mut() = Some(s));
-    f
-}
-
-pub(crate) fn short(w: &Wire, who: &str, have: &str, need: &str, calls: &[&a1::call::Call]) -> R<()> {
-    let said = left(w, who, have, need, calls);
-    let Some(fill) = HERE.with(|h| h.borrow().clone()) else { return Err(said) };
-    fill.fill(w, &Short::of(w, who, have, need, calls))?;
-    met();
-    Ok(())
-}
-
-pub fn planned(w: &Wire, who: &str, calls: &[&a1::call::Call], make: &dyn Fn() -> R<Plan>, covers: &dyn Fn(&Plan) -> R<()>) -> R<Plan> {
-    let p = make()?;
-    let Err(f) = covers(&p) else {
-        met();
-        return Ok(p);
-    };
-    if p.cost.covered() {
-        return Err(f);
-    }
-    short(w, who, &p.cost.balance, &p.cost.need, calls)?;
-    let p = make()?;
-    covers(&p).map_err(|f| if p.cost.covered() { f } else { left(w, who, &p.cost.balance, &p.cost.need, calls) })?;
-    Ok(p)
-}
-
 pub const FLAG: &str = "--gasless";
 pub const MEMBER: &str = "gasless";
 
+pub const SHORT: &str = "topup";
+
+fn short_row(what: eravon_buyer::agent::Top, chain: u64, need: &str, have: &str, to: &str, token: Option<&str>, link: String) -> Out {
+    let s = |x: &str| Out::S(x.to_string());
+    Out::O(vec![("chain", Out::N(chain)), ("have", s(have)), ("link", Out::S(link)), ("need", s(need)), ("to", s(to)), ("token", token.map_or(Out::Null, s)), ("what", s(what.word()))])
+}
+
+pub fn lf_short(c: &crate::home::Ctx, w: &crate::shared::Wire, who: &str, instance: &str, token: &str, need: &str, have: &str) -> R<Option<Out>> {
+    use eravon_buyer::agent::{Top, Topup};
+    let Some(b) = eravon_vault::bound::of(&c.data, who).map_err(crate::home::down)? else { return Ok(None) };
+    let to = instance.to_ascii_lowercase();
+    let link = Topup { what: Top::Lf, chain: w.chain_id, key: who.to_ascii_lowercase(), order: Some(to.clone()) }.link(&b.wallet);
+    Ok(Some(short_row(Top::Lf, w.chain_id, need, have, &to, Some(token), link)))
+}
+
+fn fee_short(b: &eravon_vault::bound::Bound, s: &Short, order: Option<&str>) -> Out {
+    use eravon_buyer::agent::{is_address, Top, Topup};
+    let link = Topup { what: Top::Fee, chain: s.chain, key: s.who.clone(), order: order.map(str::to_ascii_lowercase).filter(|o| is_address(o)) }.link(&b.wallet);
+    short_row(Top::Fee, s.chain, &s.need, &s.have, &s.who, None, link)
+}
+
+fn with_short(out: &mut Out, row: Out) {
+    let Out::O(m) = out else { return };
+    match m.iter_mut().find(|(k, _)| *k == SHORT) {
+        Some((_, Out::A(all))) => all.push(row),
+        _ => m.push((SHORT, Out::A(vec![row]))),
+    }
+    m.sort_by(|a, b| a.0.cmp(b.0));
+}
+
+fn swaps_itself(f: &Flags) -> bool {
+    ["wallet-swap", "wallet-quote", "wallet-wrap", "wallet-unwrap", "wallet-bridge"].iter().any(|v| f.verb.starts_with(v))
+}
+
 pub(crate) fn by_flag(c: &crate::home::Ctx, f: &Flags, refuse: &dyn Fn(Fault) -> Out, g: impl FnOnce() -> R<Out>) -> Out {
-    let on = f.one(FLAG) == Some("true") && crate::send::asked(f);
-    let Some(p) = PORT.get().filter(|_| on) else { return g().unwrap_or_else(refuse) };
-    let fill = match p.by_flag(c) {
+    let kept = crate::bound::of(c, f).ok().flatten().map(|(_, b)| b);
+    let on = crate::send::asked(f) && (f.one(FLAG) == Some("true") || (kept.is_some() && f.one(FLAG).is_none() && !swaps_itself(f)));
+    let fill = match PORT.get().filter(|_| on).map(|p| p.by_flag(c)).transpose() {
         Ok(x) => x,
         Err(e) => return refuse(e),
     };
-    let (got, _) = under(Some(fill.clone()), g);
+    if fill.is_none() && kept.is_none() {
+        return g().unwrap_or_else(refuse);
+    }
+    let (got, short) = under(fill.clone(), g);
     let mut out = got.unwrap_or_else(refuse);
+    if let (Some(b), Some(s)) = (&kept, &short) {
+        with_short(&mut out, fee_short(b, s, f.one("--instance")));
+    }
+    let Some(fill) = fill else { return out };
     if let (Out::O(m), Some(told)) = (&mut out, fill.told()) {
         m.retain(|(k, _)| *k != MEMBER);
         m.push((MEMBER, told));
@@ -124,6 +82,8 @@ pub(crate) fn by_flag(c: &crate::home::Ctx, f: &Flags, refuse: &dyn Fn(Fault) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::Wire;
+    use eravon_standard as a1;
 
     struct Once(std::cell::Cell<u32>, bool);
 

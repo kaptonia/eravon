@@ -1,3 +1,4 @@
+#[cfg(feature = "net")]
 use eravon_store::fault::Fault as StoreFault;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +43,7 @@ impl Fault {
     }
 }
 
+#[cfg(feature = "net")]
 impl From<StoreFault> for Fault {
     fn from(e: StoreFault) -> Fault {
         Fault::Store { name: e.name(), detail: e.detail() }

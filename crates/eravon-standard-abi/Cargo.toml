@@ -1,0 +1,13 @@
+[package]
+name = "eravon-standard-abi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The contracts' ABI as bytes: encoding and decoding, the function and event tables, the calls, an order's address, who may send which call; no disk, no clock, no network"
+
+[dependencies]
+eravon-terms = { path = "../eravon-terms" }
+eravon-literals = { path = "../eravon-literals" }
+
+[features]

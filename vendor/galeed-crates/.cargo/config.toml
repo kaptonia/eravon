@@ -3,8 +3,10 @@
 # edge between them, so the value lives where cargo reads it, instead of adding an edge for one constant.
 [env]
 GALEED_DESK_TRACE_CAP_BYTES = "8388608"
-# The ZIKARON core snapshot's `zikaron` (vendor/zikaron-crates, zikaron-desk 2336eada) reads this build variable with
-# `env!`; its value is the snapshot's own `.cargo/config.toml`. Cargo reads only this workspace root's configuration when it
-# builds vendor/.
+# The ZIKARON snapshot (vendor/zikaron-crates, ZIKARON 54a7ffa2) reads the first with `env!` when its core is built and
+# the second when it dials; both values are the snapshot's own `.cargo/config.toml`. Cargo reads only this workspace
+# root's configuration when it builds vendor/. `GALEED_LOOPBACK_ONLY` given without the second stops the process.
 ZIKARON_TRACE_CAP_BYTES = "8388608"
+ZIKARON_LOOPBACK_ONLY = "1"
 GALEED_DATA = { value = "", force = true }
+GALEED_LOOPBACK_ONLY = "1"

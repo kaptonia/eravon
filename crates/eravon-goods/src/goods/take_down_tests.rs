@@ -301,9 +301,139 @@ fn a_product_not_signed_again_comes_back_with_what_stopped_it() {
     let shut = JudgeView { accepting: false, ..judge() };
     let (name, why) = s.told(NEAR_ITS_END, &id, shut).expect_err("no judge to sign for");
     assert!(name == judge::E_GOODS_NO_CANDIDATE && why.contains(JUDGE), "victim: a seller told no judge can be used, and not which one or why: {name} {why}");
+    let undeclared = || JudgeView { quotes: vec![], undeclared: true, ..judge() };
+    let fault = |id: &str| record(&s.data, &s.me, id).ok().and_then(|r| relist::fault_of(&r));
+    let (name, why) = s.told(NEAR_ITS_END, &id, undeclared()).expect_err("its judge has no quote on this contract yet");
+    let each = crate::resolve::Excluded::all_in(&format!("poster: not signed again; {why}"));
+    assert!(name == judge::E_GOODS_NO_CANDIDATE && each.iter().map(|x| (x.address.as_str(), x.name.as_str())).collect::<Vec<_>>() == [(JUDGE, crate::resolve::E_GOODS_QUOTE_FORMER)], "victim: a seller told the judge does not take this token, when it only has not declared a quote on the new contract: {why}");
+    relist::keep_fault(&s.at(NEAR_ITS_END), &id, Some(&(name.clone(), why))).expect("the update says why");
+    let _ = s.told(NEAR_ITS_END, &id, undeclared());
+    assert_eq!(fault(&id).map(|f| f.0), Some(name), "victim: a seller whose product was not updated, and whose mark for it is gone at the next round");
     assert_eq!((s.told(NEAR_ITS_END, &id, judge()), s.row(&id).version), (Ok(()), 2), "once it can be, it is signed");
+    assert_eq!(fault(&id), None, "and says nothing more");
 
     let same = put_up(&s);
     super::save::keep_pending(&s.at(NOW), &same, &["payout".to_string()], "").expect("the payout address moved and moved back");
     assert_eq!((s.told(NOW + 10, &same, judge()), s.row(&same).version), (Ok(()), 1), "its terms are the ones on sale: nothing to sign");
+}
+
+struct Post<'a> {
+    refuse: Option<String>,
+    gone: std::cell::RefCell<Vec<String>>,
+    says: &'a Mutex<Says>,
+}
+
+impl Sender for Post<'_> {
+    fn send(&mut self, call: &eravon_standard::call::Call) -> Result<String, (String, String)> {
+        let hash = eravon_galeed::hash::hex_encode(&call.data[36..68])[2..].to_string();
+        if self.refuse.as_ref() == Some(&hash) {
+            return Err(("E_V_PRECHECK".into(), "refused".into()));
+        }
+        self.gone.borrow_mut().push(hash.clone());
+        *self.says.lock().expect("the node") = Says::DownOnly(hash);
+        Ok(format!("0x{}", "c3".repeat(32)))
+    }
+}
+
+#[test]
+fn an_older_version_the_contract_refuses_does_not_keep_the_current_one_on_sale_and_the_product_waits_for_it() {
+    let says = Arc::new(Mutex::new(Says::OnSale));
+    let s = seller(vec![node(says.clone())]);
+    let (id, first) = waiting_to_go_up(&s, false);
+    let second = relist::versions(&s.data, &s.me, &id).expect("the versions").into_iter().find(|v| v.version == 2).expect("signed").terms_hash.trim_start_matches("0x").to_string();
+    let go = |refuse: Option<&str>| {
+        let mut p = Post { refuse: refuse.map(str::to_string), gone: Default::default(), says: &says };
+        let got = revoke(&s.at(NOW), &id, &mut p);
+        (got, p.gone.into_inner())
+    };
+    let (got, gone) = go(Some(&first));
+    assert!(got.is_err() && gone == [second.clone()], "victim: a seller whose current link stays on sale because of an old one that cannot go: {got:?} {gone:?}");
+    let r = s.row(&id);
+    assert!(!r.revoked && r.take_down_failed() && piece_state(&r, true, true) == PieceState::Unrevoked, "{r:?}");
+    assert_eq!(revoke_calls(&s.data, &s.me, &id, NOW).expect("listed").len(), 1, "what is left is one");
+    assert!(matches!(post(&s.at(NOW), &id, &mut Post { refuse: None, gone: Default::default(), says: &says }), Err(Fault::Revoked(_))), "victim: a seller who pays to put up a version nobody can pay any more");
+    let (got, gone) = go(None);
+    assert!(got.is_ok() && gone == [first], "{got:?} {gone:?}");
+    let r = s.row(&id);
+    assert!(r.revoked && !r.listed && r.fault.is_none(), "{r:?}");
+}
+
+#[test]
+fn a_product_noted_down_while_an_older_version_can_still_be_paid_reads_as_not_down_until_that_one_ends() {
+    let says = Arc::new(Mutex::new(Says::OnSale));
+    let s = seller(vec![node(says)]);
+    let (id, _) = waiting_to_go_up(&s, false);
+    revoked_recorded(&s.data, &s.me, "goods-test", NOW, &id, "0xab").expect("noted");
+    let ends = relist::versions(&s.data, &s.me, &id).expect("the versions")[0].outside.expect("it went up");
+    let r = s.row(&id);
+    assert_eq!((r.revoked, r.older_until), (true, ends), "the record as it is");
+    let (still, over) = (r.clone().as_of(ends), r.as_of(ends + 1));
+    assert_eq!((piece_state(&still, true, true), piece_state(&over, true, true)), (PieceState::Unrevoked, PieceState::Unlisted), "victim: a buyer paying the old price of a product its seller believes is gone");
+    let v = |now: u64| view(&s.data, &s.me, &id, now).expect("reads").revoked;
+    assert_eq!((v(ends), v(ends + 1)), (None, Some("0xab".to_string())));
+}
+
+#[test]
+fn a_version_the_former_key_signed_is_not_taken_down_again_and_its_own_older_one_is() {
+    let says = Arc::new(Mutex::new(Says::OnSale));
+    let s = seller(vec![node(says.clone())]);
+    let (id, first) = waiting_to_go_up(&s, false);
+    let sends = || revoke_calls(&s.data, &s.me, &id, NOW).expect("listed").len();
+    assert_eq!(sends(), 2, "the one on sale and the older one this key signed");
+    let former = format!("0x{}", "f0".repeat(20));
+    let tid = format!("terms-{id}-v1");
+    let w = eravon_vault::store::open_write(&s.data, "goods-test", NOW).expect("writable");
+    let rec = w.get(&s.me, Box_::Products, &tid).expect("the older terms");
+    let terms = String::from_utf8(w.part(&s.me, Box_::Products, &tid, PART_TERMS).expect("its bytes")).expect("text").replace(&s.me, &former);
+    w.put(&s.me, Kind::TermsDocument, &tid, &rec.fields, &[(PART_TERMS.to_string(), terms.into_bytes())], NOW).expect("signed by the key before");
+    drop(w);
+    assert!(payable(&s.data, &s.me, &id, NOW).expect("read").iter().any(|v| v.version == 1), "its time is not over");
+    assert_eq!(sends(), 1, "victim: a seller who changed the key and pays gas for a link that ended with the old one");
+    let mut p = Post { refuse: None, gone: Default::default(), says: &says };
+    revoke(&s.at(NOW), &id, &mut p).expect("taken down");
+    let gone = p.gone.into_inner();
+    assert!(gone.len() == 1 && gone != [first], "one goes out, for the version on sale: {gone:?}");
+    assert!(s.row(&id).revoked);
+}
+
+#[test]
+fn a_chain_is_held_by_a_product_noted_down_whose_older_version_can_still_be_paid() {
+    let s = seller(vec![node(Arc::new(Mutex::new(Says::OnSale)))]);
+    let (id, _) = waiting_to_go_up(&s, false);
+    let ends = relist::versions(&s.data, &s.me, &id).expect("the versions")[0].outside.expect("it went up");
+    revoked_recorded(&s.data, &s.me, "goods-test", NOW, &id, "0xab").expect("noted");
+    let selling = |now: u64| selling_on(&s.data, &s.me, 1, now).expect("read");
+    assert_eq!((selling(ends), selling(ends + 1)), (1, 0), "victim: a seller who removes a chain on which an old link still takes orders");
+}
+
+fn signed_by(s: &Seller, id: &str, version: u64, key: &str) {
+    let tid = format!("terms-{id}-v{version}");
+    let w = eravon_vault::store::open_write(&s.data, "goods-test", NOW).expect("writable");
+    let rec = w.get(&s.me, Box_::Products, &tid).expect("the terms");
+    let terms = String::from_utf8(w.part(&s.me, Box_::Products, &tid, PART_TERMS).expect("its bytes")).expect("text").replace(&s.me, key);
+    w.put(&s.me, Kind::TermsDocument, &tid, &rec.fields, &[(PART_TERMS.to_string(), terms.into_bytes())], NOW).expect("signed by that key");
+}
+
+fn hash_of(s: &Seller, id: &str, version: u64) -> String {
+    relist::versions(&s.data, &s.me, id).expect("the versions").into_iter().find(|v| v.version == version).expect("signed").terms_hash
+}
+
+#[test]
+fn a_product_whose_last_version_of_this_key_goes_down_is_down_though_the_key_before_it_signed_one_still_in_its_time() {
+    let s = seller(vec![node(Arc::new(Mutex::new(Says::OnSale)))]);
+    let (id, _) = waiting_to_go_up(&s, false);
+    let before = format!("0x{}", "f0".repeat(20));
+    signed_by(&s, &id, 1, &before);
+    eravon_vault::store::change_identity(&s.data, &s.me, |i| i.former.push(before.clone())).expect("the key before this one is on record");
+    super::save::version_taken_down(&s.data, &s.me, "goods-test", NOW, &id, &hash_of(&s, &id, 2), "0xab").expect("noted");
+    assert!(s.row(&id).revoked, "victim: a seller who changed keys twice and reads a product that nobody can pay as still on sale");
+}
+
+#[test]
+fn a_product_stays_on_sale_while_the_key_that_follows_has_put_a_version_up() {
+    let s = seller(vec![node(Arc::new(Mutex::new(Says::OnSale)))]);
+    let (id, _) = waiting_to_go_up(&s, false);
+    signed_by(&s, &id, 1, &format!("0x{}", "f1".repeat(20)));
+    super::save::version_taken_down(&s.data, &s.me, "goods-test", NOW, &id, &hash_of(&s, &id, 2), "0xab").expect("noted");
+    assert!(!s.row(&id).revoked, "victim: a seller whose change of key broke off and ran again, with a product on sale said to be down");
 }

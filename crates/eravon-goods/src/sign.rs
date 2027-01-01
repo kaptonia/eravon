@@ -2,6 +2,7 @@ pub type Why = (String, String);
 
 pub struct Signer {
     key: Result<[u8; 32], Why>,
+    registered: Result<Option<eravon_store::bound::Bound>, Why>,
     live: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
@@ -11,11 +12,12 @@ impl Signer {
             None => Err(locked()),
             Some(s) => s.key_for(me).map_err(|e| (e.name().to_string(), e.detail())),
         };
-        Signer { key, live: None }
+        let registered = session.map_or(Ok(None), |s| eravon_vault::bound::of(s.data(), me)).map_err(|e| (e.name().to_string(), e.detail()));
+        Signer { key, registered, live: None }
     }
 
     pub fn locked() -> Signer {
-        Signer { key: Err(locked()), live: None }
+        Signer { key: Err(locked()), registered: Ok(None), live: None }
     }
 
     pub fn is_open(&self) -> bool {
@@ -58,6 +60,9 @@ pub fn sign_all(signer: &Signer, terms_bytes: &[u8]) -> Result<Vec<String>, Why>
         return Err(stale());
     }
     let key = signer.key.as_ref().map_err(Clone::clone)?;
+    if let Some(b) = signer.registered.as_ref().map_err(Clone::clone)? {
+        as_registered(b, &t)?;
+    }
     let total = (t.judges.len() + t.guilds.len()) as u64;
     let mut out = Vec::with_capacity(total as usize);
     for c in 0..total {
@@ -67,6 +72,10 @@ pub fn sign_all(signer: &Signer, terms_bytes: &[u8]) -> Result<Vec<String>, Why>
         out.push(sig);
     }
     Ok(out)
+}
+
+pub fn as_registered(b: &eravon_store::bound::Bound, t: &eravon_terms::doc::Terms) -> Result<(), Why> {
+    b.on(t.chain_id).and_then(|()| b.pays(&t.seller_payout)).and_then(|()| b.funds(&t.seller_fund)).map_err(|(n, d)| (n.to_string(), d))
 }
 
 pub fn sign_next(signer: &Signer, digest: &[u8; 32]) -> Result<String, Why> {

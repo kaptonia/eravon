@@ -359,6 +359,34 @@ pub fn barred(e: &Said) -> bool {
     matches!(token, "E_V_PRECHECK" | "E_A1_PRECHECK" | "E_CANCEL_OPENED")
 }
 
+fn timeout_of(sh: &crate::shell::Shell, r: &BRow, o: &Open, lang: Lang) -> Option<Out> {
+    let a @ ("advance" | "expire" | "cancel" | "openCase" | "confirmHand") = sh.desk.bo_sheet? else { return None };
+    let (rows, _) = timeout_rows(r, o, a, lang);
+    let (line, short) = match a {
+        "cancel" => {
+            let (l, short) = cancel_line(r, o, lang);
+            (Out::S(l), short)
+        }
+        "confirmHand" => (s(w(lang, Key::BoHandNote)), false),
+        _ => (Out::Null, false),
+    };
+    let tag = match a {
+        "advance" => "advanceSend",
+        "cancel" => "cancelSend",
+        "openCase" => "openSend",
+        "confirmHand" => "confirmHandSend",
+        _ => "expireSend",
+    };
+    let word = get_named(lang, &format!("bo.act.{a}")).0;
+    Some(obj(vec![("act", s(a)), ("line", line), ("rows", rows_out(&rows)), ("send", s(word.clone())), ("short", Out::B(short)), ("tag", s(tag)), ("title", s(word))]))
+}
+
+pub fn sheet_out(sh: &crate::shell::Shell, lang: Lang) -> Option<Out> {
+    let b = sh.desk.sh.buyer_orders.as_ref()?;
+    let o = b.open.as_ref()?;
+    timeout_of(sh, b.find(&o.instance)?, o, lang)
+}
+
 pub fn cancel_line(r: &BRow, o: &Open, lang: Lang) -> (String, bool) {
     let chain = r.row.chain_id;
     if let Some(e) = o.gas.as_ref().and_then(|g| g.as_ref().err()).filter(|e| barred(e)) {
@@ -366,7 +394,7 @@ pub fn cancel_line(r: &BRow, o: &Open, lang: Lang) -> (String, bool) {
         return (held.map_or_else(|| crate::house::refusal::line(lang, &e.name, &e.detail), str::to_string), true);
     }
     let short = match &o.gas {
-        Some(Ok(c)) if !c.covered() => crate::house::refusal::fee_line(lang, &eravon_cli::send::fee_short(chain, &c.balance, &c.need).detail()),
+        Some(Ok(c)) if !c.covered() && eravon_wallet::gasless::usdc_on(chain).is_none() => crate::house::refusal::fee_line(lang, &eravon_cli::send::fee_short(chain, &c.balance, &c.need).detail()),
         _ => None,
     };
     match short {
@@ -649,16 +677,8 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
             ("sellerShort", s(if r.seller.is_empty() { "·".to_string() } else { eravon_orders::table::short(&r.seller) })),
         ])));
         m.push(("details", rows_out(&detail_rows(r, o.seller_now.as_deref(), &judge, lang))));
-        if let Some(a @ ("advance" | "expire" | "cancel" | "openCase" | "confirmHand")) = sh.desk.bo_sheet {
-            let (rows, _) = timeout_rows(r, o, a, lang);
-            let (line, short) = if a == "cancel" { let (l, sh) = cancel_line(r, o, lang); (Out::S(l), sh) } else if a == "confirmHand" { (s(w(lang, Key::BoHandNote)), false) } else { (Out::Null, false) };
-            m.push(("timeout", obj(vec![("act", s(a)), ("line", line), ("rows", rows_out(&rows)), ("send", s(get_named(lang, &format!("bo.act.{a}")).0)), ("short", Out::B(short)), ("tag", s(match a {
-                "advance" => "advanceSend",
-                "cancel" => "cancelSend",
-                "openCase" => "openSend",
-                "confirmHand" => "confirmHandSend",
-                _ => "expireSend",
-            })), ("title", s(get_named(lang, &format!("bo.act.{a}")).0))])));
+        if let Some(t) = timeout_of(sh, r, o, lang) {
+            m.push(("timeout", t));
         }
     }
     let done = delivered(&d);
@@ -919,8 +939,12 @@ pub(crate) mod tests {
             assert!(super::timeout_rows(&r, &o, "cancel", lang).0.iter().any(|(_, v)| v.contains("0.003") && v.contains("ETH")), "victim: a buyer who cannot see the ETH the cancel will spend from");
             assert!(!super::timeout_rows(&r, &o, "expire", lang).0.iter().any(|(_, v)| v.contains("0.003")), "only the cancel sheet reads the balance");
             o.gas = Some(Ok(cost("0", "2500000000000000")));
-            let (gap, short) = super::cancel_line(&r, &o, lang);
-            assert!(short && gap != line && gap.contains("0.0025"), "victim: a buyer sent to confirm a cancel the fee cannot cover: {gap}");
+            assert_eq!(super::cancel_line(&r, &o, lang), (line.clone(), false), "victim: a buyer with USDC and no ETH, whose Cancel key is dead while every other step offers to get the fee");
+            let on = |chain: u64| { let mut x = r.clone(); x.row.chain_id = chain; x };
+            assert!(!super::cancel_line(&on(8453), &o, lang).1, "Base exchanges for it too");
+            let elsewhere = on(10);
+            let (gap, short) = super::cancel_line(&elsewhere, &o, lang);
+            assert!(short && gap != line && gap.contains("0.0025"), "victim: a buyer on a chain with nothing to exchange, sent to confirm a cancel the fee cannot cover: {gap}");
             let refused = |f: eravon_cli::fault::Fault| {
                 let f = eravon_after::fault::Fault::from(f);
                 Some(Err(crate::house::seller::Said::bad(&f.token, f.detail)))

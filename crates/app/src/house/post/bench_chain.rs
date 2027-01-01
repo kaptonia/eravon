@@ -17,7 +17,6 @@ pub(crate) mod stub {
         pub rekeyed: Vec<(String, String)>,
         pub party: Option<String>,
         pub down: bool,
-        pub misses: usize,
         pub asked: usize,
         pub natives: Vec<(String, u128)>,
         pub base_fee: Option<u64>,
@@ -25,6 +24,7 @@ pub(crate) mod stub {
         pub methods: Vec<String>,
         pub logs: Vec<String>,
         pub opened: Option<u64>,
+        pub begun: Option<u64>,
         pub phase: Option<u64>,
         pub window: Option<u64>,
         pub placed: Option<String>,
@@ -192,6 +192,7 @@ pub(crate) mod stub {
             "eth_chainId" => format!("\"0x{:x}\"", if t.trial.is_some() { eravon_literals::constants::TRIAL_SEPOLIA.chain_id } else { 1 }),
             "eth_blockNumber" => format!("\"0x{:x}\"", 0x40 + t.mined),
             "eth_getBlockByNumber" if t.headless && first != "latest" => "null".to_string(),
+            "eth_getBlockByNumber" if t.begun.is_some() && first == format!("0x{:x}", t.opened.unwrap_or(0x30)) => format!("{{\"hash\":\"0x{}\",\"number\":\"{first}\",\"parentHash\":\"0x{}\",\"timestamp\":\"0x{:x}\"}}", "ab".repeat(32), "aa".repeat(32), t.begun.unwrap_or(AT)),
             "eth_getBlockByNumber" | "eth_getBlockByHash" => format!("{{\"baseFeePerGas\":\"0x{:x}\",\"hash\":\"0x{}\",\"number\":\"0x{:x}\",\"parentHash\":\"0x{}\",\"timestamp\":\"0x{AT:x}\"}}", t.base_fee.unwrap_or(1_000_000_000), "ab".repeat(32), 0x40 + t.mined, "aa".repeat(32)),
             "eth_feeHistory" => "{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".to_string(),
             "eth_getCode" if first == p.instance || t.placed.as_ref() == Some(&first) => format!("\"{}\"", hex(&eravon_terms::derive::runtime(eravon_literals::constants::STANDARD_TABLE.logic))),
@@ -250,9 +251,7 @@ pub(crate) mod stub {
                         let down = {
                             let mut t = told.lock().unwrap_or_else(|e| e.into_inner());
                             t.asked += 1;
-                            let missed = t.misses > 0;
-                            t.misses = t.misses.saturating_sub(1);
-                            t.down || missed
+                            t.down
                         };
                         if down {
                             return;

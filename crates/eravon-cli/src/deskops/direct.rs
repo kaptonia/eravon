@@ -146,6 +146,7 @@ pub const CALL_DIR: &str = "sent-direct-call";
 pub const TX_DIR: &str = "sent-direct-tx";
 pub const E_NO_CALL: &str = "E_TX_NO_CALL";
 pub const E_LOST: &str = "E_TX_NOT_LANDED";
+pub const E_ALL_SHORT: &str = "E_TX_ALL_SHORT";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Call {
@@ -462,7 +463,11 @@ fn resend_only(data: &str, w: &Wire, d: &Direct, key: &[u8; 32], sole: bool) -> 
     }
     let call = call.ok_or_else(|| No::new(E_NO_CALL, vec![d.last().to_string()]))?;
     let key = *key;
-    let sent = crate::send::direct(&|| Ok(key), &crate::send::Opts::default(), w, crate::send::Sender { data, who: &d.from }, &eravon_standard::call::Call { to: call.to, data: call.data }, &call.value).map_err(io)?;
+    let all = call.data.is_empty().then(|| call.value.parse::<u128>().ok()).flatten().filter(|v| *v > 0);
+    let sent = crate::send::direct(&|| Ok(key), &crate::send::Opts::default(), w, crate::send::Sender { data, who: &d.from }, &eravon_standard::call::Call { to: call.to, data: call.data }, &call.value).map_err(|f| match crate::send::fee_gap(&f.detail()) {
+        Some(g) if all.is_some_and(|v| v <= g.have) => No::new(E_ALL_SHORT, vec![f.detail()]),
+        _ => io(f),
+    })?;
     Ok(match sent.receipt {
         Ok(Some(r)) => Checked::Done { tx: sent.tx_hash, block: r.block, status: r.status },
         _ => Checked::Pending(sent.tx_hash),

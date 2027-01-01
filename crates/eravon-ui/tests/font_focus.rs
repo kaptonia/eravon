@@ -44,7 +44,7 @@ fn a_missing_font_role_is_handed_back_by_name() {
     names.sort();
     names.dedup();
     assert_eq!(names.len(), Role::ALL.len(), "each missing role has a name of its own");
-    let gone = std::env::temp_dir().join(format!("zk-ff-font-gone-{}", std::process::id())).join("PingFang.ttc");
+    let gone = std::env::temp_dir().join(format!("eravon-font-gone-{}", std::process::id())).join("PingFang.ttc");
     let mut faces: Vec<Face> = fonts::find().faces.into_iter().filter(|f| f.place == Place::Embedded).collect();
     assert!(!faces.is_empty(), "the embedded faces are always found");
     faces.retain(|f| f.role != Role::Strong);

@@ -918,8 +918,9 @@ pub fn delete(reg: &mut Registry, id: &str, handed_over: bool) -> Result<(Row, O
     delete_allowed(&row, handed_over)?;
     let others: Vec<String> = reg.rows.iter().filter(|r| r.id != row.id).flat_map(Row::accounts).collect();
     if !handed_over {
+        let outside = outside_words(&row);
         let lost = |seat: &Role| row.account(*seat).is_some_and(|a| !others.contains(&a)) && !key_file_gives(&row, *seat);
-        if outside_words(&row).iter().any(lost) {
+        if outside.iter().any(lost) {
             return Err(Fault::known(Known::DeleteUnbacked, row.id.clone()));
         }
     }
@@ -967,12 +968,9 @@ pub fn backup_seen(row: &Row) -> BackupSeen {
     if row.backup_at == NO_BACKUP_AT {
         return out;
     }
-    let p = Path::new(&row.backup_at);
-    let Ok(bytes) = std::fs::read(p) else { return out };
-    out.exists = true;
-    let Ok(shape) = crate::keystore::shape(&bytes) else { return out };
-    let want: Vec<Address> = row.keys.seats().iter().filter_map(|s| row.current(*s)).collect();
-    out.opens = shape.compliant().is_empty() && shape.address.map(|a| want.contains(&a)).unwrap_or(false);
+    let (exists, of) = key_file_at(row);
+    out.exists = exists;
+    out.opens = of.is_some_and(|a| row.keys.seats().iter().any(|s| row.current(*s) == Some(a)));
     out
 }
 
@@ -980,28 +978,22 @@ pub fn outside_words(row: &Row) -> Vec<Role> {
     if row.kind() != Kind::Words {
         return Vec::new();
     }
-    let held: Vec<Fresh> = crate::places::word_slots(&row.id)
-        .iter()
-        .filter_map(|acct| {
-            let mut raw = crate::keybox::get(acct).ok()??;
-            let entropy = <[u8; ENTROPY_BYTES]>::try_from(raw.as_slice());
-            eravon_os::wipe(&mut raw);
-            Some(Fresh { entropy: entropy.ok()?, picks: [0, 1, 2] })
-        })
-        .collect();
-    if held.is_empty() {
-        return Vec::new();
+    match held_words(&row.id) {
+        Ok(held) => row.seats().into_iter().filter(|s| !held.iter().any(|f| gives(f, row, *s))).collect(),
+        Err(_) => Vec::new(),
     }
-    row.seats().into_iter().filter(|seat| !held.iter().any(|f| f.address(*seat) == row.current(*seat))).collect()
+}
+
+fn key_file_at(row: &Row) -> (bool, Option<Address>) {
+    let Ok(bytes) = std::fs::read(Path::new(&row.backup_at)) else { return (false, None) };
+    (true, crate::keystore::shape(&bytes).ok().filter(|s| s.compliant().is_empty()).and_then(|s| s.address))
 }
 
 fn key_file_gives(row: &Row, seat: Role) -> bool {
-    if row.backup_at == NO_BACKUP_AT {
-        return row.backed_file;
+    match row.backup_at == NO_BACKUP_AT {
+        true => row.backed_file,
+        false => key_file_at(row).1.is_some_and(|a| row.current(seat) == Some(a)),
     }
-    let Ok(bytes) = std::fs::read(Path::new(&row.backup_at)) else { return false };
-    let of = crate::keystore::shape(&bytes).ok().filter(|s| s.compliant().is_empty()).and_then(|s| s.address);
-    of.is_some() && of == row.current(seat)
 }
 
 pub fn recover_with_words(words: &str, new_pin: &str) -> Result<(), Fault> {
@@ -1011,6 +1003,27 @@ pub fn recover_with_words(words: &str, new_pin: &str) -> Result<(), Fault> {
 
 pub fn recover_with(f: &Fresh, new_pin: &str) -> Result<(), Fault> {
     crate::keybox::recover(&f.entropy, new_pin)
+}
+
+fn held_words(id: &str) -> Result<Vec<Fresh>, Fault> {
+    let mut held = Vec::new();
+    for (i, acct) in crate::places::word_slots(id).into_iter().enumerate() {
+        let Some(mut raw) = crate::keybox::get(&acct)? else {
+            if i == 0 {
+                return Err(Fault::known(Known::KeychainMissing, acct));
+            }
+            continue;
+        };
+        let entropy = <[u8; ENTROPY_BYTES]>::try_from(raw.as_slice());
+        eravon_os::wipe(&mut raw);
+        held.push(Fresh { entropy: entropy.map_err(|_| Fault::known(Known::KeyMalformed, acct))?, picks: [0, 1, 2] });
+    }
+    Ok(held)
+}
+
+fn gives(words: &Fresh, row: &Row, seat: Role) -> bool {
+    let Some(want) = row.current(seat) else { return false };
+    words.address(seat) == Some(want)
 }
 
 pub fn words_of(view: &Registry, id: &str, seat: Role) -> Result<Vec<crate::secret::Secret>, Fault> {

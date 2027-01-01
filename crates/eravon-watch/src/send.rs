@@ -1,9 +1,11 @@
 use eravon_standard as a1;
 
 use crate::order::{self, Broadcast, Order, State};
+#[cfg(feature = "net")]
 use crate::poll::{self, Deal};
 use crate::{Why, Wire, why};
 
+#[cfg(feature = "net")]
 fn a1w(e: a1::fault::Fault) -> Why {
     why(&e.name(), e.detail())
 }
@@ -28,6 +30,7 @@ pub trait Post {
 
 pub type Land<'a> = &'a mut dyn FnMut(&str, &Broadcast) -> Result<(), Why>;
 
+#[cfg(feature = "net")]
 struct Landing<'a> {
     data: &'a str,
     writer: &'a str,
@@ -38,6 +41,7 @@ struct Landing<'a> {
     landed: Option<(String, Broadcast)>,
 }
 
+#[cfg(feature = "net")]
 impl<'a> Landing<'a> {
     fn new(data: &'a str, writer: &'a str, now: u64, me: &'a str, o: &Order, what: &'static str) -> Landing<'a> {
         Landing { data, writer, now, me, order: o.clone(), what, landed: None }
@@ -67,6 +71,7 @@ impl<'a> Landing<'a> {
     }
 }
 
+#[cfg(feature = "net")]
 pub(crate) enum Seen {
     Mined,
     Reverted,
@@ -75,6 +80,7 @@ pub(crate) enum Seen {
     Unused,
 }
 
+#[cfg(feature = "net")]
 pub(crate) fn seen(w: &Wire<'_>, from: &str, tx: &str, at: Option<&Broadcast>) -> Result<Seen, Why> {
     if w.table.list.is_empty() {
         return Err(why(crate::E_NO_ENDPOINT, "未配置节点"));
@@ -100,10 +106,12 @@ pub fn gap_says(g: &eravon_chain::nonce::Gap) -> String {
     format!("这个账户在这条链上下一个序号是 {},这一笔的序号是 {};中间的序号空着,这一笔上不了块。这个账户在这条链上再发任何一笔即补上", g.next, g.nonce)
 }
 
+#[cfg(feature = "net")]
 pub fn pen(data: &str, writer: &str, now: u64) -> Result<(), Why> {
     eravon_vault::store::pen(data, writer, now).map_err(|e| (e.name().to_string(), e.detail()))
 }
 
+#[cfg(feature = "net")]
 pub fn after_send(tx: String, local: Result<(), Why>) -> Result<String, Why> {
     match local {
         Ok(()) => Ok(tx),
@@ -111,10 +119,11 @@ pub fn after_send(tx: String, local: Result<(), Why>) -> Result<String, Why> {
     }
 }
 
-pub const PENDING_DEPLOY: &str = "deploy";
-pub const PENDING_INIT: &str = "init";
+pub use crate::order::{PENDING_DEPLOY, PENDING_INIT};
+#[cfg(feature = "net")]
 pub const PENDING_EXPIRE: &str = "expire";
 
+#[cfg(feature = "net")]
 fn held(o: &mut Order, n: &str, what: &str, p: &dyn Post) {
     if n == "E_V_UNCONFIRMED" {
         if let Some((tx, b)) = p.broadcast() {
@@ -123,18 +132,19 @@ fn held(o: &mut Order, n: &str, what: &str, p: &dyn Post) {
     }
 }
 
-pub const SEND_REFUSED: &str = "E_SEND_REFUSED";
-pub const SEND_BUSY: &str = "E_SEND_BUSY";
-pub const SEND_IN_THE_WAY: &str = "E_SEND_IN_THE_WAY";
+pub use crate::order::{SEND_BUSY, SEND_IN_THE_WAY, SEND_REFUSED};
 
+#[cfg(feature = "net")]
 pub fn none_holds(name: &str) -> bool {
     name == SEND_REFUSED || name == SEND_BUSY
 }
 
+#[cfg(feature = "net")]
 fn sent_anyway(n: &str) -> bool {
     matches!(n, "E_V_UNCONFIRMED" | "E_LOCAL_AFTER_SEND")
 }
 
+#[cfg(feature = "net")]
 fn missed(head: &str, n: &str, detail: &str, landed: bool) -> String {
     match n {
         "E_V_UNCONFIRMED" | "E_LOCAL_AFTER_SEND" => format!("{SENT_UNCONFIRMED}:{n}:{detail}"),
@@ -143,10 +153,14 @@ fn missed(head: &str, n: &str, detail: &str, landed: bool) -> String {
     }
 }
 
+#[cfg(feature = "net")]
 pub const UNSENT_AGAIN: &str = "未发送,稍后自动再试";
+#[cfg(feature = "net")]
 const SENT_UNCONFIRMED: &str = "已发出,等待确认";
+#[cfg(feature = "net")]
 const SENT_UNKNOWN: &str = "已签已记,交没交出去未知,下一轮先按哈希问";
 
+#[cfg(feature = "net")]
 pub fn missed_parts(note: &str) -> Option<(&str, &str)> {
     if note.starts_with(SENT_UNCONFIRMED) || note.starts_with(SENT_UNKNOWN) {
         return None;
@@ -156,6 +170,7 @@ pub fn missed_parts(note: &str) -> Option<(&str, &str)> {
     (name.starts_with("E_") && name.len() > 2 && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')).then_some((name, detail))
 }
 
+#[cfg(feature = "net")]
 fn act_refused(r: &poll::Reading) -> Option<(String, String)> {
     if poll::stage_waits(&r.prev, r.prev_lapsed).is_some() {
         return None;
@@ -166,8 +181,10 @@ fn act_refused(r: &poll::Reading) -> Option<(String, String)> {
     }
 }
 
+#[cfg(feature = "net")]
 pub const GUILD_NOTE: &str = "行会候选:名单与判法词没读成,S4 不自发;经命令行 deploy 递 --member 与 --amanah";
 
+#[cfg(feature = "net")]
 pub(crate) fn ready_panel(w: &Wire<'_>, d: &Deal) -> Result<Option<crate::pool::Panel>, Why> {
     if !d.guild {
         return Ok(None);
@@ -175,11 +192,14 @@ pub(crate) fn ready_panel(w: &Wire<'_>, d: &Deal) -> Result<Option<crate::pool::
     crate::pool::panel(&w.under(&d.logic), &d.guild_addr, &d.o).map(Some)
 }
 
+#[cfg(feature = "net")]
 pub const NO_KEY_NOTE: &str = "未发送:请先解锁";
 
-pub const OPEN_OFF_NOTE: &str = "已到账,待开案";
+pub use crate::order::OPEN_OFF_NOTE;
+#[cfg(feature = "net")]
 pub const DEPLOYED_NOTE: &str = "订单合约已部署,将在下次刷新时开案";
 
+#[cfg(feature = "net")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opens {
     Yes,
@@ -188,21 +208,26 @@ pub enum Opens {
     Own,
 }
 
+#[cfg(feature = "net")]
 impl Opens {
     pub fn auto(on: bool) -> Opens {
         if on { Opens::Yes } else { Opens::Off }
     }
 }
 
+#[cfg(feature = "net")]
 fn own_opens(data: &str, me: &str, terms_hash: &str) -> Opens {
     Opens::auto(eravon_goods::opening::auto_open_for(data, me, terms_hash).unwrap_or(false))
 }
 
+#[cfg(feature = "net")]
 
+#[cfg(feature = "net")]
 pub fn opens_for(data: &str, me: &str, d: &Deal) -> Opens {
     own_opens(data, me, &a1::order::hex_of(&d.o.offer.terms_hash))
 }
 
+#[cfg(feature = "net")]
 #[derive(Default)]
 pub struct Drew {
     pub sent: Option<(&'static str, String)>,
@@ -210,6 +235,7 @@ pub struct Drew {
     pub unsure: Told,
 }
 
+#[cfg(feature = "net")]
 pub fn draw(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &mut Order, post: Option<&mut dyn Post>) -> Result<Drew, Why> {
     let mut drew = Drew::default();
     if let Ok(d) = poll::deal(data, me, o, w)
@@ -235,6 +261,7 @@ pub fn draw(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, o: &mut 
     Ok(drew)
 }
 
+#[cfg(feature = "net")]
 pub fn draw_round(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, post: &mut dyn Post) -> Result<Vec<(String, Result<String, Why>)>, Why> {
     let mut out = Vec::new();
     let mut all = order::all(data, me)?;
@@ -255,9 +282,12 @@ pub fn draw_round(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, po
     Ok(out)
 }
 
+#[cfg(feature = "net")]
 pub const SENT_INIT: &str = "init";
+#[cfg(feature = "net")]
 pub const SENT_EXPIRE: &str = "expire";
 
+#[cfg(feature = "net")]
 pub struct Ticked {
     pub order: Order,
     pub sent: Option<(&'static str, String)>,
@@ -266,6 +296,7 @@ pub struct Ticked {
     pub landed: Option<(String, String)>,
 }
 
+#[cfg(feature = "net")]
 impl Ticked {
     fn still(order: Order) -> Ticked {
         Ticked { order, sent: None, refused: None, unsure: None, landed: None }
@@ -276,17 +307,21 @@ impl Ticked {
     }
 }
 
+#[cfg(feature = "net")]
 type Told = Option<(String, String)>;
 
+#[cfg(feature = "net")]
 fn told(n: String, detail: String) -> (Told, Told) {
     if sent_anyway(&n) { (None, Some((n, detail))) } else { (Some((n, detail)), None) }
 }
 
+#[cfg(feature = "net")]
 pub(crate) fn deploy_call(w: &Wire<'_>, d: &Deal) -> Result<a1::call::Call, Why> {
     let _ = w;
     a1::call::deploy_instance(&d.derived.salt, &d.logic).map_err(a1w)
 }
 
+#[cfg(feature = "net")]
 pub(crate) fn init_call(w: &Wire<'_>, d: &Deal, quote: &[u8], instance: &str, panel: Option<&crate::pool::Panel>) -> Result<a1::call::Call, Why> {
     let _ = w;
     let (members, hashes): (&[String], &[[u8; 32]]) = match panel {
@@ -296,12 +331,15 @@ pub(crate) fn init_call(w: &Wire<'_>, d: &Deal, quote: &[u8], instance: &str, pa
     a1::call::init(&d.o, instance, quote, &d.sig_buyer, &d.sig_seller, members, hashes).map_err(a1w)
 }
 
+#[cfg(feature = "net")]
 
+#[cfg(feature = "net")]
 pub(crate) fn deployed_code(w: &Wire<'_>, instance: &str) -> Result<bool, Why> {
     let (code, _) = eravon_chain::read::code(w.t, w.table, instance, eravon_chain::seam::TAG_LATEST).map_err(|e| why(e.name(), e.detail()))?;
     Ok(!code.is_empty())
 }
 
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
 fn deploy(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, d: &Deal, o: &mut Order, panel: Option<&crate::pool::Panel>, p: &mut dyn Post) -> Result<String, Why> {
     let w = &w.under(&d.logic);
@@ -347,8 +385,10 @@ fn deploy(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, d: &Deal, 
     sent
 }
 
+#[cfg(feature = "net")]
 pub const EXPIRED_NOTE: &str = "开不了案,余额已退回买家";
 
+#[cfg(feature = "net")]
 fn expire(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, d: &Deal, o: &mut Order, p: &mut dyn Post) -> Result<String, Why> {
     if !deployed_code(w, &o.instance)? {
         let mut l = Landing::new(data, writer, now, me, &*o, PENDING_DEPLOY);
@@ -367,10 +407,12 @@ fn expire(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, d: &Deal, 
     sent
 }
 
+#[cfg(feature = "net")]
 fn expire_call(d: &Deal, o: &Order) -> Result<a1::call::Call, Why> {
     a1::call::expire_init_at(&d.o, &o.instance, &d.logic).map_err(a1w)
 }
 
+#[cfg(feature = "net")]
 fn pending_of(o: &Order) -> Result<(String, String, Broadcast), Why> {
     let none = || why("E_WATCH_NO_PENDING", "这一单没有记下 nonce 与费率的待定交易");
     let (what, tx) = o.pending().ok_or_else(none)?;
@@ -378,6 +420,7 @@ fn pending_of(o: &Order) -> Result<(String, String, Broadcast), Why> {
     Ok((what, tx, at))
 }
 
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
 pub fn bump(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, id: &str, p: &mut dyn Post) -> Result<Ticked, Why> {
     let mut o = order::load(data, me, id)?;
@@ -410,6 +453,7 @@ pub fn bump(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, id: &str
     Ok(Ticked { order: o, sent: None, refused, landed: None, unsure: None })
 }
 
+#[cfg(feature = "net")]
 fn mined(o: &mut Order, what: &str, tx: &str) {
     o.clear_pending();
     match what {
@@ -419,12 +463,14 @@ fn mined(o: &mut Order, what: &str, tx: &str) {
     }
 }
 
+#[cfg(feature = "net")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Again {
     Bump,
     Lost,
 }
 
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
 fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Order, p: &mut dyn Post, how: Again) -> Result<Ticked, Why> {
     let (what, _, at) = pending_of(&o)?;
@@ -480,11 +526,14 @@ fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Orde
     Ok(Ticked { order: o, sent, refused, unsure, landed: None })
 }
 
+#[cfg(feature = "net")]
 fn replace(p: &mut dyn Post, call: &a1::call::Call, at: &Broadcast, land: Land<'_>) -> Result<String, Why> {
     p.resend_landed(call, at, land)
 }
 
+#[cfg(feature = "net")]
 
+#[cfg(feature = "net")]
 pub fn void(data: &str, writer: &str, now: u64, me: &str, from: &str, w: &Wire<'_>, id: &str) -> Result<Order, Why> {
     let mut o = order::load(data, me, id)?;
     not_trial(w, data, me, &o)?;
@@ -569,25 +618,35 @@ fn void_judged(said: &[(eravon_chain::seam::NodeAt, Option<eravon_chain::read::V
 }
 
 
+#[cfg(feature = "net")]
 pub const TURN_NOTE: &str = "这一单正在轮";
+#[cfg(feature = "net")]
 pub const TURN_BUSY: &str = "E_WATCH_ORDER_BUSY";
+#[cfg(feature = "net")]
 pub const TURN_BUSY_SAYS: &str = "另一个程序正在处理这一单,这一次没有发送;稍后再试";
+#[cfg(feature = "net")]
 const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+#[cfg(feature = "net")]
 const OTHER_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
+#[cfg(feature = "net")]
 pub fn turn_path(home: &std::path::Path, id: &str) -> std::path::PathBuf {
     home.join(format!("ticking-{id}.lock"))
 }
 
+#[cfg(feature = "net")]
 type Going = (std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>>, std::sync::Condvar);
 
+#[cfg(feature = "net")]
 static GOING: Going = (std::sync::Mutex::new(std::collections::BTreeSet::new()), std::sync::Condvar::new());
 
+#[cfg(feature = "net")]
 struct Turn {
     at: std::path::PathBuf,
     lock: Option<eravon_os::LockFile>,
 }
 
+#[cfg(feature = "net")]
 impl Turn {
     fn take(data: &str, me: &str, id: &str, wait: std::time::Duration) -> Option<Turn> {
         let Ok(Some(home)) = eravon_vault::store::home_at(data, me) else {
@@ -622,6 +681,7 @@ impl Turn {
     }
 }
 
+#[cfg(feature = "net")]
 impl Drop for Turn {
     fn drop(&mut self) {
         self.lock = None;
@@ -630,6 +690,7 @@ impl Drop for Turn {
     }
 }
 
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
     data: &str,
@@ -798,6 +859,7 @@ pub fn tick(
     Ok(Ticked { order: o, sent, refused, unsure, landed })
 }
 
+#[cfg(feature = "net")]
 fn not_trial(w: &Wire<'_>, data: &str, me: &str, o: &Order) -> Result<(), Why> {
     match poll::made_logic(data, me, o) {
         Some(l) => a1::chain::listing_payable(w.chain_id, &l, a1::chain::Trade::Begun).map_err(a1w),
@@ -858,6 +920,7 @@ mod void_tests {
     }
 }
 
+#[cfg(feature = "net")]
 #[cfg(test)]
 mod missed_tests {
     use super::{missed, missed_parts, told};
@@ -878,6 +941,7 @@ mod missed_tests {
     }
 }
 
+#[cfg(feature = "net")]
 #[cfg(test)]
 mod turn_tests {
     use std::time::Duration;

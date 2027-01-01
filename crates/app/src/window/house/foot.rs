@@ -19,6 +19,13 @@ struct Pressed {
     picked: Option<String>,
 }
 
+pub(super) fn leave_key() -> crate::house::i18n::Key {
+    match crate::lang::tongue() {
+        crate::lang::Tongue::Zh => crate::house::i18n::Key::CfBack,
+        _ => crate::house::i18n::Key::ModeBack,
+    }
+}
+
 fn go_key(ui: &mut egui::Ui, label: &str, tone: Role, on: bool, first: bool, acting: bool) -> egui::Response {
     let busy = first && acting && matches!(tone, Role::Primary | Role::Commit | Role::Danger);
     key::show(ui, key::Key::new(label, tone).enabled(on).phase(if busy { key::Phase::Busy { frac: None } } else { key::Phase::Idle }))
@@ -322,9 +329,25 @@ mod tests {
         assert!(l.keys[1].1.left() - l.keys[0].1.right() < tk::S2 + 1.0 && (l.keys[1].1.right() - l.row.right()).abs() < 1.0, "{:?}", l.keys);
     }
 
-    const LEAVES: [&str; 10] = ["Key::CfBack", "K::CfBack", "::ToastClose", "::WizPrev", "::OldDataBack", "::IdDoClose", "::RelistLater", "::GoodsStay", "::WizLater", "::WizExitGo"];
+    #[test]
+    fn the_key_that_leaves_a_take_back_sheet_does_not_open_with_the_word_that_takes_back() {
+        use eravon_vault::lang::{both, speaking, Tongue};
+        let said = |t: Tongue, k: K| if t == Tongue::Zh { both(k).0.to_string() } else { speaking(t, || both(k).1.to_string()) };
+        let stem = |s: &str| s.split_whitespace().next().unwrap_or_default().to_lowercase().chars().take(5).collect::<String>();
+        for t in Tongue::ALL {
+            for go in [K::BoActCancel, K::OrdersVoidKey, K::WlRevoke] {
+                let (leave, go) = (said(t, speaking(t, leave_key)), said(t, go));
+                assert!(stem(&leave) != stem(&go) && !go.starts_with(&leave), "victim: a buyer who means to leave and cancels the order: {} {leave} / {go}", t.as_str());
+            }
+        }
+        for (file, text, n) in [("buyer_orders.rs", include_str!("buyer_orders.rs"), 1), ("orders.rs", include_str!("orders.rs"), 1), ("seller_wallet.rs", include_str!("seller_wallet.rs"), 2)] {
+            assert_eq!(text.lines().filter(|l| l.contains("Self::sheet_keys") && l.contains("foot::leave_key() } else {")).count(), n, "{file}");
+        }
+    }
 
-    const NOT_A_SHEET: [(&str, &str); 6] = [("about.rs", "Act::Close =>"), ("house/addrbook.rs", "let cancel = "), ("house/addrbook.rs", "let (cancel, save) = "), ("house/chat.rs", "chatcard::Foot::Bar"), ("house/pages.rs", "!leaving).clicked()"), ("house/shipto.rs", "let leave = Self::page_foot(ui, ")];
+    const LEAVES: [&str; 11] = ["Key::CfBack", "K::CfBack", "leave_key()", "::ToastClose", "::WizPrev", "::OldDataBack", "::IdDoClose", "::RelistLater", "::GoodsStay", "::WizLater", "::WizExitGo"];
+
+    const NOT_A_SHEET: [(&str, &str); 7] = [("about.rs", "Act::Close =>"), ("house/addrbook.rs", "let cancel = "), ("house/addrbook.rs", "let (cancel, save) = "), ("house/chat.rs", "chatcard::Foot::Bar"), ("house/goods.rs", "let leave = if gd.picks.is_some()"), ("house/pages.rs", "!leaving).clicked()"), ("house/shipto.rs", "let leave = Self::page_foot(ui, ")];
 
     fn cancel_slot(line: &str) -> bool {
         let named: Vec<usize> = LEAVES.iter().chain(&["::DoorAskDecline"]).flat_map(|w| line.match_indices(w).map(|(i, _)| i)).collect();

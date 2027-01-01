@@ -9,6 +9,7 @@ pub enum PieceState {
     FeesNew,
     Unsent,
     Unrevoked,
+    Past,
     ToSign,
     Company,
     Held,
@@ -19,19 +20,20 @@ pub enum PieceState {
 }
 
 impl PieceState {
-    pub const ALL: [PieceState; 10] = [PieceState::FeesNew, PieceState::Unsent, PieceState::Unrevoked, PieceState::ToSign, PieceState::Company, PieceState::Held, PieceState::Waiting, PieceState::Listed, PieceState::Unlisted, PieceState::Draft];
+    pub const ALL: [PieceState; 11] = [PieceState::FeesNew, PieceState::Unsent, PieceState::Unrevoked, PieceState::Past, PieceState::ToSign, PieceState::Company, PieceState::Held, PieceState::Waiting, PieceState::Listed, PieceState::Unlisted, PieceState::Draft];
 
     pub const fn rank(self) -> u8 {
         match self {
             PieceState::FeesNew => 0,
             PieceState::Unsent | PieceState::Unrevoked => 1,
-            PieceState::ToSign => 2,
-            PieceState::Company => 3,
-            PieceState::Held => 4,
-            PieceState::Waiting => 5,
-            PieceState::Listed => 6,
-            PieceState::Unlisted => 7,
-            PieceState::Draft => 8,
+            PieceState::Past => 2,
+            PieceState::ToSign => 3,
+            PieceState::Company => 4,
+            PieceState::Held => 5,
+            PieceState::Waiting => 6,
+            PieceState::Listed => 7,
+            PieceState::Unlisted => 8,
+            PieceState::Draft => 9,
         }
     }
 
@@ -40,6 +42,7 @@ impl PieceState {
             PieceState::FeesNew => "feesNew",
             PieceState::Unsent => "unsent",
             PieceState::Unrevoked => "unrevoked",
+            PieceState::Past => "past",
             PieceState::ToSign => "toSign",
             PieceState::Company => "company",
             PieceState::Held => "held",
@@ -60,7 +63,7 @@ pub fn piece_state(r: &Row, published_beside: bool, live_beside: bool) -> PieceS
     if r.revoked {
         return PieceState::Unlisted;
     }
-    if r.revoking || r.take_down_failed() {
+    if r.revoking || r.take_down_failed() || r.older_until > 0 {
         return PieceState::Unrevoked;
     }
     if !r.listed {
@@ -74,6 +77,9 @@ pub fn piece_state(r: &Row, published_beside: bool, live_beside: bool) -> PieceS
     }
     if r.pending.iter().any(|p| p == POST) || r.fault.as_ref().is_some_and(|f| f.kind == Sent::Post) || (r.editing && live_beside) {
         return PieceState::Unsent;
+    }
+    if r.past {
+        return PieceState::Past;
     }
     if r.pending.iter().any(|p| TO_SIGN.contains(&p.as_str())) {
         return PieceState::ToSign;
@@ -113,6 +119,11 @@ impl Group {
         self.pieces.iter().map(|p| p.row.chain).collect()
     }
 }
+
+pub fn put_away(g: &Group) -> bool {
+    g.pieces.iter().all(|p| p.row.revoked && !p.row.editing)
+}
+
 
 fn place(order: &[u64], chain: u64) -> (usize, u64) {
     (order.iter().position(|c| *c == chain).unwrap_or(order.len()), chain)
@@ -477,7 +488,7 @@ mod group_tests {
     }
 
     fn row(id: &str, chain: u64, group: &str) -> Row {
-        Row { id: id.into(), name: String::new(), description: String::new(), price: String::new(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 1, listed: true, pending: Vec::new(), series: None, chain, group: group.into(), every: false, created: 1, revoked: false, revoking: false, editing: false, fees_new: false, company: false, fault: None, posted_before: false }
+        Row { id: id.into(), name: String::new(), description: String::new(), price: String::new(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 1, listed: true, pending: Vec::new(), series: None, chain, group: group.into(), every: false, created: 1, revoked: false, revoking: false, editing: false, fees_new: false, company: false, fault: None, posted_before: false, past: false, older_until: 0 }
     }
 
     #[test]
@@ -490,6 +501,9 @@ mod group_tests {
             (Row { pending: vec!["expiry".into()], ..row("a", 1, "g") }, PieceState::ToSign),
             (Row { company: true, ..row("a", 1, "g") }, PieceState::Company),
             (live.clone(), PieceState::Listed),
+            (Row { past: true, ..row("a", 1, "g") }, PieceState::Past),
+            (Row { past: true, pending: vec!["standard".into(), "expiry".into()], ..row("a", 1, "g") }, PieceState::Past),
+            (Row { past: true, pending: vec!["standard".into(), FEES_DUE.into()], ..row("a", 1, "g") }, PieceState::FeesNew),
             (Row { listed: false, ..row("a", 1, "g") }, PieceState::Unlisted),
             (Row { revoked: true, listed: false, ..row("a", 1, "g") }, PieceState::Unlisted),
         ];
@@ -508,6 +522,18 @@ mod group_tests {
         assert_eq!(gs.len(), 2, "a group never holds two pieces on one chain: the second stands apart");
         let order = |rows: Vec<Row>| groups(rows, &[10, 1]).into_iter().map(|g| g.lead_row().id.clone()).collect::<Vec<_>>();
         assert_eq!(order(vec![Row { draft: true, ..row("b", 10, "g") }, row("a", 1, "g")]), vec!["a".to_string()], "the lead is the first published piece in the home's chain order");
+    }
+
+    #[test]
+    fn a_product_is_put_away_only_once_every_chain_has_it_down_and_nobody_is_editing_it() {
+        let down = |id: &str, chain: u64| Row { revoked: true, listed: false, ..row(id, chain, "g") };
+        let away = |rows: Vec<Row>, order: &[u64]| put_away(&groups(rows, order)[0]);
+        assert!(away(vec![down("a", 1), down("b", 10)], &[1, 10]));
+        assert!(!away(vec![down("a", 1), row("b", 10, "g")], &[1, 10]), "victim: a seller who no longer sees a product still on sale on one chain");
+        assert!(away(vec![Row { every: true, ..down("a", 1) }], &[1, 10]), "a chain added since does not bring it back");
+        assert!(!away(vec![Row { editing: true, ..down("a", 1) }], &[1]), "victim: a seller whose half-written new version is out of sight");
+        assert!(!away(vec![Row { listed: false, ..row("a", 1, "g") }], &[1]), "victim: a seller whose link still takes orders: only its page here is off");
+        assert!(!away(vec![Row { older_until: NOW, ..down("a", 1) }.as_of(NOW)], &[1]) && away(vec![Row { older_until: NOW, ..down("a", 1) }.as_of(NOW + 1)], &[1]), "one with an older version still payable stays in sight until that version ends");
     }
 
     #[test]
@@ -726,8 +752,11 @@ mod group_tests {
     #[test]
     fn a_link_nobody_can_pay_by_is_not_among_the_links_that_still_sell() {
         let at = home(&[1]);
-        let base = crate::next::tests::sample();
-        let doc = |v: u64| base.replace("\"nonce\":7", &format!("\"nonce\":{}", 6 + v));
+        let old = crate::next::tests::sample();
+        let was = eravon_terms::doc::terms(old.as_bytes()).expect("the sample reads").logic;
+        let base = old.replace(&was, &eravon_literals::constants::STANDARD_TABLE.logic.to_ascii_lowercase());
+        let on = |base: &str, v: u64| base.replace("\"nonce\":7", &format!("\"nonce\":{}", 6 + v));
+        let doc = |v: u64| on(&base, v);
         let put = |id: &str, versions: &[(u64, String, bool)]| {
             let s = eravon_vault::store::open_write(&at.data, "goods-test", NOW).expect("writable");
             for (v, terms, down) in versions {
@@ -747,12 +776,19 @@ mod group_tests {
         let moved = |v: u64| doc(v).replace("0xcd447e35b8b6d8fe442e3d437204e52db2221a58008a05a6c4647159c324c985", "0x1d447e35b8b6d8fe442e3d437204e52db2221a58008a05a6c4647159c324c985");
         put("p2", &[(1, doc(1), false), (2, moved(2), false)]);
         assert_eq!(sells("p2"), [2], "victim: a seller told the old link still sells once its judges published anew, while no buyer can pay by it");
+        put("p3", &[(1, on(&old, 1), false), (2, doc(2), false)]);
+        assert_eq!(sells("p3"), [2], "victim: a seller told that the link on the replaced contract still takes orders");
+        put("p4", &[(1, on(&old, 1), false)]);
+        let v = view(&at.data, &at.me, "p4", NOW).expect("reads");
+        assert!(v.links.is_empty() && v.given_link().is_none(), "victim: a seller handing out a link that opens to a refusal");
     }
 
     #[test]
     fn a_take_down_sends_one_for_the_version_on_sale_and_one_for_each_older_one_still_payable() {
         let at = home(&[1]);
-        let base = crate::next::tests::sample();
+        let sample = crate::next::tests::sample();
+        let was = eravon_terms::doc::terms(sample.as_bytes()).expect("the sample reads").seller_key;
+        let base = sample.replace(&was, &at.me.to_ascii_lowercase());
         let s = eravon_vault::store::open_write(&at.data, "goods-test", NOW).expect("writable");
         for (v, until) in [(1u64, NOW - 1), (2, NOW + 100), (3, NOW + 100)] {
             let terms = base.replace("\"nonce\":7", &format!("\"nonce\":{}", 6 + v));

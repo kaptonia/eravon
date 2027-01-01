@@ -4,12 +4,20 @@ type Row = (&'static str, &'static str, Takes, &'static str, &'static str);
 
 const SWITCH: Takes = Words(&["true", "false"]);
 
-const ROWS: [Row; 265] = [
+const ROWS: [Row; 275] = [
     ("", "data", Path, "数据目录", "The data folder"),
     ("", "desktop", Path, "桌面正握着的数据目录:交给开着的桌面去做", "The data folder the running desktop holds: the desktop does it"),
     ("", "home", Path, "ZIKARON 的数据目录", "The ZIKARON data folder"),
     ("", "machine", Path, "ZIKARON 的本机目录;不给照设置或自动找", "The ZIKARON machine folder; without it, as set or found automatically"),
     ("", "zikaron-dir", Text, "ZIKARON 的本机目录;不给即自动找", "The ZIKARON machine folder; without it, found automatically"),
+    ("", "seen", Whole, "上次读到的游标:这条线上此后又有消息,就先不发并答出来", "The cursor you last read to: if anything came on this line since, nothing is sent and that is answered"),
+    ("buyer-order-sign", "link", Text, "商品链接;同一件商品在几条网络上的链接可一起给(空格隔开,一条网络一条,至多 3 条),合成一份回执", "The product link; links of the same product on several networks can go together (separated by spaces, one per network, at most 3) and make one receipt"),
+    ("buyer-import", "receipt", Text, "回执文本:由回执与链上的商品条款重建订单,不用订单文件", "The receipt text: the order is rebuilt from it and the terms on chain, without the order file"),
+    ("agent-pair", "wallet", Text, "网页钱包的网址,只收 https,不带路径", "The address of the web wallet: https only, with no path"),
+    ("agent-pair", "seat", Words(&["buyer", "seller"]), "这把钥匙做买家还是店铺", "Whether the key is a buyer's or a shop's"),
+    ("agent-pair", "passcode-file", Path, "口令档;不在就现造一个,只有本人可读", "The passcode file; made here, readable by its owner only, when it does not exist"),
+    ("agent-import", "line", Text, "网页钱包给的那一行 eravon.key/1:", "The eravon.key/1: line the web wallet gave"),
+    ("", "take-over", SWITCH, "true:云电脑换了一台、数据夹还在时接着用;只对专用钥匙的数据夹有效", "true: carry on after the cloud computer was replaced and the data folder kept; only for a folder that holds a key made for an agent"),
     ("", "writer", Text, "记进存档的写者名,一般不给", "The writer name kept in the store; usually left out"),
     ("", "chain", Whole, "链号;不给照订单、链接或这个家的头一条链", "The chain id; without it, the order's, the link's or the home's first chain"),
     ("", "logic", Address, "合约地址;不给用标准的那一份", "The contract address; without it, the standard one"),
@@ -53,6 +61,7 @@ const ROWS: [Row; 265] = [
     ("seller-product-updates", "id", Text, "商品号,取自 seller-product-list;新建时不给", "The product id, from seller-product-list; left out when making a new one"),
     ("seller-product-refresh", "id", Text, "商品号,取自 seller-product-list;新建时不给", "The product id, from seller-product-list; left out when making a new one"),
     ("seller-product-revoke", "id", Text, "商品号,取自 seller-product-list;新建时不给", "The product id, from seller-product-list; left out when making a new one"),
+    ("seller-product-revoke", "link", Text, "要撤的那一版的商品链接,可几条(空格隔开);条款从链上取,本机没有商品记录也撤得下来。与 --id 只给一样", "The link of the version to take down, several allowed (separated by spaces); its terms are read from the chain, so no product record is needed on this device. Give this or --id, not both"),
     ("seller-product-delete", "id", Text, "商品号,取自 seller-product-list;新建时不给", "The product id, from seller-product-list; left out when making a new one"),
     ("seller-product-export-proposal", "id", Text, "商品号,取自 seller-product-list;新建时不给", "The product id, from seller-product-list; left out when making a new one"),
     ("", "seat", Whole, "席位序号,从 0 起;在任那一席是 status.seats 减一", "The seat's index from 0; the one in office is status.seats minus one"),
@@ -246,6 +255,7 @@ const ROWS: [Row; 265] = [
     ("", "relist", Text, "随包重新上架的商品号,可给多个", "The id of a product to put back on sale with the bundle; several allowed"),
     ("", "bundle", Text, "整包发布:包的指纹,取自 seller-product-import;给了它就不收商品自己的各项", "Publish a whole bundle: its fingerprint, from seller-product-import; a product's own cells are not taken with it"),
     ("", "draft", SWITCH, "true 只列草稿,false 只列上架过的", "true lists drafts only, false the published only"),
+    ("", "unlisted", SWITCH, "true:连已下架的一起列;不给时跟设置里的「显示已下架的商品」走", "true: list the unlisted too; without it, the Show unlisted products setting decides"),
     ("", "add", SWITCH, "true:加在原有的后面;不给即替换", "true: add to those there; without it, they are replaced"),
     ("", "each-dir", Path, "一单一份:文件夹里每个文件一份", "One per order: each file in this folder is one unit"),
     ("", "each-file", Path, "一单一份:文本里每行一份", "One per order: each line of this text file is one unit"),

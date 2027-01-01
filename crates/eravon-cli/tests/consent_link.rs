@@ -90,6 +90,6 @@ fn no_other_link_is_taken_for_a_consent_and_no_consent_for_another() {
     for other in ["eravon://open?e=AAAA", "eravon://order?i=1&c=1", "eravon://launch?e=AAAA", "eravon://prove?a=1", "eravon://login?n=1", "eravon://consents?c=1"] {
         assert_eq!(consent_of(other), None, "{other}");
     }
-    assert!(prove_of(&ok).is_none() && login_of(&ok).is_none() && eravon_cli::deskops::launch::order_of(&ok).is_none());
+    assert!(prove_of(&ok).is_none() && login_of(&ok).is_none() && eravon_cli::deskops::orderlink::order_of(&ok).is_none());
     assert_eq!(not_web(&ok).map_err(|e| e.name().to_string()), Err(E_LINK_IS_CONSENT.to_string()), "victim: a broker whose link is pasted where a payment link goes, told only that it cannot be read");
 }

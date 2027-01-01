@@ -55,6 +55,7 @@ pub const LAUNCH_BACK: &str = "&back=";
 pub const LAUNCH_COUNT: &str = "&n=";
 pub const LAUNCH_MAX: &str = "&max=";
 pub const LAUNCH_SHIP: &str = "&ship=";
+pub const LAUNCH_GAS: &str = "&gas=";
 
 pub const PREFIX_ORDER: &str = "eravon://order?";
 pub const PREFIX_PROVE: &str = "eravon://prove?";
@@ -63,6 +64,24 @@ pub const PREFIX_CONSENT: &str = "eravon://consent?";
 pub const PREFIX_RECEIPT_LINK: &str = "eravon://receipt?";
 pub const TEXT_ADDRESS: &str = "eravon.address/1";
 pub const TEXT_LOGIN: &str = "eravon.login/1";
+pub const TEXT_RECEIPTS: &str = "eravon.receipts/1";
+pub const TEXT_KEY: &str = "eravon.key/1";
+pub const PREFIX_KEY: &str = "eravon.key/1:";
+pub const TEXT_AGENT_KEY: &str = "eravon.agent-key/1";
+pub const PATH_AGENT_KEYS: &str = "/api/agent-keys";
+pub const PATH_AGENT_KEY_PAGE: &str = "/agent-key.html";
+pub const FRAGMENT_PAIR: &str = "#pair=";
+pub const FRAGMENT_WALLET: &str = "#wallet=";
+pub const FRAGMENT_TOPUP: &str = "#topup=";
+pub const GROK_PROMPT: &str = "grokbot://app/v1/prompt?text=";
+pub const WALLET_METAMASK: &str = "https://link.metamask.io/dapp/";
+pub const WALLET_OKX: &str = "https://web3.okx.com/download?deeplink=";
+pub const WALLET_OKX_INNER: &str = "okx://wallet/dapp/url?dappUrl=";
+pub const WALLET_TRUST: &str = "trust://open_url?coin_id=60&url=";
+pub const WALLET_BITGET: &str = "https://bkcode.vip?action=dapp&url=";
+pub const WALLET_BASE: &str = "https://go.cb-w.com/dapp?cb_url=";
+pub const WALLET_TOKENPOCKET: &str = "tpdapp://open?params=";
+pub const WALLET_IMTOKEN: &str = "imtokenv2://navigate/DappView?url=";
 pub const COUNT_MAX: u64 = 10;
 pub const BACK_STATUS: &str = "eravon_status";
 pub const BACK_RECEIPT: &str = "eravon_receipt";
@@ -75,6 +94,7 @@ pub const BACK_OPENED: &str = "opened";
 pub const BACK_PAID: &str = "paid";
 pub const BACK_PROVED: &str = "proved";
 pub const BACK_LOGIN: &str = "login";
+pub const BACK_AGENT_KEY: &str = "agent-key";
 pub const BACK_CONSENT_SENT: &str = "consent_sent";
 pub const BACK_CONSENT_CANCELLED: &str = "consent_cancelled";
 pub const BACK_TX: &str = "eravon_tx";
@@ -134,6 +154,10 @@ pub const LOCAL_KEY_INFO: &str = "eravon/local/v1";
 pub const BACKUP_SUFFIX: &str = ".eravon";
 
 pub const BACKUP_MAGIC: &str = "eravon-backup/1\n";
+
+pub const WEB_RECOVERY: &str = "eravon-web-recovery/1";
+
+pub const WEB_RECOVERY_STEM: &str = "eravon-recovery-";
 
 pub const LOCAL_DATA_KINDS: [&str; 18] = [
     "eravon/local/global-settings",

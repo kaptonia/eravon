@@ -1,17 +1,35 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "net"), allow(dead_code, unused_imports))]
 
+#[cfg(not(feature = "net"))]
+extern crate eravon_chain_page as eravon_chain;
+
+#[cfg(feature = "net")]
 pub mod company;
 pub mod complaint;
 pub mod entries;
+#[cfg(feature = "net")]
 pub mod evidence;
+#[cfg(feature = "net")]
 pub mod host;
+#[cfg(feature = "net")]
 pub mod outbox;
+#[cfg(feature = "net")]
 pub mod papers;
 pub mod refund;
+#[cfg(feature = "net")]
 pub mod seal;
+#[cfg(feature = "net")]
 pub mod seat;
+#[cfg(feature = "net")]
 pub mod settle;
+#[cfg(not(feature = "net"))]
+pub mod settle {
+    pub use crate::view::opened;
+}
+#[cfg(feature = "net")]
 pub mod sweep;
+#[cfg(feature = "net")]
 pub mod tick;
 pub mod view;
 

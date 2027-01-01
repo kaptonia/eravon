@@ -1,7 +1,6 @@
 use std::path::Path;
 
 use eravon_evidence as k6;
-use eravon_galeed as k1;
 use eravon_standard as a1;
 use eravon_watch::order::{self, Order};
 use eravon_watch::send::Post;
@@ -95,22 +94,9 @@ pub fn sheet(
     sheet_of(items, origins, me, o, chain_id, logic, note)
 }
 
+pub use eravon_evidence_case::sheet::{packable, packed_name};
+
 pub type Items = (Vec<k6::sheet::FileItem>, a4::origins::Origins);
-
-pub fn packable(name: &str) -> bool {
-    k6::listing::name_packable(name).is_ok()
-}
-
-pub fn packed_name(i: usize, name: &str) -> String {
-    if packable(name) {
-        return name.to_string();
-    }
-    let ext = name.rsplit_once('.').map(|(_, e)| e).filter(|e| !e.is_empty() && e.len() <= 8 && e.bytes().all(|c| c.is_ascii_alphanumeric()));
-    match ext {
-        Some(e) => format!("file-{}.{e}", i + 1),
-        None => format!("file-{}", i + 1),
-    }
-}
 
 pub fn items(home: &str, manual: Option<&str>, kit: Option<&str>, drop: Option<&str>) -> Result<Items, Why> {
     crate::mark::mark(crate::mark::FEATURE);
@@ -160,26 +146,9 @@ pub fn sheet_for(
     note: Option<String>,
 ) -> Result<Evidence, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    let subject = k1::Value::Obj(vec![
-        ("chainId".into(), k1::Value::Int(chain_id)),
-        (
-            "codeHash".into(),
-            k1::Value::Str(a1::order::hex_of(&eravon_terms::derive::proxy_code_hash(&a1::chain::logic_of_case(chain_id, logic, instance, case_id)))),
-        ),
-        ("contract".into(), k1::Value::Str(instance.to_string())),
-        ("id".into(), k1::Value::Str(case_id.to_string())),
-        ("kind".into(), k1::Value::Str("evm".into())),
-    ]);
-    let files = items.iter().map(|f| (f.name().to_string(), f.bytes())).collect();
-    let (_, bytes, manifest) = a4::pack::manifest(subject, me, items, note.filter(|n| !n.trim().is_empty()))
-        .map_err(|t| why(t.name(), "证据清单无效"))?;
-    k6::sheet::check(&bytes).map_err(|e| why(e.name(), "证据清单无效"))?;
-    Ok(Evidence {
-        bytes,
-        manifest,
-        files,
-        origins,
-    })
+    let made = a1::chain::logic_of_case(chain_id, logic, instance, case_id);
+    let s = eravon_evidence_case::sheet::written(items, me, instance, case_id, chain_id, &made, note)?;
+    Ok(Evidence { bytes: s.bytes, manifest: s.manifest, files: s.files, origins })
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -135,6 +135,10 @@ impl Word {
         }
     }
 
+    pub fn ended(self) -> bool {
+        matches!(self, Word::Completed | Word::Settled | Word::Ruled | Word::Refunded | Word::Lapsed)
+    }
+
     pub fn unopened(self) -> bool {
         matches!(self, Word::Reading | Word::AwaitPay | Word::Opening | Word::PaidAwaitOpen | Word::AwaitDeploy)
     }

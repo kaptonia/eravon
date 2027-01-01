@@ -26,6 +26,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         | Step::PdExportProposal
         | Step::PdCompanyCheck => shown(sh, a),
         Step::PdPost | Step::PdRevoke => chain(sh, a),
+        Step::GoodsPick => pick(sh, a),
         Step::PdFeesConfirm => fees_confirm(sh),
         Step::PeBundleImport | Step::PeBundleOpen | Step::PeBundlePublish | Step::PeBundleKeep | Step::PeBundleRelist | Step::PeBundleLeave => bundle(sh, a),
         Step::RelistOpen | Step::RelistAsk | Step::RelistSend | Step::RelistClose => relist(sh, a),
@@ -141,7 +142,7 @@ fn relist(sh: &mut Shell, a: &Act) -> Said {
                 p.relist_moved = None;
             }
             if sh.desk.sh.seller.goods.is_none() {
-                sh.desk.sh.seller.goods = Some(Goods::local(&data, &addr));
+                sh.desk.sh.seller.goods = Some(Goods::local(&data, &addr, now));
             }
             let filter = crate::house::seller::relist::filter_of(a.opt("reason"), a.opt("cand"));
             let ask = a.opt("ask") == Some("true");
@@ -313,7 +314,7 @@ pub(crate) fn resume(sh: &mut Shell) {
         return;
     }
     if sh.desk.sh.seller.goods.is_none() {
-        sh.desk.sh.seller.goods = Some(Goods::local(&sh.desk.data, &addr));
+        sh.desk.sh.seller.goods = Some(Goods::local(&sh.desk.data, &addr, sh.desk.now()));
     }
     sh.desk.ahead_tried.extend(owed.iter().map(|(f, _)| f.id.clone()));
     let (now, key, way) = (sh.desk.now(), crate::house::orders::Key::of(&sh.desk.session, &addr), Way::of(sh));
@@ -322,6 +323,7 @@ pub(crate) fn resume(sh: &mut Shell) {
     let done = sh.desk.ahead_done.clone();
     let went = sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| {
         way.go(data, addr, signer, |go| {
+            gd.took.clear();
             let jobs: Vec<(String, u64, Job, bool)> = owed.iter().map(|(f, j)| (f.id.clone(), f.from, j.clone(), eravon_wallet::ahead::fresh(f, ah::wall()))).collect();
             gd.go_on(go, &jobs, &mut |g, chain, job| g.finish(data, addr, field, now, signer, &key, chain, job, (&ok, &gone), &done));
         });
@@ -429,11 +431,48 @@ fn fees_confirm(sh: &mut Shell) -> Said {
     Ok(format!("确认新费用 {id}"))
 }
 
+fn pick(sh: &mut Shell, a: &Act) -> Said {
+    let on = match a.opt("on") {
+        None => None,
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        Some(x) => return Err(format!("on 只收 true 或 false,给的是 {x:?}")),
+    };
+    if goods(sh)?.took.iter().any(|x| x.got.is_none()) && sh.house_in_flight(crate::task::Kind::Goods) {
+        return Err(word(crate::house::i18n::Key::ErrBusy));
+    }
+    let gd = goods(sh)?;
+    let n = gd.pick(on, a.opt("id")).map_err(|e| format!("{}:{}", e.name, e.detail))?;
+    gd.mark_dirty();
+    sh.desk.tr.push(Step::GoodsPick, eravon_goods::mark::FEATURE, n.to_string());
+    Ok(crate::house::i18n::filln(crate::house::i18n::Key::GoodsSelN, &[&n.to_string()]))
+}
+
 fn chain(sh: &mut Shell, a: &Act) -> Said {
-    let id = goods(sh)?.shown.as_ref().map(|s| s.id.clone()).ok_or_else(|| "先打开一件商品".to_string())?;
+    use crate::house::seller::goods::{Of, Taking};
     let post = a.step == Step::PdPost;
+    let picked: Option<Vec<String>> = a.opt("ids").filter(|_| !post).map(|v| v.split(',').map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect());
+    let (data, addr, at_now) = (sh.desk.data.clone(), sh.goods_key(), sh.desk.now());
+    let of = match (&picked, a.opt("version")) {
+        (Some(ids), _) => Of::Picked(ids.clone()),
+        (None, Some(v)) => Of::Version(v.to_string()),
+        (None, None) => Of::Shown,
+    };
+    let id = match &picked {
+        Some(ids) if goods(sh)?.revoking(&data, &addr, at_now, &of).is_empty() => return Err(format!("{} {}", word(crate::house::i18n::Key::GoodsSelNone), ids.join(","))),
+        Some(ids) => ids.join(","),
+        None => goods(sh)?.shown.as_ref().map(|s| s.id.clone()).ok_or_else(|| "先打开一件商品".to_string())?,
+    };
     let asked = if post { chain_arg(a)? } else { None };
-    let lands = goods(sh)?.shown.as_ref().map(|s| crate::house::seller::goods::lands_on(s, post, a.opt("ask") == Some("true"), asked, a.opt("version"))).unwrap_or_default();
+    let lands = match &picked {
+        Some(_) => {
+            let mut on: Vec<u64> = goods(sh)?.revoking(&data, &addr, at_now, &of).into_iter().map(|d| d.chain).collect();
+            on.sort_unstable();
+            on.dedup();
+            on
+        }
+        None => goods(sh)?.shown.as_ref().map(|s| crate::house::seller::goods::lands_on(s, post, a.opt("ask") == Some("true"), asked, a.opt("version"))).unwrap_or_default(),
+    };
     let blocked: Vec<(u64, String)> = lands.iter().filter_map(|c| sh.write_why(crate::house::shell::Write::Chain(*c)).map(|w| (*c, w))).collect();
     if let Some((c, w)) = blocked.first().filter(|_| post || blocked.len() == lands.len()) {
         return Err(if lands.len() > 1 { format!("{} · {w}", crate::house::coin::chain_name(*c, sh.settings.chain(*c).and_then(|x| x.name.as_deref()))) } else { w.clone() });
@@ -457,35 +496,46 @@ fn chain(sh: &mut Shell, a: &Act) -> Said {
         sh.desk.tr.push(Step::PdPost, eravon_goods::mark::FEATURE, id.clone());
         return Ok(format!("上板 {id}"));
     }
-    let old = a.opt("version").map(str::to_string);
     if a.opt("ask") == Some("true") {
         goods(sh)?.revoke_gas = None;
         sh.spawn_goods_at(Site::Sheet("goods-confirm"), move |gd, data, addr, _field, _signer| {
-            gd.revoke_ask(data, addr, now, old.as_deref());
+            gd.revoke_ask(data, addr, now, &of);
             gd.fuels_read(data, addr, None);
         });
         sh.desk.tr.push(Step::PdRevoke, eravon_goods::mark::FEATURE, id.clone());
         return Ok(format!("下架单 {id}"));
     }
-    let done = word(crate::house::i18n::Key::GoodsRevokedNow);
+    let gone = word(crate::house::i18n::Key::GoodsRevokedNow);
     let at = word(crate::house::i18n::Key::OrdersProposalAt);
     let home = sh.desk.sh.seller.field.home.clone();
     let dir = a.opt("dir").map(str::to_string);
     start_clean(sh);
+    goods(sh)?.taking(&data, &addr, now, &of);
     let way = Way::of(sh);
-    sh.spawn_goods_at(Site::Sheet("goods-confirm"), move |gd, data, addr, _field, signer| {
+    let done = sh.desk.ahead_done.clone();
+    done.store(0, std::sync::atomic::Ordering::SeqCst);
+    let many = picked.is_some();
+    let went = sh.spawn_goods_at(Site::Sheet("goods-confirm"), move |gd, data, addr, _field, signer| {
         let live = || signer.live();
-        let d = match dir {
+        let dir = match dir {
             Some(d) => Ok(d),
             None => crate::house::seam::downloads(&home, data),
         };
+        let t = Taking { data, addr, now, key: &key, live: &live, word: &gone, at_word: &at, dir, blocked: &blocked, done: &done };
         if gd.whole() {
-            return gd.revoke(data, addr, now, &key, &live, &done, d, &at, &blocked, None, old.as_deref());
+            gd.revoke(&t, &of, None);
+        } else {
+            way.go(data, addr, signer, |go| gd.revoke_ahead(go, &t, &of));
+            gd.revoke_gas = None;
         }
-        let job = Job::Revoke(gd.revoking(old.as_deref()));
-        way.go(data, addr, signer, |go| gd.ahead(go, &job, &mut |g, chain| g.revoke(data, addr, now, &key, &live, &done, d.clone(), &at, &blocked, Some(chain), old.as_deref())));
-        gd.revoke_gas = None;
+        if picked.is_some() {
+            gd.settle_picks(data, addr, now, &at);
+        }
     });
+    if many && !went {
+        goods(sh)?.took.clear();
+        return Err(word(crate::house::i18n::Key::ErrBusy));
+    }
     sh.desk.tr.push(Step::PdRevoke, eravon_goods::mark::FEATURE, id.clone());
     Ok(format!("链上下架 {id}"))
 }
@@ -813,7 +863,7 @@ fn shown(sh: &mut Shell, a: &Act) -> Said {
     let say = match a.step {
         Step::GoodsSearch => {
             let q = a.opt("q").unwrap_or_default().to_string();
-            gd.search(&data, &addr, &q);
+            gd.search(&data, &addr, now, &q);
             sh.desk.goods_search = Some(q.clone());
             let gd = goods(sh)?;
             format!("搜索「{q}」· {} 件", gd.rows.as_ref().map_or(0, Vec::len))

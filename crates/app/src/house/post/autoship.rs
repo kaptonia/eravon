@@ -1,17 +1,15 @@
 use super::ops::{self, CaseRef, Sending};
-use eravon_casepost::book::{Find, Session as Directory};
+use eravon_casepost::book::Session as Directory;
 use eravon_casepost::post;
 use eravon_cli::deskops::buyerpage::{Ship, SHIP_PART};
 use eravon_literals::json::Out;
 use eravon_orders::shipto;
+use eravon_shipto::auto;
 use eravon_store::record::Kind;
 use eravon_store::seam::Box_;
 use eravon_store::vault::Seat;
 
-pub const AWAITING_ACCEPT: &str = "awaitingAccept";
-pub const NO_ADDRESS: &str = "noAddress";
-pub const NOT_SET_UP: &str = "notSetUp";
-pub const SELLER_NOT_SET_UP: &str = "sellerNotSetUp";
+pub use eravon_shipto::auto::{AWAITING_ACCEPT, NOT_SET_UP, NO_ADDRESS, SELLER_NOT_SET_UP};
 
 pub const WAITING: &str = "waiting";
 pub const READY: &str = "ready";
@@ -159,36 +157,32 @@ fn one(r: &Round<'_>, book: &shipto::Book, p: &Paid, pulled: &mut bool) -> Optio
         eravon_casepost::host::Known::No((n, _)) => return Some((WAITING, n)),
         eravon_casepost::host::Known::NotYet => return waits(AWAITING_ACCEPT),
     };
-    if over(&f) {
-        return None;
-    }
-    match super::ship::last_sent(x.data, x.me, &c) {
+    let last = match super::ship::last_sent(x.data, x.me, &c) {
+        Err(_) if over(&f) => return None,
         Err(e) => return Some((WAITING, name_of(&e))),
-        Ok(Some(h)) => return mine(x.data, p, &h.id).then(|| again(r, &c, &h.id)).flatten(),
-        Ok(None) => {}
-    }
-    if !f.judge_accepted() {
-        return waits(AWAITING_ACCEPT);
-    }
-    let Some(k) = book.default_one() else { return waits(NO_ADDRESS) };
-    if post::need_on(&x.home()).is_err() {
-        return waits(NOT_SET_UP);
-    }
+        Ok(h) => h.map(|h| h.id),
+    };
+    let sent = last.as_deref().map_or(auto::Sent::None, |id| if mine(x.data, p, id) { auto::Sent::ByItself } else { auto::Sent::ByHand });
+    let look = auto::Look { over: over(&f), sent, accepted: f.judge_accepted(), address: book.default_one().is_some(), set_up: post::need_on(&x.home()).is_ok() };
+    let k = match (auto::next(&look), book.default_one()) {
+        (auto::Next::Nothing, _) => return None,
+        (auto::Next::CarryOn, _) => return last.and_then(|id| again(r, &c, &id)),
+        (auto::Next::Wait(why), _) => return waits(why),
+        (auto::Next::FindSeller, None) => return waits(NO_ADDRESS),
+        (auto::Next::FindSeller, Some(k)) => k,
+    };
     let seller = f.members().ok().and_then(|m| m.parties.iter().find(|p| ops::role_word(&m, &p.address) == "seller").map(|p| p.address.clone()))?;
     let mut dir = Directory::directory(&ops::directory(), x.now);
     let found = dir.find(&seller);
     dir.close();
-    match found {
-        Find::Open { .. } => {}
-        Find::NotSetUp | Find::Off { .. } => return waits(SELLER_NOT_SET_UP),
-        Find::Unreachable => return waits("relayDown"),
-        Find::Conflict => return waits("conflict"),
+    if let Some(why) = auto::seller(found.word()) {
+        return waits(why);
     }
     if !r.send {
         return Some((READY, String::new()));
     }
     if !std::mem::replace(pulled, true) && ops::pull_all(x.s, x.data, x.now).is_err() {
-        return waits("relayDown");
+        return waits(auto::RELAY_DOWN);
     }
     match super::ship::enter_first(x, &c, k) {
         Ok(None) => None,

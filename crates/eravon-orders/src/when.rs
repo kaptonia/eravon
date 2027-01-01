@@ -166,6 +166,12 @@ struct Rules {
 }
 
 impl Rules {
+    #[cfg(not(feature = "net"))]
+    fn of_system() -> Option<Rules> {
+        None
+    }
+
+    #[cfg(feature = "net")]
     fn of_system() -> Option<Rules> {
         match eravon_os::zone_rules()? {
             eravon_os::Zone::File(b) => Rules::parse(&b),

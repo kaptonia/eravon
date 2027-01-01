@@ -40,6 +40,8 @@ mod hidden_live;
 mod ship_live;
 #[cfg(test)]
 mod gone_on_live;
+#[cfg(test)]
+mod back_live;
 
 use eravon_casepost::letter::Case;
 use eravon_store::vault::Seat;

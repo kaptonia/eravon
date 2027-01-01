@@ -80,6 +80,10 @@ impl Read {
         self.down.iter().any(|(i, t)| i == id && t == terms_id)
     }
 
+    pub fn knows(&self, terms_bytes: &[u8]) -> bool {
+        eravon_terms::doc::terms(terms_bytes).is_ok_and(|t| t.judges.iter().all(|j| self.judge(&j.judge, &j.amanah_hash).is_some()) && t.guilds.iter().all(|g| self.guild(&g.address).is_some()))
+    }
+
     fn judge(&self, addr: &str, word: &str) -> Option<&String> {
         self.judges.iter().find(|((a, h), _)| a == addr && h == word).and_then(|(_, v)| v.as_ref())
     }
@@ -140,7 +144,7 @@ pub fn due_with(data: &str, me: &str, terms_bytes: &[u8], now: u64, chain: Optio
     out
 }
 
-fn standard_moved(signed: &str) -> bool {
+pub(crate) fn standard_moved(signed: &str) -> bool {
     crate::fund::new_standard(signed).is_some()
 }
 

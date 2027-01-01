@@ -71,16 +71,32 @@ impl Win {
             card::form(ui, |ui, f| {
                 for i in &picked {
                     let done = u.report.as_ref().and_then(|r| r.done.iter().find(|d| d.id == i.id));
+                    let failed = match done {
+                        Some(d) => d.got.as_ref().err(),
+                        None => i.unrenewed(),
+                    };
                     let state = match done.map(|d| &d.got) {
                         Some(Ok(m)) if m.done => (mark::Mark::Ok, t(K::GoodsLinkLive)),
                         Some(Ok(_)) => (mark::Mark::Busy, t(K::RelistStateFinish)),
-                        Some(Err((n, d))) => (mark::Mark::Bad, crate::house::i18n::filln(K::BundleFailedN, &[&crate::house::refusal::line(lang, n, d)])),
+                        _ if failed.is_some() => (mark::Mark::Bad, t(K::GoodsNotRenewed)),
                         None if i.state == rl::State::Done => (mark::Mark::Ok, t(K::GoodsLinkLive)),
-                        None if i.take_down_failed || i.state == rl::State::Fees || i.state == rl::State::Company => (mark::Mark::Warn, crate::house::seller::relist::state_said(lang, i)),
-                        None => (mark::Mark::Todo, crate::house::seller::relist::state_said(lang, i)),
+                        _ if i.take_down_failed || i.state == rl::State::Fees || i.state == rl::State::Company => (mark::Mark::Warn, crate::house::seller::relist::state_said(lang, i)),
+                        _ => (mark::Mark::Todo, crate::house::seller::relist::state_said(lang, i)),
                     };
                     f.key(("relist-item", i.chain, &i.id));
                     f.info(ui, &format!("{} · {}", i.name, chain_said(i.chain)), card::Show::Mark(state.0, &state.1));
+                    if let Some(fault) = failed {
+                        let whys = crate::house::seller::relist::why_not_renewed(lang, fault, &cands);
+                        if whys.is_empty() {
+                            f.info_words(ui, &i.name, &crate::house::refusal::line(lang, &fault.0, &fault.1));
+                        }
+                        for w in whys {
+                            f.info_words(ui, w.who.as_deref().unwrap_or(&i.name), &w.why);
+                        }
+                        if i.has(eravon_goods::resign::Reason::Standard.word()) {
+                            f.info_words(ui, &t(K::GoodsPast), &t(K::ErrEA1PASTLISTING));
+                        }
+                    }
                     if i.fees_moved() {
                         f.info(ui, &t(K::GoodsFeesWas), card::Show::Text(&fees_line(lang, i.chain, &i.fees_old)));
                         f.info(ui, &t(K::GoodsFeesNow), card::Show::Text(&fees_line(lang, i.chain, &i.fees_new)));

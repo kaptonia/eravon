@@ -12,6 +12,7 @@ eravon-os = { path = "../eravon-os" }
 eravon-literals = { path = "../eravon-literals" }
 eravon-terms = { path = "../eravon-terms" }
 eravon-link = { path = "../eravon-link" }
+eravon-order-form = { path = "../eravon-order-form" }
 eravon-dossier = { path = "../eravon-dossier" }
 eravon-roster = { path = "../eravon-roster" }
 eravon-evidence = { path = "../eravon-evidence" }
@@ -32,6 +33,7 @@ eravon-export = { path = "../eravon-export" }
 eravon-statement = { path = "../eravon-statement" }
 eravon-recheck = { path = "../eravon-recheck" }
 eravon-watch = { path = "../eravon-watch" }
+eravon-buyer = { path = "../eravon-buyer" }
 eravon-deliver = { path = "../eravon-deliver" }
 eravon-dispute = { path = "../eravon-dispute" }
 eravon-orders = { path = "../eravon-orders" }

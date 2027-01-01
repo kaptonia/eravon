@@ -5,6 +5,8 @@ use eravon_terms::u256::U256;
 use crate::fault::{Fault, R};
 use crate::tx::{self, Keep, Kind, Tag};
 
+pub use crate::fuel::spendable;
+
 pub const E_P7_NO_ETH: &str = "E_P7_NO_ETH";
 pub const E_P7_NO_TOKEN: &str = "E_P7_NO_TOKEN";
 pub const E_P7_DEPOSITS_ONLY: &str = "E_P7_DEPOSITS_ONLY";
@@ -80,11 +82,6 @@ pub fn plan(token: Option<&str>, amount: &Amount, to: &str) -> R<()> {
 fn eth_room(w: &Wire, me: &str, call: &a1::call::Call, have: &U256, probe: &U256) -> R<U256> {
     let gas = gas_for(w, me, call, probe)?;
     Ok(eravon_cli::former::eth_room(w, call, gas, have, None).map_err(crate::fault::lift)?.all())
-}
-
-pub fn spendable(have: &U256, held: &U256) -> U256 {
-    let (left, under) = have.overflowing_sub(held);
-    if under { U256::ZERO } else { left }
 }
 
 fn all_beside(have: &U256, held: &U256, whole: impl FnOnce(U256) -> U256) -> R<U256> {

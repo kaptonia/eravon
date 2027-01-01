@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod board;
+pub mod pack;
 pub mod book;
 pub mod bundle;
 

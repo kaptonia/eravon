@@ -7,6 +7,8 @@ pub fn seam() {
     eravon_chain::fault::name_contract_errors();
 }
 
+pub use eravon_buyer::{agent, pack};
+
 pub mod args;
 pub mod codes;
 pub mod codes_own;
@@ -27,7 +29,9 @@ pub const CLEAN_YES: &str = "yes";
 pub const CLEAN_UNLISTED: &str = "kept";
 pub mod verbs;
 pub mod after_company;
+pub mod agentverbs;
 pub mod answer;
+pub mod bound;
 pub mod buyer;
 pub mod company;
 pub mod complaintverbs;

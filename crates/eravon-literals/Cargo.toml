@@ -8,8 +8,6 @@ description = "Family literal registry and fixed constants: the registry is the 
 
 [dependencies]
 eravon = { path = "../eravon" }
-eravon-os = { path = "../eravon-os" }
-eravon-glue = { path = "../eravon-glue" }
 
 [[bin]]
 name = "eravon-literals-check"

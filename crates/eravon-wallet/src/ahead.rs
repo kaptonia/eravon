@@ -6,8 +6,10 @@ use eravon_literals::constants as k7;
 use eravon_store::settings::Flow;
 use eravon_terms::u256::U256;
 
+#[cfg(feature = "net")]
 use crate::flows::{self as fl, State, Wires};
 use crate::gasless::{self as gl, Offer};
+#[cfg(feature = "net")]
 use crate::tx::Keep;
 
 pub const KEEP_FOR: &str = "for";
@@ -193,6 +195,7 @@ pub fn fresh(f: &Flow, now: u64) -> bool {
     now <= f.began.saturating_add(FRESH_SECS)
 }
 
+#[cfg(feature = "net")]
 pub fn hand_over(data: &str, me: &str, id: &str) -> CR<bool> {
     let mut first = false;
     fl::change(data, me, id, |f| {
@@ -203,14 +206,17 @@ pub fn hand_over(data: &str, me: &str, id: &str) -> CR<bool> {
     Ok(first)
 }
 
+#[cfg(feature = "net")]
 pub fn done(data: &str, me: &str, id: &str) -> CR<()> {
     fl::done(data, me, id).map_err(Cf::Io)
 }
 
+#[cfg(feature = "net")]
 fn no_flags() -> CR<eravon_cli::shared::Flags> {
     eravon_cli::shared::Flags::read(&[]).map_err(|m| Cf::Arg(format!("{m:?}")))
 }
 
+#[cfg(feature = "net")]
 pub struct Go {
     pub sell: U256,
     pub slippage: u32,
@@ -218,6 +224,7 @@ pub struct Go {
     pub ahead: Ahead,
 }
 
+#[cfg(feature = "net")]
 pub fn begin(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: &str, g: &Go, now: u64, still: &dyn Fn() -> bool) -> CR<String> {
     let flags = no_flags()?;
     let ask = gl::Ask { amount: g.sell, slippage: g.slippage, send: true, held: g.held, flags: &flags, ahead: Some(&g.ahead) };
@@ -249,6 +256,7 @@ pub enum Got {
     Refused(Box<Cf>),
 }
 
+#[cfg(feature = "net")]
 pub fn turn(look: &mut dyn FnMut() -> CR<Option<fl::Row>>, again: &mut dyn FnMut(&fl::Row) -> CR<()>, still: &dyn Fn() -> bool) -> CR<Option<Got>> {
     if !still() {
         return Ok(Some(Got::Stopped));
@@ -269,6 +277,7 @@ pub fn turn(look: &mut dyn FnMut() -> CR<Option<fl::Row>>, again: &mut dyn FnMut
     Ok(None)
 }
 
+#[cfg(feature = "net")]
 pub fn turn_on(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Session, me: &str, id: &str, now: u64, still: &dyn Fn() -> bool) -> CR<Option<Got>> {
     let flags = no_flags()?;
     let mut look = || fl::look_id(k.data, me, wires, &fl::ask_circle, now, id).map_err(|(n, d)| p9(&n, d));
@@ -280,6 +289,7 @@ pub fn turn_on(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Sessio
     Ok(got)
 }
 
+#[cfg(feature = "net")]
 pub fn left(data: &str, me: &str, kinds: &[&str]) -> CR<Vec<Flow>> {
     Ok(fl::read(data, me).map_err(|(n, d)| p9(&n, d))?.into_iter().filter(|f| f.kept(KEEP_FOR).is_some_and(|x| kinds.contains(&x))).collect())
 }

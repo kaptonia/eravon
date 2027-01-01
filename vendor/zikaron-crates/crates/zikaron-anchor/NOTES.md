@@ -208,9 +208,9 @@
 
 ## N23 · 记号落在每一处公共入口,而不是漏一处补一处
 
-- **输入形**:本 crate 的对外动词。
-- **所取**:每个对外动词(扫描、片段、发锚、装配、审计、套件的捕获与离线验、端点法的收敛)
-  体首都调唯一那处出口 `crate::seam()`;新添动词时这一句跟着添,测试 `every_public_verb_of_this_crate_marks_the_trace` 现扫。
+- **输入形**:本 crate 的六个对外动词:`scan::run`、`scan::fragment`、`send::anchor`、`input::assemble`、`input::audit`、`endpoints::agree_over`。
+- **所取**:这六个体首都调唯一那处出口 `crate::seam()`,测试 `every_public_verb_of_this_crate_marks_the_trace` 逐个点。
+  扫描与发锚的另一些公有入口也调它;给别家读链用的公有件不要求调。
 - **由**:观测边说的是「产品这条功能真被穿过了」。漏掉一处,只驱动那一处的探针就会把这一趟
   算成没碰过 A2——`input::assemble` 从前正是那一处,于是只走装配路的锚在编目里认领成了 K1。
   补一处治不了这一类,立「每一处都吐」这个形才治得了。

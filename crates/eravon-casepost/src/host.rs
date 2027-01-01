@@ -79,19 +79,29 @@ pub trait Host: Store + Keys {
     fn formers(&self, _owner: &str) -> Vec<String> {
         Vec::new()
     }
+    fn first_opened(&self, _owner: &str, _only: Option<&Case>) -> Option<u64> {
+        None
+    }
+    fn widen(&self, _set: &Set) -> Result<(), Said> {
+        Ok(())
+    }
     fn title(&self, case: &Case) -> String;
     fn now(&self) -> u64;
     fn stamp(&self) -> u64;
 }
 
+#[cfg(feature = "net")]
 pub type Job = Box<dyn FnOnce() -> crate::post::Landing + Send>;
 
+#[cfg(feature = "net")]
 pub trait Fan {
     fn all(&self, jobs: Vec<Job>, each: &mut dyn FnMut(crate::post::Landing));
 }
 
+#[cfg(feature = "net")]
 pub struct InTurn;
 
+#[cfg(feature = "net")]
 impl Fan for InTurn {
     fn all(&self, jobs: Vec<Job>, each: &mut dyn FnMut(crate::post::Landing)) {
         for j in jobs {

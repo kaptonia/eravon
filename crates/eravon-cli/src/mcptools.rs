@@ -19,7 +19,9 @@ pub static TABLE: Table = Table {
     guide,
 };
 
-const WITHHELD: [&str; 42] = [
+const WITHHELD: [&str; 44] = [
+    "agent-pair",
+    "agent-import",
     "seller-vault-init",
     "seller-vault-import",
     "seller-vault-unlock",
@@ -303,7 +305,8 @@ fn told(tool: &str) -> &'static str {
         "seller-settings-token-decimals" | "buyer-settings-token-decimals" => ("设置代币小数位", "Set a token's decimals"),
         "seller-settings-company" | "buyer-settings-company" => ("设置公司模式", "Set company mode"),
         "seller-settings-time-check" | "buyer-settings-time-check" => ("开关时限检查", "Turn the time check on or off"),
-        "seller-settings-past-cases" | "buyer-settings-past-cases" => ("开关显示旧版", "Turn showing older versions on or off"),
+        "seller-settings-unlisted" => ("开关显示已下架的商品", "Turn showing unlisted products on or off"),
+        "seller-settings-past-cases" | "buyer-settings-past-cases" => ("开关显示旧版合约订单", "Turn showing orders on older contracts on or off"),
         "seller-note-handle" | "buyer-note-handle" => ("把提醒标为已处理", "Mark a reminder handled"),
         "seller-export" | "buyer-export" => ("导出一单的案卷或对账单", "Export an order's dossier or statement"),
         "seller-seal" | "buyer-seal" => ("把已提交的证据封给在席判官并导出", "Seal committed evidence to the seated judge and export it"),

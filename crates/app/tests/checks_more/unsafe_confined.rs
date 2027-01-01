@@ -6,7 +6,7 @@ const SNAPSHOT: &str = "../vendor/zikaron-crates/crates";
 
 fn every_crate(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let all: Vec<std::path::PathBuf> = [root.to_path_buf(), root.join(SNAPSHOT)].iter().flat_map(|d| std::fs::read_dir(d).expect("crates").flatten()).map(|e| e.path()).collect();
-    assert_eq!(all.iter().filter(|c| c.file_name().is_some_and(|n| n.to_string_lossy().starts_with("zikaron"))).count(), 5, "the snapshot's crates are walked: {all:?}");
+    assert_eq!(all.iter().filter(|c| c.file_name().is_some_and(|n| n.to_string_lossy().starts_with("zikaron"))).count(), 7, "the snapshot's crates are walked: {all:?}");
     all
 }
 

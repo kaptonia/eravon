@@ -17,6 +17,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::SetCompany
             | Step::SetTimeCheck
             | Step::SetPastCases
+            | Step::SetUnlisted
             | Step::SetNotifyAll
             | Step::SetNotifyOthers
             | Step::SetRotate
@@ -27,8 +28,12 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::SetZikaron
             | Step::SetResetup
             | Step::SetChainHome
+            | Step::SetAgents
     ) {
         return None;
+    }
+    if s == Step::SetAgents {
+        return Some(crate::agent_found::again(sh).map(|()| s.name().to_string()));
     }
     if sh.desk.sh.seller.settings.is_none() {
         sh.open_settings();
@@ -244,6 +249,7 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         Step::SetZkLink => x.set_zk_link(&data, &env, on_off(a, "v")?, now, &w(crate::house::i18n::Key::SettingSaved)),
         Step::SetCompany => x.set_company(&data, &env, false, "", now, &w(crate::house::i18n::Key::CompanyOffSaid)),
         Step::SetTimeCheck => x.set_time_check(&data, &env, on_off(a, "v")?, now, &w(crate::house::i18n::Key::SettingSaved)),
+        Step::SetUnlisted => x.set_unlisted(&data, &env, on_off(a, "v")?, now, &w(crate::house::i18n::Key::SettingSaved)),
         Step::SetPastCases => x.set_past_cases(&data, &env, on_off(a, "v")?, now, &w(crate::house::i18n::Key::SettingSaved)),
         _ => x.set_zikaron(&data, &env, a.opt("dir").unwrap_or_default(), now, &w(crate::house::i18n::Key::ZkDirSaid)),
     }
@@ -285,6 +291,12 @@ fn set_after_on(sh: &mut Shell, step: Step, chains: &[u64]) {
     }
     if matches!(step, Step::SetEndpoints | Step::SetPastCases) {
         sh.endpoints_landed_on(chains);
+    }
+    if step == Step::SetUnlisted {
+        let (data, addr, now) = (sh.desk.data.clone(), sh.goods_key(), sh.desk.now());
+        if let Some(g) = sh.desk.sh.seller.goods.as_mut() {
+            g.reload(&data, &addr, now);
+        }
     }
     let said = sh.desk.sh.seller.settings.as_ref().and_then(|s| s.said.clone());
     if let Some(x) = said {

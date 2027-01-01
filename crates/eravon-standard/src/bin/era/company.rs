@@ -43,9 +43,9 @@ pub(super) fn company(f: &Flags) -> Result<Out, Misuse> {
     let co = need(f, "--company")?;
     let (chain, _) = chain_and_logic(f)?;
     ans((|| {
-        let t = t?;
-        let w = wire(f)?;
-        a2::read::chain_guard(&w, &t, chain)?;
+        let t = t.chained()?;
+        let w = wire(f).chained()?;
+        a2::read::chain_guard(&w, &t, chain).chained()?;
         Ok(match a1::company::open(&w, &t, &co)? {
             Ok((v, c)) => {
                 let mut m = opened_rows(&v, &c);
@@ -84,9 +84,9 @@ pub(super) fn time_check(f: &Flags) -> Result<Out, Misuse> {
         if items.is_empty() {
             return Err(Fault::Form("时间核对至少要一项期限".into()));
         }
-        let t = t?;
-        let w = wire(f)?;
-        a2::read::chain_guard(&w, &t, chain)?;
+        let t = t.chained()?;
+        let w = wire(f).chained()?;
+        a2::read::chain_guard(&w, &t, chain).chained()?;
         let (v, c) = match a1::company::open(&w, &t, &co)? {
             Ok(x) => x,
             Err(s) => return Ok(ok(vec![("open", Out::B(false)), ("shut", shut_out(&s))])),

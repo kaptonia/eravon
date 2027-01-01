@@ -95,6 +95,10 @@ fn house_pages() -> Vec<(String, String)> {
     out
 }
 
+fn face_src() -> String {
+    ["window.rs", "shown.rs", "turn.rs"].map(|f| read_src_file(f).unwrap_or_else(|_| panic!("{f} reads"))).join("\n")
+}
+
 fn shipped() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(src()).expect("src/ reads") {
@@ -165,7 +169,7 @@ fn seat_home(home: &Path) {
 fn checks_machine() -> PathBuf {
     let t = std::env::temp_dir();
     let base = if t.as_os_str().len() <= 40 { t } else { PathBuf::from("/tmp") };
-    base.join(format!("zk-checks-machine-{}", std::process::id()))
+    base.join(format!("eravon-checks-machine-{}", std::process::id()))
 }
 
 fn code_only(s: &str) -> String {
@@ -271,7 +275,7 @@ fn every_scroll_area_goes_in_through_the_librarys_scroll() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 7, "the scan reaches the app's seven scroll areas");
+    assert_eq!(seen, 8, "the scan reaches the app's seven scroll areas and the one the chat card is measured in");
 }
 
 #[test]
@@ -474,7 +478,7 @@ fn an_english_fault_says_no_chinese_in_its_details() {
 
 #[test]
 fn the_frame_never_touches_the_disk() {
-    let text = read_src_file("window.rs").expect("读不出 window.rs");
+    let text = face_src();
     let code = code_only(&text);
     for needle in ["usage()", ".survey()", "read_dir", "std::fs::", "metadata("] {
         assert!(!code.contains(needle), "window.rs 里有 {needle}:读盘要走后台那一趟");
@@ -638,7 +642,7 @@ fn no_path_writes_a_plaintext_key_to_disk() {
         let mut sites = 0usize;
         let mut beside = false;
         for name in [
-            "action.rs", "window.rs", "keystore.rs", "sign.rs", "key.rs",
+            "action.rs", "window.rs", "shown.rs", "turn.rs", "keystore.rs", "sign.rs", "key.rs",
         ] {
             let t = code_only(&read_src_file(name).expect("读不出源"));
             let defs = t.matches(&format!("fn {}", 口.trim_end_matches('('))).count();
@@ -656,7 +660,7 @@ fn no_path_writes_a_plaintext_key_to_disk() {
 
 #[test]
 fn the_home_lays_its_own_four_rooms() {
-    let dir = std::env::temp_dir().join(format!("zk-test-home-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-test-home-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let h = app::home::Home::open_or_create(&dir).expect("建家");
     assert!(h.missing().is_empty(), "缺:{:?}", h.missing());
@@ -698,7 +702,7 @@ fn the_way_out_of_an_empty_locked_box_and_the_key_that_offers_it_ask_one_questio
     let asked = body.find("recoverable(v)");
     let removed = body.find("remove_file");
     assert!(asked.is_some() && removed.is_some() && asked < removed, "`reset_empty` 要先问再删");
-    let win = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let win = code_only(&face_src());
     assert_eq!(
         win.matches("!self.shell.vault_recoverable").count(),
         1,
@@ -730,12 +734,12 @@ fn whether_the_gate_covers_the_window_is_one_closed_table_over_the_four_vault_st
             assert!(!keys, "还没有库时钥也拿不到");
         }
     }
-    let text = read_src_file("window.rs").expect("读不出 window.rs") + &read_src_file("house/notice/mod.rs").expect("读不出 house/notice/mod.rs");
+    let text = face_src() + &read_src_file("house/notice/mod.rs").expect("读不出 house/notice/mod.rs");
     let code = code_only(&text);
     assert_eq!(
         code.matches("vault.gate_up()").count() + code.matches("state.gate_up()").count(),
-        6,
-        "问「门在不在」的该是六处,都过 `State::gate_up`(现读到的不是六处)"
+        7,
+        "问「门在不在」的该是七处,都过 `State::gate_up`(现读到的不是七处)"
     );
     assert!(
         !code.contains("if !self.shell.unlocked() {"),
@@ -841,11 +845,12 @@ fn an_l2_transactions_cost_is_reckoned_only_in_the_one_fee_formula() {
 
 #[test]
 fn the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_variable() {
+    let listed = Path::new("eravon-literals").join("src").join("registry.rs");
     let (mut named, mut read) = (Vec::new(), Vec::new());
     for (path, text) in shipped_crate_files() {
         let code = code_only(&text);
         for line in code.lines() {
-            if line.contains(eravon_os::DATA_VAR) {
+            if line.contains(eravon_os::DATA_VAR) && !path.ends_with(&listed) {
                 named.push((path.clone(), line.trim().to_string()));
             }
             if line.contains("env::var") && line.contains("DATA_VAR") {
@@ -912,7 +917,7 @@ fn the_two_languages_carry_the_same_key_set() {
 
 #[test]
 fn the_window_carries_no_sentence_of_its_own() {
-    let text = read_src_file("window.rs").expect("读不出 window.rs");
+    let text = face_src();
     for (i, l) in text.lines().enumerate() {
         if l.trim_start().starts_with("//") {
             continue;
@@ -1173,7 +1178,7 @@ fn a_homes_settings_keep_what_this_version_does_not_know() {
 #[test]
 fn a_homes_settings_are_read_wide() {
     vault_open();
-    let dir = std::env::temp_dir().join(format!("zk-test-wide-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-test-wide-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("建家");
     let room = home.dir(app::home::Slot::Settings);
@@ -1481,7 +1486,7 @@ fn a_keystore_of_the_wrong_shape_is_said_as_that_before_any_work() {
 #[test]
 fn a_second_take_of_a_home_reads_and_the_next_after_release_writes() {
     vault_open();
-    let dir = std::env::temp_dir().join(format!("zk-test-lock2-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-test-lock2-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("建家");
     let first = app::lock::take(&home).expect("取锁");
@@ -1637,7 +1642,7 @@ fn a_backup_counts_only_when_the_file_is_really_on_disk() {
     for writes in ["write(", "std::fs::write", "remove_file", "mark("] {
         assert!(!body.contains(writes), "读数口改了盘上的东西:{writes}");
     }
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert_eq!(window.matches("crate::identity::backup_seen").count(), 1, "脸上只许在开层那一刻问一处");
     assert!(window.contains("self.shell.backup_seen"), "身份卡读换手那一刻存下的那一格");
     assert_eq!(shell.matches("crate::identity::backup_seen").count(), 1, "换手那一处问一次");
@@ -1716,7 +1721,7 @@ fn the_key_store_is_written_only_with_its_lock_in_hand() {
 #[test]
 fn where_a_thing_lands_is_judged_in_one_place_and_says_why() {
     use app::home::{choose, Kind, Why, HOME_STEM};
-    let base = std::env::temp_dir().join(format!("zk-landing-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("eravon-landing-{}", std::process::id()));
     let empty = base.join("empty");
     let full = base.join("full");
     std::fs::create_dir_all(&empty).expect("铺一处空的");
@@ -1749,7 +1754,7 @@ fn where_a_thing_lands_is_judged_in_one_place_and_says_why() {
 
 #[test]
 fn the_frame_body_asks_no_question_that_needs_the_disk() {
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(!window.contains("crate::identity::backup_seen("), "备份档那一笔不许在帧里读(壳上那一格由动作层摆)");
     assert_eq!(window.matches("crate::local::Ledger::open(").count(), 0, "窗子不自己开账本目录");
     let at = window.find("fn id_layer_open").expect("开层那一处");
@@ -1798,7 +1803,7 @@ fn which_identity_is_current_is_asked_in_two_named_places() {
         assert!(body.contains("crate::identity::now_row("), "{what}那一路要问那一口");
     }
     for (name, text) in shipped() {
-        if name == "identity.rs" || name == "register.rs" || name == "window.rs" || name == "shell.rs" || name == "house.rs" {
+        if name == "identity.rs" || name == "register.rs" || name == "window.rs" || name == "shown.rs" || name == "shell.rs" || name == "house.rs" {
             continue;
         }
         let code = code_only(&text);
@@ -1815,7 +1820,7 @@ fn boot_never_lands_on_an_empty_seat_and_the_empty_seat_is_judged_once() {
     let action = code_only(&read_src_file("action.rs").expect("读不出 action.rs"));
     assert_eq!(action.matches("pub fn boot_home(").count(), 1, "开机那一趟只有一处");
     assert!(action.contains("crate::register::change_listed(crate::identity::land_at_boot)"), "开机先落席再开家");
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(window.contains("crate::action::start(&mut shell)"), "窗子开机走那一处");
     let at = action.find("pub fn start(").expect("开机那一口");
     let start = &action[at..action[at..].find("\n}\n").map(|e| at + e).unwrap_or(action.len())];
@@ -1848,7 +1853,7 @@ fn body_of<'a>(code: &'a str, head: &str) -> &'a str {
 
 #[test]
 fn every_secret_field_is_the_secret_type() {
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     let s = "crate::secret::Secret";
     for (field, ty) in [
         ("id_words", format!("[{s}; 12]")),
@@ -1903,7 +1908,7 @@ fn the_twelve_boxes_are_masked_in_the_kit_and_the_gate_does_not_parse_words_each
     let input = ui("input.rs");
     assert!(body_of(&input, "pub fn secret_numbered(").contains("secret_field("), "the numbered cell is the masked field");
     assert!(body_of(&input, "fn secret_field(").contains(".password(true)"), "遮住那一格恒遮");
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(!window.contains("identity::from_words("), "窗子里不许每帧解一次助记词(凑不凑得成交给动作层)");
     assert!(!window.contains("mask_grid(ui, \"gate-words\"") && !window.contains("IdShowWords"), "恢复与导入两处不设显示明文的键");
     let back = body_of(&window, "fn gate_back(");
@@ -2121,7 +2126,7 @@ fn every_boolean_is_the_one_toggle_from_the_kit() {
         assert!(!t.contains("ui.checkbox"), "{name} 还有一枚对勾控件");
         assert!(!t.contains(".checkbox("), "{name} 还有一枚对勾控件");
     }
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(!window.contains("Key::NoticeOn"), "「系统通知 · 已开启」那一行撤了");
     let ui = code_only(&std::fs::read_to_string(src().join("../../eravon-ui/src/toggle.rs")).expect("the switch file reads"));
     assert_eq!(ui.matches("pub fn toggle(").count(), 1, "one switch with a label");
@@ -2140,7 +2145,7 @@ fn side_by_side_goes_through_the_one_grid() {
 
 #[test]
 fn the_solid_red_key_is_only_on_a_confirm_card() {
-    let text = read_src_file("window.rs").expect("读不出 window.rs");
+    let text = face_src();
     let lines: Vec<&str> = text.lines().collect();
     let mut at: Vec<(usize, String)> = Vec::new();
     for (i, l) in lines.iter().enumerate() {
@@ -2264,7 +2269,7 @@ fn no_road_of_the_product_leaves_a_node_unheard_in_the_reading_layers_own_regist
 
 #[test]
 fn a_small_file_write_syncs_its_directory_after_the_rename() {
-    let dir = std::env::temp_dir().join(format!("zk-put-sync-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-put-sync-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     app::home::put_at(&dir, "a.json", b"1").expect("lands");
     assert_eq!(std::fs::read(dir.join("a.json")).expect("reads back"), b"1");
@@ -2283,7 +2288,7 @@ fn a_small_file_write_syncs_its_directory_after_the_rename() {
 #[test]
 fn a_homes_lock_file_is_created_owner_only() {
     vault_open();
-    let dir = std::env::temp_dir().join(format!("zk-lock-owner-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-lock-owner-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("a home");
     let lock = app::lock::take(&home).expect("the lock");
@@ -2366,7 +2371,7 @@ fn two_machine_settings_changes_at_once_both_stay() {
 
 fn labelled_home(tag: &str) -> app::home::Home {
     vault_open();
-    let dir = std::env::temp_dir().join(format!("zk-std-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-std-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("建家");
     app::local::check_label(home.root(), None, true).expect("家标");
@@ -2401,7 +2406,7 @@ fn an_earlier_envelope_is_refused_and_never_written_over() {
 #[test]
 fn a_writer_labels_a_home_and_a_label_of_another_identity_is_refused() {
     vault_open();
-    let dir = std::env::temp_dir().join(format!("zk-std-label-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-std-label-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("建家");
     app::local::check_label(home.root(), None, false).expect("读者开");
@@ -2699,6 +2704,8 @@ fn every_landing_goes_through_one_registry() {
     assert!(!code.contains("o.kind ==") && !code.contains("matches!(o.kind") && !code.contains("(o.kind, o.") && !code.contains("lands_said"), "the window's landing reads kinds through the registry");
     let draw = read_src_file("window/mod.rs").expect("window");
     assert!(code_only(&draw).contains("self.land(ctx, now);") && !code_only(&draw).contains("drain_at("), "draw takes its landings only through `land`");
+    let turn = code_only(&read_src_file("turn.rs").expect("the turn"));
+    assert_eq!((turn.matches("drain_at(").count(), code.matches("turn::landed(").count(), code.matches("drain_at(").count()), (1, 1, 0), "what lands is taken in one place, for the window and for a phone");
     let shell = read_src_file("shell.rs").expect("shell");
     assert!(code_only(&shell).contains("crate::landing::goes_back(o.kind, crate::landing::Back::Vault)"), "the shell routes passcode answers by the registry");
 }
@@ -2765,10 +2772,10 @@ mod chain_set;
 mod old_form;
 #[path = "checks_more/motion_in_place.rs"]
 mod motion_in_place;
-#[path = "checks_more/keystore_sync.rs"]
-mod keystore_sync;
-#[path = "checks_more/window_capture.rs"]
-mod window_capture;
+#[path = "checks_more/input_shapes.rs"]
+mod input_shapes;
+#[path = "checks_more/send_sheets.rs"]
+mod send_sheets;
 #[path = "checks_more/wizard_layout.rs"]
 mod wizard_layout;
 #[path = "checks_more/estimate_refusals.rs"]
@@ -2777,8 +2784,8 @@ mod estimate_refusals;
 mod backup_index;
 #[path = "checks_more/node_cell_locks.rs"]
 mod node_cell_locks;
-#[path = "checks_more/door_lock.rs"]
-mod door_lock;
+#[path = "checks_more/door_requests.rs"]
+mod door_requests;
 #[path = "checks_more/door_cut.rs"]
 mod door_cut;
 #[path = "checks_more/door_queue.rs"]
@@ -2959,7 +2966,9 @@ fn a_components_number_moves_once_a_release_and_each_move_has_its_line() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let registry = eravon::json::parse(&std::fs::read(root.join("family-components.json")).expect("the registry")).expect("the registry is JSON");
     let table = std::fs::read_to_string(root.join("FAMILY.md")).expect("the table");
-    let releases: Vec<&str> = table.split("\n## Changes in ").skip(1).collect();
+    let mut parts = table.split("\n## Changes in ");
+    let taken = numbers_named(parts.next().expect("the changes since the release"));
+    let releases: Vec<&str> = parts.collect();
     let (now, before) = releases.split_first().expect("the release's changes");
     let now = numbers_named(now);
     let mut earlier: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
@@ -2974,11 +2983,13 @@ fn a_components_number_moves_once_a_release_and_each_move_has_its_line() {
         let number = c.member("familyVersion").and_then(|v| v.as_int()).expect("a number");
         let previous = c.member("origin").and_then(|o| o.member("previous")).and_then(|v| v.as_int());
         let last = earlier.get(id).copied();
-        match now.get(id) {
+        let ours = c.member("origin").and_then(|o| o.member("by")).and_then(|v| v.as_str()) == Some("ERAVON");
+        let line = if ours { now.get(id) } else { taken.get(id).or_else(|| now.get(id)) };
+        match line {
             None => assert_eq!(Some(number), last, "{id} has no line in this release, so it keeps the number of the last"),
             Some(lines) => {
                 assert_eq!(lines, &vec![number], "{id} moves once this release, its one line naming its number");
-                assert_eq!(previous, last, "{id}'s previous number is the last release's");
+                assert!(previous >= last && previous < Some(number), "{id}'s previous number is the last release's, or a later one another product of the family gave it: {previous:?} after {last:?}");
                 assert!(last.map_or(number == 1, |l| number > l), "{id} is past the last release's number (the highest of the family's, plus one), or new at one");
             }
         }

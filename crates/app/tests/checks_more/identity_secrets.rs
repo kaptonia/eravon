@@ -51,7 +51,7 @@ fn importing_an_identity_again_is_answered_by_name() {
         keyfile: file.map(|d| app::action::KeyFileOut { password: "a long key file password".to_string().into(), again: "a long key file password".to_string().into(), dir: d.display().to_string() }),
     };
     assert_eq!(import(&mut shell, key(None), "gamma"), app::fault::Known::PartyKey.as_str(), "a bare key is refused");
-    let dir = std::env::temp_dir().join(format!("zk-is-keyfile-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-identity-secrets-keyfile-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     assert_eq!(import(&mut shell, key(Some(dir.clone())), "gamma"), app::fault::Known::PartyKey.as_str(), "a bare key with a key file named is refused too");
@@ -125,7 +125,7 @@ fn the_bar_says_a_mark_that_does_not_read_as_such() {
         return;
     }
     vault_open();
-    let base = std::env::temp_dir().join(format!("eravon-is-bar-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("eravon-identity-secrets-bar-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let ctx = eravon_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(eravon_ui::skin::dress(&ctx));
@@ -166,7 +166,7 @@ fn the_english_first_layer_has_no_cjk() {
     if super::alone_in(module_path!(), "the_english_first_layer_has_no_cjk") {
         return;
     }
-    let window = super::shipped().into_iter().find(|(n, _)| n == "window.rs").map(|(_, t)| super::code_only(&t)).expect("the window");
+    let window = super::code_only(&super::face_src());
     for door in [".said()", ".evidence()"] {
         assert!(!window.contains(door), "the window calls {door}: the evidence is not the first layer");
     }
@@ -192,7 +192,7 @@ fn a_restored_backup_brings_no_failed_mark_back() {
         return;
     }
     vault_open();
-    let out = std::env::temp_dir().join(format!("zk-is-restore-{}", std::process::id()));
+    let out = std::env::temp_dir().join(format!("eravon-identity-secrets-restore-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
     app::machine::update(|m| m.backup_failed = Some(5)).expect("the mark laid");
     let made = app::backup::export(&out, "a long backup password", 1_800_000_000).expect("the export lands");
@@ -231,7 +231,7 @@ fn a_node_line_typed_wrong_is_refused_without_its_key() {
     let ctx = eravon_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(eravon_ui::skin::dress(&ctx));
     let seen = |f: &app::fault::Fault| format!("{} {} {} {} {}", f.said(), f.tail(), f.evidence(), f.human(), f.raw());
-    let base = std::env::temp_dir().join(format!("eravon-is-nodes-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("eravon-identity-secrets-nodes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     answers!(apply(&mut shell, Action::OpenHome { root: base.display().to_string() }), Applied::Homed { .. });
     for line in &lines {

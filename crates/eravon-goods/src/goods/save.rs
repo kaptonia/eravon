@@ -468,6 +468,9 @@ pub fn post(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<Posted, Fa
         return Ok(Posted { link: link.to_string(), tx: tx.to_string(), hash: lrec.field(field::POSTED_HASH).unwrap_or_default().to_string(), expiry });
     }
     let tid = rec.field(field::TERMS_ID).ok_or_else(|| Fault::Nothing(format!("{id} 没有条款")))?.to_string();
+    if r.get(&owner, Box_::Products, &tid)?.field(field::REVOKED).is_some() {
+        return Err(Fault::Revoked(id.to_string()));
+    }
     let terms = r.part(&owner, Box_::Products, &tid, PART_TERMS)?;
     let sent_before = rec.field(field::SENT).filter(|x| !x.is_empty()).map(str::to_string);
     drop(r);
@@ -520,7 +523,7 @@ pub fn post(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<Posted, Fa
     lf.push((field::LINK.to_string(), link.clone()));
     s.put(&owner, Kind::Payload, &lid, &lf, &[], c.now)?;
     let rec = s.get(&owner, Box_::Products, id)?;
-    let mut fields: Vec<(String, String)> = rec.fields.iter().filter(|(k, _)| ![field::LINK, field::LINK_EXPIRY, field::LINK_STATE, field::PENDING, field::FAULT, field::SENT].contains(&k.as_str())).cloned().collect();
+    let mut fields: Vec<(String, String)> = rec.fields.iter().filter(|(k, _)| ![field::LINK, field::LINK_EXPIRY, field::LINK_STATE, field::PENDING, field::FAULT, field::SENT, super::relist::RELIST_FAULT].contains(&k.as_str())).cloned().collect();
     fields.push((field::LINK.to_string(), link.clone()));
     fields.push((field::LINK_EXPIRY.to_string(), expiry.to_string()));
     let left: Vec<&str> = rec.field(field::PENDING).unwrap_or_default().split(',').filter(|x| !x.is_empty() && *x != POST).collect();
@@ -602,19 +605,36 @@ pub fn revoke(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<String, 
     let r = eravon_vault::store::open_read(c.data)?;
     let owner = super::view::owner_in(&r, c.data, c.me, id)?;
     let rec = r.get(&owner, Box_::Products, id)?;
+    let fault = super::view::SendFault::of(&rec);
     if let Some(tx) = rec.field(field::REVOKED).map(str::to_string) {
         drop(r);
-        revoke_rest(c, id, "", sender)?;
+        if let Err(e) = older_down(c, id, "", sender) {
+            fault_kept(c, id, super::view::Sent::Revoke, &e, None)?;
+            return Err(e);
+        }
+        if fault.is_some() {
+            revoked_recorded(c.data, c.me, c.writer, c.now, id, &tx)?;
+        }
         return Ok(tx);
     }
     let tid = rec.field(field::TERMS_ID).ok_or_else(|| Fault::Nothing(format!("{id} 没有上过架的条款,无可下架")))?.to_string();
     let terms = r.part(&owner, Box_::Products, &tid, PART_TERMS)?;
     let t = eravon_terms::doc::terms(&terms).map_err(|f| Fault::Form(format!("{id}:{}", f.token.name())))?;
-    let tried = super::view::SendFault::of(&rec).is_some_and(|f| f.kind == super::view::Sent::Revoke);
+    let noted = r.get(&owner, Box_::Products, &tid)?.field(field::REVOKED).map(str::to_string);
+    let tried = fault.is_some_and(|f| f.kind == super::view::Sent::Revoke);
     let sent_before = rec.field(field::SENT).filter(|x| !x.is_empty() && tried).map(str::to_string);
     drop(r);
     company_proposes(&eravon_vault::store::keys_of(c.data, c.me)?, id, &t.seller_key)?;
-    let (got, tx_out) = revoke_sent(c, &t, tried, sender);
+    let older = older_down(c, id, &tid, sender);
+    if let Err(e) = &older
+        && e.said().0 == HELD
+    {
+        return Err(e.clone());
+    }
+    let (got, tx_out) = match noted {
+        Some(tx) => (Ok(Some(tx)), None),
+        None => revoke_sent(c, &t, tried, sender),
+    };
     let tx = match got {
         Ok(Some(tx)) => tx,
         Ok(None) => sent_before.clone().unwrap_or_else(|| "chain".into()),
@@ -623,20 +643,29 @@ pub fn revoke(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<String, 
             return Err(e);
         }
     };
+    if let Err(e) = older {
+        version_revoked(c.data, c.me, c.writer, c.now, &tid, &tx)?;
+        fault_kept(c, id, super::view::Sent::Revoke, &e, None)?;
+        return Err(e);
+    }
     revoked_recorded(c.data, c.me, c.writer, c.now, id, &tx)?;
-    revoke_rest(c, id, &tid, sender)?;
     Ok(tx)
 }
 
-fn revoke_rest(c: &Ctx<'_>, id: &str, tid: &str, sender: &mut dyn Sender) -> Result<(), Fault> {
-    for v in still_out(c.data, c.me, id, tid, c.now)? {
-        revoke_version(c, id, &v.tid, sender)?;
+fn older_down(c: &Ctx<'_>, id: &str, but: &str, sender: &mut dyn Sender) -> Result<(), Fault> {
+    let mut first = Ok(());
+    for v in still_out(c.data, c.me, id, but, c.now)? {
+        match revoke_version(c, id, &v.tid, sender) {
+            Ok(_) => {}
+            Err(e) if e.said().0 == HELD => return Err(e),
+            Err(e) => first = first.and(Err(e)),
+        }
     }
-    Ok(())
+    first
 }
 
 fn still_out(data: &str, me: &str, id: &str, but: &str, now: u64) -> Result<Vec<super::relist::Version>, Fault> {
-    Ok(super::relist::payable(data, me, id, now)?.into_iter().filter(|v| v.tid != but && v.posted.is_some()).collect())
+    Ok(super::relist::payable(data, me, id, now)?.into_iter().filter(|v| v.tid != but && v.posted.is_some() && super::relist::signed_with(&v.terms, me)).collect())
 }
 
 pub fn revoke_calls(data: &str, me: &str, id: &str, now: u64) -> Result<Vec<eravon_standard::call::Call>, Fault> {
@@ -645,13 +674,15 @@ pub fn revoke_calls(data: &str, me: &str, id: &str, now: u64) -> Result<Vec<erav
     }
     let rec = super::view::record(data, me, id)?;
     let head = rec.field(field::TERMS_ID).filter(|_| rec.field(field::REVOKED).is_none()).map(str::to_string);
-    let mut docs: Vec<(String, Vec<u8>)> = Vec::new();
-    if let Some(tid) = &head {
+    let mut docs: Vec<(String, Vec<u8>)> = still_out(data, me, id, head.as_deref().unwrap_or_default(), now)?.into_iter().map(|v| (v.tid, v.terms)).collect();
+    if let Some(tid) = head {
         let r = eravon_vault::store::open_read(data)?;
         let owner = super::view::owner_in(&r, data, me, id)?;
-        docs.push((tid.clone(), r.part(&owner, Box_::Products, tid, PART_TERMS)?));
+        if r.get(&owner, Box_::Products, &tid)?.field(field::REVOKED).is_none() {
+            let terms = r.part(&owner, Box_::Products, &tid, PART_TERMS)?;
+            docs.push((tid, terms));
+        }
     }
-    docs.extend(still_out(data, me, id, head.as_deref().unwrap_or_default(), now)?.into_iter().map(|v| (v.tid, v.terms)));
     calls_for(docs)
 }
 
@@ -708,6 +739,20 @@ pub fn revoke_version(c: &Ctx<'_>, id: &str, tid: &str, sender: &mut dyn Sender)
     Ok(tx)
 }
 
+pub fn revoke_posted(c: &Ctx<'_>, t: &eravon_terms::doc::Terms, sender: &mut dyn Sender) -> Result<Option<String>, Fault> {
+    crate::mark::mark(crate::mark::FEATURE);
+    if !eravon_vault::store::keys_of(c.data, c.me)?.iter().any(|k| t.seller_key.eq_ignore_ascii_case(k)) {
+        return Err(Fault::Nothing(format!("这条链接的商品由 {} 签出,不是 {} 的,没有撤", t.seller_key, c.me)));
+    }
+    let tx = revoke_sent(c, t, true, sender).0?;
+    let hash = eravon_galeed::hash::hex_encode(&t.terms_hash);
+    let here: Vec<String> = super::view::records(c.data, c.me)?.into_iter().filter(|(_, r)| r.kind == Kind::TermsDocument && r.field(field::TERMS_HASH).is_some_and(|h| super::limit::bare(h) == super::limit::bare(&hash))).filter_map(|(_, r)| product_of_terms(&r.id).map(str::to_string)).collect();
+    for id in here {
+        version_taken_down(c.data, c.me, c.writer, c.now, &id, &hash, tx.as_deref().unwrap_or("chain"))?;
+    }
+    Ok(tx)
+}
+
 pub(super) fn version_revoked(data: &str, me: &str, writer: &str, now: u64, tid: &str, tx: &str) -> Result<(), Fault> {
     let s = eravon_vault::store::open_write(data, writer, now)?;
     let owner = super::view::owner_in(&s, data, me, tid)?;
@@ -744,7 +789,8 @@ pub fn version_taken_down(data: &str, me: &str, writer: &str, now: u64, id: &str
     for v in super::relist::versions(data, me, id)?.iter().filter(|v| bare(&v.terms_hash) == bare(terms_hash)) {
         version_revoked(data, me, writer, now, &v.tid, tx)?;
     }
-    if super::relist::payable(data, me, id, now)?.is_empty() {
+    let before = eravon_vault::store::keys_of(data, me)?.split_off(1);
+    if super::relist::payable(data, me, id, now)?.iter().all(|v| before.iter().any(|k| super::relist::signed_with(&v.terms, k))) {
         product_revoked(data, me, writer, now, id, tx)?;
     }
     Ok(())
@@ -886,7 +932,7 @@ impl Saved {
         let (name, detail) = self.link_state.clone().unwrap_or_else(|| (PRESIGN.into(), String::new()));
         let mut why: Vec<String> = self.verdict.missing.iter().filter(|m| m.name == name).map(|m| m.detail.clone()).collect();
         if name == super::judge::E_GOODS_NO_CANDIDATE {
-            why.extend(self.resolved.excluded.iter().map(|x| format!("{} {}: {}", x.address, x.name, x.detail)));
+            why.extend(self.resolved.excluded.iter().map(crate::resolve::Excluded::text));
         }
         Some((name, if why.is_empty() { detail } else { why.join("; ") }))
     }
@@ -1012,6 +1058,11 @@ fn there<T>(r: Result<T, eravon_store::fault::Fault>) -> Result<Option<T>, Fault
 
 fn found_down(c: &Ctx<'_>, id: &str, tid: &str) -> Result<(), Fault> {
     version_revoked(c.data, c.me, c.writer, c.now, tid, "chain")?;
+    for v in super::relist::payable(c.data, c.me, id, c.now)?.into_iter().filter(|v| v.tid != tid && v.posted.is_some()) {
+        if eravon_terms::doc::terms(&v.terms).is_ok_and(|t| revoked_said(c, &t).is_ok_and(|r| r.value)) {
+            version_revoked(c.data, c.me, c.writer, c.now, &v.tid, "chain")?;
+        }
+    }
     revoked_recorded(c.data, c.me, c.writer, c.now, id, "chain")
 }
 
@@ -1068,6 +1119,9 @@ fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>, by_hand: &[&str])
             }
         }
         if why.is_empty() {
+            if read.is_some_and(|x| x.knows(&bytes)) {
+                super::relist::keep_fault(c, &r.id, None)?;
+            }
             continue;
         }
         if !words.is_empty() {
@@ -1103,7 +1157,9 @@ fn sweep_each(c: &Ctx<'_>, read: Option<&crate::resign::Read>, by_hand: &[&str])
         })();
         let got = match one {
             Ok(unsigned) => {
-                super::relist::keep_fault(c, &r.id, None)?;
+                if unsigned.as_ref().is_none_or(|(name, _)| name == super::E_GOODS_FEES_CHANGED) {
+                    super::relist::keep_fault(c, &r.id, None)?;
+                }
                 unsigned.map_or(Ok(()), Err)
             }
             Err(e) => {

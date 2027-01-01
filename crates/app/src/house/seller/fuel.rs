@@ -68,6 +68,10 @@ fn need_of(chain: u64, need: &str, have: &str, deposit: Option<U256>) -> Need {
     Need { chain, need: dec(need), have: dec(have), path: dec(need), goods: U256::ZERO, deposit }
 }
 
+fn landed(job: &Job) -> u64 {
+    if matches!(job, Job::Revoke(_)) { ah::STAGE_GOING } else { ah::STAGE_SWAPPED }
+}
+
 pub fn run(sw: &dyn Swaps, job: &Job, chains: &[(u64, Option<Fuel>)], stage: &AtomicU64, send: &mut dyn FnMut(u64) -> Option<Said>) -> Vec<(u64, Said)> {
     let mut out = Vec::new();
     let fuelled = chains.iter().any(|(_, f)| f.is_some());
@@ -92,7 +96,7 @@ pub fn run(sw: &dyn Swaps, job: &Job, chains: &[(u64, Option<Fuel>)], stage: &At
             match sw.turn(&id) {
                 Ok(false) => waiting.push((chain, id)),
                 Ok(true) => {
-                    stage.store(ah::STAGE_SWAPPED, SeqCst);
+                    stage.store(landed(job), SeqCst);
                     out.extend(send(chain).map(|s| (chain, s)));
                     sw.done(&id);
                 }
@@ -129,7 +133,7 @@ impl Goods {
                     Ok(false) => waiting.push(j),
                     Ok(true) => {
                         if *fresh {
-                            go.stage.store(ah::STAGE_SWAPPED, SeqCst);
+                            go.stage.store(landed(job), SeqCst);
                             self.said = None;
                             send(self, *chain, job);
                             out.extend(self.said.take().map(|s| (*chain, s)));
@@ -153,14 +157,41 @@ impl Goods {
             Job::Post(_) => self.post_ids(data, addr, f, now, signer, key, chain, &job.ids(chain), ok, done),
             Job::Revoke(_) => {
                 let k = eravon_goods::sign::Signer::locked();
-                for id in job.ids(chain) {
-                    if eravon_goods::goods::view(data, addr, &id, now).is_ok_and(|v| v.revoked.is_some()) {
+                let ids = job.ids(chain);
+                let many = ids.len() > 1;
+                let (mut bad, mut last, mut n) = (None, None, 0);
+                for id in ids {
+                    let seen = eravon_goods::goods::view(data, addr, &id, now).ok();
+                    if seen.as_ref().is_some_and(|v| v.revoked.is_some()) {
+                        n += 1;
                         continue;
                     }
                     let got = super::goods::revoke_piece(&super::goods::local_ctx(data, addr, now, &k, chain), key, &live, &id);
-                    self.said = Some(got.map_or_else(|e| e, |tx| Said::ok(&format!("{gone} · {tx}"))));
+                    let name = seen.map(|v| v.row.name).unwrap_or_default();
+                    if many {
+                        let down = super::goods::Down { chain, id: id.clone(), group: id.clone(), name: name.clone() };
+                        self.took.push(super::goods::Took { down, company: false, got: Some(got.clone().map(|_| None)) });
+                    }
+                    match got {
+                        Ok(tx) => {
+                            n += 1;
+                            last = Some(Said::ok(&format!("{gone} · {tx}")));
+                        }
+                        Err(e) if many => {
+                            let why = crate::house::refusal::line(crate::lang::lang(), &e.name, &e.detail);
+                            bad.get_or_insert(Said::bad(&e.name, format!("{name} · {why}")));
+                        }
+                        Err(e) => bad = Some(e),
+                    }
                 }
-                self.reload(data, addr);
+                if !self.took.iter().any(|x| matches!(x.got, Some(Err(_)))) {
+                    self.took.clear();
+                }
+                if many {
+                    last = Some(Said::ok(&crate::house::i18n::filln(crate::house::i18n::Key::GoodsDownN, &[&n.to_string()])));
+                }
+                self.said = bad.or(last);
+                self.reload(data, addr, now);
             }
             Job::Relist(_) => {
                 let ids = job.ids(chain);
@@ -229,6 +260,10 @@ impl Goods {
     }
 
     pub fn ahead(&mut self, go: &Go<'_>, job: &Job, send: &mut dyn FnMut(&mut Goods, u64)) {
+        self.said = joined(self.ahead_told(go, job, send));
+    }
+
+    pub fn ahead_told(&mut self, go: &Go<'_>, job: &Job, send: &mut dyn FnMut(&mut Goods, u64)) -> Vec<(u64, Said)> {
         let chains = self.able();
         go.done.store(0, SeqCst);
         let got = run(go.c, job, &chains, go.stage, &mut |chain| {
@@ -236,8 +271,8 @@ impl Goods {
             send(self, chain);
             self.said.take()
         });
-        self.said = joined(got);
         self.fuel = Vec::new();
+        got
     }
 }
 
@@ -320,6 +355,20 @@ mod tests {
         let (log, got) = went(2, vec![]);
         assert_eq!(log, ["swap 1 post {\"ids\":[\"a\"]}", "swap 8453 post {\"ids\":[\"b\",\"c\"]}", "post 10", "post 8453", "done f8453", "nap", "post 1", "done f1"], "victim: a seller whose Base listings wait behind a slow mainnet swap");
         assert_eq!(got.len(), 3);
+    }
+
+    #[test]
+    fn several_products_taken_down_on_one_chain_pay_for_one_swap_and_a_chain_that_needs_none_does_not_wait() {
+        let t = Till { log: RefCell::new(Vec::new()), slow: std::cell::Cell::new(1), ends: vec![] };
+        let job = Job::Revoke(vec![(1, "a".into()), (1, "b".into()), (10, "c".into())]);
+        let stage = AtomicU64::new(0);
+        let got = run(&t, &job, &[(1, Some(fuel(1))), (10, None)], &stage, &mut |c| {
+            t.log.borrow_mut().push(format!("down {c} {}", stage.load(SeqCst)));
+            None
+        });
+        assert_eq!(t.log.into_inner(), ["swap 1 revoke {\"ids\":[\"a\",\"b\"]}".to_string(), format!("down 10 {}", ah::STAGE_SWAP), "nap".into(), format!("down 1 {}", ah::STAGE_GOING), "done f1".into()], "victim: a seller charged one exchange for each product");
+        assert!(got.is_empty());
+        assert_eq!(ah::stage_word(ah::STAGE_GOING, false), Some(crate::house::i18n::Key::AheadGoing), "victim: a seller taking products down and told they are being published");
     }
 
     #[test]

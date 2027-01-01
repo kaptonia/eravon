@@ -107,6 +107,9 @@ pub(super) fn offer_signed(c: &Ctx, f: &Flags, b: &[u8], terms_path: &str) -> R<
         return company_export(c, f, &who, &path, |w, co| offer_export(co, &t, b, terms_path, w));
     }
     let key = c.key(&who, f.one("--passcode"))?;
+    if let Some(b) = h2::bound::of(&c.data, &who).map_err(home::down)? {
+        eravon_goods::sign::as_registered(&b, &t).map_err(|(token, why)| Fault::Down { layer: "V1", token, why })?;
+    }
     let total = (t.judges.len() + t.guilds.len()) as u64;
     let mut rows = Vec::new();
     let mut store_rows: Vec<(String, String)> = Vec::new();
@@ -209,6 +212,55 @@ pub(super) fn receipt_paste(c: &Ctx, f: &Flags) -> R<Out> {
         Err(_) => o,
     };
     Ok(ok(pasted_rows(&o, chain, None, false)))
+}
+
+fn not_kept(e: &Fault) -> bool {
+    matches!(e, Fault::Down { token, .. } if token == eravon_watch::paste::E_ARCHIVE)
+}
+
+pub(super) fn pasted_open(c: &Ctx, f: &Flags) -> R<Out> {
+    let got = crate::deskport::run("receipt-paste", c, f);
+    if f.opt("--listing").is_some() || !super::watch::agents(c, f) || !got.as_ref().is_err_and(not_kept) {
+        return got;
+    }
+    let given = f.opt("--receipt").unwrap_or_default();
+    let held = home::read_bounded(&given).ok().and_then(|b| String::from_utf8(b).ok()).map(|t| t.trim().to_string()).unwrap_or(given);
+    let held = if crate::deskops::web::receipt_of(&held).is_some() { crate::deskops::web::pasted(&held)? } else { held };
+    if !crate::deskops::batch::is_batch(&held) {
+        return pasted_from_chain(c, f, &held);
+    }
+    let singles = crate::deskops::batch::singles(&held).map_err(|e| Fault::Down { layer: "S4", token: crate::deskops::batch::E_RECEIPTS_FORM.into(), why: e.0 })?;
+    let mut orders: Vec<Out> = Vec::new();
+    for one in &singles {
+        let mut g = f.clone_with(&[("--receipt", one.as_str())]);
+        g.drop_key("--id");
+        let out = match crate::deskport::run("receipt-paste", c, &g) {
+            Err(e) if not_kept(&e) => pasted_from_chain(c, &g, one)?,
+            got => got?,
+        };
+        orders.push(match out {
+            Out::O(m) => Out::O(m.into_iter().filter(|(k, _)| *k != "ok").collect()),
+            other => other,
+        });
+    }
+    Ok(ok(vec![("count", Out::N(orders.len() as u64)), ("orders", Out::A(orders))]))
+}
+
+fn pasted_from_chain(c: &Ctx, f: &Flags, receipt: &str) -> R<Out> {
+    let who = c.who(f.one("--address"))?;
+    let mut chains = vec![c.chain];
+    chains.extend(c.trade.iter().copied().filter(|x| c.asked.is_none() && *x != c.chain));
+    let wire_of = |chain: u64| {
+        shared::wire_on(f, c, Some(&who), chain).ok().map(|w| eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries }.held())
+    };
+    for chain in chains {
+        let w = shared::wire_on(f, c, Some(&who), chain)?;
+        let Some(p) = eravon_buyer::agent::posted(&w, receipt.trim().as_bytes()).map_err(|s| Fault::Down { layer: "S4", token: s.name, why: s.detail })? else { continue };
+        let terms = eravon_link::listing::listing(&p.document).map_err(|e| Fault::Down { layer: "S4", token: e.token.name().into(), why: String::new() })?.terms_text;
+        let o = eravon_watch::paste::paste(&c.data, &c.writer, c.now, &who, &p.document, &p.receipt, terms.as_bytes(), f.one("--id"), &wire_of).map_err(s4)?;
+        return Ok(ok(pasted_rows(&o, chain, None, false)));
+    }
+    Err(Fault::Down { layer: "S4", token: eravon_watch::paste::E_ARCHIVE.into(), why: "这份回执指的商品,本机没有,这几条链上也没有找到".into() })
 }
 
 pub fn pasted_rows(o: &eravon_watch::order::Order, chain: u64, sent: Option<(&str, &str)>, opens: bool) -> Vec<(&'static str, Out)> {

@@ -1,7 +1,9 @@
 use eravon_galeed::Value;
 
+#[cfg(feature = "net")]
 use crate::resolve::{GuildEl, JudgeEl};
 
+#[cfg(feature = "net")]
 pub struct Parts<'a> {
     pub chain_id: u64,
     pub name: &'a str,
@@ -26,6 +28,7 @@ pub struct Parts<'a> {
     pub series: Option<(&'a str, u64, u64)>,
 }
 
+#[cfg(feature = "net")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Generated {
     pub bytes: Vec<u8>,
@@ -33,6 +36,7 @@ pub struct Generated {
     pub delivery_text: Option<String>,
 }
 
+#[cfg(feature = "net")]
 pub fn say_window(secs: u64) -> String {
     let (d, h, m) = crate::goods::span(secs);
     let mut out: Vec<String> = Vec::new();
@@ -44,10 +48,12 @@ pub fn say_window(secs: u64) -> String {
     out.join(" ")
 }
 
+#[cfg(feature = "net")]
 pub fn goods_text(name: &str, description: &str) -> String {
     if description.is_empty() { name.to_string() } else { format!("{name}\n\n{description}") }
 }
 
+#[cfg(feature = "net")]
 pub fn delivery_text(t1: u64, t2: u64, note: &str) -> String {
     let line = format!("{}内交付 · 交付后 {}内确认", say_window(t1), say_window(t2));
     if note.is_empty() { line } else { format!("{line}\n\n{note}") }
@@ -61,20 +67,24 @@ pub fn segment_hash(text: &str) -> String {
     eravon_galeed::hash::hex_encode(&eravon_galeed::hash::sha256(text.as_bytes()))
 }
 
+#[cfg(feature = "net")]
 pub fn quote_hash(quote: &str) -> String {
     let bytes = quote.strip_prefix("0x").and_then(|d| eravon_galeed::hexform::decode_digits(d.as_bytes())).unwrap_or_default();
     eravon_galeed::hash::hex_encode(&eravon_galeed::hash::keccak256(&bytes))
 }
 
+#[cfg(feature = "net")]
 fn s(x: &str) -> Value {
     Value::Str(x.to_string())
 }
 
+#[cfg(feature = "net")]
 fn obj(mut m: Vec<(&str, Value)>) -> Value {
     m.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     Value::Obj(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
+#[cfg(feature = "net")]
 fn block(p: &Parts<'_>) -> (Value, Option<String>, Option<String>) {
     let std = eravon_literals::constants::STANDARD_TABLE;
     let ladder = p
@@ -151,6 +161,7 @@ pub fn rung_notes(block: &Value) -> Vec<String> {
     block.get("ladder").and_then(Value::as_arr).map(|a| a.iter().map(|r| r.get("note_md").and_then(Value::as_str).unwrap_or_default().trim().to_string()).collect()).unwrap_or_default()
 }
 
+#[cfg(feature = "net")]
 pub fn generate(p: &Parts<'_>) -> Generated {
     let (v, goods_text, delivery_text) = block(p);
     let mut out = String::new();
@@ -179,7 +190,7 @@ fn segment_of(block: &Value, md: &str, hash: &str, held: Option<&str>) -> Option
     held.filter(|t| segment_hash(t).eq_ignore_ascii_case(want)).map(str::to_string)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "net"))]
 mod tests {
     use super::*;
 

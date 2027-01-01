@@ -2,6 +2,155 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.7.1
+
+Since 0.1.7.
+
+Preview release: not anchored on chain; after downloading, check it against the checksums only.
+
+In this version: the first web client, in which a buyer pays, follows orders, writes messages, submits evidence, asks for refunds and settles in a browser, with no app to install; a buyer can make a dedicated key for their own Grok Bot on the web page, and let it place orders or look after a shop; a seller can take several products off sale on chain at once; and after moving to a new machine or changing the key, earlier case messages can be brought back.
+
+It is marked as a pre-release on the release page; 0.1.7's update check does not offer it unless **Receive preview releases** is on in Settings › About. This version has no Android package, so keep using 0.1.7 on the phone; what changed there is listed under "Android app" below and comes with the next stable release.
+
+**Please try it with small amounts first**: neither the web client nor the key for Grok Bot has been used with a real wallet, website or phone yet; see "Not verified yet" below.
+
+### Known issues
+
+- The web client's "About" page gives its core version as 0.1.7.
+- With several wallet extensions in one browser, the web client asks only the one that answers first, and you cannot choose another yet.
+
+### Upgrading from 0.1.7
+
+- **Install over it; existing data is used as it is**, with no step by hand. There is no data to convert. Export a whole-machine backup in Settings › Local data first.
+- **Products taken off sale are no longer listed by default**: one taken down on chain on every chain is put away; to see them, turn on **Show unlisted products** in Settings › Display. Their records and the whole-machine backup keep them.
+- **A product on sale that is signed on the older contract and not updated yet** now reads **Older contract · update due**, no longer **Listed**; update it in **Update products**, or publish it again.
+- **A product whose take-down was cut short** now reads **Not unlisted**: an older version can still be paid. **Send again** sends only what is left.
+- **Messages are numbered again once**: on a restored machine or after a key change, the first read brings back earlier messages and `seq` is numbered anew. If you read on by `--after` on the command line, start again from 0.
+- **Do not open the same data with an older version afterwards**: 0.1.7 does not know the addresses and networks registered for a dedicated key and would use it as an ordinary identity; a product whose take-down was cut short still reads as unlisted there.
+- **Windows**: install this version's msi over the old one (choose the same scope as for 0.1.7).
+- If you write scripts, see "Answers and usage that changed" below.
+
+### The web client
+
+The web client is a folder of static files that a website puts on a domain of its own. A buyer opens the link the website gives and has an Eravon web wallet in the browser. The seller keeps using the app or the command line.
+
+- **Your key stays in the browser**: the page makes the wallet, encrypts it with your passcode and keeps it in this browser; it is not sent to the website. Signing, checking the product and the judge, and comparing what the nodes answer are done in the browser too.
+- **Making it and backing it up**: set a passcode, write down 12 words, then download the recovery file. The recovery file holds your recovery phrase, sealed with the passcode, and the file of each order. A browser may clear its data, so keep the recovery file somewhere else as well, and download it again after each new order you sign.
+- **Restoring**: the 12 words alone bring back orders whose case has opened; an order paid but not opened yet needs the recovery file, or the receipt the website kept.
+- **Face or fingerprint unlock** can be turned on where the browser and the device support it. It replaces the passcode for unlocking only; showing the recovery phrase, downloading the recovery file, changing the passcode and clearing the data still ask for the passcode.
+- **Paying**: check the product, the seller, the judge, the deposit and the windows, choose a judge or a guild, enter a refund address, then sign the order. The payment goes from your own external wallet to the payment address of this order: on a computer with a wallet extension or by scanning a code, on a phone by opening it in your wallet app. The page has you save the order file and hands the receipt to the website before it shows the payment address.
+- **Bringing a little extra with the payment**: the extra USDC turns into ETH by itself on arrival and is kept for the fees of later steps, such as confirming or cancelling. On Ethereum mainnet and Base; the buyer can turn it off.
+- **After paying**: see the money arrive and the case open, confirm receipt (on chain yourself, or signed and handed to the seller to submit), cancel, take the payment back after it lapses, ask for a refund, accept a settlement, move a case on and collect what is left, all on the page. When a fee is short, send ETH from an external wallet, or swap USDC on Ethereum mainnet and Base.
+- **Messages and evidence**: exchange messages and files with the seller and the judge, send a shipping address, submit evidence, export the dossier and the statement, and make a complaint file. Messages arrive only while the page is open.
+- **Signing in and proving an address**: a website can ask you to sign in with your Eravon web wallet, or to prove that an address is yours.
+- **Moving into the app**: import the same recovery phrase in the Eravon app, then the order files, and carry on there; shipping addresses have to be entered again. The balance of the web wallet can only be seen and used for fees until the wallet is moved into the app; changing the key is done in the app too.
+- **Languages**: Chinese, English, Spanish, Arabic, French and Indonesian.
+- One browser holds one Eravon web wallet, open in one tab at a time. The web client does not take the app's whole-machine backup; use the recovery phrase.
+
+### Putting the web client on your own site
+
+For whoever wants Eravon payments on their own website. Unpack the web package, replace `site.json` and the logo pictures it names with your own, and leave the other files as they are; no server program is needed. How to fill each cell and which headers to send is in `webui/README.md` in the source.
+
+- **An https domain of its own**: put the whole folder on a dedicated domain or subdomain, with no other pages beside it; another page on the same origin could read what it stores. Over http it does not start.
+- **`site.json`**: the website's name and home page, the logo pictures, the addresses a visitor may be sent back to (`back`), the languages, the colour, and the chains and nodes to use. The one in the package is a sample whose addresses do not work. With a cell too many, one missing or one filled in wrongly, the page stops and names it.
+- **Chains and nodes**: give each chain three or more nodes run by different people; a reading counts only when two agree. The nodes and the log index must allow web pages of other origins to read them.
+- **Receipts**: `api.receipts` takes the receipt once a buyer has signed, and `api.orders` gives it back when the buyer changes devices. Have the app or the command line on the seller's side open the case when it gets a receipt.
+- **Taking no more orders**: set `eravon.trading` to `false`, and the page takes no new order and no longer shows the payment address of an order not paid yet; existing orders go on as before.
+- **Content security policy**: send `Content-Security-Policy` as a header. Allow `'self'` and `'wasm-unsafe-eval'` in `script-src`; in `connect-src`, allow every node, log index, relay, file server and service in `site.json`, and `https://api.cow.fi`, which swaps USDC for fees; and add `frame-ancestors 'none'`, as the page does not work inside another page. The whole line, and a command that works out `connect-src`, are in `webui/README.md`.
+- **Sending buyers in**: to pay, `<the web client>/?e=<what follows e= in the payment link>`, with `&n=`, `&max=`, `&ship=`, `&gas=` and `&back=` if you need them, meaning the same as in the app's call form; to see orders, `<the web client>/#/orders`. The page saying that it was paid is no proof: go by the chain and the receipt.
+- **`MANIFEST.txt`** lists the SHA-256 of every file in the package, `site.json` and the logo pictures alone excepted. Run `shasum -a 256 -c MANIFEST.txt` in that folder; all of it should match, also after you have put in your own `site.json`.
+- The files of the screens are neither bundled nor minified: what you get is the source.
+
+### A key for Grok Bot
+
+You can give your own Grok Bot a dedicated key, so that it places and follows your orders, answers messages, submits evidence and asks for refunds, or looks after a shop. Your main wallet and its recovery phrase stay with you. It is offered only by a website that works with Grok Bot (`eravon.market` filled in in `site.json`).
+
+- **Making it**: on Grok Bot's cloud computer, install this version's command line for Linux x86_64 (`eravon-0.1.7.1-linux-x86_64-musl.tar.gz`) and run `eravon agent-pair`; it gives a link that works for one hour. Open the link in your own browser, enter a refund address in your Eravon web wallet (for a shop, a payout address and a deposit limit) and confirm; then hand back the line the page gives, and it takes it with `eravon agent-import`. The line is encrypted, and only the computer it was paired with can open it.
+- **Limits**: refunds and payouts go only to the address you registered, and it signs only on the networks you chose. A buyer's key cannot spend what is in your external wallet, and your own wallet still pays for the goods; a shop's key can only draw deposits into order contracts, up to the deposit limit you gave. Networks can be added, not removed; an address can be changed, for later orders only.
+- **Topping up**: when fees, a case fee or the deposit limit run short, Grok Bot gives you a link; the page says what it is for, and you pay it from your external wallet. On Ethereum mainnet and Base it can swap USDC for fees by itself; on other chains you send ETH.
+- **Stopping it**: at any time, in the settings of your Eravon web wallet. On every network the key is replaced by a new one that only you have, and the old key stops working at once; the fees left are sent back to you, and you carry on with the open orders. For a shop, the deposit limit is set to 0 as well. A buyer with no open order needs no new key, and only the fees are sent back. When the website does not answer, you can choose not to wait for it and stop the key all the same.
+- **Backed up by the same recovery phrase**: restoring on the web page, or importing the same phrase in the app, brings the key back. The app looks for it by itself after an import; when a network could not be read, the identity page names it and offers **Look again**.
+- **Please note**: if Grok Bot is tricked, it may confirm receipt early, accept a settlement, or use up the deposit limit and the fees. Anyone who gets hold of the key can change it to their own first, and then it cannot be taken back. Open the link that makes a key only from your own chat with Grok Bot.
+
+### Products
+
+- **Take several products off sale on chain at once**: choose them on the products page and take them down together. Before anything is sent, one confirmation gives every name, the number of transactions and each chain's fees; the page counts them as they go; if it stops part way, it says which did not go and why, and pressing again sends only what is left.
+- **A take-down cut short no longer leaves an older version behind**: when a product has older versions, those go first and the current one last, and it reads **Unlisted** only once every version is down. It used to be the other way round: cut short, it read as unlisted while an old link could still be paid.
+- **What was not updated no longer reads as listed**: **Update products**, the product page and the notice on the home page give each judge's name and the reason; a judge who has not declared a quote under the new contract is said to be so. **Update failed** stays until the update goes through. A link signed on the older contract takes no new order, and the product page no longer gives its QR code or a key to copy it.
+- **Products taken down are put away by default**: turn on **Show unlisted products** to see them; a new version can be published straight from the row. One only hidden on this machine is still listed.
+- **For a seller who changed the key**: a take-down on chain sends only for the versions the current key signed, and pays no more fees for old links that no longer work; a product fully taken down during a key change reads as unlisted.
+- **A chain cannot be removed while an old link on it can still be paid.**
+- No deposit vault set when importing in bulk, a publication or a new signature that did not go through, a link too long for a QR code and a few more now each have a sentence and a next step.
+
+### Orders and payment
+
+- **An order can be cancelled in the window without enough ETH**: on Ethereum and Base, **Cancel order** opens **Not enough ETH for fees**, and the cancelling finishes by itself once USDC has been swapped for the fee. Only the command line could do it before. On other chains it says how much is missing.
+- **When the seller opened the case first**, a cancellation says so and that the payment has not moved, no longer that the transaction failed.
+- **A payment link can carry the fee for later steps**: a website adds `&gas=` to the call form, and **Pay fees with USDC** in the app starts from the amount the buyer chose there; `&gas=0` starts it off. The buyer can change both. See section 5.13 of the user manual. 0.1.7 and earlier do not know it, and the link opens as usual.
+- **Importing an order file** whose chain has not been added, or cannot be added to data in test mode, now says why.
+- **Transferring all your ETH**: when an earlier transaction is in the way and the higher price is still not enough to replace it, you are now asked to wait until that one is on chain or the nodes have dropped it. When a transfer of everything is sent again and the balance does not cover the fee now, you are asked to press **All** again.
+
+### Case messages
+
+- **Earlier messages come back after moving to a new machine or changing the key**: the app reads the relays again from when the order was opened, and what comes back stands by the time it was written. Only the last two days came before. What a relay has deleted, what a former judge wrote, and what the other side wrote before changing its key do not come back.
+- **It says which place cannot be reached**: when a message was not delivered, whether the directory cannot be reached, so that the other side's relay could not be looked up, or the other side's relay did not take it.
+- **One key used in two places**: your own copy that did not reach your own relay is stored there again and said so; before relays are published, those published from the other place are taken in.
+- **The messages page no longer scrolls on without end**; a message you have just sent comes into view at once, with the line below it that says where it got to.
+
+### Window
+
+- **The Appearance page in Settings is now Display**: its **Theme** row is now **Appearance**; **Show older versions** is now **Show orders on older contracts** and has moved here from Network, and does not appear when the data holds no order on the earliest test contract.
+- **The key that leaves no longer looks like the one that cancels**: on the confirmations for cancelling an order, voiding a transaction and revoking an approval, the leaving key now reads as "Return" or "Back" in English and the like in four more languages; before, Cancel stood beside Cancel order.
+
+### Command line and AI apps
+
+- **A dedicated key**: new `agent-pair` and `agent-import`. With such a key, the refund, payout and deposit addresses need not be given; when ETH is short and there is USDC, a little is swapped first; when it cannot be, `topup` in the answer says how much is missing and where it goes, with a link to pay it. See section 8 of the user manual.
+- **Opening a case and drawing its judge in one run**: with a dedicated key, `seller-watch --send true` and `seller-receipt-paste` wait for the next block and draw the judge before they end.
+- **Taking a version down by its link**: `seller-product-revoke --link` takes down the version the link names; its terms are read from the chain, so no record of the product is needed on this machine.
+- **Signing for several networks at once**: `--link` of `buyer-order-sign` takes links of one product on up to three networks and makes one receipt.
+- **Rebuilding an order from its receipt**: `buyer-import --receipt`.
+- **The fee first**: `<seat>-commit` without `--send` also answers the fee and what is missing.
+- **Not sending when something new came**: with `--seen`, `message-send` and `message-send-file` send nothing if a message came since, and answer `E_MSG_NEWER`.
+- **USDC for fees**: when it covers this step but not the later ones, what this step needs is swapped first, where it used to stop.
+- **Listing products taken down**: `seller-settings-unlisted --on` is the switch of the window; `seller-product-list --unlisted true` lists them all this once.
+
+### Answers and usage that changed
+
+Scripts that read these need a change:
+
+- **`seller-product-list`** leaves out products taken down on every chain, with the number left out in `hidden`.
+- **`seller-product-list` and `seller-product-show`**: `state` has one more value, `past` (signed on the older contract and not updated yet). For such a product, `link` in `seller-product-show` is empty and `seller-product-qr` answers `E_A1_PAST_LISTING`.
+- **`seller-product-updates` and `seller-product-refresh`** no longer answer `done` for what was not updated. A judge with no quote declared under the new contract answers `E_GOODS_QUOTE_FORMER`.
+- **`seller-product-revoke`** takes the older versions down first and the current one last; when one does not go, the answer is its reason, `state` stays `unrevoked`, and another run sends only what is left.
+- **`<seat>-message-list`**: `seq` is numbered again once when earlier messages come back; `ownCopyOwed` is added when a copy did not reach your own relay. `directoryDown` is a new reason for a message not delivered; it used to be part of `relayDown`.
+- **`<seat>-direct-resend`** answers `E_TX_ALL_SHORT` when a transfer of everything does not cover the fee now.
+- **`buyer-import`** takes either `--pack` or `--receipt`.
+
+### Android app
+
+This version has no Android package. The two items below, and those above that the phone has too, such as earlier messages and cancelling, come with the next stable release.
+
+- **Fingerprint unlock**: when the stored passcode is incomplete, as after a power loss, the app asks for the passcode; before, it closed at every start.
+- **Installing an update**: only the result the system hands back is read, so another app cannot use it to have Eravon open a page.
+
+### Not verified yet
+
+The web client and the dedicated key have been walked through only in a test setup on one computer: one test chain on that machine, Chrome without a window, a sample website and sample wallets. None of the following has been tried with the real thing; please try with small amounts first.
+
+- **A real Grok Bot**: never tried; the command line stood in for it. For "Back to Grok Bot" only the address was checked, and the app was never opened by it; if it does not open, use "Copy" and paste the text into the chat yourself.
+- **A real external wallet**: paying, confirming several steps at once, changing accounts and refusing were all answered by a sample wallet. For "Open in wallet app", only the addresses were checked for MetaMask, OKX, Trust, Bitget, Base, TokenPocket and imToken; whether coming back from a wallet app to the browser loses anything is not known.
+- **A real website**: registering a dedicated key, taking and giving back receipts, linking a shop and notifications were answered by a sample website. A website that answers very late was not tried.
+- **The real service that swaps for fees, and real relays and file servers**: the web client was connected to stand-ins on the same machine. Bringing extra for fees with a payment and swapping USDC for fees do not work on test networks, so they were not tried there either.
+- **Phones, tablets and other browsers**: only Chrome without a window was used; no real phone or tablet, and neither Safari nor Firefox.
+- **A real face or fingerprint**: only the virtual authenticator of the browser was used.
+- **Several networks at once**: the test setup has one chain. Making a dedicated key on two or three networks, adding a network, and a stop left half done were only looked at on screen.
+- **Someone else changing the key first, and a judge replaced by a new draw**: not walked through on chain.
+- **Checking the dossier after a refund request** did not get as far as every entry matching; the settled order did.
+- **The Spanish, French, Arabic and Indonesian text of the web pages**: some of it has not been read by a native speaker.
+- **The changes to the app and the command line** were walked through only in test setups, not on mainnet.
+- **Upgrading from 0.1.7** was not tried separately with data in real use.
+- **Consenting to a new payout statement**, **moving ETH back to mainnet**, **Nix**, and **finding ZIKARON folders by itself on Windows**: as in 0.1.7, not walked through in full yet.
+
 ## 0.1.7
 
 In this version: the ERAVON standard contract has a new version, on which every order from now on opens, and orders in progress are finished as before; the buyer and the seller can settle without a dispute first; a buyer can keep the shipping addresses in use and send one to the seller, and what is said in a conversation can be hidden from the judge; delivering, refunding, cancelling and the other steps can pay their fees in USDC without ETH; when a transfer of all your ETH does not go on chain, transferring again raises the price and replaces it; every preset chain has four nodes.

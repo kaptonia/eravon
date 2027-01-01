@@ -31,7 +31,7 @@ fn tools() -> Vec<(&'static str, Vec<&'static str>)> {
         .collect()
 }
 
-const AT_RELEASE: [&str; 268] = [
+const AT_RELEASE: [&str; 269] = [
     "seller-vault-derive",
     "seller-vault-accounts",
     "seller-payout-show",
@@ -149,6 +149,7 @@ const AT_RELEASE: [&str; 268] = [
     "seller-settings-company",
     "seller-settings-time-check",
     "seller-settings-past-cases",
+    "seller-settings-unlisted",
     "seller-note-handle",
     "seller-export",
     "seller-seal",
@@ -318,7 +319,7 @@ fn the_write_tools_are_the_rows_the_door_takes_less_the_secret_and_the_key_turni
     for v in T.withheld {
         assert!(verbs::VERBS.contains(v), "{v} is a verb");
         if !homed(v) {
-            assert!(verbs::accepts(v, false).is_some_and(|row| row.contains(&"passcode")), "{v}: withheld off the door because it takes a passcode");
+            assert!(["agent-pair", "agent-import"].contains(v) || verbs::accepts(v, false).is_some_and(|row| row.contains(&"passcode")), "{v}: withheld off the door because it takes a passcode");
         }
     }
     for (v, _) in verbs::HOME.iter() {
@@ -329,7 +330,7 @@ fn the_write_tools_are_the_rows_the_door_takes_less_the_secret_and_the_key_turni
     assert_eq!(writes, WRITE_TOOLS);
 }
 
-const WRITE_TOOLS: usize = 203;
+const WRITE_TOOLS: usize = 204;
 
 #[test]
 fn the_door_reads_are_the_rows_that_write_send_and_sign_nothing() {

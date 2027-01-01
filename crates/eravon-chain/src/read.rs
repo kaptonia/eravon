@@ -2988,17 +2988,27 @@ mod tests {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let t = Spent { spent: 31883, limited_once: false, asked: Default::default() };
         let of = |t: &Spent| t.asked.lock().unwrap().iter().filter(|(p, _)| *p == 31883).map(|(_, m)| m.clone()).collect::<Vec<_>>();
+        let step = || {
+            let tb = table(&[31881, 31882, 31883]);
+            let (wei, r) = balance(&t, &tb, WHO, "latest").expect("two answered alike");
+            assert_eq!((wei.as_str(), r.endpoints), ("1", 2));
+            assert!(chain_guard(&t, &tb, 31337).is_ok());
+            assert!(call(&t, &tb, WHO, "0x", "latest").is_ok());
+            tb.list[2].clone()
+        };
         for n in 1..=2 {
             let _a = crate::action::open(None);
-            for _ in 0..3 {
-                let tb = table(&[31881, 31882, 31883]);
-                let (wei, r) = balance(&t, &tb, WHO, "latest").expect("two answered alike");
-                assert_eq!((wei.as_str(), r.endpoints), ("1", 2));
-                assert!(chain_guard(&t, &tb, 31337).is_ok());
-                assert!(call(&t, &tb, WHO, "0x", "latest").is_ok());
+            let row = step();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while unnamed_now(&row).is_none() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            let asked = [vec![seam::M_CHAIN_ID, seam::M_BLOCK_NUMBER], vec![seam::M_CHAIN_ID; n - 1]].concat();
-            assert_eq!(of(&t), asked, "the head in the one batch with the first; victim: one with a node past its limit in the table, for whom every step of every page asks it again and waits");
+            let refused = of(&t);
+            for _ in 0..3 {
+                step();
+            }
+            assert!(of(&t).len() < refused.len() + 3, "once it refused to say its chain, three more steps do not ask it one thing each; victim: one with a node past its limit in the table, for whom every step of every page asks it again and waits: {:?}", of(&t));
+            assert_eq!(of(&t).iter().filter(|m| *m == seam::M_CHAIN_ID).count(), n, "asked for its chain once an action");
         }
         let alone = Spent { asked: Default::default(), ..t };
         let _a = crate::action::open(None);

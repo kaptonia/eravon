@@ -1,0 +1,135 @@
+:root {
+  --ev-light-bg: #f3f3f0; --ev-dark-bg: #0c0d0f;
+  --ev-light-surface: #ffffff; --ev-dark-surface: #17191c;
+  --ev-light-surface-2: #f0f0ec; --ev-dark-surface-2: #22252a;
+  --ev-light-ink: #17181a; --ev-dark-ink: #ececea;
+  --ev-light-ink-2: #5a5d63; --ev-dark-ink-2: #a8acb3;
+  --ev-light-ink-3: #696c72; --ev-dark-ink-3: #8d9199;
+  --ev-light-line: #ecece8; --ev-dark-line: #24272b;
+  --ev-light-line-strong: #cfd0cb; --ev-dark-line-strong: #3a3e44;
+  --ev-light-key: #17181a; --ev-dark-key: #f1f1ef;
+  --ev-light-on-key: #ffffff; --ev-dark-on-key: #121315;
+  --ev-light-accent: #2b5388; --ev-dark-accent: #9fbdea;
+  --ev-light-on-accent: #ffffff; --ev-dark-on-accent: #0e1b2e;
+  --ev-light-accent-soft: #e9eff7; --ev-dark-accent-soft: #1a293e;
+  --ev-light-accent-ink: #244a7a; --ev-dark-accent-ink: #bcd1f1;
+  --ev-light-ok-ink: #1a6a40; --ev-dark-ok-ink: #8bdaa6;
+  --ev-light-ok-soft: #e5f3ea; --ev-dark-ok-soft: #14301f;
+  --ev-light-warn-ink: #7a5200; --ev-dark-warn-ink: #eecb7a;
+  --ev-light-warn-soft: #fbf1da; --ev-dark-warn-soft: #332a12;
+  --ev-light-bad-ink: #a62b22; --ev-dark-bad-ink: #ffb6ad;
+  --ev-light-bad-soft: #fbecea; --ev-dark-bad-soft: #3b1714;
+  --ev-light-ok-dot: #2f9e63; --ev-dark-ok-dot: #4cc083;
+  --ev-light-warn-dot: #e0902a; --ev-dark-warn-dot: #f0a848;
+  --ev-light-scrim: rgba(18, 20, 24, .32); --ev-dark-scrim: rgba(0, 0, 0, .6);
+  --ev-light-shadow-1: 0 1px 1px rgba(20, 22, 26, .03), 0 2px 6px rgba(20, 22, 26, .04); --ev-dark-shadow-1: inset 0 1px 0 rgba(255, 255, 255, .04);
+  --ev-light-shadow-2: 0 1px 2px rgba(20, 22, 26, .05), 0 10px 30px rgba(20, 22, 26, .10); --ev-dark-shadow-2: inset 0 1px 0 rgba(255, 255, 255, .06), 0 12px 32px rgba(0, 0, 0, .5);
+  --ev-light-shadow-3: 0 -2px 12px rgba(20, 22, 26, .04), 0 24px 64px rgba(20, 22, 26, .22); --ev-dark-shadow-3: inset 0 1px 0 rgba(255, 255, 255, .06), 0 24px 64px rgba(0, 0, 0, .7);
+  --ev-light-stage: #f8f8f6; --ev-dark-stage: #111315;
+  --ev-light-lift: #ffffff; --ev-dark-lift: #34383e;
+  --ev-light-mine: var(--ev-light-key); --ev-dark-mine: #2a3a53;
+  --ev-light-on-mine: var(--ev-light-on-key); --ev-dark-on-mine: #edf2fa;
+  --ev-light-glint: rgba(255, 255, 255, .85); --ev-dark-glint: rgba(255, 255, 255, .07);
+  --ev-font: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans Arabic", sans-serif;
+  --ev-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --ev-fs-hero: 44px;
+  --ev-fs-display: 34px;
+  --ev-fs-head: 30px;
+  --ev-fs-title: 24px;
+  --ev-fs-sheet: 20px;
+  --ev-fs-bar: 17px;
+  --ev-fs-body: 16px;
+  --ev-fs-sub: 14px;
+  --ev-fs-cap: 12px;
+  --ev-fs-badge: 11px;
+  --ev-fs-coin: 10px;
+  --ev-fs-mono-big: 16px;
+  --ev-fs-mono: 14.5px;
+  --ev-fs-mono-sm: 13px;
+  --ev-lh: 1.5;
+  --ev-fw-strong: 600;
+  --ev-fw-heavy: 680;
+  --ev-r-s: 10px; --ev-r-m: 14px; --ev-r-l: 20px; --ev-r-xl: 28px; --ev-r-pill: 999px;
+  --ev-s-1: 4px; --ev-s-2: 8px; --ev-s-3: 12px; --ev-s-4: 16px; --ev-s-5: 24px; --ev-s-6: 32px; --ev-s-7: 48px;
+  --ev-tap: 44px;
+  --ev-key-h: 52px;
+  --ev-bar-h: 56px;
+  --ev-tabs-h: 62px;
+  --ev-col: 640px;
+  --ev-col-flow: 480px;
+  --ev-side: 232px;
+  --ev-pane: 372px;
+  --ev-rail: 80px;
+  --ev-sheet-w: 460px;
+  --ev-bw: 1px;
+  --ev-focus: 2px;
+  --ev-sl: 1;
+  --ev-fast: 120ms; --ev-mid: 260ms; --ev-slow: 505ms; --ev-draw: 640ms;
+  --ev-ease: cubic-bezier(.22, 1, .36, 1);
+  --ev-ease-soft: cubic-bezier(.25, 1.12, .4, 1);
+  --ev-spring-big: cubic-bezier(.3, 1.6, .5, 1);
+  --ev-ease-io: cubic-bezier(.62, .04, .3, 1);
+  --ev-ease-out: cubic-bezier(.4, 0, 1, 1);
+  --ev-spring: cubic-bezier(.3, 1.5, .5, 1);
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    --ev-ease: linear(0,.0048 1.1%,.0196 2.3%,.0444 3.6%,.0816 5.1%,.1597 7.7%,.3642 13.8%,.4624 16.9%,.5564 20.2%,.637 23.4%,.7066 26.8%,.7663 30.1%,.8177 33.8%,.8607 37.5%,.8992 42%,.9299 46.9%,.9536 52.3%,.9714 58.6%,.9834 65.5%,.9914 73.8%,1);
+    --ev-ease-soft: linear(0,.0057 1.3%,.023 2.6%,.0518 4%,.0946 5.7%,.1863 8.6%,.4131 15%,.5156 18.1%,.6126 21.3%,.6958 24.4%,.7652 27.5%,.8244 30.7%,.8734 34%,.9132 37.5%,.946 41.3%,.9711 45.6%,.9887 50.2%,.9998 55.6%,1.0063 67.7%,1);
+    --ev-spring: linear(0,.0065 1.5%,.0253 2.9%,.0574 4.6%,.1044 6.5%,.2072 9.8%,.4466 16.6%,.5513 19.8%,.6507 23.1%,.7349 26.3%,.8042 29.3%,.8618 32.5%,.9096 35.6%,.9484 39%,.9789 42.6%,1.0014 46.5%,1.0161 50.8%,1.0238 55.6%,1.0241 63.8%,1.0077 84.3%,1);
+    --ev-spring-big: linear(0,.0073 1.2%,.0297 2.5%,.0679 3.9%,.1214 5.4%,.1734 6.7%,.2399 8.1%,.515 13.7%,.6326 16.2%,.7424 18.8%,.8333 21.3%,.9073 23.7%,.9673 26.2%,1.0134 28.7%,1.0473 31.4%,1.0633 33.4%,1.0742 35.4%,1.0798 37.5%,1.0805 39.9%,1.0696 44.9%,1.0173 59%,.9997 67.2%,.9935 78.3%,1);
+  }
+}
+:root {
+  --ev-bg: var(--ev-light-bg); --ev-surface: var(--ev-light-surface);
+  --ev-surface-2: var(--ev-light-surface-2); --ev-ink: var(--ev-light-ink);
+  --ev-ink-2: var(--ev-light-ink-2); --ev-ink-3: var(--ev-light-ink-3);
+  --ev-line: var(--ev-light-line); --ev-line-strong: var(--ev-light-line-strong);
+  --ev-key: var(--ev-light-key); --ev-on-key: var(--ev-light-on-key);
+  --ev-accent: var(--ev-light-accent); --ev-on-accent: var(--ev-light-on-accent);
+  --ev-accent-soft: var(--ev-light-accent-soft); --ev-accent-ink: var(--ev-light-accent-ink);
+  --ev-ok-ink: var(--ev-light-ok-ink); --ev-ok-soft: var(--ev-light-ok-soft);
+  --ev-warn-ink: var(--ev-light-warn-ink); --ev-warn-soft: var(--ev-light-warn-soft);
+  --ev-bad-ink: var(--ev-light-bad-ink); --ev-bad-soft: var(--ev-light-bad-soft);
+  --ev-scrim: var(--ev-light-scrim); --ev-shadow-1: var(--ev-light-shadow-1);
+  --ev-shadow-2: var(--ev-light-shadow-2);
+  --ev-shadow-3: var(--ev-light-shadow-3); --ev-glint: var(--ev-light-glint);
+  --ev-lift: var(--ev-light-lift); --ev-stage: var(--ev-light-stage); --ev-ok-dot: var(--ev-light-ok-dot); --ev-warn-dot: var(--ev-light-warn-dot); --ev-mine: var(--ev-light-mine); --ev-on-mine: var(--ev-light-on-mine);
+  color-scheme: light;
+}
+:root[data-mode="dark"] {
+  --ev-bg: var(--ev-dark-bg); --ev-surface: var(--ev-dark-surface);
+  --ev-surface-2: var(--ev-dark-surface-2); --ev-ink: var(--ev-dark-ink);
+  --ev-ink-2: var(--ev-dark-ink-2); --ev-ink-3: var(--ev-dark-ink-3);
+  --ev-line: var(--ev-dark-line); --ev-line-strong: var(--ev-dark-line-strong);
+  --ev-key: var(--ev-dark-key); --ev-on-key: var(--ev-dark-on-key);
+  --ev-accent: var(--ev-dark-accent); --ev-on-accent: var(--ev-dark-on-accent);
+  --ev-accent-soft: var(--ev-dark-accent-soft); --ev-accent-ink: var(--ev-dark-accent-ink);
+  --ev-ok-ink: var(--ev-dark-ok-ink); --ev-ok-soft: var(--ev-dark-ok-soft);
+  --ev-warn-ink: var(--ev-dark-warn-ink); --ev-warn-soft: var(--ev-dark-warn-soft);
+  --ev-bad-ink: var(--ev-dark-bad-ink); --ev-bad-soft: var(--ev-dark-bad-soft);
+  --ev-scrim: var(--ev-dark-scrim); --ev-shadow-1: var(--ev-dark-shadow-1);
+  --ev-shadow-2: var(--ev-dark-shadow-2);
+  --ev-shadow-3: var(--ev-dark-shadow-3); --ev-glint: var(--ev-dark-glint);
+  --ev-lift: var(--ev-dark-lift); --ev-stage: var(--ev-dark-stage); --ev-ok-dot: var(--ev-dark-ok-dot); --ev-warn-dot: var(--ev-dark-warn-dot); --ev-mine: var(--ev-dark-mine); --ev-on-mine: var(--ev-dark-on-mine);
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode="light"]):not([data-mode="dark"]) {
+    --ev-bg: var(--ev-dark-bg); --ev-surface: var(--ev-dark-surface);
+    --ev-surface-2: var(--ev-dark-surface-2); --ev-ink: var(--ev-dark-ink);
+    --ev-ink-2: var(--ev-dark-ink-2); --ev-ink-3: var(--ev-dark-ink-3);
+    --ev-line: var(--ev-dark-line); --ev-line-strong: var(--ev-dark-line-strong);
+    --ev-key: var(--ev-dark-key); --ev-on-key: var(--ev-dark-on-key);
+    --ev-accent: var(--ev-dark-accent); --ev-on-accent: var(--ev-dark-on-accent);
+    --ev-accent-soft: var(--ev-dark-accent-soft); --ev-accent-ink: var(--ev-dark-accent-ink);
+    --ev-ok-ink: var(--ev-dark-ok-ink); --ev-ok-soft: var(--ev-dark-ok-soft);
+    --ev-warn-ink: var(--ev-dark-warn-ink); --ev-warn-soft: var(--ev-dark-warn-soft);
+    --ev-bad-ink: var(--ev-dark-bad-ink); --ev-bad-soft: var(--ev-dark-bad-soft);
+    --ev-scrim: var(--ev-dark-scrim); --ev-shadow-1: var(--ev-dark-shadow-1);
+    --ev-shadow-2: var(--ev-dark-shadow-2);
+  --ev-shadow-3: var(--ev-dark-shadow-3); --ev-glint: var(--ev-dark-glint);
+  --ev-lift: var(--ev-dark-lift); --ev-stage: var(--ev-dark-stage); --ev-ok-dot: var(--ev-dark-ok-dot); --ev-warn-dot: var(--ev-dark-warn-dot); --ev-mine: var(--ev-dark-mine); --ev-on-mine: var(--ev-dark-on-mine);
+    color-scheme: dark;
+  }
+}

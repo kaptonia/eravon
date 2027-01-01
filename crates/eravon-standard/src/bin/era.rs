@@ -8,6 +8,7 @@ use eravon_chain::endpoints::Table;
 use eravon_chain::transport::Auto;
 use eravon_literals::constants as k7;
 use eravon_literals::json::{Out, write};
+use eravon_standard::chained::Chained;
 use eravon_standard as a1;
 use a1::call::{Action, BySig};
 use a1::fault::Fault;

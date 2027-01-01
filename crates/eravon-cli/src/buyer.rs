@@ -21,7 +21,7 @@ use crate::write;
 mod vault;
 use vault::*;
 mod order;
-pub use order::{Live, Pick, SignIn, Signed, deposit_short_gate, deposit_short_of, keep_order, key_pick, live_on, new_order_held, new_order_under, occupied, order_payable, signing, pool_seq_on, posted, posted_at, series_held, series_held_order, series_prev, sign_order, signing_key, stage_gate, PAY_KIND, E_SERIES_PREV, E_SERIES_SAME};
+pub use order::{Live, Pick, SignIn, Signed, deposit_short_gate, deposit_short_of, keep_order, keep_pack, key_pick, live_on, new_order_held, new_order_under, occupied, order_payable, signing, pool_seq_on, posted, posted_at, series_held, series_held_order, series_prev, sign_order, signing_key, stage_gate, PAY_KIND, E_RECEIPT_NO_TERMS, E_SERIES_PREV, E_SERIES_SAME};
 use order::*;
 mod orders;
 pub use orders::{status_row};
@@ -65,7 +65,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "open" => Ok(one(f, open)?),
         "choose" => Ok(one(f, choose)?),
         "history" => Ok(one(f, crate::history::history)?),
-        "order-sign" => Ok(one(f, order_sign)?),
+        "order-sign" => order_signs(f),
         "pay" => Ok(one(f, pay)?),
         "deploy" => Ok(one(f, deploy)?),
         "import" => Ok(one(f, import)?),

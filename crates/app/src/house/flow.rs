@@ -1098,20 +1098,19 @@ impl Shell {
                 self.desk.tr.push(Step::Page, eravon_literals::trace::Feature::S9, crate::house::seam::PAGE_SETTINGS.into());
             }
             Some(Page::Goods) => {
-                let (data, addr, field) = (self.desk.data.clone(), self.desk.addr.clone(), self.desk.sh.seller.field.clone());
+                let (data, addr, field, now) = (self.desk.data.clone(), self.desk.addr.clone(), self.desk.sh.seller.field.clone(), self.desk.now());
                 crate::house::seller::Goods::entered(&mut self.desk.sh.seller.goods, &addr);
                 if self.desk.sh.seller.goods.is_none() {
                     let (d, a) = (data.clone(), addr.clone());
-                    self.house_spawn(Kind::Goods, Site::Page, Ask::Read, move |_| Landed::Goods(Box::new(crate::house::merge::Pass::new(None, crate::house::seller::Goods::local(&d, &a), true))));
+                    self.house_spawn(Kind::Goods, Site::Page, Ask::Read, move |_| Landed::Goods(Box::new(crate::house::merge::Pass::new(None, crate::house::seller::Goods::local(&d, &a, now), true))));
                 }
                 if !self.house_in_flight(Kind::Goods) {
                     let from = self.desk.sh.seller.goods.clone();
                     let signer = eravon_goods::sign::Signer::of(Some(&self.desk.session), &self.desk.addr);
-                    let now = self.desk.now();
                     let views = self.chain_views().into_iter().filter_map(|(c, _, v)| v.map(|v| (c, v))).collect::<Vec<_>>();
                     self.house_spawn(Kind::Goods, Site::Page, Ask::Asked, move |t| {
                         let t = *t;
-                        let mut g = from.clone().unwrap_or_else(|| crate::house::seller::Goods::local(&data, &addr));
+                        let mut g = from.clone().unwrap_or_else(|| crate::house::seller::Goods::local(&data, &addr, now));
                         g.said = None;
                         let bound = signer.bound(std::sync::Arc::new(move || t.live()));
                         g.sweep(&data, &addr, &field, now, &bound, &views);
@@ -1627,6 +1626,7 @@ impl Shell {
             self.loading_turn();
             crate::house::consent::turn(self);
             crate::house::topup::turn(self);
+            crate::agent_found::turn(self);
             crate::house::receipt_link::turn(self);
         }
         self.rotate_list_due();
@@ -2249,7 +2249,7 @@ mod relist_after_sweep_tests {
         assert_eq!(relist_turn_of(false, true, true, true, true, true), RelistTurn::Idle);
 
         let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
-        let mut gd = crate::house::seller::Goods::local("", "0xa");
+        let mut gd = crate::house::seller::Goods::local("", "0xa", 0);
         gd.updates_open("", "0xa", crate::house::seller::relist::filter_of(Some("payout"), None));
         if let Some(u) = gd.updates.as_mut() {
             u.waiting = true;

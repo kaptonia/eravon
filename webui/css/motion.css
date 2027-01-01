@@ -1,0 +1,186 @@
+html[data-vt] .ev-top { view-transition-name: ev-top; background: var(--ev-bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-vt] .ev-tabs { view-transition-name: ev-tabs; background: var(--ev-surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-vt] .ev-side { view-transition-name: ev-side; }
+html[data-vt] .ev-fly { view-transition-name: ev-hero; }
+::view-transition { background: var(--ev-bg); }
+::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: calc(var(--ev-slow) * var(--ev-sl)); animation-timing-function: var(--ev-ease); }
+::view-transition-group(ev-hero) { animation-duration: calc(var(--ev-slow) * var(--ev-sl)); animation-timing-function: var(--ev-ease); }
+::view-transition-group(ev-tabs), ::view-transition-group(ev-side) { z-index: 5; }
+::view-transition-group(ev-top) { z-index: 4; }
+::view-transition-group(ev-hero) { z-index: 7; }
+::view-transition-old(ev-top), ::view-transition-new(ev-top), ::view-transition-old(ev-side), ::view-transition-new(ev-side) { animation-duration: calc(var(--ev-mid) * var(--ev-sl)); }
+html[data-vt="fade"]::view-transition-old(ev-tabs), html[data-vt="fade"]::view-transition-old(ev-side) { display: none; }
+html[data-vt="fade"]::view-transition-new(ev-tabs), html[data-vt="fade"]::view-transition-new(ev-side) { animation: none; }
+html[data-vt="push"]::view-transition-old(root) { animation-name: ev-vt-out-back; }
+html[data-vt="push"]::view-transition-new(root) { animation-name: ev-vt-in-fore; }
+html[data-vt="pop"]::view-transition-old(root) { animation-name: ev-vt-out-fore; z-index: 1; }
+html[data-vt="pop"]::view-transition-new(root) { animation-name: ev-vt-in-back; }
+html[data-vt="fade"]::view-transition-old(root) { animation: none; }
+html[data-vt="fade"]::view-transition-new(root) { animation: ev-fade calc(var(--ev-mid) * var(--ev-sl)) linear both; }
+html[data-vt="push"]::view-transition-old(root), html[data-vt="push"]::view-transition-new(root),
+html[data-vt="pop"]::view-transition-old(root), html[data-vt="pop"]::view-transition-new(root) { mix-blend-mode: normal; }
+html[data-vt="push"]::view-transition-old(ev-tabs) { animation-name: ev-vt-sink; }
+html[data-vt="pop"]::view-transition-new(ev-tabs) { animation-name: ev-vt-float; }
+@keyframes ev-vt-in-fore { from { transform: translateX(calc(var(--ev-way, 1) * 100%)); } }
+@keyframes ev-vt-out-back { to { transform: translateX(calc(var(--ev-way, 1) * -26%)); opacity: .35; } }
+@keyframes ev-vt-in-back { from { transform: translateX(calc(var(--ev-way, 1) * -26%)); opacity: .35; } }
+@keyframes ev-vt-out-fore { to { transform: translateX(calc(var(--ev-way, 1) * 100%)); } }
+@keyframes ev-vt-sink { to { transform: translateY(120%); opacity: 0; } }
+@keyframes ev-vt-float { from { transform: translateY(120%); opacity: 0; } }
+html[dir="rtl"] { --ev-way: -1; }
+@media (min-width: 720px) {
+  @keyframes ev-vt-in-fore { from { transform: translateX(calc(var(--ev-way, 1) * 32px)); opacity: 0; } }
+  @keyframes ev-vt-out-back { to { transform: translateX(calc(var(--ev-way, 1) * -20px)); opacity: 0; } }
+  @keyframes ev-vt-in-back { from { transform: translateX(calc(var(--ev-way, 1) * -32px)); opacity: 0; } }
+  @keyframes ev-vt-out-fore { to { transform: translateX(calc(var(--ev-way, 1) * 20px)); opacity: 0; } }
+}
+.ev-app[data-enter] .ev-col > *, .ev-app[data-enter] .ev-col > .ev-box:only-child > * { animation: ev-in calc(var(--ev-slow) * 1.2 * var(--ev-sl)) var(--ev-ease) both; animation-delay: calc(var(--ev-i, 0) * 38ms * var(--ev-sl)); }
+.ev-app[data-enter] .ev-col > .ev-box:only-child { animation: none; }
+.ev-app[data-enter] .ev-col > .ev-dock, .ev-app[data-enter] .ev-col > .ev-foot:last-child { animation-name: ev-dock-in; animation-delay: calc(120ms * var(--ev-sl)); }
+.ev-app[data-enter] .ev-col > :nth-child(2), .ev-app[data-enter] .ev-col > .ev-box:only-child > :nth-child(2) { --ev-i: 1; }
+.ev-app[data-enter] .ev-col > :nth-child(3), .ev-app[data-enter] .ev-col > .ev-box:only-child > :nth-child(3) { --ev-i: 2; }
+.ev-app[data-enter] .ev-col > :nth-child(4), .ev-app[data-enter] .ev-col > .ev-box:only-child > :nth-child(4) { --ev-i: 3; }
+.ev-app[data-enter] .ev-col > :nth-child(5), .ev-app[data-enter] .ev-col > .ev-box:only-child > :nth-child(5) { --ev-i: 4; }
+.ev-app[data-enter] .ev-col > :nth-child(n+6), .ev-app[data-enter] .ev-col > .ev-box:only-child > :nth-child(n+6) { --ev-i: 5; }
+.ev-app[data-enter] .ev-art { animation: ev-pop calc(var(--ev-slow) * 1.6 * var(--ev-sl)) var(--ev-spring) both; }
+.ev-app[data-enter] .ev-art::before { animation: ev-ring calc(900ms * var(--ev-sl)) calc(120ms * var(--ev-sl)) var(--ev-ease) both; }
+.ev-app[data-enter] .ev-art::after { animation: ev-ring calc(1100ms * var(--ev-sl)) calc(220ms * var(--ev-sl)) var(--ev-ease) both; }
+.ev-app[data-enter] .ev-art .ev-ic > * { stroke-dasharray: 1; animation: ev-draw calc(var(--ev-draw) * 1.4 * var(--ev-sl)) calc(180ms * var(--ev-sl)) var(--ev-ease-io) both; }
+@keyframes ev-in { from { opacity: 0; transform: translateY(14px); } }
+@keyframes ev-dock-in { from { opacity: 0; transform: translateY(28px); } }
+@keyframes ev-fade { from { opacity: 0; } }
+@keyframes ev-fade-out { to { opacity: 0; } }
+@keyframes ev-pop { from { opacity: 0; transform: scale(.72); } }
+@keyframes ev-ring { from { opacity: 0; transform: scale(.7); } }
+@keyframes ev-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.ev-key, .ev-link, .ev-nav, .ev-seg-opt, .ev-pagetab, .ev-lang, .ev-file { transition: background-color calc(var(--ev-fast) * var(--ev-sl)) linear, color calc(var(--ev-fast) * var(--ev-sl)) linear, box-shadow calc(var(--ev-fast) * var(--ev-sl)) linear, border-color calc(var(--ev-fast) * var(--ev-sl)) linear, transform calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring); }
+.ev-key:active:not(:disabled), .ev-ik:active:not(:disabled) { transform: scale(.965); transition-duration: calc(80ms * var(--ev-sl)); transition-timing-function: var(--ev-ease); }
+.ev-ik { transition: transform calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring), opacity calc(var(--ev-fast) * var(--ev-sl)) linear; }
+.ev-ik:active:not(:disabled) { transform: scale(.88); }
+.ev-ik::before { transition: opacity calc(var(--ev-fast) * var(--ev-sl)) linear, transform calc(var(--ev-mid) * var(--ev-sl)) var(--ev-ease); }
+.ev-key > span, .ev-key > .ev-ic { transition: opacity calc(var(--ev-fast) * var(--ev-sl)) linear; }
+.ev-key[aria-busy="true"]::after { animation: ev-turn calc(720ms * var(--ev-sl)) linear infinite, ev-pop calc(var(--ev-mid) * var(--ev-sl)) var(--ev-ease); }
+.ev-ik[aria-busy="true"] .ev-ic { animation: ev-turn calc(900ms * var(--ev-sl)) linear infinite; }
+.ev-row::before { transition: opacity calc(var(--ev-fast) * var(--ev-sl)) linear; }
+button.ev-row > * , a.ev-row > * { transition: transform calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring); }
+button.ev-row:active:not(:disabled) > .ev-row-lead { transform: scale(.92); transition-duration: calc(80ms * var(--ev-sl)); }
+button.ev-row:hover:not(:disabled) > .ev-row-chev { transform: translateX(calc(var(--ev-way, 1) * 3px)); }
+.ev-tabs .ev-nav:active > .ev-ic { transform: scale(.84); transition-duration: calc(80ms * var(--ev-sl)); }
+.ev-nav > .ev-ic { transition: transform calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring), fill calc(var(--ev-mid) * var(--ev-sl)) linear; }
+.ev-ic--swap { animation: ev-pop calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring); }
+.ev-ic--swap > * { stroke-dasharray: 1; animation: ev-draw calc(var(--ev-mid) * 1.3 * var(--ev-sl)) var(--ev-ease-io) both; }
+.ev-seg-thumb, .ev-pagetabs-line, .ev-nav-pill { transition: transform calc(var(--ev-slow) * .9 * var(--ev-sl)) var(--ev-ease), inline-size calc(var(--ev-slow) * .9 * var(--ev-sl)) var(--ev-ease); }
+[data-still] > .ev-seg-thumb, [data-still] > .ev-pagetabs-line, [data-still] > .ev-nav-pill { transition: none; }
+.ev-switch { transition: background-color calc(var(--ev-mid) * var(--ev-sl)) var(--ev-ease); }
+.ev-switch::after { transition: inset-inline-start calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring), inline-size calc(var(--ev-mid) * var(--ev-sl)) var(--ev-ease), background-color calc(var(--ev-mid) * var(--ev-sl)) linear; }
+.ev-switch:active:not(:disabled)::after { inline-size: 28px; }
+.ev-switch[aria-checked="true"]:active:not(:disabled)::after { inset-inline-start: 19px; }
+.ev-check input { transition: background-color calc(var(--ev-fast) * var(--ev-sl)) linear, box-shadow calc(var(--ev-fast) * var(--ev-sl)) linear, transform calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring); }
+.ev-check input::after { transition: clip-path calc(var(--ev-mid) * 1.2 * var(--ev-sl)) var(--ev-ease-io); }
+.ev-check:active input:not(:disabled) { transform: scale(.86); }
+.ev-input, .ev-composer { transition: box-shadow calc(var(--ev-fast) * 1.4 * var(--ev-sl)) linear, background-color calc(var(--ev-fast) * var(--ev-sl)) linear; }
+.ev-field--bad .ev-field-box, .ev-word--bad { animation: ev-shake calc(380ms * var(--ev-sl)) linear; }
+.ev-field-err { animation: ev-drop calc(var(--ev-mid) * var(--ev-sl)) var(--ev-ease); }
+@keyframes ev-shake { 0%, 100% { transform: none; } 18% { transform: translateX(-6px); } 38% { transform: translateX(5px); } 58% { transform: translateX(-3px); } 78% { transform: translateX(2px); } }
+@keyframes ev-drop { from { opacity: 0; transform: translateY(-5px); } }
+.ev-top::after { transition: opacity calc(var(--ev-mid) * var(--ev-sl)) linear; }
+.ev-app[data-layout="tab"] .ev-bar-site, .ev-app[data-layout="tab"] .ev-bar-title { transition: transform calc(var(--ev-mid) * 1.2 * var(--ev-sl)) var(--ev-ease), opacity calc(var(--ev-mid) * var(--ev-sl)) linear, color calc(var(--ev-mid) * var(--ev-sl)) linear; }
+.ev-fold { interpolate-size: allow-keywords; }
+.ev-fold > summary::after { transition: transform calc(var(--ev-mid) * var(--ev-sl)) var(--ev-ease); }
+.ev-fold::details-content { block-size: 0; overflow: clip; opacity: 0; transition: block-size calc(var(--ev-mid) * 1.3 * var(--ev-sl)) var(--ev-ease), opacity calc(var(--ev-mid) * var(--ev-sl)) linear, content-visibility calc(var(--ev-mid) * 1.3 * var(--ev-sl)) allow-discrete; }
+.ev-fold[open]::details-content { block-size: auto; opacity: 1; }
+.ev-unfold { transition: grid-template-rows calc(var(--ev-slow) * .85 * var(--ev-sl)) var(--ev-ease); }
+.ev-unfold-in { opacity: 0; transition: opacity calc(var(--ev-mid) * var(--ev-sl)) linear; }
+.ev-unfold[data-open] > .ev-unfold-in { opacity: 1; }
+.ev-caret { transition: transform calc(var(--ev-slow) * .85 * var(--ev-sl)) var(--ev-ease); }
+.ev-stepper-n[data-way] { animation: ev-roll calc(var(--ev-mid) * 1.2 * var(--ev-sl)) var(--ev-ease); }
+.ev-stepper-n[data-way="up"] { --ev-roll: 12px; } .ev-stepper-n[data-way="down"] { --ev-roll: -12px; }
+@keyframes ev-roll { from { opacity: 0; transform: translateY(var(--ev-roll)); } }
+.ev-rail::after { transition: inline-size calc(var(--ev-slow) * 1.3 * var(--ev-sl)) var(--ev-ease); }
+.ev-app[data-enter] .ev-rail::after, .ev-app[data-arrive] .ev-rail:not([data-old])::after { animation: ev-rail calc(var(--ev-slow) * 1.6 * var(--ev-sl)) calc(160ms * var(--ev-sl)) var(--ev-ease) backwards; }
+@keyframes ev-rail { from { inline-size: 0; } }
+.ev-rail li[data-state="now"] i { animation: ev-station calc(var(--ev-slow) * 1.2 * var(--ev-sl)) calc(420ms * var(--ev-sl)) var(--ev-spring-big) backwards; }
+@keyframes ev-station { from { transform: scale(.5); box-shadow: 0 0 0 0 transparent; } }
+.ev-checks[data-fresh] li .ev-ic { animation: ev-pop calc(var(--ev-mid) * 1.4 * var(--ev-sl)) calc(var(--ev-n) * 45ms * var(--ev-sl)) var(--ev-spring) backwards; }
+.ev-checks[data-fresh] li .ev-ic > * { stroke-dasharray: 1; animation: ev-draw calc(var(--ev-mid) * var(--ev-sl)) calc(var(--ev-n) * 45ms * var(--ev-sl)) var(--ev-ease-io) backwards; }
+.ev-radio { transition: background-color calc(var(--ev-fast) * var(--ev-sl)) linear; }
+.ev-opt--on .ev-radio .ev-ic { animation: ev-pop calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring-big); }
+[data-old].ev-opt--on:not([data-turned]) .ev-radio .ev-ic { animation: none; }
+.ev-app[data-enter] .ev-split:not([data-old]) .ev-split-bar i:first-child, .ev-app[data-arrive] .ev-split:not([data-old]) .ev-split-bar i:first-child, .ev-sheet[open]:not([data-inplace]) .ev-split:not([data-old]) .ev-split-bar i:first-child { animation: ev-share calc(var(--ev-slow) * 1.5 * var(--ev-sl)) calc(140ms * var(--ev-sl)) var(--ev-ease) backwards; }
+@keyframes ev-share { from { flex-basis: 0; } }
+.ev-digit[data-way] { animation: ev-num-in calc(380ms * var(--ev-sl)) calc(var(--ev-k) * 24ms * var(--ev-sl)) var(--ev-ease-soft) backwards; }
+.ev-digit[data-way] > i { animation: ev-num-out calc(300ms * var(--ev-sl)) calc(var(--ev-k) * 24ms * var(--ev-sl)) var(--ev-ease) both; }
+.ev-digit[data-way="up"] { --ev-d: 60%; } .ev-digit[data-way="down"] { --ev-d: -60%; }
+@keyframes ev-num-in { from { transform: translateY(var(--ev-d)); filter: blur(3px); } }
+@keyframes ev-num-out { to { transform: translateY(calc(var(--ev-d) * -2)); opacity: 0; filter: blur(3px); } }
+.ev-cal-grid button > span { transition: background-color calc(var(--ev-fast) * var(--ev-sl)) linear; }
+.ev-chip { animation: ev-toast-in calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring) both; }
+.ev-dock[data-old] .ev-chip { animation: none; }
+[data-old].ev-banner, [data-old].ev-mark, [data-old].ev-mark *, [data-old].ev-mark::after, [data-old].ev-step .ev-step-mark, [data-old].ev-step .ev-ic > *, [data-old].ev-hero .ev-rail li i, [data-old] .ev-tag .ev-ic, .ev-result-head[data-old] { animation: none !important; }
+.ev-banner[data-new] { animation: ev-banner calc(var(--ev-slow) * var(--ev-sl)) var(--ev-ease); }
+@keyframes ev-banner { from { opacity: 0; transform: translateY(-8px) scale(.985); } }
+.ev-strip .ev-step[data-state="now"]::after { animation: ev-fill calc(var(--ev-slow) * 1.4 * var(--ev-sl)) calc(100ms * var(--ev-sl)) var(--ev-ease-io) both; }
+.ev-app:not([data-step-moved]) .ev-strip .ev-step::after { animation: none; }
+@keyframes ev-fill { from { transform: scaleX(0); } }
+.ev-progress > i { transition: inline-size calc(var(--ev-slow) * 1.5 * var(--ev-sl)) var(--ev-ease); }
+.ev-app[data-enter] .ev-progress > i, .ev-app[data-arrive] .ev-progress > i { transform-origin: 0 50%; animation: ev-fill calc(var(--ev-slow) * 2 * var(--ev-sl)) calc(140ms * var(--ev-sl)) var(--ev-ease) both; }
+.ev-sheet[open] { animation: ev-sheet-in calc(var(--ev-slow) * 1.1 * var(--ev-sl)) var(--ev-ease) both; }
+.ev-sheet[open]::backdrop { animation: ev-fade calc(var(--ev-mid) * var(--ev-sl)) linear both; }
+.ev-sheet[data-closing] { pointer-events: none; animation: ev-sheet-out calc(var(--ev-mid) * var(--ev-sl)) var(--ev-ease-out) both; }
+.ev-sheet[data-closing]::backdrop { animation: ev-fade-out calc(var(--ev-mid) * var(--ev-sl)) linear both; }
+.ev-sheet[data-swap] { animation: none; }
+.ev-sheet[data-swap]::backdrop { animation: none; }
+.ev-sheet[data-drag] { animation: none; transition: none; }
+.ev-sheet-inline, .ev-sheet-inline[open] { animation: none; }
+@keyframes ev-sheet-in { from { transform: translateY(calc(100% + 16px)); } }
+@keyframes ev-sheet-out { from { transform: translateY(var(--ev-drag, 0px)); } to { transform: translateY(calc(100% + 16px)); } }
+@media (min-width: 720px) {
+  @keyframes ev-sheet-in { from { opacity: 0; transform: translateY(18px) scale(.96); } }
+  @keyframes ev-sheet-out { to { opacity: 0; transform: translateY(8px) scale(.975); } }
+}
+.ev-toast { animation: ev-toast-in calc(var(--ev-slow) * 1.15 * var(--ev-sl)) var(--ev-spring) both; }
+.ev-toast[data-closing] { animation: ev-toast-out calc(var(--ev-mid) * .8 * var(--ev-sl)) var(--ev-ease-out) both; }
+.ev-toast > .ev-ic > * { stroke-dasharray: 1; animation: ev-draw calc(var(--ev-draw) * .8 * var(--ev-sl)) calc(120ms * var(--ev-sl)) var(--ev-ease-io) both; }
+@keyframes ev-toast-in { from { opacity: 0; transform: translateY(26px) scale(.92); } }
+@keyframes ev-toast-out { to { opacity: 0; transform: translateY(12px) scale(.96); } }
+.ev-spin { animation: ev-turn calc(760ms * var(--ev-sl)) linear infinite; }
+.ev-step[data-state="run"] .ev-step-mark::after { animation: ev-turn calc(800ms * var(--ev-sl)) linear infinite; }
+.ev-skel-bar, .ev-skel-dot { animation: ev-glint calc(1500ms * var(--ev-sl)) linear infinite; }
+.ev-dot[data-live]::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: inherit; animation: ev-ping calc(1700ms * var(--ev-sl)) var(--ev-ease) infinite; }
+.ev-qr-box[data-live]::before, .ev-qr-box[data-live]::after { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; border: 1.5px solid var(--ev-accent); opacity: 0; animation: ev-wave calc(2800ms * var(--ev-sl)) var(--ev-ease) infinite; }
+.ev-qr-box[data-live]::after { animation-delay: calc(1400ms * var(--ev-sl)); }
+.ev-qr { isolation: isolate; }
+@keyframes ev-turn { to { transform: rotate(360deg); } }
+@keyframes ev-glint { from { background-position: 100% 0; } to { background-position: -30% 0; } }
+@keyframes ev-ping { 0% { transform: none; opacity: .55; } 80%, 100% { transform: scale(3.2); opacity: 0; } }
+@keyframes ev-wave { 0% { transform: none; opacity: 0; } 12% { opacity: .5; } 100% { transform: scale(1.13); opacity: 0; } }
+.ev-steps:not(.ev-steps--row) .ev-step[data-state="done"] .ev-step-mark { animation: ev-pop calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring) both; }
+.ev-steps:not(.ev-steps--row) .ev-step[data-state="done"] .ev-ic > * { stroke-dasharray: 1; animation: ev-draw calc(var(--ev-mid) * 1.4 * var(--ev-sl)) calc(120ms * var(--ev-sl)) var(--ev-ease-io) both; }
+.ev-mark { animation: ev-pop calc(var(--ev-slow) * 1.5 * var(--ev-sl)) var(--ev-spring) both; }
+.ev-mark-ring { stroke-dasharray: 1; animation: ev-draw calc(var(--ev-draw) * 1.1 * var(--ev-sl)) calc(80ms * var(--ev-sl)) var(--ev-ease-io) both; }
+.ev-mark-sign { stroke-dasharray: 1; animation: ev-draw calc(var(--ev-mid) * 1.6 * var(--ev-sl)) calc(520ms * var(--ev-sl)) var(--ev-ease) both; }
+.ev-mark[data-tone="ok"]::after { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: 50%; background: var(--ev-ok-soft); animation: ev-burst calc(900ms * var(--ev-sl)) calc(560ms * var(--ev-sl)) var(--ev-ease) both; }
+.ev-mark-hand { transform-box: view-box; transform-origin: 46px 46px; animation: ev-turn calc(9s * var(--ev-sl)) linear infinite; }
+.ev-result > .ev-result-head, .ev-result > .ev-result-sub, .ev-result > .ev-result-extra, .ev-result > .ev-result-keys { animation: ev-in calc(var(--ev-slow) * 1.2 * var(--ev-sl)) calc(260ms * var(--ev-sl)) var(--ev-ease) both; }
+.ev-result > .ev-result-sub { animation-delay: calc(310ms * var(--ev-sl)); }
+.ev-result > .ev-result-extra { animation-delay: calc(360ms * var(--ev-sl)); }
+.ev-result > .ev-result-keys { animation-delay: calc(420ms * var(--ev-sl)); }
+@keyframes ev-burst { 0% { transform: scale(.9); opacity: .9; } 100% { transform: scale(1.7); opacity: 0; } }
+.ev-words[data-reveal] .ev-word-w { animation: ev-unblur calc(var(--ev-slow) * var(--ev-sl)) var(--ev-ease) both; animation-delay: calc(var(--ev-n, 0) * 34ms * var(--ev-sl)); }
+@keyframes ev-unblur { from { opacity: 0; filter: blur(7px); transform: translateY(3px); } }
+.ev-msg[data-new] { transform-origin: 0 100%; animation: ev-say calc(var(--ev-slow) * 1.2 * var(--ev-sl)) var(--ev-spring) both; }
+.ev-msg--me[data-new] { transform-origin: 100% 100%; }
+[dir="rtl"] .ev-msg[data-new] { transform-origin: 100% 100%; }
+[dir="rtl"] .ev-msg--me[data-new] { transform-origin: 0 100%; }
+@keyframes ev-say { from { opacity: 0; transform: translateY(14px) scale(.86); } }
+.ev-composer .ev-ik:last-child:active:not(:disabled) > .ev-ic { transform: translate(calc(var(--ev-way, 1) * 4px), -4px); }
+.ev-composer .ev-ik:last-child > .ev-ic { transition: transform calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring); }
+html[data-calm] *, html[data-calm] *::before, html[data-calm] *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+html[data-calm] .ev-spin, html[data-calm] .ev-key[aria-busy="true"]::after, html[data-calm] .ev-ik[aria-busy="true"] .ev-ic, html[data-calm] .ev-step[data-state="run"] .ev-step-mark::after { animation: ev-turn 1100ms linear infinite !important; }
+html[data-calm] .ev-sheet[open], html[data-calm] .ev-toast, html[data-calm] .ev-app[data-enter] .ev-main { animation: ev-fade 120ms linear both !important; }
+html[data-calm] .ev-sheet[data-closing], html[data-calm] .ev-toast[data-closing] { animation: ev-fade-out 100ms linear both !important; }
+html[data-calm] .ev-key:active, html[data-calm] .ev-ik:active { transform: none !important; }
+html[data-calm]::view-transition-group(*) { animation: none !important; }
+html[data-calm]::view-transition-old(*) { animation: ev-fade-out 100ms linear both !important; }
+html[data-calm]::view-transition-new(*) { animation: ev-fade 120ms linear both !important; }
+.ev-word .ev-t--ok .ev-ic { animation: ev-pop calc(var(--ev-slow) * var(--ev-sl)) var(--ev-spring-big); }

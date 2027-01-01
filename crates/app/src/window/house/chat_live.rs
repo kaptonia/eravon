@@ -528,6 +528,7 @@ mod tests {
         let judge = |d: &mut WinDrive| {
             let _ = d.step(Action::MsgLine, &st(&[("instance", case_at()), ("line", "judge")]));
             let _ = d.step(Action::MsgPick, &st(&[("instance", case_at()), ("on", "true")]));
+            wait(d, |sh| sh.desk.post.queued.is_empty() && sh.desk.post.picked_on(case_at()).is_some());
             d.frames(3);
         };
         judge(&mut d);

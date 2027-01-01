@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_goods_pass_leaves_the_search_typed_meanwhile_and_lands_its_rows() {
-        let goods = crate::house::seller::Goods { rows: Ok(Vec::new()), groups: Vec::new(), unrenewed: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None, fuel: Vec::new() };
+        let goods = crate::house::seller::Goods { rows: Ok(Vec::new()), groups: Vec::new(), hidden: 0, picks: None, took: Vec::new(), unrenewed: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None, fuel: Vec::new() };
         let mut slot = Some(goods);
         let pass = ran(&slot, |g| g.rows = Err(Said::bad("E_X", "unread")), false);
         if let Some(g) = slot.as_mut() {
@@ -451,12 +451,12 @@ mod tests {
     }
 
     fn goods_row(id: &str) -> eravon_goods::goods::Row {
-        eravon_goods::goods::Row { id: id.into(), name: "lamp".into(), description: String::new(), price: "1".into(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 0, listed: true, pending: Vec::new(), series: None, chain: 1, group: id.into(), every: false, created: 0, revoked: false, posted_before: false, revoking: false, editing: false, fees_new: false, company: false, fault: None }
+        eravon_goods::goods::Row { id: id.into(), name: "lamp".into(), description: String::new(), price: "1".into(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 0, listed: true, pending: Vec::new(), series: None, chain: 1, group: id.into(), every: false, created: 0, revoked: false, posted_before: false, past: false, older_until: 0, revoking: false, editing: false, fees_new: false, company: false, fault: None }
     }
 
     #[test]
     fn the_goods_list_in_hand_is_drawn_the_moment_the_page_is_entered() {
-        let goods = crate::house::seller::Goods { rows: Ok(vec![goods_row("p1")]), groups: Vec::new(), unrenewed: Vec::new(), order: Vec::new(), names: Vec::new(), query: "lamp".into(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None, fuel: Vec::new() };
+        let goods = crate::house::seller::Goods { rows: Ok(vec![goods_row("p1")]), groups: Vec::new(), hidden: 0, picks: None, took: Vec::new(), unrenewed: Vec::new(), order: Vec::new(), names: Vec::new(), query: "lamp".into(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None, revoke_gas: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None, fuel: Vec::new() };
         let mut slot = Some(goods);
         crate::house::seller::Goods::entered(&mut slot, "0xA");
         let g = slot.expect("kept on entering");

@@ -1,8 +1,6 @@
 use super::*;
 
-pub(super) fn s4((token, why): eravon_watch::Why) -> Fault {
-    Fault::Down { layer: "S4", token, why }
-}
+pub use eravon_buyer::seller::*;
 
 pub(super) fn s5_down((token, why): eravon_watch::Why) -> Fault {
     Fault::Down { layer: "S5", token, why }
@@ -245,6 +243,10 @@ pub(super) fn watch_order(c: &Ctx, f: &Flags, id: &str) -> R<Out> {
     )
     .map_err(s4)?;
     let mut txs = post.rows;
+    let drew = match &t.sent {
+        Some((what, _)) if *what == eravon_watch::send::SENT_INIT => drawn(c, f, &who, &w, id, &mut txs),
+        _ => Draw::None,
+    };
     let mut rows = order_rows(&t.order);
     let (taken, missed) = taken_down(c, f, &who, &mut txs);
     rows.extend(taken);
@@ -252,6 +254,12 @@ pub(super) fn watch_order(c: &Ctx, f: &Flags, id: &str) -> R<Out> {
     rows.push(("sent", Out::S(t.sent.as_ref().map(|s| s.0.to_string()).unwrap_or_default())));
     rows.push(("txs", Out::A(txs)));
     rows.extend(w.rows());
+    let mut missed = missed;
+    match drew {
+        Draw::None => {}
+        Draw::Sent(tx) => rows.push(("drawn", Out::S(tx))),
+        Draw::Left((n, d)) => missed.push((id.to_string(), n, d)),
+    }
     Ok(tick_answer(id, t.sent.is_some(), t.undone(), missed, crate::send::asked(f), rows))
 }
 
@@ -289,8 +297,126 @@ fn scan_one(c: &Ctx, f: &Flags, who: &str, chain: u64, from: u64, txs: &mut Vec<
         if crate::send::asked(f) { Some(&mut post as &mut dyn eravon_watch::send::Post) } else { None },
     );
     txs.extend(post.rows);
-    Ok((s.map_err(s4)?, w.rows()))
+    let mut s = s.map_err(s4)?;
+    let opened: Vec<String> = s.sent.iter().filter(|(_, what, _)| *what == eravon_watch::send::SENT_INIT).map(|(id, _, _)| id.clone()).collect();
+    for id in opened {
+        match drawn(c, f, who, &w, &id, txs) {
+            Draw::Sent(tx) => s.sent.push((id, REDRAW, tx)),
+            Draw::None => {}
+            Draw::Left(e) => s.unsure.push((id, e)),
+        }
+    }
+    if crate::send::asked(f) && agents(c, f) {
+        let _block = eravon_chain::action::open(eravon_chain::action::keeper());
+        let mut post = CliPost { c, f, w: &w, who, rows: Vec::new(), sent: None };
+        let drew = eravon_watch::send::draw_round(&c.data, &c.writer, c.now, who, &sw, &mut post).map_err(s4)?;
+        txs.extend(post.rows);
+        for (id, got) in drew {
+            match got {
+                Ok(tx) => s.sent.push((id, REDRAW, tx)),
+                Err(e) if !s.unsure.iter().any(|(x, _)| *x == id) => s.unsure.push((id, e)),
+                Err(_) => {}
+            }
+        }
+    }
+    Ok((s, w.rows()))
 }
+
+fn text_of<'a>(rows: &'a [(&'static str, Out)], k: &str) -> Option<&'a str> {
+    rows.iter().find(|(x, _)| *x == k).and_then(|(_, v)| if let Out::S(s) = v { Some(s.as_str()) } else { None })
+}
+
+fn draws_pasted(c: &Ctx, f: &Flags, rows: &mut Vec<(&'static str, Out)>, undone: &mut Undone) {
+    let Some(id) = text_of(rows, "id").filter(|_| text_of(rows, "sentFor") == Some("open")).map(str::to_string) else { return };
+    let mut txs = Vec::new();
+    let drew = (|| -> R<Draw> {
+        let who = c.who(f.one("--address"))?;
+        let o = eravon_watch::order::load(&c.data, &who, &id).map_err(s4)?;
+        let w = shared::wire_on(f, c, Some(&who), eravon_watch::poll::order_chain(&c.data, &who, &o))?;
+        Ok(drawn(c, f, &who, &w, &id, &mut txs))
+    })();
+    match drew {
+        Ok(Draw::None) => {}
+        Ok(Draw::Sent(tx)) => {
+            rows.push(("drawn", Out::S(tx)));
+            rows.sort_by(|a, b| a.0.cmp(b.0));
+        }
+        Ok(Draw::Left((n, d))) => undone.push((id, n, d)),
+        Err(e) => undone.push((id, e.name().to_string(), e.detail())),
+    }
+}
+
+pub(super) fn drawn_after(c: &Ctx, f: &Flags, out: Out) -> Out {
+    let Out::O(mut rows) = out else { return out };
+    let mut undone = Undone::new();
+    match rows.iter_mut().find(|(k, _)| *k == "orders") {
+        Some((_, Out::A(all))) => {
+            for one in all {
+                if let Out::O(o) = one {
+                    draws_pasted(c, f, o, &mut undone);
+                }
+            }
+        }
+        _ => draws_pasted(c, f, &mut rows, &mut undone),
+    }
+    if undone.is_empty() {
+        return Out::O(rows);
+    }
+    rows.retain(|(k, _)| *k != "ok");
+    crate::answer::undone("S4", &undone, rows)
+}
+
+pub(super) fn agents(c: &Ctx, f: &Flags) -> bool {
+    crate::bound::of(c, f).is_ok_and(|b| b.is_some())
+}
+
+const REDRAW: &str = "redraw";
+const DRAW_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+const DRAW_STEP: std::time::Duration = std::time::Duration::from_millis(1_500);
+
+pub(super) enum Draw {
+    None,
+    Sent(String),
+    Left(eravon_watch::Why),
+}
+
+pub(super) fn drawn(c: &Ctx, f: &Flags, who: &str, w: &shared::Wire, id: &str, txs: &mut Vec<Out>) -> Draw {
+    use a1::chain::status_col as col;
+    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    if !agents(c, f) {
+        return Draw::None;
+    }
+    let until = std::time::Instant::now() + DRAW_WAIT;
+    let Ok(o) = eravon_watch::order::load(&c.data, who, id) else { return Draw::None };
+    loop {
+        let _block = eravon_chain::action::open(eravon_chain::action::keeper());
+        let st = a1::chain::status(&w.t, &w.table, &o.instance).ok().map(|st| st.value);
+        let opened = st.as_ref().and_then(|st| st.get(col::PHASE)?.small().ok()).is_some_and(|p| p > 0);
+        let pending = st.as_ref().and_then(|st| st.get(col::PENDING_REDRAW)?.boolean().ok());
+        if opened && pending == Some(false) {
+            return Draw::None;
+        }
+        if opened && pending == Some(true) {
+            let mut post = CliPost { c, f, w, who, rows: Vec::new(), sent: None };
+            let t = eravon_watch::send::tick(&c.data, &c.writer, c.now, who, &sw, id, eravon_watch::send::Opens::Yes, Some(&mut post));
+            txs.extend(post.rows);
+            match t {
+                Ok(t) => match (t.sent, t.refused.or(t.unsure)) {
+                    (Some((_, tx)), _) => return Draw::Sent(tx),
+                    (None, Some(e)) => return Draw::Left(e),
+                    (None, None) => {}
+                },
+                Err(e) => return Draw::Left(e),
+            }
+        }
+        if std::time::Instant::now() >= until {
+            return Draw::Left((E_DRAW_WAITING.to_string(), "the case is open and its judge is not drawn yet: run this again within a few minutes, or the order is void and the buyer is refunded".to_string()));
+        }
+        eravon_chain::action::step_aside(DRAW_STEP);
+    }
+}
+
+pub const E_DRAW_WAITING: &str = "E_DRAW_WAITING";
 
 pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
@@ -527,31 +653,6 @@ pub(crate) fn two_calls(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str, first: 
     Ok(rows)
 }
 
-pub fn expire_calls(w: &shared::Wire, o: &a1::order::Order, logic: &str, now: u64) -> R<(k2::derive::Order, Option<a1::call::Call>, a1::call::Call)> {
-    let d = o.derive(w.chain_id, logic)?;
-    let (code, _) = eravon_chain::read::code(&w.t, &w.table, &d.instance, eravon_chain::seam::TAG_LATEST)?;
-    if !code.is_empty() {
-        never_opened(w, logic, &d.instance, &d.salt, |phase| format!("{} 开过案(阶段 {phase}):过期退回只用在没开过案的单。开过案、期满要收款或推进的,用 seller-advance(买家用 buyer-advance)", d.instance))?;
-    }
-    let until = o.offer.expiry.min(o.open_by);
-    let revoked = a1::chain::revoked(&w.t, &w.table, logic, &o.offer.seller_key, &o.offer.terms_hash)?.value;
-    if !revoked && a1::precheck::in_window(until, now).is_ok() {
-        return Err(Fault::Precheck {
-            gate: a1::precheck::GATE_WINDOW.to_string(),
-            why: format!("这一单到 {until} 前还能开案(min(expiry, openBy)),也没下架;现在是 {now}"),
-        });
-    }
-    let deploy_call = if code.is_empty() { Some(a1::call::deploy_instance(&d.salt, logic)?) } else { None };
-    let init_call = a1::call::expire_init_at(o, &d.instance, logic)?;
-    Ok((d, deploy_call, init_call))
-}
-
-fn never_opened(w: &shared::Wire, logic: &str, instance: &str, salt: &[u8; 32], said: impl FnOnce(u64) -> String) -> R<()> {
-    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic, registries: &w.registries };
-    let (phase, _) = eravon_watch::poll::phase(&sw, instance, a1::chain::CaseOf::Id(salt)).map_err(|(token, why)| Fault::Down { layer: "S4", token, why })?;
-    if phase == 0 { Ok(()) } else { Err(Fault::Down { layer: "S4", token: E_OPEN_OPENED.into(), why: said(phase) }) }
-}
-
 pub fn expire(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
@@ -586,70 +687,6 @@ pub fn kept_end(c: &Ctx, f: &Flags, h: &Held, state: eravon_watch::order::State)
         Err(e) => vec![("notKept", Out::S(format!("{}:{}", e.name(), e.detail())))],
     }
 }
-
-pub struct OpenIn<'a> {
-    pub w: &'a shared::Wire,
-    pub logic: &'a str,
-    pub o: &'a a1::order::Order,
-    pub sig_seller: &'a [u8],
-    pub sig_buyer: &'a [u8],
-    pub from: &'a str,
-    pub guild: Option<(&'a str, u64)>,
-    pub now: u64,
-}
-
-pub struct Opened {
-    pub case_id: [u8; 32],
-    pub instance: String,
-    pub deploy: Option<a1::call::Call>,
-    pub init: a1::call::Call,
-    pub passed: eravon_cands::act::Passed,
-}
-
-pub fn open_calls(i: &OpenIn<'_>) -> R<Opened> {
-    let w = &i.w.listed(i.logic);
-    let d = i.o.derive(w.chain_id, &w.logic)?;
-    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    let (code, _) = eravon_chain::read::code(&w.t, &w.table, &d.instance, eravon_chain::seam::TAG_LATEST)?;
-    if !code.is_empty() {
-        never_opened(w, &w.logic, &d.instance, &d.salt, |phase| format!("{} 的案已开(阶段 {phase}),不必再开", d.instance))?;
-    }
-    let (sig_seller, sig_buyer) = eravon_watch::act::opening_slots(&sw, i.o, i.sig_seller, i.sig_buyer)?;
-    let (sig_seller, sig_buyer) = (sig_seller.as_slice(), sig_buyer.as_slice());
-    gates(w, i.o, &d.instance, sig_seller, sig_buyer, i.now, i.from)?;
-    a1::precheck::verifier_there(&w.t, &w.table)?;
-    let passed = eravon_watch::act::check(&sw, i.o).map_err(act_refused)?;
-    let (members, hashes) = match i.guild {
-        None => (Vec::new(), Vec::new()),
-        Some((g, _)) => {
-            let p = eravon_watch::pool::panel(&sw, g, i.o).map_err(s4)?;
-            (p.members, p.amanah_hashes)
-        }
-    };
-    let init = a1::call::init(i.o, &d.instance, &passed.quote, sig_buyer, sig_seller, &members, &hashes)?;
-    let deploy = if code.is_empty() { Some(a1::call::deploy_instance(&d.salt, &w.logic)?) } else { None };
-    Ok(Opened { case_id: d.salt, instance: d.instance.clone(), deploy, init, passed })
-}
-
-pub fn act_refused(r: eravon_cands::act::Refused) -> Fault {
-    Fault::Down { layer: "S4", token: r.name, why: format!("{}:{}", r.gate, r.why) }
-}
-
-pub fn act_gate_of(f: &Fault) -> Option<&str> {
-    match f {
-        Fault::Down { layer: "S4", why, .. } => why.split_once(':').map(|(g, _)| g),
-        _ => None,
-    }
-}
-
-pub const E_OPEN_OPENED: &str = eravon_watch::poll::E_OPEN_OPENED;
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn gates(w: &shared::Wire, o: &a1::order::Order, instance: &str, sig_seller: &[u8], sig_buyer: &[u8], now: u64, from: &str) -> R<()> {
-    let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    Ok(eravon_watch::act::opening(&sw, o, instance, sig_seller, sig_buyer, now, from)?)
-}
-
 
 #[derive(Clone, Copy)]
 enum At<'b> {

@@ -1,0 +1,40 @@
+[package]
+name = "eravon-web-core"
+version = "0.1.7"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT"
+publish = false
+description = "The web client's core: what each screen shows and what a step does; the identity, the recovery file, signing an order"
+
+[dependencies]
+eravon-galeed = { path = "../../crates/eravon-galeed" }
+eravon-literals = { path = "../../crates/eravon-literals" }
+eravon-terms = { path = "../../crates/eravon-terms" }
+eravon-link = { path = "../../crates/eravon-link" }
+eravon-standard-abi = { path = "../../crates/eravon-standard-abi" }
+eravon-casepost = { path = "../../crates/eravon-casepost", default-features = false }
+eravon-shipto = { path = "../../crates/eravon-shipto" }
+eravon-evidence = { path = "../../crates/eravon-evidence" }
+eravon-dossier = { path = "../../crates/eravon-dossier" }
+eravon-evidence-case = { path = "../../crates/eravon-evidence-case" }
+eravon-web-post = { path = "../eravon-web-post" }
+eravon-order-form = { path = "../../crates/eravon-order-form" }
+eravon-buyer = { path = "../../crates/eravon-buyer", default-features = false }
+eravon-standard = { path = "../../crates/eravon-standard", default-features = false }
+eravon-scan = { path = "../../crates/eravon-scan", default-features = false }
+eravon-cands = { path = "../../crates/eravon-cands", default-features = false }
+eravon-watch = { path = "../../crates/eravon-watch", default-features = false }
+eravon-after = { path = "../../crates/eravon-after", default-features = false }
+eravon-wallet = { path = "../../crates/eravon-wallet", default-features = false }
+eravon-recheck = { path = "../../crates/eravon-recheck", default-features = false }
+eravon-export = { path = "../../crates/eravon-export", default-features = false }
+eravon-statement = { path = "../../crates/eravon-statement", default-features = false }
+eravon-dispute = { path = "../../crates/eravon-dispute", default-features = false }
+eravon-orders = { path = "../../crates/eravon-orders", default-features = false }
+eravon-goods = { path = "../../crates/eravon-goods", default-features = false }
+eravon-qr = { path = "../../crates/eravon-qr" }
+eravon-roster = { path = "../../crates/eravon-roster" }
+zikaron-webread = { path = "../../vendor/zikaron-crates/crates/zikaron-webread" }
+zikaron-webunlock = { path = "../../vendor/zikaron-crates/crates/zikaron-webunlock" }
+eravon-chain-page = { path = "../../crates/eravon-chain-page" }

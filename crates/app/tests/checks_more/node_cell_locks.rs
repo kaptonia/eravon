@@ -21,7 +21,7 @@ fn the_node_cell_reads_an_address_as_the_command_line_does() {
         return;
     }
     vault_open();
-    let base = std::env::temp_dir().join(format!("eravon-nl-cell-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("eravon-node-cell-locks-cell-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let ctx = eravon_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(eravon_ui::skin::dress(&ctx));
@@ -59,7 +59,7 @@ fn a_lock_past_the_process_limit_is_refused_by_name_at_the_app() {
         return;
     }
     vault_open();
-    let dir = std::env::temp_dir().join(format!("eravon-nl-limit-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-node-cell-locks-limit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir.join("home")).expect("a home");
     std::fs::create_dir_all(dir.join("fill")).expect("fill");
@@ -83,7 +83,7 @@ fn a_lock_let_go_while_children_start_is_taken_again_as_a_writer() {
         return;
     }
     vault_open();
-    let dir = std::env::temp_dir().join(format!("zk-nl-lock-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-node-cell-locks-lock-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("a home");
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

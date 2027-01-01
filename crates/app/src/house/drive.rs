@@ -230,7 +230,7 @@ pub(crate) fn settle(sh: &mut Shell, budget_ms: u64) {
         crate::house::notice::log::landed(sh, &landed);
         sh.house_tick();
         sh.goods_taken();
-        let busy = sh.house_busy() || crate::task::Kind::ALL.iter().any(|k| sh.tasks.in_flight(*k)) || crate::house::audits::busy();
+        let busy = sh.house_busy() || crate::task::Kind::ALL.iter().any(|k| sh.tasks.in_flight(*k)) || crate::house::audits::busy() || crate::agent_found::busy(sh);
         if !busy || std::time::Instant::now() >= until {
             return;
         }
@@ -450,6 +450,7 @@ pub fn settings_rows(sh: &Shell) -> Vec<(&'static str, Out)> {
             ]),
         },
     ));
+    m.extend(crate::agent_found::out(sh).map(|x| ("agentKeys", x)));
     let keys = &sh.machine.rest_keys.0;
     let keyed = |b: &str| eravon_chain::rest::service_key(b).is_some_and(|svc| keys.iter().any(|(k, v)| k.eq_ignore_ascii_case(&svc) && !v.is_empty()));
     let lang = crate::lang::lang();
@@ -516,6 +517,9 @@ pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
     ));
     m.push(("receiptLink", crate::house::receipt_link::out(sh)));
     m.push(("shipRow", crate::house::shown::bo::ship_open(sh)));
+    if let Some(sheet) = crate::house::shown::bo::sheet_out(sh, crate::lang::lang()) {
+        m.push(("boSheet", sheet));
+    }
     m.extend(shell_rows(sh).into_iter().filter(|(k, _)| *k != "write"));
     m.push(("write", d.write.clone()));
     m.push(("steps", Out::N(sh.desk.tr.taken)));

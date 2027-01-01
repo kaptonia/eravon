@@ -27,6 +27,7 @@ pub struct Overview {
     pub terms: Terms,
 }
 
+#[cfg(feature = "net")]
 #[derive(Clone, Debug)]
 pub struct Delivery {
     pub done: bool,
@@ -142,6 +143,7 @@ pub fn judge_of(r: &Row) -> Judge {
     }
 }
 
+#[cfg(feature = "net")]
 pub fn overview(data: &str, me: &str, r: &Row, o: Option<&Order>) -> Overview {
     let terms = o
         .and_then(|o| {
@@ -159,6 +161,7 @@ pub fn overview(data: &str, me: &str, r: &Row, o: Option<&Order>) -> Overview {
     Overview { judge: judge_of(r), placed: crate::when::day(r.placed), terms }
 }
 
+#[cfg(feature = "net")]
 pub fn delivery(data: &str, me: &str, w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Delivery {
     let claimed = r.chain.as_ref().and_then(|v| find(v, "DeliveryClaimed")).cloned();
     let rec = o.and_then(|o| eravon_deliver::deliver::delivery(data, me, o));
@@ -195,10 +198,12 @@ pub fn between_keys(w: &Wire<'_>, parties: &[String], current: &[(String, String
     (!named(&now)).then(|| (by.to_ascii_lowercase(), now))
 }
 
+#[cfg(feature = "net")]
 pub fn dispute(data: &str, me: &str, w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Option<Dispute> {
     dispute_keyed(data, me, &[me.to_string()], w, r, o)
 }
 
+#[cfg(feature = "net")]
 pub fn dispute_keyed(data: &str, me: &str, keys: &[String], w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Option<Dispute> {
     let v = r.chain.as_ref()?;
     let d = find(v, "Disputed")?;
@@ -286,6 +291,7 @@ fn first_block(w: &Wire<'_>, signed: u64) -> Result<u64, Why> {
     Ok(now.block.saturating_sub(eravon_literals::constants::blocks_in(w.chain_id, back.saturating_mul(1000))) / FROM_STEP * FROM_STEP)
 }
 
+#[cfg(feature = "net")]
 pub fn signed_since(data: &str, owner: &str, r: &Row, o: Option<&Order>) -> u64 {
     if r.record.is_empty() {
         return 0;
@@ -340,6 +346,7 @@ pub fn fee(r: &Row) -> Fee {
     }
 }
 
+#[cfg(feature = "net")]
 pub fn order_of(data: &str, me: &str, r: &Row) -> Option<Order> {
     (!r.record.is_empty()).then(|| order::load(data, me, &r.record).ok()).flatten()
 }

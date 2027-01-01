@@ -1,0 +1,28 @@
+{
+  "v": "eravon.web.site/1",
+  "name": { "zh": "示例商城", "en": "Sample Shop" },
+  "logo": "img/site-logo.svg",
+  "logoDark": "img/site-logo-dark.svg",
+  "home": "https://shop.example/",
+  "support": "https://shop.example/help",
+  "domain": "",
+  "back": ["https://shop.example/"],
+  "langs": ["zh", "en", "es", "ar", "fr", "id"],
+  "chains": {
+    "8453": { "name": "Base", "rpc": ["https://base-a.rpc.example", "https://base-b.rpc.example", "https://base-c.rpc.example"], "logs": "https://logs.shop.example/base" },
+    "10": { "name": "OP Mainnet", "rpc": ["https://op-a.rpc.example", "https://op-b.rpc.example", "https://op-c.rpc.example"], "logs": "" },
+    "1": { "name": "Ethereum", "rpc": ["https://eth-a.rpc.example", "https://eth-b.rpc.example", "https://eth-c.rpc.example"], "logs": "https://logs.shop.example/ethereum" }
+  },
+  "theme": "default",
+  "eravon": {
+    "trading": true,
+    "market": "",
+    "relays": ["wss://relay-a.example", "wss://relay-b.example", "wss://relay-c.example"],
+    "fileHosts": ["https://files-a.example", "https://files-b.example"],
+    "api": {
+      "receipts": "https://shop.example/api/receipts",
+      "orders": "https://shop.example/api/orders",
+      "notifyBind": "https://shop.example/notify/bind"
+    }
+  }
+}

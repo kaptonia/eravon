@@ -9,3 +9,7 @@ publish.workspace = true
 
 [features]
 ablate-a1-owner-only = []
+ablate-a9-absolute = []
+ablate-h19-provided = []
+ablate-h19-without-path = []
+ablate-h19-refuse = []

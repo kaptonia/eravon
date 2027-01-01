@@ -7,7 +7,7 @@ use eravon::json::Value;
 
 const PIN: &str = "27618394";
 const OTHER_PIN: &str = "81726354";
-const PW: &str = "eravon-vg-backup-probe";
+const PW: &str = "eravon-backup-gates-probe";
 
 fn light_vault() {
     assert!(app::keybox::set_light_kdf(None), "the light level set once, before any derivation");
@@ -15,7 +15,7 @@ fn light_vault() {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("zk-vg-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("eravon-vault-gates-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("a scratch folder");
     d
@@ -138,7 +138,7 @@ fn every() -> Vec<Action> {
         Action::SetEndpoints { specs: "31337=http://127.0.0.1:8545".into() },
         Action::SetLogAsks { n: 7 },
         Action::SetRestMode { on: true },
-        Action::AddRest { chain: "31337".into(), base: "https://api.etherscan.io/v2/api".into(), key: app::secret::Secret::of("vg-key") },
+        Action::AddRest { chain: "31337".into(), base: "https://api.etherscan.io/v2/api".into(), key: app::secret::Secret::of("rest-key") },
         Action::RemoveRest { chain: "31337".into(), base: "https://api.etherscan.io/v2/api".into() },
         Action::AddLogIndex { chain: "31337".into(), url: "https://logs.example.org/x".into() },
         Action::RemoveLogIndex { chain: "31337".into(), url: "https://logs.example.org/x".into() },
@@ -168,7 +168,7 @@ fn every() -> Vec<Action> {
         Action::PhoneUpdate { what: app::update_phone::Do::Cancel },
         Action::SetCliAlone { lasts: app::machine::Lasts::Never, pin: String::new().into() },
         Action::CliAloneOff,
-        Action::CliPassAdd { note: "vg".into(), pin: String::new().into() },
+        Action::CliPassAdd { note: "gates".into(), pin: String::new().into() },
         Action::CliPassDrop { tag: "0000000000000000".into() },
         Action::FaceConsent { identity: format!("0x{}", "13".repeat(20)), seat: app::roles::Role::Author, pin: Secret::default() },
         Action::SetProxy { choice: s() },
@@ -373,7 +373,7 @@ fn each_seal_authenticates_its_parameters_and_salt() {
     }
     light_vault();
     use app::keybox::member as m;
-    let acct = format!("{}-vg-slot", app::places::key_account());
+    let acct = format!("{}-gates-slot", app::places::key_account());
     app::keybox::put(&acct, &[7u8; 32]).expect("a slot");
     let words = [9u8; 16];
     let id = format!("0x{}", "5a".repeat(20));

@@ -86,6 +86,7 @@ desktop = ["dep:eframe", "dep:arboard", "dep:raw-window-handle", "dep:rfd", "dep
 real-notify = []
 
 [dev-dependencies]
+eravon-buyer = { path = "../eravon-buyer" }
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }
 eravon-casepost = { path = "../eravon-casepost", features = ["testing"] }
 eravon-evidence = { path = "../eravon-evidence" }

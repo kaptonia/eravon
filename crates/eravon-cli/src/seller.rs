@@ -37,7 +37,7 @@ mod goods;
 mod autodeliver;
 mod bundle;
 mod relist;
-pub use relist::{done_out as relist_done_out, gas_out as relist_gas_out};
+pub use relist::{done_out as relist_done_out, fault_out as relist_fault_out, gas_out as relist_gas_out};
 pub(crate) use goods::{record_id};
 use goods::*;
 mod cands;
@@ -77,7 +77,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "link-encode" => Ok(one(f, link_encode)?),
         "link-decode" => Ok(one(f, link_decode)?),
         "receipt-paste" => Ok(one(f, |c, f| match c.opened() {
-            crate::home::Opened::Open => crate::deskport::run(verb, c, f),
+            crate::home::Opened::Open => pasted_open(c, f).map(|out| watch::drawn_after(c, f, out)),
             crate::home::Opened::Failed(e) => Err(e),
             crate::home::Opened::Closed => receipt_paste(c, f),
         })?),
@@ -96,6 +96,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "payways-set" => Ok(one(f, payways_set)?),
         "candidate-rename" => Ok(one(f, candidate_rename)?),
         "product-listed" => Ok(one(f, product_listed)?),
+        "settings-unlisted" => Ok(one(f, settings_unlisted)?),
         "product-delete" => Ok(one(f, product_delete)?),
         "product-export-proposal" => Ok(one(f, product_export_proposal)?),
         "pending-bump" => Ok(one(f, pending_bump)?),

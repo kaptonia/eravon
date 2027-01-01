@@ -19,26 +19,15 @@ pub(super) struct CellsOut {
     pub tab: Option<usize>,
 }
 
-pub(super) fn with_unit(amount: &str, unit: Option<&str>) -> String {
-    match unit {
-        Some(unit) => format!("{amount} {unit}"),
-        None => amount.to_string(),
-    }
-}
-
 impl Win {
     pub(super) fn chain_page(&mut self, ui: &mut egui::Ui, now: f64) {
         let shown = cp::order(self.own_chain_ids(), |c| c.2);
         let chains: Vec<u64> = shown.iter().map(|c| c.0).collect();
-        let online = cp::Online::of(&chains, |c| self.own_chain_online(c).map(|o| o.2));
-        let (title, tint) = match (online.chains, online.read, online.all()) {
-            (0, _, _) => (t(Key::SetNetworkNone).to_string(), card::Tint::Warn),
-            (1, 0, _) => (format!("{} \u{b7} {}", t(Key::ChainOne), t(Key::SetNotRead)), card::Tint::Blue),
-            (n, 0, _) => (format!("{} \u{b7} {}", fill1(Key::ChainsCount, &n.to_string()), t(Key::SetNotRead)), card::Tint::Blue),
-            (1, _, true) => (t(Key::ChainOneUp).to_string(), card::Tint::Ok),
-            (1, _, false) => (t(Key::ChainOneDown).to_string(), card::Tint::Warn),
-            (n, _, true) => (fill1(Key::ChainsOnlineAll, &n.to_string()), card::Tint::Ok),
-            (n, _, false) => (fill2(Key::ChainsOnlineSome, &n.to_string(), &online.up.to_string()), card::Tint::Warn),
+        let (title, m) = self.seen().network_head(|c| self.own_chain_online(c).map(|o| o.2), &chains);
+        let tint = match m {
+            Mark::Ok => card::Tint::Ok,
+            Mark::Todo => card::Tint::Blue,
+            _ => card::Tint::Warn,
         };
         let task = self.own_net_task();
         let phase = self.phase_of(task);
@@ -72,17 +61,8 @@ impl Win {
         self.own_net_frame(&ctx, now);
     }
 
-    pub(super) fn gas_words(&self, chain: Option<u64>, amount: &str) -> String {
-        with_unit(amount, self.own_gas_unit(chain))
-    }
-
     fn chain_gas_said(&self, chain: u64, payer: &crate::key::Address) -> (Mark, eravon_ui::layer::Amount) {
-        let held = |w: u128| (if w > 0 { Mark::Ok } else { Mark::Warn }, held_amount(w, |x| self.gas_words(Some(chain), x)));
-        match self.shell.chain_gas.of(chain, payer) {
-            Some(crate::chainpages::Gas::Held(w)) => held(*w),
-            Some(crate::chainpages::Gas::Failed(why)) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, why.spoken()))),
-            None => (Mark::Todo, no_amount(t(Key::SetNotRead))),
-        }
+        self.seen().chain_gas_said(chain, payer)
     }
 
     fn chain_group(&mut self, ui: &mut egui::Ui, chain: u64, name: &str, sub: &str, now: f64) {

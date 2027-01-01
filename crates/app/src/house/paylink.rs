@@ -3,6 +3,7 @@ use eravon_literals::json::Out;
 use eravon_terms as k2;
 
 use crate::house::seller::Said;
+use eravon_cli::deskops::many;
 
 
 pub mod by_link;
@@ -165,6 +166,7 @@ pub struct PayLink {
     pub count_bad: bool,
     pub cap: Option<u64>,
     pub ship: Option<bool>,
+    pub gas: Option<k2::u256::U256>,
     pub ship_now: Option<eravon_cli::deskops::buyerpage::Ship>,
     pub batch: Option<Batch>,
     pub old_held: Option<OldOrder>,
@@ -483,8 +485,7 @@ impl PayLink {
     }
 
     pub fn count_top(&self) -> u64 {
-        let Some(cap) = self.cap else { return eravon_literals::literals::COUNT_MAX };
-        cap.saturating_sub(self.open_batch().map_or(0, Batch::placed)).max(1)
+        many::count_top(self.cap, self.open_batch().map_or(0, Batch::placed))
     }
 
     fn open_batch(&self) -> Option<&Batch> {
@@ -500,24 +501,14 @@ impl PayLink {
             return Some(ONE_COMPANY);
         }
         let Some(Ok(o)) = self.verified() else { return None };
-        let p = k3::listing::listing(&o.listing).ok()?;
-        if p.terms.series.is_some() {
-            return Some(ONE_SERIES);
-        }
-        let open = p.order.open_window;
-        (p.order.expiry <= now.saturating_add(open)).then_some(ONE_PINNED)
+        many::one_only(&k3::listing::listing(&o.listing).ok()?, now)
     }
 
     pub fn set_count(&mut self, n: u64, now: u64) -> Result<u64, &'static str> {
-        if self.one_only(now).is_some() && n != 1 {
-            return Err(eravon_cli::deskops::launch::E_COUNT_FORM);
-        }
-        if !(1..=eravon_literals::literals::COUNT_MAX).contains(&n) {
-            return Err(eravon_cli::deskops::launch::E_COUNT_FORM);
-        }
-        if n > self.count_top() {
-            return Err(eravon_cli::deskport::E_PAY_COUNT_MAX);
-        }
+        many::takes(n, self.one_only(now).is_some(), self.cap, self.open_batch().map_or(0, Batch::placed)).map_err(|no| match no {
+            many::Not::Form => eravon_cli::deskops::launch::E_COUNT_FORM,
+            many::Not::Max => eravon_cli::deskport::E_PAY_COUNT_MAX,
+        })?;
         self.count = n;
         self.batch.take_if(|b| !b.open());
         if let Some(b) = self.batch.as_mut() {
@@ -634,6 +625,7 @@ impl PayLink {
             None => self.cap.filter(|_| again),
         };
         self.ship = s.ship.or_else(|| self.ship.filter(|_| again));
+        self.gas = s.gas.or_else(|| self.gas.filter(|_| again));
         self.ship_now = None;
         self.batch = None;
         let kept = self.back.take().filter(|b| again && b.link == s.link);
@@ -775,8 +767,12 @@ impl PayLink {
             return;
         }
         if let Ok(w) = crate::house::orders::wire_on(s.data(), buyer, chain) {
-            self.fuel = Some(crate::house::ahead::read(&w, buyer, &need, &U256::ZERO, typed, on));
+            self.fuel = Some(crate::house::ahead::asked(&need, self.gas.as_ref(), typed, &mut |typed| crate::house::ahead::read(&w, buyer, &need, &U256::ZERO, typed, on)));
         }
+    }
+
+    pub fn fuel_on(&self) -> bool {
+        self.fuel.as_ref().map_or_else(|| self.gas.is_none_or(|g| !g.is_zero()), |f| f.on)
     }
 
     pub fn errand(&self, now: u64) -> Option<Out> {
@@ -1246,8 +1242,6 @@ pub struct Short {
 
 pub const BACK_SEND_MAX: usize = 2000;
 pub const ONE_COMPANY: &str = "company";
-pub const ONE_SERIES: &str = "series";
-pub const ONE_PINNED: &str = "pinned";
 
 fn short_of(a: &eravon_pay::pay::Afford, n: u64, chain: u64, token: &str) -> Short {
     let lang = crate::lang::lang();
@@ -1529,7 +1523,7 @@ mod refused_refund {
 crate::house::merge::lands!(PayLink {
     whole: [owner, page],
     data: [ticket, opened, opened_for, key_for, paid, form, company, company_on, co_open, ask, export_why, held, checked, payout_said, import, chain, back, taken, again, held_said, paid_gen, batch, old_held, fuel],
-    page: [ship, ship_now, resume, lapsed, tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for, count, count_bad, cap, answer],
+    page: [ship, gas, ship_now, resume, lapsed, tab, link, wants_open, pick, payout, payout_tried, export_dir, inner, history, back_sent, landed_for, count, count_bad, cap, answer],
     keyed(|_: &PayLink| ()): [],
     nested: [],
     said: [],

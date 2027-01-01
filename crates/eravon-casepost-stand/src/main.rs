@@ -40,6 +40,8 @@ fn serve(args: &[String]) {
         tls: if args.iter().any(|a| a == "--https") { tls::on().unwrap_or_else(|e| fail("stand: --https", &e)) } else { stand::Tls::default() },
         pace_ms: flag(args, "--pace-ms").and_then(|v| v.parse().ok()).unwrap_or(0),
         get_keys: list(args, "--get-keys"),
+        most: flag(args, "--most").and_then(|v| v.parse().ok()),
+        ..Default::default()
     };
     if let Some(at) = flag(args, "--roots-out") {
         std::fs::write(&at, stand::root_pem()).unwrap_or_else(|e| fail("stand: --roots-out", &e.to_string()));

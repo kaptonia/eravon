@@ -41,9 +41,9 @@ pub(super) fn read(f: &Flags) -> Result<Out, Misuse> {
     let what = need(f, "--what")?;
     let (chain, logic) = chain_and_logic(f)?;
     ans((|| {
-        let t = t?;
-        let w = wire(f)?;
-        a2::read::chain_guard(&w, &t, chain)?;
+        let t = t.chained()?;
+        let w = wire(f).chained()?;
+        a2::read::chain_guard(&w, &t, chain).chained()?;
         let inst = f.one("--instance").unwrap_or(&logic).to_string();
         let out = match what.as_str() {
             "code" => {
@@ -145,7 +145,7 @@ pub(super) fn read(f: &Flags) -> Result<Out, Misuse> {
                 let path = flag(f, "--order")?;
                 let o = read_order(&path)?;
                 let data = a1::call::hash_offer(&o)?;
-                let (hex, r) = a2::read::call(&w, &t, k7::VERIFIER, &order::hex_of(&data), a2::seam::TAG_LATEST)?;
+                let (hex, r) = a2::read::call(&w, &t, k7::VERIFIER, &order::hex_of(&data), a2::seam::TAG_LATEST).chained()?;
                 let on_chain = order::bytes_of("答", &hex)?;
                 let mine = o.offer.struct_hash();
                 vec![

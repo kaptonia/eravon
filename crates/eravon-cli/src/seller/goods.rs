@@ -63,7 +63,69 @@ pub(super) fn product_post(c: &Ctx, f: &Flags) -> R<Out> {
 }
 
 pub(super) fn product_revoke(c: &Ctx, f: &Flags) -> R<Out> {
+    let links: Vec<String> = f.many("--link").iter().flat_map(|x| x.split_whitespace().map(str::to_string).collect::<Vec<_>>()).collect();
+    if !links.is_empty() {
+        return match f.one("--id") {
+            Some(_) => Err(Fault::Arg("--id 与 --link 只给一样".into())),
+            None => revoke_links(c, f, &links),
+        };
+    }
     sent_each(c, f, Sending::Revoke)
+}
+
+type Row = Vec<(&'static str, Out)>;
+
+fn revoke_links(c: &Ctx, f: &Flags, links: &[String]) -> R<Out> {
+    let who = c.who(f.one("--address"))?;
+    let (mut rows, mut stop) = (Vec::new(), None);
+    for text in links {
+        let (said, got) = revoke_link(c, f, &who, text);
+        let mut m = said;
+        match got {
+            Ok(x) => m.extend(x),
+            Err((e, tx)) => {
+                m.extend(sent_why(&e, tx.as_deref()));
+                stop = stop.or(Some(e));
+            }
+        }
+        m.sort_by(|a, b| a.0.cmp(b.0));
+        rows.push(Out::O(m));
+    }
+    match stop {
+        Some(e) => Err(Fault::Group { stop: Box::new(e), chains: crate::fault::Rows(rows) }),
+        None => Ok(ok(vec![("chains", Out::A(rows))])),
+    }
+}
+
+fn revoke_link(c: &Ctx, f: &Flags, who: &str, text: &str) -> (Row, Result<Row, (Fault, Option<String>)>) {
+    let mut said: Row = vec![("link", Out::S(text.to_string()))];
+    let mut sent = None;
+    let got = (|| -> R<Row> {
+        let (link, l) = k3::transport::decode_link(crate::deskops::launch::split(text).link.as_bytes()).map_err(Fault::from)?;
+        said.push(("chainId", Out::N(l.chain_id)));
+        if let Some(x) = c.asked.filter(|x| *x != l.chain_id) {
+            return Err(Fault::Arg(format!("这条链接在链 {} 上,--chain 给的是 {x}", l.chain_id)));
+        }
+        let w = shared::wire_on(f, c, Some(who), l.chain_id)?;
+        let (listing, _) = eravon_buyer::buyer::posted_at(&w, &link)?;
+        let k3::link::Resolved::Listing(s) = k3::link::resolve(&link, &listing).map_err(Fault::from)? else { return Err(Fault::Arg("这条链接指向和解要约,不是商品".into())) };
+        said.push(("termsHash", Out::S(s.terms_hash.clone())));
+        let t = k2::doc::terms(s.terms_text.as_bytes()).map_err(Fault::from)?;
+        let (signer, registries) = (eravon_goods::sign::Signer::of(None, who), f.many("--registry"));
+        let g = goods_ctx_on(c, f, who, &signer, &registries, l.chain_id);
+        let mut s = KeySend { c, f, w: &w, who, rows: Vec::new(), held: None, last: None };
+        let mut rows = match eravon_goods::goods::revoke_posted(&g, &t, &mut s) {
+            Ok(tx) => vec![("sent", Out::B(tx.is_some())), ("revoked", Out::S(tx.unwrap_or_else(|| "chain".into())))],
+            Err(eravon_goods::goods::Fault::Unsent { name, .. }) if name == NOT_SENT => held_rows(&s.held),
+            Err(e) => {
+                sent = s.last.clone();
+                return Err(goods_down(e));
+            }
+        };
+        rows.push(("txs", Out::A(s.rows)));
+        Ok(rows)
+    })();
+    (said, got.map_err(|e| (e, sent)))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,7 +141,7 @@ pub(super) fn vault_said(c: &Ctx, w: &crate::shared::Wire, who: &str) -> Option<
 
 fn sent_each(c: &Ctx, f: &Flags, how: Sending) -> R<Out> {
     let who = c.who(f.one("--address"))?;
-    let id = f.opt("--id").ok_or_else(|| Fault::Arg("要 --id".into()))?;
+    let id = f.opt("--id").ok_or_else(|| Fault::Arg(if how == Sending::Revoke { "要 --id 或 --link" } else { "要 --id" }.into()))?;
     let pieces = group_pieces(c, &who, &id)?;
     let chosen: Vec<eravon_goods::goods::Row> = match c.asked {
         Some(ch) => vec![on_chain(&pieces, ch)?],
@@ -170,7 +232,7 @@ fn piece_answer(r: &eravon_goods::goods::Row, got: &R<Vec<(&'static str, Out)>>,
 }
 
 pub(super) fn group_pieces(c: &Ctx, who: &str, id: &str) -> R<Vec<eravon_goods::goods::Row>> {
-    eravon_goods::goods::pieces_of(&c.data, who, id).map_err(record_down)
+    Ok(eravon_goods::goods::pieces_of(&c.data, who, id).map_err(record_down)?.into_iter().map(|r| r.as_of(c.now)).collect())
 }
 
 fn chains_said(pieces: &[eravon_goods::goods::Row]) -> String {
@@ -537,6 +599,8 @@ pub(super) fn product_qr(c: &Ctx, f: &Flags) -> R<Out> {
             ("E_GOODS_UNLISTED", "已下架,本端不出链接".to_string())
         } else if v.ended_with_the_key() {
             (eravon_goods::goods::E_GOODS_KEY_HANDED_ON, "旧链接已随换钥失效:用新钥重新发布".to_string())
+        } else if v.row.past {
+            ("E_A1_PAST_LISTING", eravon_standard::fault::PAST_LISTING_SAYS.to_string())
         } else {
             ("E_GOODS_NO_LINK", format!("这一版没有现行链接:{} · 待办 {}", v.link_state, v.pending.join(",")))
         };
@@ -560,21 +624,35 @@ pub(super) fn product_list(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let mut recs = eravon_goods::goods::records(&c.data, &who).map_err(record_down)?;
     eravon_goods::goods::listed_order(&mut recs);
-    let rows = eravon_goods::goods::list(&c.data, &who, "").map_err(record_down)?;
+    let rows: Vec<eravon_goods::goods::Row> = eravon_goods::goods::list(&c.data, &who, "").map_err(record_down)?.into_iter().map(|r| r.as_of(c.now)).collect();
     let want = f.one("--draft");
     let on = c.asked;
+    let order = home_order(c);
+    let every = match f.one("--unlisted") {
+        Some("true") => true,
+        Some("false") => false,
+        None => crate::deskops::network::shows_unlisted(&c.data),
+        Some(v) => return Err(Fault::Arg(format!("--unlisted 只收 true 或 false,给的是 {v:?}"))),
+    };
+    let away: Vec<eravon_goods::goods::Group> = if every { Vec::new() } else { eravon_goods::goods::groups(rows.clone(), &order).into_iter().filter(eravon_goods::goods::put_away).collect() };
+    let kept = |x: &eravon_goods::goods::Row| !away.iter().any(|g| g.pieces.iter().any(|p| p.row.id == x.id));
+    let hidden = if want == Some("true") { 0 } else { away.iter().filter(|g| on.is_none_or(|ch| g.on(ch).is_some())).count() as u64 };
     let list: Vec<Out> = recs
         .iter()
         .map(|(_, r)| r)
         .filter(|r| r.kind == Kind::Product)
         .filter(|r| want.is_none_or(|w| r.field("draft").unwrap_or("false") == w))
         .filter_map(|r| rows.iter().find(|x| x.id == r.id).map(|x| (r, x)))
-        .filter(|(_, x)| on.is_none_or(|ch| x.chain == ch))
+        .filter(|(_, x)| on.is_none_or(|ch| x.chain == ch) && kept(x))
         .map(|(r, x)| piece_row(r, x))
         .collect();
-    let order = home_order(c);
-    let groups: Vec<Out> = eravon_goods::goods::groups(rows.into_iter().filter(|x| on.is_none_or(|ch| x.chain == ch)).collect(), &order).iter().map(group_out).collect();
-    Ok(ok(vec![("count", Out::N(list.len() as u64)), ("groups", Out::A(groups)), ("products", Out::A(list))]))
+    let groups: Vec<Out> = eravon_goods::goods::groups(rows.iter().filter(|x| kept(x)).cloned().filter(|x| on.is_none_or(|ch| x.chain == ch)).collect(), &order).iter().map(group_out).collect();
+    let mut m = vec![("count", Out::N(list.len() as u64)), ("groups", Out::A(groups))];
+    if hidden > 0 {
+        m.push(("hidden", Out::N(hidden)));
+    }
+    m.push(("products", Out::A(list)));
+    Ok(ok(m))
 }
 
 fn home_order(c: &Ctx) -> Vec<u64> {
@@ -612,7 +690,7 @@ pub(super) fn product_show(c: &Ctx, f: &Flags) -> R<Out> {
         None => asked,
     };
     let r = eravon_goods::goods::record(&c.data, &who, &id).map_err(record_down)?;
-    let pieces = eravon_goods::goods::pieces_of(&c.data, &who, &id).map_err(record_down)?;
+    let pieces = group_pieces(c, &who, &id)?;
     let me = pieces.iter().find(|x| x.id == id).cloned();
     let order = home_order(c);
     let group = eravon_goods::goods::groups(pieces, &order).into_iter().next();

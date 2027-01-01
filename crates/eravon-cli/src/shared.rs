@@ -1,16 +1,15 @@
 use eravon_literals::misuse::Misuse;
-use eravon_chain::endpoints::Table;
-use eravon_chain::transport::Auto;
+pub use eravon_buyer::shared::{derive_rows, open_by_at, order_of, sign, Wire};
 use eravon_literals::json::Out;
 use eravon_standard::call::Call;
-use eravon_standard::order::Order;
 use eravon_store::vault::Seat;
 use eravon_terms as k2;
 use eravon_dispute::seal::Held;
 use eravon_link as k3;
+use eravon_order_form::order as form;
 
 use crate::fault::{Fault, R};
-use crate::home::{self, Ctx, Source};
+use crate::home::{self, Ctx};
 use crate::answer;
 
 #[derive(Clone)]
@@ -21,6 +20,8 @@ pub struct Flags {
     pub all_kinds: bool,
     pub lays_seat: bool,
     pub web: bool,
+    pub signs: bool,
+    pub verb: String,
 }
 
 impl Flags {
@@ -29,7 +30,7 @@ impl Flags {
     }
 
     pub fn read(args: &[String]) -> Result<Flags, Misuse> {
-        Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)?, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false, web: false })
+        Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)?, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false, web: false, signs: false, verb: String::new() })
     }
 
     pub fn clone_with(&self, set: &[(&str, &str)]) -> Flags {
@@ -47,7 +48,7 @@ impl Flags {
 
     pub fn named(pairs: &[(&str, &str)]) -> Flags {
         let pairs = pairs.iter().map(|(k, v)| (format!("{}{k}", "-".repeat(2)), v.to_string())).collect();
-        Flags { pairs, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false, web: false }
+        Flags { pairs, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false, web: false, signs: false, verb: String::new() }
     }
 
     pub fn one(&self, k: &str) -> Option<&str> {
@@ -197,7 +198,7 @@ fn link_pick(c: &mut Ctx, f: &Flags) -> R<()> {
     if f.web {
         return Ok(());
     }
-    crate::deskops::launch::not_order(text)?;
+    crate::deskops::orderlink::not_order(text)?;
     crate::deskops::web::not_web(text)?;
     let Ok(chain) = link_chain(text) else { return Ok(()) };
     if let Some(a) = c.asked.filter(|a| *a != chain) {
@@ -279,9 +280,13 @@ pub fn unadded(seat: Seat, f: &Flags, asked: Option<u64>, here: &[u64]) -> Optio
 
 pub fn per_chain(c: &mut Ctx, f: &Flags, g: impl Fn(&Ctx, &Flags) -> R<Out>) -> Out {
     let said = |c: &Ctx, r: R<Out>| r.unwrap_or_else(|e| answer::refuse(&c.why_locked(e)));
+    if let Err(e) = crate::bound::may(c, f) {
+        return said(c, Err(e));
+    }
     if let Some(e) = unadded(c.seat, f, c.asked, &c.chains) {
         return said(c, Err(e));
     }
+    let g = |c: &Ctx, f: &Flags| crate::bound::here(c, f).and_then(|()| g(c, f));
     let chains = match picked(c, f) {
         Err(e) => return said(c, Err(e)),
         Ok(None) => return crate::topup::by_flag(c, f, &|e| said(c, Err(e)), || g(c, f)),
@@ -341,29 +346,6 @@ pub fn ctx_shape(f: &Flags) -> Result<(String, u64), Misuse> {
 }
 
 
-#[derive(Clone)]
-pub struct Wire {
-    pub t: Auto,
-    pub table: Table,
-    pub source: Source,
-    pub chain_id: u64,
-    pub logic: String,
-    pub registries: Vec<String>,
-}
-
-impl Wire {
-    pub fn listed(&self, listing_logic: &str) -> Wire {
-        Wire { logic: eravon_watch::poll::made_under(self.chain_id, listing_logic, &self.logic).0, ..self.clone() }
-    }
-
-    pub fn rows(&self) -> Vec<(&'static str, Out)> {
-        vec![
-            ("endpointCount", Out::N(self.table.list.len() as u64)),
-            ("endpointSource", Out::S(self.source.word().to_string())),
-        ]
-    }
-}
-
 pub fn route(f: &Flags, ctx: &Ctx, who: Option<&str>) -> eravon_goods::company::Route {
     wire(f, ctx, who).map(|w| (w.t, w.table)).map_err(|e| (e.name().to_string(), e.detail()))
 }
@@ -372,10 +354,11 @@ pub fn route_on(f: &Flags, ctx: &Ctx, who: Option<&str>, chain: u64) -> eravon_g
     wire_on(f, ctx, who, chain).map(|w| (w.t, w.table)).map_err(|e| (e.name().to_string(), e.detail()))
 }
 
-pub fn payout_flag(f: &Flags, default: &str) -> R<String> {
-    match f.opt("--payout") {
-        Some(x) => eravon_vault::payout::accept(x.trim()).map_err(home::down),
-        None => Ok(default.to_string()),
+pub fn payout_flag(f: &Flags, data: &str, who: &str) -> R<String> {
+    let given = f.opt("--payout").map(|x| eravon_vault::payout::accept(x.trim()).map_err(home::down)).transpose()?;
+    match eravon_vault::bound::of(data, who).map_err(home::down)? {
+        Some(b) => given.map_or(Ok(()), |x| b.pays(&x)).map(|()| b.payout.clone()).map_err(|(token, why)| Fault::Down { layer: "H2", token: token.to_string(), why }),
+        None => Ok(given.unwrap_or_else(|| who.to_string())),
     }
 }
 
@@ -658,11 +641,32 @@ pub fn evidence_commit(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, via: Via<'_>
     if given || (crate::send::asked(f) && crate::company::asked(f).is_none()) {
         c.pen()?;
     }
+    let quoted = !given && !crate::send::asked(f) && crate::company::asked(f).is_none();
+    let fee = quoted.then(|| fee_ahead(w, l.who, &eravon_standard::call::Action::Commit { case_id: l.case_id, manifest: l.ev.manifest }.call(l.instance)?)).transpose()?;
+    let with_fee = |mut o: Out| {
+        if let (Out::O(m), Some(fee)) = (&mut o, fee) {
+            m.push(("fee", fee));
+        }
+        o
+    };
     match (via, c.seat) {
-        (Via::Cli, Seat::Buyer) => crate::buyer::commit_lodged(c, f, w, l, held),
-        (Via::Cli, Seat::Seller) => crate::seller::commit_lodged(c, f, w, l, held),
+        (Via::Cli, Seat::Buyer) => crate::buyer::commit_lodged(c, f, w, l, held).map(with_fee),
+        (Via::Cli, Seat::Seller) => crate::seller::commit_lodged(c, f, w, l, held).map(with_fee),
         (Via::Given(send), seat) => commit_given(c, f, w, l, held, seat, send),
     }
+}
+
+pub fn fee_ahead(w: &Wire, who: &str, call: &Call) -> R<Out> {
+    let s = |x: &str| Out::S(x.to_string());
+    Ok(match crate::send::plan(w, who, &[crate::send::Leg::Call(call)], &crate::send::Opts::default()) {
+        Ok(p) => {
+            if !p.cost.covered() {
+                let _ = crate::topup::left(w, who, &p.cost.balance, &p.cost.need, &[call]);
+            }
+            Out::O(vec![("covered", Out::B(p.cost.covered())), ("have", s(&p.cost.balance)), ("need", s(&p.cost.need))])
+        }
+        Err(e) => answer::refuse(&e),
+    })
 }
 
 pub const E_LOCAL_AFTER_SEND: &str = "E_LOCAL_AFTER_SEND";
@@ -900,26 +904,6 @@ pub fn gate_row(gates: &[(&'static str, bool)]) -> Out {
     )
 }
 
-pub fn order_of(terms_bytes: &[u8], candidate: u64, buyer_key: &str, buyer_payout: &str, open_by: u64, prev: &str) -> R<Order> {
-    let t = k2::doc::terms(terms_bytes).map_err(Fault::from)?;
-    let offer = k2::derive::offer(&t, candidate).map_err(Fault::from)?;
-    Ok(Order {
-        offer,
-        buyer_key: eravon_standard::order::addr_norm("买家签名钥", buyer_key)?,
-        buyer_payout: eravon_standard::order::addr_norm("买家退款地址", buyer_payout)?,
-        open_by,
-        prev: eravon_standard::order::addr_norm("前段实例", prev)?,
-    })
-}
-
-pub fn open_by_at(expiry: u64, open_window: u64, now: u64) -> R<u64> {
-    let open_by = expiry.min(now.saturating_add(open_window));
-    if open_by <= now {
-        return Err(Fault::State(format!("要约已过期({expiry}),这一单的 openBy 落在签名之前,不签")));
-    }
-    Ok(open_by)
-}
-
 pub fn open_by_given(f: &Flags, expiry: u64, open_window: u64, now: u64) -> R<u64> {
     let most = open_by_at(expiry, open_window, now)?;
     match f.opt_int("--open-by")? {
@@ -948,21 +932,8 @@ pub fn open_by_by_call(expiry: u64, open_window: u64, now: u64, bound: u64) -> R
     Ok((e, open_by))
 }
 
-pub fn derive_rows(o: &Order, chain_id: u64, logic: &str) -> R<(String, String, [u8; 32])> {
-    let d = o.derive(chain_id, logic)?;
-    Ok((answer::hex(&d.salt), d.instance.clone(), d.order_digest))
-}
-
-pub fn sign(key: &[u8; 32], digest: &[u8; 32]) -> R<String> {
-    k2::sig::sign_secp256k1(key, digest)
-        .map(|(sig, _addr)| sig)
-        .ok_or_else(|| Fault::State("这三十二字节不是一枚 secp256k1 私钥".into()))
-}
-
 pub fn address_of(key: &[u8; 32]) -> R<String> {
-    k2::sig::sign_secp256k1(key, &[0u8; 32])
-        .map(|(_sig, addr)| addr)
-        .ok_or_else(|| Fault::State("这三十二字节不是一枚 secp256k1 私钥".into()))
+    Ok(form::address_of(key)?)
 }
 
 pub const DECIMALS_UNREAD: &str = "token-decimals-unread";

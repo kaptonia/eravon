@@ -55,6 +55,7 @@ pub fn delivery(state: &str, why: &str, seat: &str) -> Option<Said> {
             "filesDown" => failed(t(Key::ErrEMSGFILESDOWN), true),
             "notMember" => said(crate::fill!(Key::MsgFailed; t(Key::MsgWhyNotMember)), true, false, false),
             "relayRefused" | "authRefused" => failed(crate::fill!(Key::MsgDRelayRefused; role), false),
+            eravon_casepost::outbox::WHY_DIRECTORY_DOWN => failed(crate::fill!(Key::MsgDDirectory; role), false),
             _ => failed(crate::fill!(Key::MsgDRelay; role), false),
         },
     }
@@ -70,6 +71,7 @@ pub fn delivery_line(state: &str, why: &str) -> String {
         "off" | "closed" => t(Key::MsgStateClosed),
         _ => match why {
             "relayRefused" | "authRefused" => failed(t(Key::ErrEMSGRELAYREFUSED)),
+            eravon_casepost::outbox::WHY_DIRECTORY_DOWN => failed(t(Key::MsgWhyDirectory)),
             "relayDown" | "" => failed(t(Key::ErrEMSGRELAYDOWN)),
             w => delivery(state, w, "").map_or_else(|| failed(t(Key::ErrEMSGRELAYDOWN)), |x| x.words),
         },
@@ -172,6 +174,9 @@ mod tests {
         assert_eq!((none.words.as_str(), none.resend), ("判官未开通 · 对方开通后可重投", true), "victim: a sender with no way to reach a member who set up after the letter went out");
         let down = delivery("failed", "relayDown", "seller").expect("words");
         assert!(down.words.contains("卖家的收件站无法连接") && down.resend && down.hard);
+        let dir = delivery("failed", "directoryDown", "seller").expect("words");
+        assert!(dir.words.contains("目录站") && dir.words != down.words && dir.resend && dir.hard, "victim: one who checks the seller's relay while it is the directory that is down: {}", dir.words);
+        assert!(delivery_line("failed", "directoryDown").contains("目录站"));
         let media = delivery("failed", "filesMedia", "judge").expect("words");
         assert!(media.settings && media.resend, "a file server that takes only media sends the person to settings");
         assert!(delivery("stopped", "judgeChanged", "judge").is_some_and(|x| x.words.contains("判官已更换") && !x.resend));

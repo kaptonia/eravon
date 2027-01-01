@@ -111,7 +111,7 @@ fn deliver_one(g: &mut Going<'_>, o: &Order, w: &eravon_cli::shared::Wire) -> Re
             Find::Open { .. } => {}
             Find::NotSetUp | Find::Off { .. } if !holds() => {}
             Find::NotSetUp | Find::Off { .. } => return Ok(g.at(State::Waiting, NOT_SET_UP)),
-            Find::Unreachable => return Err("relayDown".into()),
+            Find::Unreachable => return Err(eravon_casepost::outbox::WHY_DIRECTORY_DOWN.into()),
             Find::Conflict => return Err("conflict".into()),
         }
         match auto::take(r.data, r.writer, r.me, r.now, &g.p.group, &o.id).map_err(|e| ops::said(e.said()))? {

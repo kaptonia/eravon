@@ -137,6 +137,7 @@ pub struct Settings {
     pub zone: String,
     pub refresh_every: u64,
     pub notify_all: bool,
+    pub unlisted: bool,
     pub notify_others: bool,
     pub way: String,
     pub way_unread: String,
@@ -205,6 +206,7 @@ impl Settings {
             zone: String::new(),
             refresh_every: 0,
             notify_all: false,
+            unlisted: false,
             notify_others: true,
             way: "system".to_string(),
             way_unread: String::new(),
@@ -246,6 +248,7 @@ impl Settings {
         if let Ok(g) = eravon_vault::store::read_global(data) {
             self.refresh_every = every_of(g.refresh_every);
             self.notify_all = g.notify_all;
+            self.unlisted = g.show_unlisted;
             self.notify_others = !g.others_off;
         }
         if let Ok(m) = crate::machine::read() {
@@ -363,7 +366,7 @@ pub(crate) fn took(said: Option<&crate::house::seller::Said>) -> bool {
 
 crate::house::merge::lands!(Settings {
     whole: [me, seat],
-    data: [ticket, chains, home, zk_link, auto_lock, idle_minutes, last_backup, changed, last_backup_failed, keys, gas, gas_chains, gas_books, endpoints, rest, rest_on, zk, language, zone, refresh_every, notify_all, notify_others, way, way_unread, look, company, tokens, token_read, cli_path, cli_anchor, gas_book, gas_asked, rotate],
+    data: [ticket, chains, home, zk_link, auto_lock, idle_minutes, last_backup, changed, last_backup_failed, keys, gas, gas_chains, gas_books, endpoints, rest, rest_on, zk, language, zone, refresh_every, notify_all, unlisted, notify_others, way, way_unread, look, company, tokens, token_read, cli_path, cli_anchor, gas_book, gas_asked, rotate],
     page: [section, token_form, token_sheet],
     keyed(|_: &Settings| ()): [],
     nested: [],

@@ -121,6 +121,15 @@ fn rule_said(r: &str) -> &'static str {
     }
 }
 
+impl From<eravon_order_form::fault::Refused> for Fault {
+    fn from(f: eravon_order_form::fault::Refused) -> Fault {
+        match f {
+            eravon_order_form::fault::Refused::Path(s) => Fault::Path(s),
+            eravon_order_form::fault::Refused::Address(s) => Fault::Address(s),
+        }
+    }
+}
+
 impl From<eravon_store::fault::Fault> for Fault {
     fn from(f: eravon_store::fault::Fault) -> Fault {
         match f {

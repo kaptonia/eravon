@@ -17,12 +17,19 @@ scrypt = { version = "0.11", default-features = false }
 aes = { version = "0.8", default-features = false }
 ctr = { version = "0.9", default-features = false }
 ripemd = { version = "0.1", default-features = false }
-galeed-os = { path = "../galeed-os" }
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 hkdf = { version = "0.12.4", default-features = false }
 zeroize = { version = "1.9.0", default-features = false, features = ["alloc"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+galeed-os = { path = "../galeed-os" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", default-features = false, optional = true }
+getrandom_of_curve = { package = "getrandom", version = "0.2", default-features = false, optional = true }
+
 [features]
+browser-random = ["dep:getrandom", "getrandom/wasm_js", "dep:getrandom_of_curve", "getrandom_of_curve/js"]
 ablate-k1-broken-chain = []
 ablate-k1-misuse = []
 ablate-k1-stamp = []

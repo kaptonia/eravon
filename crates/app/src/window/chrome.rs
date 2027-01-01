@@ -194,11 +194,7 @@ impl Win {
     }
 
     fn id_chip_words(&self) -> (String, String) {
-        let row = self.shell.identities.as_ref().and_then(|r| r.now().map(|(x, _)| x.clone()));
-        match row {
-            Some(r) => (super::identity::id_name(&r), t(id_kind_key(r.kind())).to_string()),
-            None => (t(Key::Unnamed).to_string(), t(Key::IdNone).to_string()),
-        }
+        self.seen().me()
     }
 
     fn id_menu(&mut self, ctx: &egui::Context, anchor: egui::Rect, rail: egui::Rect, now: f64) {
@@ -316,39 +312,26 @@ impl Win {
     }
 
     pub(super) fn sync_landed(&mut self, landed: &[crate::task::Outcome], now: f64) {
-        if self.ux.syncing.is_empty() {
+        if self.beat.syncing.is_empty() {
             return;
         }
         for o in landed {
-            if self.ux.syncing.contains(&o.kind) {
-                self.ux.syncing.retain(|k| *k != o.kind);
-                self.ux.sync_said.push(o.result.clone());
+            if self.beat.syncing.contains(&o.kind) {
+                self.beat.syncing.retain(|k| *k != o.kind);
+                self.beat.sync_said.push(o.result.clone());
             }
         }
-        if !self.ux.syncing.is_empty() {
+        if !self.beat.syncing.is_empty() {
             return;
         }
-        let results = std::mem::take(&mut self.ux.sync_said);
-        let parts: Vec<String> = Vec::new();
-        let mut bad: Option<crate::fault::Fault> = None;
-        let mut failed = false;
-        for r in results {
-            match r {
-                Ok(_) => {}
-                Err(f) => {
-                    failed = true;
-                    bad = Some(f);
-                }
-            }
+        let results = std::mem::take(&mut self.beat.sync_said);
+        let (words, fine) = said::synced(results);
+        if fine {
+            self.beat.synced_at = Some(now);
         }
-        match bad {
-            Some(f) => self.say_fault(&f, now),
-            None => {
-                if !failed {
-                    self.ux.synced_at = Some(now);
-                }
-                self.toasts.say(parts.join(" \u{b7} "), if failed { Tone::Bad } else { Tone::Note }, now);
-            }
+        match words {
+            said::Synced::Fault(f) => self.say_fault(&f, now),
+            said::Synced::Line(l) => self.say_line(Some(l), now),
         }
     }
 
@@ -403,7 +386,6 @@ impl Win {
         let open = self.rail_shown() && !self.any_sheet() && !self.page_takes_drops();
         self.house_whole_drop(ctx, open, now);
     }
-
 }
 
 pub(super) fn stagger<Out>(ui: &mut egui::Ui, i: usize, add: impl FnOnce(&mut egui::Ui) -> Out) -> Out {

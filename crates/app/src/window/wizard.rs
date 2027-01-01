@@ -95,7 +95,7 @@ impl Win {
                                 })
                                 .inner;
                             let later = t(if last { Key::WizLaterDo } else { Key::WizLater });
-                            let later_on = step.deferrable(role) && !done;
+                            let later_on = self.seen().later(step, done);
                             let words_shown = step == Step::Key && !done && fresh.is_some() && !self.ux.id_confirming;
                             let has_keys = done || step != Step::Pin || busy;
                             if !has_keys {
@@ -344,7 +344,6 @@ impl Win {
         }
         row
     }
-
 }
 
 const WIZ_CARD_W: f32 = 520.0;

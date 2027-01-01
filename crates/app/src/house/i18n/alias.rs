@@ -1,6 +1,6 @@
 use crate::lang::Key;
 
-pub const ALIAS: [(&str, Key); 512] = [
+pub const ALIAS: [(&str, Key); 515] = [
     ("err.E_ACT_JUDGE_PARTY", Key::PlParty),
     ("err.E_ACT_JUDGE_PARTY.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("cands.add", Key::ReadNetAdd),
@@ -376,6 +376,9 @@ pub const ALIAS: [(&str, Key); 512] = [
     ("err.E_GOODS_NOT_ACCEPTING.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("err.E_GOODS_LEDGER_UNREAD.next", Key::ErrECHAINDISAGREENext),
     ("err.E_GOODS_NO_QUOTE.next", Key::ErrEACTJUDGEPAUSEDNext),
+    ("err.E_GOODS_NO_CANDIDATE.next", Key::ErrEACTJUDGEPAUSEDNext),
+    ("err.E_GOODS_QUOTE_FORMER", Key::CandsNotDeclared),
+    ("err.E_GOODS_QUOTE_FORMER.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("err.E_GOODS_QUOTE_UNREAD.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("cands.address", Key::Address),
     ("set.lookDark", Key::AppearanceDark),

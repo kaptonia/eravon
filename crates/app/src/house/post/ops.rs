@@ -172,6 +172,15 @@ impl Host for Home<'_> {
         set_of(self.data).map(|p| Set { on: p.on, inbox: p.inbox, files: p.files })
     }
 
+    fn widen(&self, set: &Set) -> Result<(), (String, String)> {
+        write_set(self.data, 0, |p| {
+            (p.inbox, p.files) = (set.inbox.clone(), set.files.clone());
+            Ok(())
+        })
+        .map(|_| ())
+        .map_err(|e| (post::E_STORE.to_string(), e))
+    }
+
     fn facts(&self, owner: &str, case: &Case, since: u64) -> Known<Fact<Members>> {
         if let Some(f) = &self.read {
             return super::facts::fact(f);
@@ -198,6 +207,11 @@ impl Host for Home<'_> {
 
     fn formers(&self, owner: &str) -> Vec<String> {
         super::facts::keys(self.data, owner).into_iter().filter(|k| !k.eq_ignore_ascii_case(owner)).collect()
+    }
+
+    fn first_opened(&self, owner: &str, only: Option<&Case>) -> Option<u64> {
+        let seat = self.locals().into_iter().find(|(o, _)| o.eq_ignore_ascii_case(owner)).and_then(|(_, w)| [Seat::Seller, Seat::Buyer].into_iter().find(|s| seat_word(*s) == w))?;
+        super::facts::first_opened(self.data, owner, seat, only, self.inline)
     }
 
     fn title(&self, case: &Case) -> String {

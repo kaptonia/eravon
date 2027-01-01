@@ -34,6 +34,7 @@ impl From<eravon_chain::fault::Fault> for Fault {
     }
 }
 
+#[cfg(feature = "net")]
 impl From<eravon_store::fault::Fault> for Fault {
     fn from(f: eravon_store::fault::Fault) -> Fault {
         Fault::new(f.name(), f.detail())

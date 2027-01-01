@@ -29,6 +29,25 @@ pub struct Excluded {
     pub detail: String,
 }
 
+pub const E_GOODS_QUOTE_FORMER: &str = "E_GOODS_QUOTE_FORMER";
+
+impl Excluded {
+    pub fn text(&self) -> String {
+        format!("{} {}: {}", self.address, self.name, self.detail)
+    }
+
+    pub fn all_in(said: &str) -> Vec<Excluded> {
+        let code = |n: &str| n.starts_with("E_") && n.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        said.split("; ")
+            .filter_map(|x| {
+                let (head, detail) = x.split_once(": ")?;
+                let (address, name) = head.split_once(' ')?;
+                (address.contains("0x") && code(name)).then(|| Excluded { address: address.to_string(), name: name.to_string(), detail: detail.to_string() })
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resolved {
     pub judges: Vec<JudgeEl>,
@@ -140,6 +159,9 @@ pub fn fees_of(w: &Wire, bytes: &[u8], r: &Resolved, decimals: Option<u64>) -> V
 
 fn quote_for(v: &JudgeView, token: &str) -> Result<String, (&'static str, String)> {
     let rows = in_token(v, token);
+    if rows.is_empty() && v.undeclared {
+        return Err((E_GOODS_QUOTE_FORMER, format!("{} 尚未在新标准合约下声明报价", v.address)));
+    }
     if rows.is_empty() {
         return Err(("E_GOODS_NO_QUOTE", format!("{} 不支持该结算币", v.address)));
     }

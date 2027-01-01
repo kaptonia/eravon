@@ -43,6 +43,10 @@ impl CaseFacts {
         Some(Reading { case: self.case()?, roles: self.roles.clone(), parties: self.parties.clone(), seats: self.seats.clone(), current: self.current.clone() })
     }
 
+    pub fn opened(&self) -> Option<u64> {
+        ["Opened", "Seated"].iter().find_map(|n| self.events.iter().find(|e| e.name == *n && e.at > 0)).map(|e| e.at)
+    }
+
     pub fn accepted(&self) -> u64 {
         self.seats.last().map_or(0, |s| s.accepted)
     }
@@ -216,42 +220,111 @@ pub fn keep_case(data: &str, owner: &str, f: &CaseFacts) -> Result<(), Said> {
     kept(data).put(owner, Shelf::Post, &case_name(f.chain, &f.venue), &fields, &parts)
 }
 
+fn case_names(st: &eravon_dispute::host::Kept<'_>, owner: &str) -> Vec<String> {
+    st.names(owner, Shelf::Post).unwrap_or_default().into_iter().filter(|n| n.strip_prefix(eravon_dispute::host::FACTS).is_some_and(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()))).collect()
+}
+
 fn load_case_of(data: &str, owner: &str, chain: Option<u64>, venue: &str) -> Option<CaseFacts> {
     let st = kept(data);
     let names: Vec<String> = match chain {
         Some(c) => vec![case_name(c, venue)],
         None => st.names(owner, Shelf::Post).ok()?.into_iter().filter(|n| n.starts_with("facts-") && !n.starts_with("facts-key-")).collect(),
     };
-    for name in names {
-        let Ok(Some(fields)) = st.fields(owner, Shelf::Post, &name) else { continue };
-        let f = |k: &str| fields.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
-        if !f("venue").eq_ignore_ascii_case(venue) {
-            continue;
-        }
-        if eravon_standard::chain::misplaced(f("chain").parse().unwrap_or(0), eravon_literals::constants::STANDARD_TABLE.logic, venue, &f("case")) {
-            continue;
-        }
-        let part = |n: &str| st.part(owner, Shelf::Post, &name, n).ok().flatten().and_then(|b| cj::parse(&b));
-        let num = |k: &str| f(k).parse::<u64>().unwrap_or(0);
-        let seat = |x: &Value| x.arr().and_then(|p| Some(SeatRead { judge: p.first()?.str()?.to_string(), state: u8::try_from(p.get(1)?.u64()?).ok()?, accepted: p.get(2).and_then(Value::u64).unwrap_or(0) }));
-        let seats = part("seats").and_then(|v| v.arr().map(|a| a.iter().filter_map(seat).collect())).unwrap_or_default();
-        let current = part("current").and_then(|v| v.arr().map(|a| a.iter().filter_map(|x| x.arr().and_then(|p| Some((p.first()?.str()?.to_string(), p.get(1)?.str()?.to_string())))).collect())).unwrap_or_default();
-        return Some(CaseFacts {
-            chain: num("chain"),
-            venue: f("venue"),
-            case_id: f("case"),
-            roles: f("roles"),
-            parties: part("parties").and_then(|v| v.str_list()).unwrap_or_default(),
-            seats,
-            current,
-            phase: num("phase"),
-            events: part("events").and_then(|v| v.arr().map(|a| a.iter().filter_map(ev_of).collect())).unwrap_or_default(),
-            block: num("block"),
-            read: num("read"),
-            ev_read: num("evRead"),
-        });
+    names.iter().find_map(|n| load_named(&st, owner, n, Some(venue)))
+}
+
+fn load_named(st: &eravon_dispute::host::Kept<'_>, owner: &str, name: &str, venue: Option<&str>) -> Option<CaseFacts> {
+    let fields = st.fields(owner, Shelf::Post, name).ok()??;
+    let f = |k: &str| fields.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    if venue.is_some_and(|v| !f("venue").eq_ignore_ascii_case(v)) {
+        return None;
     }
-    None
+    if eravon_standard::chain::misplaced(f("chain").parse().unwrap_or(0), eravon_literals::constants::STANDARD_TABLE.logic, &f("venue"), &f("case")) {
+        return None;
+    }
+    let part = |n: &str| st.part(owner, Shelf::Post, name, n).ok().flatten().and_then(|b| cj::parse(&b));
+    let num = |k: &str| f(k).parse::<u64>().unwrap_or(0);
+    let seat = |x: &Value| x.arr().and_then(|p| Some(SeatRead { judge: p.first()?.str()?.to_string(), state: u8::try_from(p.get(1)?.u64()?).ok()?, accepted: p.get(2).and_then(Value::u64).unwrap_or(0) }));
+    let seats = part("seats").and_then(|v| v.arr().map(|a| a.iter().filter_map(seat).collect())).unwrap_or_default();
+    let current = part("current").and_then(|v| v.arr().map(|a| a.iter().filter_map(|x| x.arr().and_then(|p| Some((p.first()?.str()?.to_string(), p.get(1)?.str()?.to_string())))).collect())).unwrap_or_default();
+    Some(CaseFacts {
+        chain: num("chain"),
+        venue: f("venue"),
+        case_id: f("case"),
+        roles: f("roles"),
+        parties: part("parties").and_then(|v| v.str_list()).unwrap_or_default(),
+        seats,
+        current,
+        phase: num("phase"),
+        events: part("events").and_then(|v| v.arr().map(|a| a.iter().filter_map(ev_of).collect())).unwrap_or_default(),
+        block: num("block"),
+        read: num("read"),
+        ev_read: num("evRead"),
+    })
+}
+
+type Began = std::collections::HashMap<(String, String), u64>;
+
+static BEGAN: Mutex<Option<Began>> = Mutex::new(None);
+
+fn opened_here(data: &str, owner: &str) -> (Option<u64>, Vec<Case>) {
+    let st = kept(data);
+    let mut unread = Vec::new();
+    let mut first: Option<u64> = None;
+    let mut g = BEGAN.lock().unwrap_or_else(|e| e.into_inner());
+    let began = g.get_or_insert_with(Began::new);
+    for o in lineage(data, owner) {
+        for name in case_names(&st, &o) {
+            let key = (data.to_string(), name);
+            let at = match began.get(&key) {
+                Some(t) => Some(*t),
+                None => {
+                    let Some(f) = load_named(&st, &o, &key.1, None) else { continue };
+                    match f.opened() {
+                        Some(t) => {
+                            began.insert(key, t);
+                            Some(t)
+                        }
+                        None => {
+                            unread.extend(f.case().filter(|_| f.ev_read == 0));
+                            None
+                        }
+                    }
+                }
+            };
+            first = first.into_iter().chain(at).min();
+        }
+    }
+    (first, unread)
+}
+
+fn began(data: &str, owner: &str, case: &Case, inline: bool) -> Result<Option<u64>, Said> {
+    let have = load_case(data, owner, Some(case.chain), &case.venue);
+    if let Some(f) = have.filter(|f| f.ev_read > 0 || f.opened().is_some()) {
+        return Ok(f.opened());
+    }
+    if inline {
+        return read_case(data, owner, case.chain, &case.venue, Some(&case.case_id), true).map(|f| f.opened());
+    }
+    let want = Want::Case(case.clone());
+    if failed_asking(data, owner, &want, 0).is_none() {
+        ask(data, owner, &want);
+    }
+    Ok(None)
+}
+
+pub fn first_opened(data: &str, owner: &str, seat: eravon_store::vault::Seat, only: Option<&Case>, inline: bool) -> Option<u64> {
+    if let Some(c) = only {
+        return began(data, owner, c, inline).ok().flatten();
+    }
+    let (first, mut unread) = opened_here(data, owner);
+    if inline {
+        let here = eravon_orders::table::disk_cases(data, &lineage(data, owner), super::side(seat)).unwrap_or_default();
+        let new = here.iter().filter_map(|l| Case::new(l.chain, &l.instance, &l.case_id)).filter(|c| load_case(data, owner, Some(c.chain), &c.venue).is_none());
+        unread.extend(new);
+    }
+    let more = unread.iter().map_while(|c| began(data, owner, c, inline).ok()).flatten();
+    first.into_iter().chain(more).min()
 }
 
 pub fn load_case(data: &str, owner: &str, chain: Option<u64>, venue: &str) -> Option<CaseFacts> {
@@ -323,7 +396,7 @@ fn scan_events(w: &eravon_cli::shared::Wire, sw: &eravon_watch::Wire<'_>, chain:
     let evs = eravon_dispute::view::events(sw, venue, since).map_err(|(n, d)| chain_unread(n, d))?;
     let mut stamps: Vec<(u64, u64)> = Vec::new();
     let mut events: Vec<Ev> = before.map(|f| f.events.iter().filter(|e| e.block < kept_below).cloned().collect()).unwrap_or_default();
-    for e in evs.into_iter().filter(|e| matches!(e.name.as_str(), "Seated" | "Committed" | "DeliveryClaimed")) {
+    for e in evs.into_iter().filter(|e| matches!(e.name.as_str(), "Opened" | "Seated" | "Committed" | "DeliveryClaimed")) {
         if events.iter().any(|x| x.tx.eq_ignore_ascii_case(&e.tx) && x.log == e.log_index) {
             continue;
         }
@@ -705,6 +778,9 @@ pub fn noted_row(data: &str, owner: &str, r: &eravon_orders::table::Row) {
 
 #[cfg(test)]
 pub(super) fn forget_case(data: &str, owner: &str, chain: u64, venue: &str) {
+    if let Some(b) = BEGAN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        b.retain(|(d, _), _| d != data);
+    }
     for o in lineage(data, owner) {
         let _ = kept(data).delete(&o, Shelf::Post, &case_name(chain, venue));
     }

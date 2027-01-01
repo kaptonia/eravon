@@ -1,8 +1,14 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "net"), allow(dead_code, unused_imports))]
+
+#[cfg(not(feature = "net"))]
+extern crate eravon_chain_page as eravon_chain;
 
 pub mod assemble;
 pub mod docs;
+#[cfg(feature = "net")]
 pub mod export;
+#[cfg(feature = "net")]
 pub mod pick;
 pub mod seam;
 

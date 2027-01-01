@@ -4,7 +4,8 @@ use crate::lang::{fill1, fill2, t, Key};
 use crate::nav::{History, Place, Route, Section, Stack};
 use crate::shell::{build_kind, Page, Shell};
 use crate::task::Done;
-use crate::trace::{self, Sink};
+use crate::shown::said;
+use crate::turn;
 use eravon_ui::button::{self as key, Phase, Role};
 use eravon_ui::egui;
 use eravon_ui::icons::Glyph;
@@ -43,6 +44,7 @@ struct Win {
     typed: Typed,
     reaped: Option<crate::task::Reaped>,
     faults_told: usize,
+    beat: turn::Beat,
     ux: Ux,
     asker: crate::platform::Asker,
     hx: house::Hx,
@@ -58,7 +60,17 @@ struct Win {
     drop_at: Option<egui::Pos2>,
 }
 
+pub(super) fn wake_in(ctx: &egui::Context, secs: Option<f64>) {
+    if let Some(s) = secs {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(s));
+    }
+}
+
 impl Win {
+    pub(super) fn seen(&self) -> crate::shown::Seen<'_> {
+        crate::shown::seen(&self.shell)
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui) {
         self.turn(ui.ctx());
         self.paint(ui);
@@ -76,17 +88,15 @@ impl Win {
         if ctx.input(|i| !i.events.is_empty() || i.pointer.delta() != egui::Vec2::ZERO) {
             self.ux.last_input = now;
         }
-        self.ux.pen_look |= ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true) | egui::Event::PointerButton { pressed: true, .. })));
-        if self.ux.pen_look && self.shell.tasks.flying().is_empty() {
-            self.ux.pen_look = false;
+        self.beat.pen_look |= ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true) | egui::Event::PointerButton { pressed: true, .. })));
+        if self.beat.pen_look && self.shell.tasks.flying().is_empty() {
+            self.beat.pen_look = false;
             crate::action::pen_again(&mut self.shell);
         }
         if self.shell.idle_tick(self.ux.last_input, now) {
             self.ux.gate_clear();
         }
-        if let Some(at) = crate::machine::locks_at(&self.shell.machine, self.ux.last_input).filter(|_| self.shell.unlocked()) {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64((at - now).max(0.5)));
-        }
+        wake_in(ctx, turn::locks_in(&self.shell, self.ux.last_input, now));
         let quiet = self.ux.wizard.is_some();
         if self.ux.wizard_asked && !quiet {
             if let Some(n) = crate::house::notice::moved() {
@@ -98,8 +108,8 @@ impl Win {
     }
 
     fn keep_draining(&self, ctx: &egui::Context) {
-        if self.shell.tasks.polled() || crate::task::rang_lately() {
-            ctx.request_repaint_after(crate::task::RING_EVERY);
+        if let Some(every) = turn::draining(&self.shell) {
+            ctx.request_repaint_after(every);
         }
     }
 
@@ -169,6 +179,22 @@ fn done_is_bad(d: &Done) -> bool {
     match d {
         _ => false,
     }
+}
+
+fn voice_tone(v: said::Voice) -> Tone {
+    match v {
+        said::Voice::Note => Tone::Note,
+        said::Voice::Bad => Tone::Bad,
+    }
+}
+
+pub(super) fn line_keys(l: &said::Line) -> Vec<(String, eravon_ui::toast::Act)> {
+    use eravon_ui::toast::Act;
+    let act = |p: &said::Press| match p {
+        said::Press::UpdateFetch => Act::Tag(UPDATE_FETCH_TAG),
+        said::Press::UpdateOpen => Act::Tag(UPDATE_OPEN_TAG),
+    };
+    l.keys.iter().map(|(word, p)| (word.clone(), act(p))).collect()
 }
 
 impl eframe::App for Win {
@@ -296,10 +322,9 @@ impl Win {
     }
 }
 
-
 impl Win {
     fn act(&mut self, a: Action, now: f64) -> Applied {
-        let word = own::action_word(&a);
+        let word = action_word(&a);
         self.act_said(a, word, now)
     }
 
@@ -319,7 +344,7 @@ impl Win {
     }
 
     pub(super) fn note(&mut self, a: Action) -> Applied {
-        let word = own::action_word(&a);
+        let word = action_word(&a);
         let r = apply(&mut self.shell, a);
         if let Applied::Started(k) = r {
             let word = word.unwrap_or_else(|| self.kind_word(k));
@@ -327,6 +352,12 @@ impl Win {
             self.ux.asked.push(Asked { kind: k, word, rail: false });
         }
         r
+    }
+
+    pub(super) fn say_line(&mut self, line: Option<said::Line>, now: f64) {
+        let Some(l) = line else { return };
+        let (tone, keys) = (voice_tone(l.voice), line_keys(&l));
+        self.toasts.say_keys(l.text, "", "", tone, now, keys);
     }
 
     fn told(&mut self, applied: Applied, _want: Option<String>, now: f64) -> Applied {
@@ -400,20 +431,12 @@ impl Win {
                 Applied::Trouble(f) => {
                     self.ux.pin_shake = Some(now);
                     self.ux.pin_again.clear();
-                    let burnt = self.shell.vault.is(crate::keybox::State::LockedOut) && f.which() == Some(crate::fault::Known::PinWrong);
+                    let locked_out = self.shell.vault.is(crate::keybox::State::LockedOut);
                     if f.which() == Some(crate::fault::Known::KdfBelowFloor) {
                         self.ux.gate_reseal = true;
                         self.ux.pin_shake = None;
                     }
-                    self.ux.gate_trouble = if burnt {
-                        None
-                    } else if f.which() == Some(crate::fault::Known::PinWrong) {
-                        Some(fill1(Key::PinWrongLeft, f.tail()))
-                    } else if f.which() == Some(crate::fault::Known::KdfBelowFloor) {
-                        Some(format!("{} {}", f.human(), f.next()))
-                    } else {
-                        Some(f.human().to_string())
-                    };
+                    self.ux.gate_trouble = crate::shown::gate::trouble_said(&f, locked_out);
                 }
                 _ => {}
             },
@@ -486,7 +509,7 @@ impl Win {
             Some(why) => {
                 self.ux.pin_shake = Some(now);
                 let f = crate::fault::Fault::known(crate::fault::Known::PinShape, why.as_str().to_string());
-                let said = t(if why == crate::keybox::PinTrouble::Shape { Key::PinRules } else { Key::PinTooSimple });
+                let said = crate::shown::gate::pin_said(why);
                 match said_at {
                     PinSaid::Gate => self.ux.gate_trouble = Some(said.to_string()),
                     PinSaid::Sheet => self.ux.pin_why = Some(said),
@@ -629,9 +652,6 @@ struct Ux {
     gated: Vec<(crate::task::Kind, Key)>,
     landed: std::collections::BTreeMap<crate::task::Kind, (bool, f64)>,
     origin: Vec<(crate::task::Kind, Stack, History)>,
-    syncing: Vec<crate::task::Kind>,
-    sync_said: Vec<Result<Done, crate::fault::Fault>>,
-    synced_at: Option<f64>,
     id_modal: Option<IdModal>,
     id_tab: usize,
     id_seat: Option<crate::roles::Role>,
@@ -674,7 +694,6 @@ struct Ux {
     gate_aside: Option<crate::home::AsidePlan>,
     gate_aside_trouble: Option<crate::fault::Fault>,
     last_input: f64,
-    pen_look: bool,
     cli_path_seen: f64,
     sheet_shake: Option<f64>,
     pick_which: Option<egui::Id>,
@@ -786,8 +805,8 @@ impl Ux {
     }
 }
 
-
-use own::{held_amount, no_amount, own_delete_effect, own_net_key, own_stage, task_key, task_long, OwnBk};
+use own::{action_word, own_delete_effect, own_net_key, own_stage, task_key, task_long, OwnBk};
+use crate::shown::said::cli_expiry_said;
 
 mod about;
 mod backup;

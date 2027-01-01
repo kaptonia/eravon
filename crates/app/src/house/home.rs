@@ -409,12 +409,12 @@ fn gas_note(w: &eravon_watch::Wire<'_>, data: &str, addr: &str) -> Option<Note> 
     too_little_to_open(&have, &cap).then(|| notes::note_on(w.chain_id, notes::Kind::Gas, addr, "", say, 0))
 }
 
-fn goods_of(data: &str, addr: &str) -> (Result<u64, Said>, Box<dyn Fn(u64) -> Vec<Goods>>) {
+pub(crate) fn goods_of(data: &str, addr: &str) -> (Result<u64, Said>, Box<dyn Fn(u64) -> Vec<Goods>>) {
     match eravon_goods::goods::list(data, addr, "") {
         Ok(rows) => {
             let order = crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE);
             let groups = eravon_goods::goods::groups(rows, &order);
-            let n = groups.iter().filter(|g| g.pieces.iter().any(|p| !p.row.draft && p.row.listed)).count() as u64;
+            let n = groups.iter().filter(|g| g.pieces.iter().any(|p| !p.row.draft && p.row.listed && !p.row.past)).count() as u64;
             let shelf = eravon_goods::goods::relist::Shelf::of(data, addr).ok();
             let items = eravon_cli::deskops::relist::items(data, addr).unwrap_or_default();
             let cands = cands_of(data, addr).1;

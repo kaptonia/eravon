@@ -1,3 +1,4 @@
+use crate::address::{read_address, Scheme, Target};
 use crate::refuse::{self, Refusal, R};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::ChaCha20Poly1305;
@@ -76,13 +77,13 @@ pub fn loopback(host: &str) -> bool {
 }
 
 pub fn fetchable(url: &str) -> bool {
-    match eravon_net::read_address(url) {
-        Ok(t) => t.scheme == eravon_net::Scheme::Https || loopback(&t.host),
+    match read_address(url) {
+        Ok(t) => t.scheme == Scheme::Https || loopback(&t.host),
         Err(_) => false,
     }
 }
 
-pub fn ws_target(url: &str) -> R<eravon_net::Target> {
+pub fn ws_target(url: &str) -> R<Target> {
     let bad = || Refusal::new(refuse::URL, format!("not a relay address: {url}"));
     let (scheme, rest) = url.trim().split_once("://").ok_or_else(bad)?;
     let http = match scheme.to_ascii_lowercase().as_str() {
@@ -90,16 +91,16 @@ pub fn ws_target(url: &str) -> R<eravon_net::Target> {
         "ws" => format!("http://{rest}"),
         _ => return Err(bad()),
     };
-    let t = eravon_net::read_address(&http).map_err(|_| bad())?;
-    if t.scheme == eravon_net::Scheme::Http && !loopback(&t.host) {
+    let t = read_address(&http).map_err(|_| bad())?;
+    if t.scheme == Scheme::Http && !loopback(&t.host) {
         return Err(bad());
     }
     Ok(t)
 }
 
-pub fn files_target(url: &str) -> R<eravon_net::Target> {
-    let t = eravon_net::read_address(url).map_err(|_| Refusal::new(refuse::URL, format!("not a file server address: {url}")))?;
-    if t.scheme == eravon_net::Scheme::Http && !loopback(&t.host) {
+pub fn files_target(url: &str) -> R<Target> {
+    let t = read_address(url).map_err(|_| Refusal::new(refuse::URL, format!("not a file server address: {url}")))?;
+    if t.scheme == Scheme::Http && !loopback(&t.host) {
         return Err(Refusal::new(refuse::URL, format!("a file server is reached over https: {url}")));
     }
     Ok(t)
@@ -107,7 +108,7 @@ pub fn files_target(url: &str) -> R<eravon_net::Target> {
 
 pub fn relay_url(raw: &str) -> R<String> {
     let t = ws_target(raw)?;
-    let scheme = if t.scheme == eravon_net::Scheme::Https { "wss" } else { "ws" };
+    let scheme = if t.scheme == Scheme::Https { "wss" } else { "ws" };
     let path = if t.path == "/" { String::new() } else { t.path.clone() };
     Ok(format!("{scheme}://{}{path}", t.authority()))
 }

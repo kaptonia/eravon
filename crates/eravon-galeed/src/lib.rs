@@ -225,6 +225,36 @@ pub mod words {
     }
 }
 
+pub mod vault {
+    use super::mark;
+    use galeed::cryptox::vault as v;
+
+    pub use v::{Zeroizing, KDF_P, KDF_R, KEY_LEN, NONCE_LEN, SALT_LEN};
+
+    pub const LOG_N: u8 = v::min_log_n();
+
+    pub type Key = Zeroizing<[u8; KEY_LEN]>;
+
+    pub fn admits(log_n: u8) -> bool {
+        v::admits(log_n)
+    }
+
+    pub fn passcode_key(passcode: &[u8], salt: &[u8], log_n: u8) -> Option<Key> {
+        mark::mark(mark::FEATURE);
+        v::passcode_key(passcode, salt, log_n)
+    }
+
+    pub fn seal_bound_at(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN], plain: &[u8], about: &[u8]) -> Option<Vec<u8>> {
+        mark::mark(mark::FEATURE);
+        v::seal_bound_at(key, nonce, plain, about).map(|s| s.ciphertext)
+    }
+
+    pub fn open_bound(key: &[u8; KEY_LEN], nonce: &[u8], sealed: &[u8], about: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        mark::mark(mark::FEATURE);
+        v::open_bound(key, nonce, sealed, about)
+    }
+}
+
 pub mod lineage {
     use super::mark;
 

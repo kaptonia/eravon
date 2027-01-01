@@ -4,7 +4,6 @@ mod chelek;
 pub mod check;
 pub mod constants;
 pub mod contract;
-pub mod durable;
 pub mod echo;
 pub mod ethbridge;
 pub mod factory;

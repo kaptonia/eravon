@@ -1,13 +1,10 @@
-use eravon_shipto::{Address, Fault, Field};
+use eravon_shipto::{Address, Field};
 use eravon_store::record::{Kind, Record};
 use eravon_store::seam::Box_;
 
 use crate::{Why, a5w, why};
 
-pub const E_FIELD: &str = "E_SHIPTO_FIELD";
-pub const E_NAMED: &str = "E_SHIPTO_NAMED";
-pub const E_NOT_IN: &str = "E_SHIPTO_NOT_IN";
-pub const E_COUNTRY: &str = "E_SHIPTO_COUNTRY";
+pub use eravon_shipto::book::{why_of, Book, Kept, E_COUNTRY, E_FIELD, E_NAMED, E_NOT_IN};
 
 const AUTO_ID: &str = "shipto-auto";
 const AUTO: &str = "auto";
@@ -15,41 +12,6 @@ const DIAL: &str = "dial";
 const DEFAULT: &str = "default";
 const YES: &str = "true";
 const NTH: &str = "nth";
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Kept {
-    pub id: String,
-    pub owner: String,
-    pub address: Address,
-    pub default: bool,
-    nth: u64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Book {
-    pub rows: Vec<Kept>,
-    pub auto: bool,
-}
-
-impl Book {
-    pub fn default_one(&self) -> Option<&Kept> {
-        self.rows.iter().find(|k| k.default)
-    }
-
-    pub fn named(&self, label: &str) -> Option<&Kept> {
-        let l = eravon_shipto::clean(label).to_lowercase();
-        self.rows.iter().find(|k| k.address.label.to_lowercase() == l)
-    }
-
-    pub fn found(&self, label: &str) -> Result<&Kept, Why> {
-        self.named(label).ok_or_else(|| why(E_NOT_IN, eravon_shipto::clean(label)))
-    }
-
-    pub fn hits<'a>(&'a self, q: &str) -> Vec<&'a Kept> {
-        let q = q.trim().to_lowercase();
-        self.rows.iter().filter(|k| q.is_empty() || [&k.address.label, &k.address.name, &k.address.city, &k.address.region].iter().any(|v| v.to_lowercase().contains(&q)) || eravon_shipto::Tongue::ALL.iter().any(|t| eravon_shipto::places::name(&k.address.country, *t).is_some_and(|n| n.to_lowercase().contains(&q)))).collect()
-    }
-}
 
 fn rows_of(data: &str, me: &str) -> Result<Vec<(String, Record)>, Why> {
     let s = eravon_vault::store::open_read(data).map_err(a5w)?;
@@ -98,25 +60,9 @@ fn put(data: &str, writer: &str, now: u64, (owner, id, nth): (&str, &str, u64), 
     s.put(owner, Kind::ShipTo, id, &fields, &[], now).map(|_| ()).map_err(a5w)
 }
 
-pub fn why_of(bad: &[(Field, Fault)]) -> Option<Why> {
-    let said = |v: &[&(Field, Fault)]| v.iter().map(|(f, e)| format!("{}: {}", f.word(), e.said())).collect::<Vec<_>>().join("; ");
-    match bad {
-        [] => None,
-        [(Field::Country, Fault::Country), ..] => Some(why(E_COUNTRY, said(&[&bad[0]]))),
-        _ => Some(why(E_FIELD, said(&bad.iter().collect::<Vec<_>>()))),
-    }
-}
-
 fn fit(b: &Book, a: Address, own: Option<&str>) -> Result<Address, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    let a = a.tidy();
-    if let Some(w) = why_of(&a.faults()) {
-        return Err(w);
-    }
-    match b.named(&a.label) {
-        Some(k) if Some(k.id.as_str()) != own => Err(why(E_NAMED, k.address.label.clone())),
-        _ => Ok(a),
-    }
+    b.fit(a, own)
 }
 
 fn alone_by_default(data: &str, writer: &str, now: u64, b: &Book, own: &str) -> Result<(), Why> {
@@ -131,7 +77,7 @@ pub fn add(data: &str, writer: &str, now: u64, me: &str, a: Address, default: bo
     let a = fit(&b, a, None)?;
     let default = default || b.rows.is_empty();
     let id = format!("shipto-{}", eravon_os::random(4).map_err(|e| why("E_UNREADABLE", e.to_string()))?.iter().map(|b| format!("{b:02x}")).collect::<String>());
-    let nth = b.rows.iter().map(|k| k.nth).max().map_or(0, |n| n + 1);
+    let nth = b.next_nth();
     put(data, writer, now, (me, &id, nth), &a, default)?;
     if default {
         alone_by_default(data, writer, now, &b, &id)?;

@@ -2,7 +2,7 @@ use eravon_casepost::event::Event;
 use eravon_casepost::json::{self, Value};
 use eravon_casepost::ws::{self, Frame};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -93,7 +93,7 @@ impl Hub {
 }
 
 pub fn start(k: &super::Knobs) -> std::io::Result<String> {
-    let l = TcpListener::bind("127.0.0.1:0")?;
+    let l = k.listen()?;
     let url = format!("ws://127.0.0.1:{}", l.local_addr()?.port());
     let hub = Arc::new(Mutex::new(Hub { events: Vec::new(), peers: Vec::new(), next: 0 }));
     let k = k.clone();
@@ -107,8 +107,39 @@ pub fn start(k: &super::Knobs) -> std::io::Result<String> {
     Ok(url)
 }
 
-fn send(s: &mut TcpStream, text: &str) -> bool {
-    s.write_all(&ws::encode(0x1, text.as_bytes(), None)).is_ok()
+struct Wire<'a> {
+    s: TcpStream,
+    tape: Option<&'a super::tape::Tape>,
+    line: usize,
+}
+
+impl Drop for Wire<'_> {
+    fn drop(&mut self) {
+        if let Some(t) = self.tape {
+            t.hung_up();
+        }
+    }
+}
+
+impl Wire<'_> {
+    fn send(&mut self, text: &str) -> bool {
+        self.put(text) && self.taped(super::tape::Way::Said, text)
+    }
+
+    fn push(&mut self, text: &str) -> bool {
+        self.put(text) && (text.starts_with("[\"EVENT\",\"q") || self.taped(super::tape::Way::Said, text))
+    }
+
+    fn put(&mut self, text: &str) -> bool {
+        self.s.write_all(&ws::encode(0x1, text.as_bytes(), None)).is_ok()
+    }
+
+    fn taped(&self, way: super::tape::Way, text: &str) -> bool {
+        if let Some(t) = self.tape {
+            t.frame(self.line, way, text);
+        }
+        true
+    }
 }
 
 fn arr(v: Vec<Value>) -> String {
@@ -140,7 +171,8 @@ fn serve(mut s: TcpStream, hub: &Arc<Mutex<Hub>>, k: &super::Knobs, url: &str) {
         return;
     };
     let answer = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", ws::accept_of(&key));
-    if s.write_all(answer.as_bytes()).is_err() {
+    let mut s = Wire { s, tape: k.tape.as_ref(), line: k.tape.as_ref().map_or(0, |t| t.line(url)) };
+    if s.s.write_all(answer.as_bytes()).is_err() {
         return;
     }
     let (tx, rx): (Sender<String>, Receiver<String>) = channel();
@@ -152,16 +184,16 @@ fn serve(mut s: TcpStream, hub: &Arc<Mutex<Hub>>, k: &super::Knobs, url: &str) {
         h.peers.push((id, peer.clone()));
         id
     };
-    let challenge = format!("c{me}-{}", super::now());
-    if k.auth_wraps && !send(&mut s, &arr(vec![Value::s("AUTH"), Value::s(&challenge)])) {
+    let challenge = format!("c{me}-{}", k.now());
+    if k.auth_wraps && !s.send(&arr(vec![Value::s("AUTH"), Value::s(&challenge)])) {
         return;
     }
     let mut reader = ws::Reader::default();
     reader.feed(&head[end + 4..]);
-    let _ = s.set_read_timeout(Some(Duration::from_millis(40)));
+    let _ = s.s.set_read_timeout(Some(Duration::from_millis(40)));
     'outer: loop {
         while let Ok(t) = rx.try_recv() {
-            if !send(&mut s, &t) {
+            if !s.push(&t) {
                 break 'outer;
             }
         }
@@ -169,31 +201,35 @@ fn serve(mut s: TcpStream, hub: &Arc<Mutex<Hub>>, k: &super::Knobs, url: &str) {
             match reader.next(false) {
                 Ok(Some(Frame::Text(t))) => {
                     if k.max_message.is_some_and(|m| t.len() > m) {
-                        let _ = send(&mut s, &arr(vec![Value::s("NOTICE"), Value::s("invalid: message too large")]));
+                        let _ = s.send(&arr(vec![Value::s("NOTICE"), Value::s("invalid: message too large")]));
                         continue;
                     }
+                    s.taped(super::tape::Way::Heard, &t);
+                    if k.hang_up_on.is_some_and(|n| event_in(&t).is_some_and(|e| e.kind == n)) {
+                        break 'outer;
+                    }
                     for line in handle(&t, hub, &peer, me, k, url, &challenge) {
-                        if !send(&mut s, &line) {
+                        if !s.send(&line) {
                             break 'outer;
                         }
                     }
                 }
                 Ok(Some(Frame::Ping(p))) => {
-                    let _ = s.write_all(&ws::encode(0xa, &p, None));
+                    let _ = s.s.write_all(&ws::encode(0xa, &p, None));
                 }
                 Ok(Some(Frame::Close(_))) => {
-                    let _ = s.write_all(&ws::encode(0x8, &1000u16.to_be_bytes(), None));
+                    let _ = s.s.write_all(&ws::encode(0x8, &1000u16.to_be_bytes(), None));
                     break 'outer;
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => break,
                 Err(b) => {
-                    let _ = s.write_all(&ws::encode(0x8, &b.code().to_be_bytes(), None));
+                    let _ = s.s.write_all(&ws::encode(0x8, &b.code().to_be_bytes(), None));
                     break 'outer;
                 }
             }
         }
-        match s.read(&mut buf) {
+        match s.s.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => reader.feed(&buf[..n]),
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
@@ -202,6 +238,12 @@ fn serve(mut s: TcpStream, hub: &Arc<Mutex<Hub>>, k: &super::Knobs, url: &str) {
     }
     let mut h = hub.lock().unwrap_or_else(|p| p.into_inner());
     h.peers.retain(|(id, _)| *id != me);
+}
+
+fn event_in(text: &str) -> Option<Event> {
+    let v = json::parse(text.as_bytes())?;
+    let a = v.arr()?;
+    (a.first()?.str()? == "EVENT").then(|| Event::of(a.get(1)?))?
 }
 
 fn wraps_allowed(f: &Filter, authed: &[String]) -> bool {
@@ -265,9 +307,7 @@ fn handle(t: &str, hub: &Arc<Mutex<Hub>>, peer: &Arc<Mutex<Peer>>, me: u64, k: &
             for f in &fs {
                 let mut hit: Vec<&Event> = h.events.iter().filter(|e| f.hits(e)).collect();
                 hit.sort_by(|x, y| y.created_at.cmp(&x.created_at));
-                if let Some(n) = f.limit {
-                    hit.truncate(n);
-                }
+                hit.truncate(f.limit.unwrap_or(usize::MAX).min(k.most.unwrap_or(usize::MAX)));
                 out.extend(hit.into_iter().map(|e| arr(vec![Value::s("EVENT"), Value::s(sid), e.value()])));
             }
             out.push(arr(vec![Value::s("EOSE"), Value::s(sid)]));

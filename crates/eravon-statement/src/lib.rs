@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "net"), allow(dead_code, unused_imports))]
+
+#[cfg(not(feature = "net"))]
+extern crate eravon_chain_page as eravon_chain;
 
 use eravon_chain::endpoints::Table;
 use eravon_chain::transport::Transport;
@@ -312,6 +316,7 @@ pub fn compliance_bytes(index: &[u8]) -> Result<Vec<u8>, Why> {
 }
 
 
+#[cfg(feature = "net")]
 pub fn write(dest: &str, name: &str, bytes: &[u8]) -> Result<String, Why> {
     if !std::path::Path::new(dest).is_dir() {
         return Err(why(eravon_export::export::E_UNWRITABLE, format!("{dest} 不是一个目录")));

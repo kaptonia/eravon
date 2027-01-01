@@ -178,7 +178,7 @@ impl Win {
                     }
                     return;
                 }
-                if gd.bundle.is_some() {
+                if gd.bundle.is_some() || gd.picks.is_some() {
                     return;
                 }
                 let importing = self.shell.key_busy(crate::task::Kind::Goods, Step::PeBundleImport);
@@ -188,6 +188,9 @@ impl Win {
                 }
                 if key::key(ui, &t(crate::house::i18n::Key::GoodsNew), Role::Secondary, true).clicked() {
                     self.step(Step::PeNew, &[]);
+                }
+                if gd.groups.iter().any(crate::house::seller::goods::pickable) && key::key(ui, &t(crate::house::i18n::Key::GoodsUnlistMany), Role::Secondary, true).clicked() {
+                    self.step(Step::GoodsPick, &[("on", "true")]);
                 }
             });
         }

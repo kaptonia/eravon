@@ -79,13 +79,14 @@ pub fn update_host_taken() {
     }
 }
 
-pub const UPDATE_PACKAGES: [crate::update::Package; 7] = [
+pub const UPDATE_PACKAGES: [crate::update::Package; 8] = [
     update_row(crate::update::Form::Dmg, "macos", "aarch64", "ERAVON-{v}-macos-arm64.dmg"),
     update_row(crate::update::Form::Pkg, "macos", "aarch64", "ERAVON-{v}-macos-arm64.pkg"),
     update_row(crate::update::Form::Deb, "linux", "x86_64", "eravon-app_{v}_amd64.deb"),
     update_row(crate::update::Form::AppImage, "linux", "x86_64", "ERAVON-{v}-x86_64.AppImage"),
     update_row(crate::update::Form::Zip, "windows", "x86_64", "ERAVON-{v}-windows-x86_64.zip"),
     update_row(crate::update::Form::Msi, "windows", "x86_64", "ERAVON-{v}-windows-x86_64.msi"),
+    update_row(crate::update::Form::Apk, "android", "aarch64", crate::update_phone::APK_NAME),
     update_row(crate::update::Form::Source, "", "", "eravon-{v}-src.tar.gz"),
 ];
 

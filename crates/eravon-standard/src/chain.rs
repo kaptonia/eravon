@@ -6,6 +6,7 @@ use eravon_terms as k2;
 
 use crate::abi::{self, Ty, Val};
 use crate::call;
+use crate::chained::Chained;
 use crate::fault::{Fault, R};
 use crate::order;
 use crate::sol;
@@ -21,7 +22,7 @@ pub struct Read<T> {
 impl<T> Read<T> {
     pub fn to_act_on(&self, table: &Table, what: &str) -> R<()> {
         let agreement = if self.endpoints >= 2 { a2::read::Agreement::Agreed } else { a2::read::Agreement::Single };
-        Ok(a2::read::Reading { value: a2::json_in::In::Null, agreement, endpoints: self.endpoints, left: self.left.clone() }.to_act_on(table, what)?)
+        Ok(a2::read::Reading { value: a2::json_in::In::Null, agreement, endpoints: self.endpoints, left: self.left.clone() }.to_act_on(table, what).chained()?)
     }
 
     pub fn of<U>(&self, value: U) -> Read<U> {
@@ -40,7 +41,7 @@ fn call_at<T: Transport>(
     data: &[u8],
 ) -> R<(Vec<u8>, a2::read::Reading)> {
     crate::mark::mark(crate::mark::FEATURE);
-    let (hex, r) = a2::read::call(t, table, to, &order::hex_of(data), a2::seam::TAG_LATEST)?;
+    let (hex, r) = a2::read::call(t, table, to, &order::hex_of(data), a2::seam::TAG_LATEST).chained()?;
     Ok((order::bytes_of("答", &hex)?, r))
 }
 
@@ -79,7 +80,7 @@ pub fn code_generation<T: Transport>(t: &T, table: &Table, instance: &str, logic
         let (s, g) = answered(t, table, instance, logic)?;
         return Ok(s.of(g));
     };
-    let (code, r) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST)?;
+    let (code, r) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST).chained()?;
     Ok(wrap(judged(table.on, &code, logic, instance, &id)?, &r))
 }
 
@@ -87,7 +88,7 @@ pub fn deployed_generation<T: Transport>(t: &T, table: &Table, instance: &str, l
     if case.id()?.is_some() {
         return Ok(code_generation(t, table, instance, logic, case)?.value);
     }
-    let (code, _) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST)?;
+    let (code, _) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST).chained()?;
     let g = judge(&code, logic, table.on, k7::past_rows(table.on))?;
     let st = status(t, table, instance)?.value;
     let phase = st.get(status_col::PHASE).ok_or_else(|| Fault::Abi("status 缺 phase".into()))?.small()?;
@@ -133,7 +134,7 @@ pub fn misplaced(chain: u64, logic: &str, instance: &str, case_id: &str) -> bool
 }
 
 pub fn case_generation<T: Transport>(t: &T, table: &Table, instance: &str, logic: &str, case: CaseOf<'_>, listing_logic: Option<&str>) -> R<k7::Generation> {
-    let (code, _) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST)?;
+    let (code, _) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST).chained()?;
     if code.is_empty() {
         return Ok(listing_logic.and_then(|l| k7::generation_of_logic(table.on, l)).unwrap_or(k7::Generation::Current));
     }
@@ -144,7 +145,7 @@ pub fn case_generation<T: Transport>(t: &T, table: &Table, instance: &str, logic
 }
 
 pub fn code_declared<T: Transport>(t: &T, table: &Table, instance: &str, logic: &str) -> R<Read<bool>> {
-    let (code, r) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST)?;
+    let (code, r) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST).chained()?;
     writable(declared(&code, logic, table.on)?)?;
     Ok(wrap(true, &r))
 }
@@ -217,23 +218,12 @@ pub fn listing_writable(chain: u64, logic: &str) -> R<()> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Trade {
-    New,
-    Begun,
-}
+pub use eravon_standard_abi::trade::{payable_under, Trade};
 
 pub fn listing_payable(chain: u64, logic: &str, trade: Trade) -> R<()> {
     payable_under(k7::generation_of_logic(chain, logic), trade)
 }
 
-
-pub fn payable_under(g: Option<k7::Generation>, trade: Trade) -> R<()> {
-    match g {
-        Some(k7::Generation::Past(p)) if trade == Trade::New || !p.shape.reads_as_current() => Err(Fault::PastListing { logic: p.logic.to_string() }),
-        _ => Ok(()),
-    }
-}
 
 pub fn runs_out(chain: u64, logic: &str) -> bool {
     k7::generation_of_logic(chain, logic).is_some_and(|g| g.is_past() && !g.trial())
@@ -261,7 +251,7 @@ pub fn arrived<T: Transport>(t: &T, table: &Table, logic: &str, instance: &str, 
 }
 
 pub fn has_code<T: Transport>(t: &T, table: &Table, addr: &str) -> R<bool> {
-    let (code, _) = a2::read::code(t, table, addr, a2::seam::TAG_LATEST)?;
+    let (code, _) = a2::read::code(t, table, addr, a2::seam::TAG_LATEST).chained()?;
     Ok(!code.is_empty())
 }
 
@@ -270,7 +260,7 @@ pub fn verifier_present<T: Transport>(
     table: &Table,
 ) -> R<Read<(bool, String, String)>> {
     crate::mark::mark(crate::mark::FEATURE);
-    let (code, r) = a2::read::code(t, table, k7::VERIFIER, a2::seam::TAG_LATEST)?;
+    let (code, r) = a2::read::code(t, table, k7::VERIFIER, a2::seam::TAG_LATEST).chained()?;
     let got = if code.is_empty() {
         "0x".to_string() + &"0".repeat(64)
     } else {
@@ -688,7 +678,7 @@ fn book_absent<T: Transport>(t: &T, table: &Table) -> Fault {
     let got = match a2::read::code(t, table, k7::SUCCESSION_BOOK, a2::seam::TAG_LATEST) {
         Ok((code, _)) if code.is_empty() => "0x".to_string() + &"0".repeat(64),
         Ok((code, _)) => order::hex_of(&k2::derive::keccak(&code)),
-        Err(f) => return f.into(),
+        Err(f) => return crate::chained::fault(f),
     };
     Fault::Precheck {
         gate: crate::precheck::GATE_CURRENT,
@@ -723,7 +713,7 @@ pub fn stage<T: Transport>(t: &T, table: &Table, instance: &str) -> R<Read<Stage
 }
 
 fn answered<T: Transport>(t: &T, table: &Table, instance: &str, logic: &str) -> R<(Read<Stage>, k7::Generation)> {
-    let (code, _) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST)?;
+    let (code, _) = a2::read::code(t, table, instance, a2::seam::TAG_LATEST).chained()?;
     let (g, made) = matched(&code, logic, table.on, k7::past_rows(table.on))?;
     let s = match &g {
         k7::Generation::Past(p) if g.trial() => past_stage(t, table, instance, p)?,
@@ -765,7 +755,7 @@ fn current_stage<T: Transport>(t: &T, table: &Table, instance: &str, logic: &str
 fn past_stage<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::StandardTable) -> R<Read<Stage>> {
     let opened = sol::OPENED;
     let topic = order::hex_of(&opened.topic0());
-    let (logs, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![topic]], ..a2::read::LogAsk::instance(instance, a2::read::Deployed::Known, row.first_block, a2::seam::Upto::Latest) })?;
+    let (logs, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![topic]], ..a2::read::LogAsk::instance(instance, a2::read::Deployed::Known, row.first_block, a2::seam::Upto::Latest) }).chained()?;
     let not = |why: &str| Fault::Precheck { gate: crate::precheck::GATE_STAGE, why: format!("{instance}(往代实例){why}") };
     let words = |l: &eravon_literals::json::In| -> Option<Vec<[u8; 32]>> {
         l.get("topics").and_then(|v| v.as_arr())?.iter().map(|x| order::bytes_of("topic", x.as_str()?).ok()?.try_into().ok()).collect()
@@ -791,7 +781,7 @@ fn past_stage<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::Stan
 
 pub fn past_panel<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::StandardTable, index: u64, panel_hash: &[u8; 32]) -> R<(Vec<String>, Vec<[u8; 32]>)> {
     let frozen = order::hex_of(&sol::TRIAL_PANEL_FROZEN.topic0());
-    let (logs, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![frozen]], ..a2::read::LogAsk::instance(instance, a2::read::Deployed::Known, row.first_block, a2::seam::Upto::Latest) })?;
+    let (logs, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![frozen]], ..a2::read::LogAsk::instance(instance, a2::read::Deployed::Known, row.first_block, a2::seam::Upto::Latest) }).chained()?;
     let guild_topic = logs
         .first()
         .and_then(|l| l.get("topics").and_then(|v| v.as_arr()).and_then(|a| a.get(1)).and_then(|x| x.as_str()).map(str::to_string))
@@ -801,7 +791,7 @@ pub fn past_panel<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::
     let book = order::hex_of(&abi::decode(&abi::tuple_types("(address)")?, &out)?.first().ok_or_else(|| Fault::Abi("panelBookOf 没有答".into()))?.addr()?);
     let id = row.proxy_code_hash.to_ascii_lowercase();
     let engaged = order::hex_of(&sol::TRIAL_ENGAGED.topic0());
-    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(Some(&book), vec![vec![engaged], vec![guild_topic.clone()], vec![id]], 1, row.first_block, a2::seam::Upto::Latest))?;
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(Some(&book), vec![vec![engaged], vec![guild_topic.clone()], vec![id]], 1, row.first_block, a2::seam::Upto::Latest)).chained()?;
     for l in &rows {
         let data = order::bytes_of("data", l.get("data").and_then(|x| x.as_str()).unwrap_or_default())?;
         let v = abi::decode(&abi::tuple_types("(uint256,address[],bytes32[],bytes32,uint64)")?, &data)?;
@@ -822,7 +812,7 @@ pub fn past_panel<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::
 
 pub fn board_present<T: Transport>(t: &T, table: &Table) -> R<Read<(bool, String, String)>> {
     crate::mark::mark(crate::mark::FEATURE);
-    let (code, r) = a2::read::code(t, table, k7::BOARD, a2::seam::TAG_LATEST)?;
+    let (code, r) = a2::read::code(t, table, k7::BOARD, a2::seam::TAG_LATEST).chained()?;
     let got = if code.is_empty() { "0x".to_string() + &"0".repeat(64) } else { order::hex_of(&k2::derive::keccak(&code)) };
     let want = k7::BOARD_CODE_HASH.to_ascii_lowercase();
     let same = got.eq_ignore_ascii_case(&want);
@@ -851,7 +841,7 @@ pub fn verifier_check<T: Transport>(t: &T, table: &Table, logic: &str, o: &order
         &[o.abi()?, Val::Bytes(quote.to_vec()), Val::Bytes(Vec::new()), Val::Bytes(Vec::new()), Val::Arr(Vec::new()), Val::Arr(Vec::new())],
     )?;
     crate::mark::mark(crate::mark::FEATURE);
-    let (hex, r) = a2::read::call_from(t, table, logic, k7::VERIFIER, &order::hex_of(&data), a2::seam::TAG_LATEST)?;
+    let (hex, r) = a2::read::call_from(t, table, logic, k7::VERIFIER, &order::hex_of(&data), a2::seam::TAG_LATEST).chained()?;
     let out = order::bytes_of("答", &hex)?;
     let v = abi::decode(&abi::tuple_types(sol::src_abi::ERAVON_VERIFIER_CHECK_RETURNS)?, &out)?;
     let c = v.first().ok_or_else(|| Fault::Abi("check 没有答".into()))?.items()?;
@@ -1015,17 +1005,20 @@ pub fn token_probe<T: Transport>(t: &T, table: &Table, token: &str) -> TokenProb
 }
 
 
+#[cfg(feature = "net")]
 fn wants_fill(r: &eravon_store::settings::TokenRow, endpoints: usize) -> bool {
     use eravon_vault::tokens;
     r.source == tokens::FROM_PENDING || r.source == tokens::FROM_MANUAL || (r.source == tokens::FROM_CHAIN_SINGLE && endpoints >= 2)
 }
 
+#[cfg(feature = "net")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filled {
     pub changed: usize,
     pub read: Vec<(String, String)>,
 }
 
+#[cfg(feature = "net")]
 pub fn refill_tokens<T: Transport>(data: &str, writer: &str, now: u64, t: &T, table: &Table) -> Filled {
     use eravon_vault::tokens;
     let chain = table.on;
@@ -1112,6 +1105,11 @@ pub fn permit_facts<T: Transport>(t: &T, table: &Table, token: &str, owner: &str
 #[cfg(test)]
 mod generation_tests {
     use super::*;
+
+    #[test]
+    fn the_read_that_tells_an_order_nobody_touched_is_the_contracts_own() {
+        assert_eq!(eravon_chain::read::STAGE, sol::STAGE.sig, "victim: a buyer who paid and waits, whose every refresh reads the public nodes from the chain's first block because the stage asked is another function's");
+    }
 
     #[test]
     fn a_trial_answer_is_read_into_the_current_columns_by_name() {

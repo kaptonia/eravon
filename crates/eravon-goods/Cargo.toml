@@ -11,20 +11,23 @@ eravon-galeed = { path = "../eravon-galeed" }
 eravon-terms = { path = "../eravon-terms" }
 eravon-roster = { path = "../eravon-roster" }
 eravon-literals = { path = "../eravon-literals" }
-eravon-store = { path = "../eravon-store" }
-eravon-cands = { path = "../eravon-cands" }
-eravon-vault = { path = "../eravon-vault" }
+eravon-store = { path = "../eravon-store", optional = true }
+eravon-cands = { path = "../eravon-cands", default-features = false }
+eravon-vault = { path = "../eravon-vault", optional = true }
 eravon-link = { path = "../eravon-link" }
-eravon-payways = { path = "../eravon-payways" }
-eravon-standard = { path = "../eravon-standard" }
-eravon-chain = { path = "../eravon-chain" }
-eravon-scan = { path = "../eravon-scan" }
-eravon-qr = { path = "../eravon-qr" }
-png = "0.18"
-miniz_oxide = "0.8"
-crc32fast = "1"
+eravon-payways = { path = "../eravon-payways", optional = true }
+eravon-standard = { path = "../eravon-standard", default-features = false }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-chain-page = { path = "../eravon-chain-page" }
+eravon-scan = { path = "../eravon-scan", default-features = false }
+eravon-qr = { path = "../eravon-qr", optional = true }
+png = { version = "0.18", optional = true }
+miniz_oxide = { version = "0.8", optional = true }
+crc32fast = { version = "1", optional = true }
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }
 
 [features]
+default = ["net"]
+net = ["dep:png", "dep:miniz_oxide", "dep:crc32fast", "dep:eravon-chain", "dep:eravon-store", "dep:eravon-vault", "dep:eravon-payways", "dep:eravon-qr", "eravon-cands/net", "eravon-standard/net", "eravon-scan/net"]

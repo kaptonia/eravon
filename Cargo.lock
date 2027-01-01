@@ -153,6 +153,7 @@ dependencies = [
  "eravon",
  "eravon-addrbook",
  "eravon-after",
+ "eravon-buyer",
  "eravon-cands",
  "eravon-casepost",
  "eravon-chain",
@@ -1167,8 +1168,10 @@ version = "0.1.7"
 name = "eravon-after"
 version = "0.1.7"
 dependencies = [
+ "eravon-buyer",
  "eravon-cands",
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-cli",
  "eravon-deliver",
  "eravon-dispute",
@@ -1184,10 +1187,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "eravon-buyer"
+version = "0.1.7"
+dependencies = [
+ "eravon",
+ "eravon-cands",
+ "eravon-casepost",
+ "eravon-chain",
+ "eravon-chain-page",
+ "eravon-dispute",
+ "eravon-galeed",
+ "eravon-goods",
+ "eravon-link",
+ "eravon-literals",
+ "eravon-order-form",
+ "eravon-orders",
+ "eravon-roster",
+ "eravon-scan",
+ "eravon-send",
+ "eravon-standard",
+ "eravon-store",
+ "eravon-terms",
+ "eravon-vault",
+ "eravon-watch",
+ "eravon-zikaron",
+]
+
+[[package]]
 name = "eravon-cands"
 version = "0.1.7"
 dependencies = [
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-galeed",
  "eravon-literals",
  "eravon-roster",
@@ -1239,11 +1270,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "eravon-chain-page"
+version = "0.1.7"
+dependencies = [
+ "eravon",
+ "eravon-chain",
+ "eravon-literals",
+ "zikaron-webread",
+]
+
+[[package]]
 name = "eravon-cli"
 version = "0.1.7"
 dependencies = [
  "eravon",
  "eravon-addrbook",
+ "eravon-buyer",
  "eravon-cands",
  "eravon-chain",
  "eravon-deliver",
@@ -1257,6 +1299,7 @@ dependencies = [
  "eravon-home",
  "eravon-link",
  "eravon-literals",
+ "eravon-order-form",
  "eravon-orders",
  "eravon-os",
  "eravon-payways",
@@ -1300,7 +1343,9 @@ dependencies = [
  "eravon-cands",
  "eravon-casepost",
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-evidence",
+ "eravon-evidence-case",
  "eravon-galeed",
  "eravon-link",
  "eravon-literals",
@@ -1344,11 +1389,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "eravon-evidence-case"
+version = "0.1.7"
+dependencies = [
+ "eravon-casepost",
+ "eravon-evidence",
+ "eravon-galeed",
+ "eravon-standard-abi",
+ "eravon-terms",
+]
+
+[[package]]
 name = "eravon-export"
 version = "0.1.7"
 dependencies = [
  "eravon-cands",
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-dossier",
  "eravon-galeed",
  "eravon-goods",
@@ -1405,6 +1462,7 @@ dependencies = [
  "crc32fast",
  "eravon-cands",
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-galeed",
  "eravon-link",
  "eravon-literals",
@@ -1465,8 +1523,6 @@ name = "eravon-literals"
 version = "0.1.7"
 dependencies = [
  "eravon",
- "eravon-glue",
- "eravon-os",
 ]
 
 [[package]]
@@ -1480,11 +1536,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "eravon-order-form"
+version = "0.1.7"
+dependencies = [
+ "eravon-galeed",
+ "eravon-link",
+ "eravon-literals",
+ "eravon-standard-abi",
+ "eravon-terms",
+]
+
+[[package]]
 name = "eravon-orders"
 version = "0.1.7"
 dependencies = [
  "eravon-addrbook",
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-deliver",
  "eravon-dispute",
  "eravon-galeed",
@@ -1550,6 +1618,7 @@ version = "0.1.7"
 dependencies = [
  "eravon-cands",
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-dossier",
  "eravon-galeed",
  "eravon-link",
@@ -1595,6 +1664,7 @@ name = "eravon-scan"
 version = "0.1.7"
 dependencies = [
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-galeed",
  "eravon-galeed-scan",
  "eravon-link",
@@ -1648,10 +1718,20 @@ name = "eravon-standard"
 version = "0.1.7"
 dependencies = [
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-literals",
+ "eravon-standard-abi",
  "eravon-store",
  "eravon-terms",
  "eravon-vault",
+]
+
+[[package]]
+name = "eravon-standard-abi"
+version = "0.1.7"
+dependencies = [
+ "eravon-literals",
+ "eravon-terms",
 ]
 
 [[package]]
@@ -1659,6 +1739,7 @@ name = "eravon-statement"
 version = "0.1.7"
 dependencies = [
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-dossier",
  "eravon-export",
  "eravon-galeed",
@@ -1718,6 +1799,7 @@ dependencies = [
  "eravon-glue",
  "eravon-literals",
  "eravon-net",
+ "eravon-order-form",
  "eravon-os",
  "eravon-seal",
  "eravon-send",
@@ -1736,7 +1818,9 @@ name = "eravon-wallet"
 version = "0.1.7"
 dependencies = [
  "eravon-addrbook",
+ "eravon-buyer",
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-cli",
  "eravon-ethbridge",
  "eravon-literals",
@@ -1756,6 +1840,7 @@ version = "0.1.7"
 dependencies = [
  "eravon-cands",
  "eravon-chain",
+ "eravon-chain-page",
  "eravon-galeed",
  "eravon-goods",
  "eravon-link",
@@ -2068,7 +2153,7 @@ dependencies = [
 
 [[package]]
 name = "galeed"
-version = "0.1.1"
+version = "0.1.6"
 dependencies = [
  "aes",
  "age",
@@ -2088,18 +2173,18 @@ dependencies = [
 
 [[package]]
 name = "galeed-evidence"
-version = "0.1.1"
+version = "0.1.6"
 dependencies = [
  "galeed",
 ]
 
 [[package]]
 name = "galeed-os"
-version = "0.1.1"
+version = "0.1.6"
 
 [[package]]
 name = "galeed-roster"
-version = "0.1.1"
+version = "0.1.6"
 dependencies = [
  "galeed",
 ]
@@ -5580,7 +5665,7 @@ dependencies = [
 
 [[package]]
 name = "zikaron"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "k256",
  "sha2 0.10.9",
@@ -5589,7 +5674,7 @@ dependencies = [
 
 [[package]]
 name = "zikaron-anchor"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "zikaron",
  "zikaron-net",
@@ -5598,7 +5683,7 @@ dependencies = [
 
 [[package]]
 name = "zikaron-net"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "rquickjs",
  "rustls",
@@ -5608,11 +5693,18 @@ dependencies = [
 
 [[package]]
 name = "zikaron-os"
-version = "0.2.5"
+version = "0.2.6"
 
 [[package]]
 name = "zikaron-together"
-version = "0.2.5"
+version = "0.2.6"
+
+[[package]]
+name = "zikaron-webread"
+version = "0.2.6"
+dependencies = [
+ "zikaron",
+]
 
 [[package]]
 name = "zlib-rs"

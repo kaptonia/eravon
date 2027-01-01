@@ -136,6 +136,7 @@ pub struct Handed {
     pub recorded: bool,
 }
 
+#[cfg(feature = "net")]
 pub fn confirm_hand_out(w: &Wire, b: &By<'_>, c: &Case, now: u64) -> R<Handed> {
     crate::mark::mark(crate::mark::FEATURE);
     guard(c)?;
@@ -359,6 +360,7 @@ pub fn dispute(w: &Wire, b: &By<'_>, c: &Case) -> R<String> {
     then(&mut done, post(w, b, b.me, &ask, &Tag::of(Kind::Dispute, &c.instance)))
 }
 
+#[cfg(feature = "net")]
 pub fn dispute_pull(w: &Wire, b: &By<'_>, c: &Case) -> R<String> {
     crate::mark::mark(crate::mark::FEATURE);
     guard(c)?;
@@ -521,7 +523,7 @@ pub fn cancel(w: &Wire, b: &By<'_>, c: &Case) -> R<Cancelled> {
     let cancel = match then(&mut done, post_with(w, b, b.me, &k.cancel, &tag, &leg(1))) {
         Err(e) if e.token == "E_V_REVERTED" || e.token == "E_TX_STATUS" => {
             let lost = eravon_cli::buyer::cancel_lost(w, &k.instance, &k.case_id, eravon_cli::fault::Fault::Arg(e.detail.clone()));
-            return Err(if lost.name() == "E_CANCEL_OPENED" { lost.into() } else { e });
+            return Err(if matches!(&lost, eravon_cli::fault::Fault::Down { token, .. } if token == "E_CANCEL_OPENED") { lost.into() } else { e });
         }
         r => r?,
     };

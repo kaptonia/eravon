@@ -7,16 +7,19 @@ publish.workspace = true
 description = "Statement and compliance page: figures taken from the dossier index and event history, never computed; the compliance page from the dossier's compliance block"
 
 [dependencies]
+eravon-chain-page = { path = "../eravon-chain-page" }
 eravon-dossier = { path = "../eravon-dossier" }
-eravon-scan = { path = "../eravon-scan" }
-eravon-export = { path = "../eravon-export" }
-eravon-recheck = { path = "../eravon-recheck" }
-eravon-chain = { path = "../eravon-chain" }
-eravon-standard = { path = "../eravon-standard" }
+eravon-scan = { path = "../eravon-scan", default-features = false }
+eravon-export = { path = "../eravon-export", default-features = false }
+eravon-recheck = { path = "../eravon-recheck", default-features = false }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-standard = { path = "../eravon-standard", default-features = false }
 eravon-galeed = { path = "../eravon-galeed" }
 eravon-terms = { path = "../eravon-terms" }
 eravon-link = { path = "../eravon-link" }
 eravon-literals = { path = "../eravon-literals" }
-eravon-watch = { path = "../eravon-watch" }
+eravon-watch = { path = "../eravon-watch", default-features = false }
 
 [features]
+default = ["net"]
+net = ["dep:eravon-chain", "eravon-scan/net", "eravon-export/net", "eravon-recheck/net", "eravon-standard/net", "eravon-watch/net"]

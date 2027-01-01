@@ -39,13 +39,14 @@ const BARRED: [&str; 36] = [
     "recordsx::read(",
 ];
 
-const FRAME_ROAD: [(&str, &str); 20] = [
+const FRAME_ROAD: [(&str, &str); 21] = [
     ("app/src/door.rs", "pub fn door_turn("),
     ("app/src/door.rs", "pub fn door_sync("),
     ("app/src/door.rs", "pub fn door_why("),
     ("app/src/door.rs", "fn door_open("),
     ("app/src/window/mod.rs", "fn turn(&mut self"),
     ("app/src/window/landing.rs", "pub(super) fn land("),
+    ("app/src/turn.rs", "pub fn update_due("),
     ("app/src/shell.rs", "pub fn drain_at("),
     ("app/src/shell.rs", "pub fn credential_tick("),
     ("app/src/shell.rs", "pub fn keep_turn("),
@@ -101,7 +102,7 @@ const ONCE: [(&str, &str); 1] = [("eravon-ui/src/fonts.rs", "fonts are found and
 
 fn drawing_files(crates: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for root in [crates.join("app/src/window"), crates.join("eravon-ui/src")] {
+    for root in [crates.join("app/src/window"), crates.join("app/src/shown"), crates.join("eravon-ui/src")] {
         let mut stack = vec![root];
         while let Some(d) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&d) else { continue };
@@ -114,6 +115,10 @@ fn drawing_files(crates: &Path) -> Vec<PathBuf> {
                 }
             }
         }
+    }
+    let turn = crates.join("app/src/turn.rs");
+    if turn.is_file() {
+        out.push(turn);
     }
     out.sort();
     out

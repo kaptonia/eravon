@@ -11,7 +11,6 @@ impl Win {
         let rest_on = self.shell.settings.rest_on;
         let (mut asks, mut rest_flip) = (None, false);
         let mut proxy = None;
-        let mut own = None;
         card::section(ui, t(Key::NetReadAnchor), "", |ui| {
             card::form(ui, |ui, f| {
                 f.keep(ui);
@@ -24,7 +23,6 @@ impl Win {
                 asks = f.setting(ui, t(Key::SetLogAsks), &mut self.ux.asks_edit, &stored, 90.0, words, check);
                 f.key("rest-mode");
                 rest_flip = f.switch(ui, t(Key::NetRestMode), "", rest_on, true);
-                own = self.own_net_rows(ui, f);
                 proxy = Some(self.proxy_rows(ui, f));
             });
         });
@@ -38,9 +36,6 @@ impl Win {
         }
         if let Some(p) = proxy {
             self.proxy_act(p, now);
-        }
-        if let Some(p) = own {
-            self.own_chain_pressed(p, now);
         }
     }
 
@@ -164,13 +159,4 @@ struct ProxyAsk {
     to_save: Option<String>,
     cur: usize,
     shown: usize,
-}
-
-pub(super) fn service_label(base: &str) -> Key {
-    use eravon_chain::rest::Service;
-    match eravon_chain::rest::base_of(base).map(|t| Service::of(&t.host)) {
-        Ok(Service::Etherscan) => Key::NetSvcEtherscan,
-        Ok(Service::Blockscout) => Key::NetSvcBlockscout,
-        _ => Key::NetSvcLike,
-    }
 }

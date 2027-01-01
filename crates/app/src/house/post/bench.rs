@@ -71,6 +71,7 @@ pub(crate) fn case() -> Case {
 
 pub(crate) struct Peer {
     pub later: std::cell::Cell<u64>,
+    pub ago: std::cell::Cell<u64>,
     pub key: [u8; 32],
     pub me: String,
     pub set: Set,
@@ -149,7 +150,7 @@ impl Host for Peer {
     }
 
     fn now(&self) -> u64 {
-        NOW + self.later.get()
+        NOW + self.later.get() - self.ago.get()
     }
 
     fn stamp(&self) -> u64 {
@@ -158,6 +159,10 @@ impl Host for Peer {
 }
 
 impl Peer {
+    pub fn with(key: [u8; 32], set: Set, chain: std::rc::Rc<Chain>) -> Peer {
+        Peer { later: Default::default(), ago: Default::default(), key, me: address(&key), set, chain, kept: RefCell::new(BTreeMap::new()) }
+    }
+
     pub fn case(&self) -> post::CaseRef {
         post::CaseRef { case: case(), title: case_at().into(), seat: "seller".into() }
     }
@@ -347,7 +352,7 @@ impl Bench {
         .expect("messages are set up here");
         let chain = std::rc::Rc::new(Chain { parties: RefCell::new(vec![address(&BUYER), address(&SELLER)]), judge: address(&JUDGE), committed: RefCell::new(Vec::new()), phase: RefCell::new(3) });
         let set = Set { on: true, inbox: vec![stand.relay.clone()], files: vec![stand.files.clone()] };
-        let seller = Peer { later: Default::default(), key: SELLER, me: address(&SELLER), set, chain: chain.clone(), kept: RefCell::new(BTreeMap::new()) };
+        let seller = Peer::with(SELLER, set, chain.clone());
         let b = Bench { stand, root, data, me, session, chain, seller, age: galeed::cryptox::AgeIdentity::generate(), refuse, picked: RefCell::new(None) };
         let published = post::publish(&b.here(), &b.me, &b.here().set().expect("set up here"), true);
         assert!(!published.is_empty() && published.iter().all(|(_, ok)| *ok), "this home publishes its binding: {published:?}");
@@ -358,6 +363,10 @@ impl Bench {
 
     pub fn here(&self) -> Here<'_> {
         Here { b: self, at: NOW }
+    }
+
+    pub fn other_device(&self) -> Peer {
+        Peer::with(BUYER, self.seller.set.clone(), self.chain.clone())
     }
 
     pub fn here_at(&self, at: u64) -> Here<'_> {

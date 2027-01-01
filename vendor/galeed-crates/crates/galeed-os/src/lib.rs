@@ -1,5 +1,7 @@
 #[cfg(unix)]
 mod unix;
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+mod musl;
 #[cfg(unix)]
 use unix as imp;
 
@@ -11,10 +13,13 @@ use windows as imp;
 pub mod cli_path;
 pub mod door;
 pub mod machine;
+#[cfg(windows)]
+pub mod msi;
+mod own;
 pub mod proxy;
+pub mod version;
 pub use proxy::{from_env as proxies_from_env, from_windows as proxies_from_windows, place_of as proxy_place_of, Place as ProxyPlace, Proxies};
 
-mod own;
 pub use own::*;
 pub mod places;
 
@@ -22,6 +27,10 @@ pub mod places;
 compile_error!("galeed-os has an implementation for unix and one for Windows; this system has neither");
 
 use std::path::Path;
+
+pub fn open_folder(dir: &Path) -> bool {
+    own::open_folder(dir)
+}
 
 fn named(what: &str, subject: impl std::fmt::Display, e: std::io::Error) -> std::io::Error {
     std::io::Error::new(e.kind(), format!("{what} {subject}: {e}"))
@@ -33,10 +42,26 @@ fn named_two(what: &str, from: &Path, to: &Path, e: std::io::Error) -> std::io::
 
 pub const ENTROPY_SOURCE: &str = imp::ENTROPY_SOURCE;
 
+pub fn plain_path(p: std::path::PathBuf) -> std::path::PathBuf {
+    let Some(t) = p.to_str() else { return p };
+    if let Some(rest) = t.strip_prefix(r"\\?\UNC\") {
+        return std::path::PathBuf::from(format!(r"\\{rest}"));
+    }
+    match t.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') && rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) => std::path::PathBuf::from(rest),
+        _ => p,
+    }
+}
+
 pub fn random(n: usize) -> std::io::Result<Vec<u8>> {
     let mut b = vec![0u8; n];
     fill_random(&mut b)?;
     Ok(b)
+}
+
+#[cfg(unix)]
+pub fn is_null_device(fd: std::os::fd::BorrowedFd<'_>) -> bool {
+    imp::is_null_device(fd)
 }
 
 pub fn fill_random(buf: &mut [u8]) -> std::io::Result<()> {
@@ -110,6 +135,10 @@ impl Options {
 pub fn owner_only(o: &mut Options) -> &mut Options {
     o.owner_only = true;
     o
+}
+
+pub fn owner_runs(path: &Path) -> std::io::Result<()> {
+    imp::owner_runs(path).map_err(|e| named("owner-run", path.display(), e))
 }
 
 pub fn is_owner_only(path: &Path) -> std::io::Result<bool> {
@@ -277,7 +306,7 @@ pub fn data_named() -> Result<Option<std::path::PathBuf>, NoData> {
 fn named_data(var: Option<std::ffi::OsString>) -> Result<Option<std::path::PathBuf>, NoData> {
     match var.filter(|v| !v.is_empty()).map(std::path::PathBuf::from) {
         None => Ok(None),
-        Some(p) if p.is_absolute() => Ok(Some(p)),
+        Some(p) if p.is_absolute() || cfg!(feature = "ablate-a9-absolute") => Ok(Some(p)),
         Some(p) => Err(NoData::NotAbsolute(p)),
     }
 }

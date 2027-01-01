@@ -1,5 +1,7 @@
 use super::*;
 
+pub use eravon_buyer::buyer::actions::*;
+
 pub(super) fn act(c: &Ctx, f: &Flags, a: a1::call::Action) -> R<Out> {
     act_with(c, f, a, None)
 }
@@ -187,10 +189,6 @@ fn dispute_gate(c: &Ctx, who: &str, w: &shared::Wire, instance: &str) -> R<()> {
     eravon_dispute::refund::dispute_open(&dw, instance, &case_id).map_err(p6)
 }
 
-pub fn refund_after(handed: bool) -> Result<(), (String, String)> {
-    eravon_orders::status::refund_open(handed)
-}
-
 pub(super) fn dispute(c: &Ctx, f: &Flags) -> R<Out> {
     if pull_route(f)? {
         return dispute_pull(c, f);
@@ -232,6 +230,15 @@ pub(super) fn dispute(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(answer)
 }
 
+fn fee_short(c: &Ctx, w: &shared::Wire, who: &str, instance: &str, case_id: &str, e: crate::after_company::Why) -> R<Out> {
+    let Some(fee) = crate::after_company::fee_of(w, instance, case_id).ok().filter(|fee| crate::after_company::covered(w, fee, who).is_err()) else { return Err(p6(e)) };
+    let have = k2::u256::U256::from_be(&a1::chain::erc20_balance(&w.t, &w.table, &fee.token, who)?.value).to_dec();
+    match crate::topup::lf_short(c, w, who, instance, &fee.token, &fee.need.to_dec(), &have)? {
+        Some(row) => Ok(crate::answer::refuse_with(&p6(e), vec![(crate::topup::SHORT, Out::A(vec![row]))])),
+        None => Err(p6(e)),
+    }
+}
+
 fn dispute_send(c: &Ctx, f: &Flags) -> R<Out> {
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
     let who = c.who(f.one("--address"))?;
@@ -240,7 +247,10 @@ fn dispute_send(c: &Ctx, f: &Flags) -> R<Out> {
     dispute_gate(c, &who, &w, &instance)?;
     let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let (case_id, _, _, _) = eravon_dispute::settle::opened(&dw, &instance).map_err(p6)?;
-    let fee = crate::after_company::refund_fee(&w, &instance, &case_id, &who).map_err(p6)?;
+    let fee = match crate::after_company::refund_fee(&w, &instance, &case_id, &who) {
+        Ok(fee) => fee,
+        Err(e) => return fee_short(c, &w, &who, &instance, &case_id, e),
+    };
     let (lf, stray, need) = (fee.lf, fee.stray, fee.need);
     let dispute = a1::call::Action::Dispute.call(&instance)?;
     let mut rows = vec![
@@ -253,6 +263,10 @@ fn dispute_send(c: &Ctx, f: &Flags) -> R<Out> {
         rows.extend(shared::deliver_rows(c, f, &w, &who, &dispute, "0")?);
     } else {
         let pay = a1::call::erc20_transfer(&fee.token, &instance, &need.to_be())?;
+        if crate::send::asked(f) {
+            let legs = [crate::send::Leg::Call(&pay), crate::send::Leg::Later(&dispute, eravon_literals::constants::DISPUTE_GAS)];
+            crate::topup::planned(&w, &who, &[&pay, &dispute], &|| crate::send::plan(&w, &who, &legs, &crate::send::Opts::default()), &|p| p.afford(w.chain_id))?;
+        }
         let (first, second) = shared::deliver_two(c, f, &w, &who, &pay, &dispute, None)?;
         rows.push(("feeTx", Out::O(first)));
         if let Some(second) = second {
@@ -515,30 +529,6 @@ pub(super) fn gate_of(c: &Ctx, f: &Flags, p: &k3::listing::Listing) -> Vec<eravo
     candidate_gate(wire.as_ref(), p)
 }
 
-pub fn candidate_gate(wire: Option<&shared::Wire>, p: &k3::listing::Listing) -> Vec<eravon_roster::gate::Admission> {
-    use eravon_roster::gate::{self, Registration};
-    let n = p.candidate_count();
-    if p.by_call.is_empty() {
-        return gate::gate(n, &[], &mut |_, _| Registration::Unverified);
-    }
-    let std_ok = eravon_literals::constants::generation_of_logic(p.chain_id, &p.logic).is_some_and(|g| !g.trial());
-    let wire = if std_ok { wire } else { None };
-    if let Some(w) = wire {
-        let digests: Vec<[u8; 32]> = p.by_call.iter().filter_map(|(_, d)| a1::order::b32_of("要约摘要", d).ok()).collect();
-        a1::consent::ahead_registered(&w.t, &w.table, &p.logic, &p.order.seller_key, &digests);
-    }
-    let mut read = |_: usize, d: &str| -> Registration {
-        let Some(w) = wire else { return Registration::Unverified };
-        let Ok(digest) = a1::order::b32_of("要约摘要", d) else { return Registration::Unverified };
-        match a1::consent::registered(&w.t, &w.table, &p.logic, &p.order.seller_key, &digest).state {
-            a1::consent::Registration::Held => Registration::Held,
-            a1::consent::Registration::NotHeld => Registration::NotHeld,
-            a1::consent::Registration::Unverified => Registration::Unverified,
-        }
-    };
-    gate::gate(n, &p.by_call, &mut read)
-}
-
 pub(super) fn gate_rows(p: &k3::listing::Listing, g: &[eravon_roster::gate::Admission], page: Option<&[usize]>) -> Vec<(&'static str, Out)> {
     vec![
         (
@@ -583,14 +573,6 @@ mod choosable {
         assert_eq!(super::choosable_of(&gate, None), vec![0, 1], "不带身份照候选门列");
     }
 }
-
-pub(super) fn must_pass(g: &[eravon_roster::gate::Admission], n: u64) -> R<()> {
-    match g.get(n as usize) {
-        Some(a) if !a.choosable() => Err(Fault::State(format!("候选 {n} 以调用同意而未放行:{}", a.note()))),
-        _ => Ok(()),
-    }
-}
-
 
 pub(super) fn settle_consent(c: &Ctx, f: &Flags, who: &str, st: &k3::settle::Settle) -> R<crate::deskops::settle::Consent> {
     let pack = super::case::pack_of(c, who, &st.instance)?;

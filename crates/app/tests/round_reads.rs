@@ -72,7 +72,7 @@ fn round(h: &Home, s: &eravon_vault::session::Session, me: &str, seat: Seat, nod
         }
     });
     if seat == Seat::Seller {
-        let mut g = app::house::seller::Goods::local(data, me);
+        let mut g = app::house::seller::Goods::local(data, me, 0);
         let field = app::house::seller::Field { registries: Vec::new(), home: String::new() };
         g.sweep(data, me, &field, now, &eravon_goods::sign::Signer::of(Some(s), me), &[]);
         assert!(!g.swept.is_empty(), "the products owing a new signature were gone through: {:?}", g.said);

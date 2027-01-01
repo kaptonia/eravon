@@ -8,7 +8,10 @@ pub(crate) fn type_of(flag: &str) -> Option<&'static str> {
     TYPES.iter().find(|(f, _)| f.trim_start_matches("--") == flag).map(|(_, t)| *t)
 }
 
-const TYPES: [(&str, &str); 188] = [
+const TYPES: [(&str, &str); 192] = [
+    ("--take-over", T_BOOL),
+    ("--wallet", T_STR),
+    ("--seen", T_INT),
     ("--add", T_BOOL),
     ("--address", T_STR),
     ("--advance", T_STR),
@@ -187,6 +190,7 @@ const TYPES: [(&str, &str); 188] = [
     ("--tx", T_STR),
     ("--units-text", T_BOOL),
     ("--unread", T_BOOL),
+    ("--unlisted", T_BOOL),
     ("--url", T_STR),
     ("--usd", T_BOOL),
     ("--via", T_STR),
@@ -199,7 +203,7 @@ const TYPES: [(&str, &str); 188] = [
     ("--zone", T_STR),
 ];
 
-const WRITES: [&str; 189] = [
+const WRITES: [&str; 190] = [
     "buyer-shipto-add", "buyer-shipto-edit", "buyer-shipto-remove", "buyer-shipto-auto", "buyer-shipto-send",
     "seller-book-add", "seller-book-rename", "seller-book-readdress", "seller-book-remove",
     "buyer-book-add", "buyer-book-rename", "buyer-book-readdress", "buyer-book-remove",
@@ -218,7 +222,7 @@ const WRITES: [&str; 189] = [
     "seller-settings-zikaron-link", "seller-settings-zone", "seller-settings-cli-path", "seller-settings-proxy",
     "seller-update-check", "seller-update-fetch", "seller-update-cancel", "seller-update-install", "seller-settings-update-check", "seller-settings-update-fetch", "seller-settings-update-small",
     "seller-settings-token-add", "seller-settings-token-remove", "seller-settings-token-decimals",
-    "seller-settings-company", "seller-settings-time-check", "seller-settings-past-cases", "seller-note-handle", "seller-export",
+    "seller-settings-company", "seller-settings-time-check", "seller-settings-past-cases", "seller-settings-unlisted", "seller-note-handle", "seller-export",
     "seller-direct-check", "seller-direct-give-up", "seller-direct-resend", "seller-consent-send", "seller-payways-set", "seller-candidate-rename",
     "seller-product-listed", "seller-product-delete", "seller-product-export-proposal", "seller-pending-bump",
     "seller-pending-void", "seller-order-label", "buyer-order-label", "seller-deliver-save", "seller-statement-export",
@@ -322,6 +326,10 @@ const OPENS: [&str; 1] = ["receipt-paste"];
 pub fn may_wait(seat: &str, verb: &str) -> bool {
     let ours = (seat == seam::SEAT_SELLER || seat == seam::SEAT_BUYER) && args_at(seat, verb).is_some();
     ours && (SIGNING.contains(&verb) || sends(seat, verb) || (seat == seam::SEAT_SELLER && OPENS.contains(&verb)))
+}
+
+pub fn puts_its_key(seat: &str, verb: &str, args: &[(String, String)]) -> bool {
+    signs(seat, verb, args) || (seat == seam::SEAT_SELLER && OPENS.contains(&verb))
 }
 
 const OWN_CHAIN: [&str; 8] = ["chain-add", "chain-check", "chain-home", "chain-remove", "settings-endpoints", "settings-rest-add", "settings-rest-remove", "vault-rotate"];

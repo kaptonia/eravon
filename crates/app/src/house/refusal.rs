@@ -1,6 +1,6 @@
 use crate::house::i18n::{self, Lang};
 
-pub const NAMES: [&str; 406] = [
+pub const NAMES: [&str; 421] = [
     "E_FLOW_CLAIM_FAILS",
     "E_FLOW_L1_CODE",
     "E_GL_CHAIN",
@@ -269,6 +269,7 @@ pub const NAMES: [&str; 406] = [
     "E_P6_NO_PAYOUT",
     "E_P6_NO_TERMS",
     "E_P6_OPENED",
+    "E_CANCEL_OPENED",
     "E_P6_PULL_KEY",
     "E_P6_READONLY",
     "E_P6_SETTLE_EXPIRED",
@@ -360,7 +361,9 @@ pub const NAMES: [&str; 406] = [
     "E_GOODS_NOT_ACCEPTING",
     "E_GOODS_LEDGER_UNREAD",
     "E_GOODS_NOT_IN_TABLE",
+    "E_GOODS_NO_CANDIDATE",
     "E_GOODS_NO_QUOTE",
+    "E_GOODS_QUOTE_FORMER",
     "E_GOODS_QUOTE_UNREAD",
     "E_P3_SERIES_SAME",
     "E_GOODS_MISSING",
@@ -381,6 +384,7 @@ pub const NAMES: [&str; 406] = [
     "E_FLOW_FIND_PENDING",
     "E_TX_NOT_LANDED",
     "E_TX_NO_CALL",
+    "E_TX_ALL_SHORT",
     "E_BUNDLE_SHAPE",
     "E_P3_EXPIRED",
     "E_RELIST_GAS",
@@ -389,6 +393,17 @@ pub const NAMES: [&str; 406] = [
     "E_RELIST_NONE",
     "E_BUNDLE_IMPORTED",
     "E_GOODS_NEXT_UNSEEN",
+    "E_GOODS_REVOKE_UNSEEN",
+    "E_GOODS_POST_UNSEEN",
+    "E_GOODS_STALE",
+    "E_GOODS_SELLER_KEY",
+    "E_GOODS_ORDERS_LEFT",
+    "E_GOODS_QR_OVER",
+    "E_GOODS_QR_SELFCHECK",
+    "E_GOODS_IO",
+    "E_GOODS_GUILD_STATE",
+    "E_GOODS_COMPANY_SHUT",
+    "E_GOODS_COMPANY_PROPOSES",
     "E_FOLLOW_UNREAD",
     "E_BUNDLE_MEMBER",
     "E_BUNDLE_FILE",
@@ -536,6 +551,21 @@ pub(crate) fn first(lang: Lang, name: &str, detail: &str) -> Option<String> {
         _ => None,
     };
     by_cause.or_else(|| own(name).map(|k| i18n::get(lang, k).0)).or_else(|| what(lang, name))
+}
+
+pub struct Why {
+    pub who: Option<String>,
+    pub why: String,
+}
+
+pub fn whys(lang: Lang, name: &str, detail: &str, cands: &[(String, String, String)]) -> Vec<Why> {
+    let tail = eravon_cli::deskops::relist::tail;
+    let named = |address: &str| cands.iter().find(|(label, _, a)| tail(a) == tail(address) && !label.trim().is_empty()).map_or_else(|| eravon_orders::table::short(&tail(address)), |(label, _, _)| label.trim().to_string());
+    let each: Vec<Why> = match name {
+        eravon_goods::goods::E_GOODS_NO_CANDIDATE => eravon_goods::resolve::Excluded::all_in(detail).into_iter().map(|x| Why { who: Some(named(&x.address)), why: line(lang, &x.name, &x.detail) }).collect(),
+        _ => Vec::new(),
+    };
+    if each.is_empty() { first(lang, name, detail).map(|why| Why { who: None, why }).into_iter().collect() } else { each }
 }
 
 pub fn deposit_said(lang: Lang, head: i18n::Key, why: &str) -> String {
@@ -722,7 +752,7 @@ mod tests {
             let text = std::fs::read_to_string(root.join(f)).expect("读得到源");
             take(text.split("\n#[cfg(test)]").next().unwrap_or(&text), "\"E_");
         }
-        let text = std::fs::read_to_string(root.join("eravon-cli/src/buyer/standing.rs")).expect("读得到源");
+        let text = std::fs::read_to_string(root.join("eravon-buyer/src/buyer/standing.rs")).expect("读得到源");
         take(text.split("\n#[cfg(test)]").next().unwrap_or(&text), "\"E_");
         let text = std::fs::read_to_string(root.join("eravon-goods/src/resolve.rs")).expect("读得到源");
         take(text.split("\n#[cfg(test)]").next().unwrap_or(&text), "\"E_GOODS_");

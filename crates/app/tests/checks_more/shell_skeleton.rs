@@ -42,7 +42,7 @@ fn quitting_returns_only_after_a_write_in_flight_has_landed() {
 
     let ctx = eravon_ui::egui::Context::default();
     let mut shell = boot(eravon_ui::skin::dress(&ctx));
-    let dir = std::env::temp_dir().join(format!("eravon-sk-quit-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-shell-skeleton-quit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory to write into");
     let bytes: Vec<u8> = (0..64 * 1024).map(|i| (i % 251) as u8).collect();

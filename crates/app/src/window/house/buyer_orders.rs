@@ -404,7 +404,7 @@ impl Win {
                     eravon_ui::states::banner(ui, eravon_ui::states::Banner::Note, &t(crate::house::i18n::Key::BoHandNote), |_| ());
                 }
                 let send = crate::house::i18n::get_named(lang, &format!("bo.act.{a}")).0;
-                Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&send, Role::Commit, !short)));
+                Self::sheet_keys(keys, &t(if a == "cancel" { super::foot::leave_key() } else { crate::house::i18n::Key::CfBack }), Some((&send, Role::Commit, !short)));
                 tags = (vec![match a {
                     "advance" => "advanceSend",
                     "cancel" => "cancelSend",

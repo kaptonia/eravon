@@ -144,6 +144,7 @@ fn judges(w: &Wire<'_>, o: &Order) -> Result<Vec<String>, Why> {
     Ok(out)
 }
 
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
 pub fn read(
     data: &str,

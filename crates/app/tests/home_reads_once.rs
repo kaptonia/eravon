@@ -54,7 +54,7 @@ fn passes(h: &Home, s: &eravon_vault::session::Session, seller: &str, buyer: &st
     };
     one("seller home", &|| drop(app::house::home::Home::open_on(data, seller, 1)));
     one("goods", &|| drop(app::house::seller::Goods::read_on(data, seller, 1, NOW)));
-    one("goods list", &|| drop(app::house::seller::Goods::local(data, seller)));
+    one("goods list", &|| drop(app::house::seller::Goods::local(data, seller, 0)));
     one("seller orders", &|| drop(app::house::orders::Orders::table_only_on(data, seller, 1)));
     one("seller export", &|| drop(app::house::export::Export::open(s, data, seller, false)));
     one("seller wallet", &|| drop(app::house::wallet::Wallet::open(s, data, seller, true)));

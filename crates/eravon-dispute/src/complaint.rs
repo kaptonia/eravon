@@ -58,6 +58,7 @@ pub struct Attachment {
     pub bytes: Vec<u8>,
 }
 
+#[cfg(feature = "net")]
 pub fn attachment(kind: Kind, path: &str) -> Result<Attachment, Why> {
     let p = std::path::Path::new(path);
     let name = p.file_name().and_then(|n| n.to_str()).filter(|n| !n.is_empty()).ok_or_else(|| why(E_FILE, format!("{path} 不是一个文件")))?.to_string();
@@ -164,6 +165,7 @@ pub fn file_name(d: &Draft) -> String {
     format!("complaint-{}-{}.json", inst.get(..8).unwrap_or(&inst), d.created_at)
 }
 
+#[cfg(feature = "net")]
 pub fn write(dir: &str, d: &Draft, key: &[u8; 32]) -> Result<String, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     let bytes = sign(d, key)?;

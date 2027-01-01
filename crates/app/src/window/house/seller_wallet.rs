@@ -529,9 +529,9 @@ impl Win {
                 if own {
                     Self::sheet_keys_n(keys, &t(Key::CfBack), &[(&t(Key::WlAdjust), Role::Commit, !busy && !amount.trim().is_empty())]);
                 } else if formed || bind {
-                    Self::sheet_keys_n(keys, &t(Key::CfBack), &[(&t(Key::WlVaultReread), Role::Primary, !busy && formed)]);
+                    Self::sheet_keys_n(keys, &t(if revoke { super::foot::leave_key() } else { Key::CfBack }), &[(&t(Key::WlVaultReread), Role::Primary, !busy && formed)]);
                 } else {
-                    Self::sheet_keys_n(keys, &t(Key::CfBack), &[(&t(if revoke { Key::WlRevoke } else { Key::WlAdjust }), Role::Primary, !busy && !amount.trim().is_empty())]);
+                    Self::sheet_keys_n(keys, &t(if revoke { super::foot::leave_key() } else { Key::CfBack }), &[(&t(if revoke { Key::WlRevoke } else { Key::WlAdjust }), Role::Primary, !busy && !amount.trim().is_empty())]);
                 }
             });
             (hit, back)
@@ -926,8 +926,12 @@ mod limit_card_tests {
             sh.desk.vault_adjust = Some(crate::house::wallet::VaultAsk { chain: 1, token: format!("0x{}", "a4".repeat(20)), amount: "0".into(), former: old.into(), revoke });
             super::super::order_cards::drawn_tests::drawn(sh, |w, ctx| w.vault_adjust_card(ctx, &crate::house::wallet::Wallet::default(), false))
         };
-        let (adjust, take) = (card(false), card(true));
-        assert!(adjust.contains(&t(Key::WlAdjust)) && adjust.contains(&t(Key::OrdersPastPill)) && !adjust.contains(&t(Key::WlRevoke)), "victim: a seller typing 0.5 whose card turns into taking the allowance back at the first digit: {adjust}");
-        assert!(take.contains(&t(Key::WlRevoke)) && !take.contains(&t(Key::WlAdjust)), "{take}");
+        let words = |k: Key| crate::lang::both_of(|| t(k));
+        let (adjusting, past, taking) = (words(Key::WlAdjust), words(Key::OrdersPastPill), words(Key::WlRevoke));
+        let (adjust, take) = (crate::lang::both_of(|| card(false)), crate::lang::both_of(|| card(true)));
+        for (adjust, take, adjusting, past, taking) in [(&adjust.zh, &take.zh, &adjusting.zh, &past.zh, &taking.zh), (&adjust.en, &take.en, &adjusting.en, &past.en, &taking.en)] {
+            assert!(adjust.contains(adjusting) && adjust.contains(past) && !adjust.contains(taking), "victim: a seller typing 0.5 whose card turns into taking the allowance back at the first digit: {adjust}");
+            assert!(take.contains(taking) && !take.contains(adjusting), "{take}");
+        }
     }
 }

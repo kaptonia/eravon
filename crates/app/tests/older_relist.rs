@@ -46,7 +46,7 @@ fn with_auto_update_on_the_round_moves_a_product_off_the_last_contract_by_itself
         .expect("the chain");
         eravon_store::writer::let_go(&data);
     };
-    let behind = || app::house::seller::Goods::local(&data, &me).unrenewed;
+    let behind = || app::house::seller::Goods::local(&data, &me, 0).unrenewed;
     set(true);
     nodes("http://127.0.0.1:9");
     for _ in 0..2 {

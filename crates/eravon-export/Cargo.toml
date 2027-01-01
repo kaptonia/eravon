@@ -7,22 +7,27 @@ publish.workspace = true
 description = "Dossier export: eravon.dossier/1 assembly, chain re-check before export, self-check refusal, order picking with missing parts noted, output location errors"
 
 [dependencies]
-eravon-os = { path = "../eravon-os" }
+eravon-chain-page = { path = "../eravon-chain-page" }
+eravon-os = { path = "../eravon-os", optional = true }
 eravon-dossier = { path = "../eravon-dossier" }
-eravon-scan = { path = "../eravon-scan" }
-eravon-store = { path = "../eravon-store" }
-eravon-vault = { path = "../eravon-vault" }
-eravon-recheck = { path = "../eravon-recheck" }
-eravon-orders = { path = "../eravon-orders" }
-eravon-watch = { path = "../eravon-watch" }
-eravon-cands = { path = "../eravon-cands" }
-eravon-chain = { path = "../eravon-chain" }
-eravon-standard = { path = "../eravon-standard" }
+eravon-scan = { path = "../eravon-scan", default-features = false }
+eravon-store = { path = "../eravon-store", optional = true }
+eravon-vault = { path = "../eravon-vault", optional = true }
+eravon-recheck = { path = "../eravon-recheck", default-features = false }
+eravon-orders = { path = "../eravon-orders", default-features = false }
+eravon-watch = { path = "../eravon-watch", default-features = false }
+eravon-cands = { path = "../eravon-cands", default-features = false }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-standard = { path = "../eravon-standard", default-features = false }
 eravon-galeed = { path = "../eravon-galeed" }
 eravon-terms = { path = "../eravon-terms" }
 eravon-link = { path = "../eravon-link" }
-eravon-goods = { path = "../eravon-goods" }
+eravon-goods = { path = "../eravon-goods", default-features = false }
 eravon-literals = { path = "../eravon-literals" }
+
+[features]
+default = ["net"]
+net = ["dep:eravon-os", "dep:eravon-store", "dep:eravon-vault", "dep:eravon-chain", "eravon-scan/net", "eravon-recheck/net", "eravon-orders/net", "eravon-watch/net", "eravon-cands/net", "eravon-standard/net", "eravon-goods/net"]
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }

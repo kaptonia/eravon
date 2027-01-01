@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod auto;
+pub mod book;
 pub mod form;
 pub mod letter;
 pub mod places;

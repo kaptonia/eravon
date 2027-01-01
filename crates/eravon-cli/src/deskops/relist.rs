@@ -116,16 +116,22 @@ pub fn items(data: &str, me: &str) -> Result<Vec<Item>, super::No> {
     let mut out = Vec::new();
     for r in rows.iter().filter(|r| g1::row_on_sale(r)) {
         let Some(rec) = shelf.record(&r.id) else { continue };
-        let reasons = relist::reasons_of(rec);
+        let standard = eravon_goods::resign::Reason::Standard.word();
+        let done_at = relist::done_at(rec).filter(|_| !r.past);
+        let mut reasons = if r.past && relist::done_at(rec).is_some() { Vec::new() } else { relist::reasons_of(rec) };
+        if r.past && !reasons.iter().any(|x| x == standard) {
+            reasons.push(standard.to_string());
+        }
         if reasons.is_empty() {
             continue;
         }
+        let fault = relist::fault_of(rec);
         let Some(stands) = shelf.standing(&r.id) else { continue };
         let fees = |k: &str| rec.field(k).and_then(eravon_goods::resolve::fees_of_text).unwrap_or_default();
         let owed = !eravon_goods::next::rows_of_text(rec.field(relist::NEXT_OWED).unwrap_or_default()).is_empty();
         let stale = stands.has_superseded();
         let pending = |w: &str| r.pending.iter().any(|p| p == w);
-        let resigning = r.pending.iter().any(|p| eravon_goods::resign::Reason::of(p).is_some() || p == g1::PRESIGN || p == g1::FEES_DUE);
+        let resigning = r.past || r.pending.iter().any(|p| eravon_goods::resign::Reason::of(p).is_some() || p == g1::PRESIGN || p == g1::FEES_DUE);
         let state = if g1::of_company(rec) {
             State::Company
         } else if !stands.signed_by_me() {
@@ -134,6 +140,8 @@ pub fn items(data: &str, me: &str) -> Result<Vec<Item>, super::No> {
             State::Changed
         } else if pending(g1::FEES_DUE) {
             State::Fees
+        } else if r.past {
+            State::Unsigned
         } else if pending(g1::POST) {
             State::Ready
         } else if r.pending.iter().any(|p| eravon_goods::resign::Reason::of(p).is_some() || p == g1::PRESIGN) {
@@ -142,6 +150,8 @@ pub fn items(data: &str, me: &str) -> Result<Vec<Item>, super::No> {
             State::Next
         } else if stale {
             State::Revoke
+        } else if fault.is_some() {
+            State::Unsigned
         } else {
             State::Done
         };
@@ -157,8 +167,8 @@ pub fn items(data: &str, me: &str) -> Result<Vec<Item>, super::No> {
             fees_new: fees("feesNew"),
             auto: eravon_goods::opening::auto_relist_for(data, me, &r.id),
             stage: r.series.as_ref().map(|s| (s.id.clone(), s.stage)),
-            done_at: relist::done_at(rec),
-            fault: relist::fault_of(rec),
+            done_at,
+            fault,
             take_down_failed: r.take_down_failed(),
         });
     }
@@ -190,7 +200,7 @@ pub fn old_on_sale(data: &str, me: &str, only: Option<&[&str]>, now: u64) -> Res
     let goods = |e: g1::Fault| super::No::new(e.name(), vec![e.detail()]);
     let recs = g1::records(data, me).map_err(goods)?;
     let mut out = Vec::new();
-    for r in g1::list(data, me, "").map_err(goods)?.iter().filter(|r| !r.draft && !r.revoked && only.is_none_or(|ids| ids.contains(&r.id.as_str()))) {
+    for r in g1::list(data, me, "").map_err(goods)?.into_iter().map(|r| r.as_of(now)).filter(|r| !r.draft && !r.revoked && only.is_none_or(|ids| ids.contains(&r.id.as_str()))) {
         let rec = recs.iter().map(|(_, x)| x).find(|x| x.id == r.id);
         if rec.is_some_and(g1::of_company) {
             continue;
@@ -556,7 +566,12 @@ fn not_signed(i: &Item, signed: &Result<Vec<g1::Swept>, g1::Fault>) -> (String, 
             None => said(g1::Fault::Nothing("an update came due while this run was under way; run it again".into())),
         },
     };
-    (name, format!("{}: not signed again, the version on sale is kept; {why}", i.name))
+    (name, kept(i, &why))
+}
+
+fn kept(i: &Item, why: &str) -> String {
+    let stands = if i.has(eravon_goods::resign::Reason::Standard.word()) { "; the version on sale is on the replaced contract and takes no new order" } else { ", the version on sale is kept" };
+    format!("{}: not signed again{stands}; {why}", i.name)
 }
 
 fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, signed: &Result<Vec<g1::Swept>, g1::Fault>, send: &mut dyn g1::Sender) -> Result<Moved, (String, String)> {
@@ -567,7 +582,7 @@ fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, signed: &Result<Vec<g1::Swept>, 
             return Err((E_RELIST_FEES_UNSEEN.into(), format!("{}: the fees to sign are not the ones shown", i.name)));
         }
         if let Some((name, why)) = g1::confirm_fees(c, &i.id).map_err(said)?.unsigned() {
-            return Err((name, format!("{}: not signed again, the version on sale is kept; {why}", i.name)));
+            return Err((name, kept(i, &why)));
         }
     }
     let now = row_now(r, i)?;
@@ -575,6 +590,9 @@ fn post_one(r: &Run<'_>, c: &Ctx<'_>, i: &Item, signed: &Result<Vec<g1::Swept>, 
         return Err(said(g1::Fault::Revoked(i.id.clone())));
     }
     let mut m = Moved::default();
+    if now.past {
+        return Err(not_signed(i, signed));
+    }
     if now.pending.iter().any(|p| p == g1::POST) {
         if g1::noted_down(c, &i.id).map_err(said)? {
             return Err(said(g1::Fault::Revoked(i.id.clone())));

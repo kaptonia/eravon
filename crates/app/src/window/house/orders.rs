@@ -730,7 +730,7 @@ impl Win {
                 c
             });
             tell_copied(ui.ctx(), copied);
-            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&crate::house::i18n::get(lang, go).0, Role::Primary, can)));
+            Self::sheet_keys(keys, &t(if go == crate::house::i18n::Key::OrdersVoidKey { super::foot::leave_key() } else { crate::house::i18n::Key::CfBack }), Some((&crate::house::i18n::get(lang, go).0, Role::Primary, can)));
         });
         if ok || back {
             if let Some(x) = self.shell.desk.sh.seller.orders.as_mut() {

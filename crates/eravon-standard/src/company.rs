@@ -130,7 +130,7 @@ fn read_view<T: Transport>(
     let got = a2::read::call(t, table, company, &order::hex_of(&data), a2::seam::TAG_LATEST);
     let (hex, reading) = match got {
         Ok(x) => x,
-        Err(f @ a2::fault::Fault::Usage(_)) => return Err(f.into()),
+        Err(f @ a2::fault::Fault::Usage(_)) => return Err(crate::chained::fault(f)),
         Err(a2::fault::Fault::Disagree(d)) => {
             return Ok(Err(Shut { kind: Kind::Disagree, at, why: format!("端点之间答得不一样:{d}") }));
         }
@@ -228,7 +228,7 @@ pub fn identity<T: Transport>(
     for (site, address, want) in sites {
         let code = match a2::read::code(t, table, &address, a2::seam::TAG_LATEST) {
             Ok((c, _)) => c,
-            Err(f @ a2::fault::Fault::Usage(_)) => return Err(f.into()),
+            Err(f @ a2::fault::Fault::Usage(_)) => return Err(crate::chained::fault(f)),
             Err(a2::fault::Fault::Disagree(d)) => {
                 return Ok(Err(Shut { kind: Kind::Disagree, at: site.word(), why: format!("端点之间答得不一样:{d}") }));
             }

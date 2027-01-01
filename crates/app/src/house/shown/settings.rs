@@ -175,8 +175,9 @@ fn st_said(sh: &crate::shell::Shell, lang: Lang) -> Out {
     obj(vec![("text", s(text)), ("tone", s(tone))])
 }
 
-pub fn past_cases_shown(settings: &eravon_vault::settings::Settings) -> bool {
-    eravon_literals::constants::PRESETS.iter().any(|n| n.past.iter().any(|r| !r.shape.reads_as_current()) && settings.chain(n.chain_id).is_some())
+pub fn past_cases_shown(settings: &eravon_vault::settings::Settings, data: &str) -> bool {
+    let theirs = eravon_literals::constants::past_switch() || eravon_orders::table::holds_trial(data);
+    theirs && eravon_literals::constants::PRESETS.iter().any(|n| n.past.iter().any(|r| !r.shape.reads_as_current()) && settings.chain(n.chain_id).is_some())
 }
 
 pub fn proxy_out(sh: &crate::shell::Shell) -> Out {
@@ -392,7 +393,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     m.push(("version", s(crate::about::version())));
     m.push(("proxy", proxy_out(sh)));
     m.push(("net", chains_out(sh, lang)));
-    m.push(("pastShown", Out::B(past_cases_shown(&sh.settings))));
+    m.push(("pastShown", Out::B(past_cases_shown(&sh.settings, &sh.desk.data))));
     m.push(("logAsks", Out::N(sh.settings.log_asks())));
     m.push(("base", s(crate::house::settings::about().1)));
     m.push(("archive", sh.archive.as_ref().map_or(Out::Null, |a| obj(vec![("records", Out::N(a.records as u64)), ("size", s(super::figure::size_say(a.bytes)))]))));
@@ -419,19 +420,22 @@ mod tests {
     }
 
     #[test]
-    fn the_old_test_cases_switch_is_there_only_in_a_home_on_the_chain_that_had_them() {
+    fn the_old_test_cases_switch_is_there_only_in_a_home_that_holds_such_an_order() {
         use eravon_literals::constants as k7;
-        let on = |ids: &[u64]| {
+        eravon_orders::table::note_trial("home-with-one");
+        let on = |ids: &[u64], data: &str| {
             let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
             sh.settings = eravon_vault::settings::Settings::default();
+            sh.desk.data = data.to_string();
             for id in ids {
                 eravon_vault::chains::put(&mut sh.settings, eravon_vault::chains::factory(&k7::network_of(*id).expect("a preset")), eravon_vault::chains::Measured::default());
             }
             super::shown(&sh).into_iter().any(|(k, v)| k == "pastShown" && matches!(v, super::Out::B(true)))
         };
-        assert!(!on(&[1, 10, 8453]), "victim: a seller on the last formal contract shown a switch that does nothing to its orders");
-        assert!(on(&[1, 11_155_111]), "a home with the test contract's chain keeps the way to those cases");
-        assert!(!on(&[11_155_420, 84_532]));
+        assert!(!on(&[1, 10, 8453], "home-with-one"), "victim: a seller on the last formal contract shown a switch that does nothing to its orders");
+        assert!(on(&[1, 11_155_111], "home-with-one"), "a home holding such an order keeps the way to it");
+        assert!(!on(&[1, 11_155_111], "home-with-none"), "victim: one who added Sepolia, holds no such order, and faces a switch that does nothing");
+        assert!(!on(&[11_155_420, 84_532], "home-with-one"));
     }
 
     #[test]

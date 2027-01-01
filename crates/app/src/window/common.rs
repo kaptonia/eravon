@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) use crate::shown::words::{stage_words, still_needs};
+
 pub(super) fn lang_pick(ui: &mut egui::Ui, id_salt: &str) -> Option<crate::lang::Lang> {
     let langs = crate::lang::Lang::ALL;
     let cur = langs.iter().position(|l| *l == crate::lang::lang()).unwrap_or(0);
@@ -216,14 +218,6 @@ impl Win {
     }
 }
 
-pub(super) fn stage_words(k: crate::task::Kind) -> &'static [Key] {
-    use crate::task::Kind;
-    match k {
-        Kind::Backup => &[Key::BackupStageCollect, Key::BackupCipher, Key::SetPen, Key::BackupStageVerify],
-        _ => &[],
-    }
-}
-
 pub(super) const DATE_W: f32 = 136.0;
 const SEARCH_MIN_W: f32 = 180.0;
 
@@ -343,15 +337,6 @@ pub(super) fn file_row(f: &mut card::Form, ui: &mut egui::Ui, label: &str, path:
     f.file(ui, label, &name, path, t(Key::PickNone));
 }
 
-pub(super) fn still_needs(items: &[(bool, Key)]) -> String {
-    let need: Vec<&str> = items.iter().filter(|(missing, _)| *missing).map(|(_, k)| t(*k)).collect();
-    if need.is_empty() {
-        String::new()
-    } else {
-        crate::lang::fill1(Key::GoodsPublishMissing, &need.join(t(Key::ListJoin)))
-    }
-}
-
 pub(super) fn foot_cancel(ui: &mut egui::Ui, on: bool) -> bool {
     foot_leave(ui, t(Key::CfBack), on)
 }
@@ -363,40 +348,6 @@ pub(super) fn foot_leave(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
 pub(super) fn foot_key(ui: &mut egui::Ui, text: &str) -> bool {
     key::key(ui, text, Role::Secondary, true).clicked()
 }
-
-#[cfg(test)]
-pub(super) fn eth_cap(wei: u128) -> String {
-    eth_digits(wei, true)
-}
-
-#[cfg(test)]
-pub(super) fn eth_held(wei: u128) -> String {
-    eth_digits(wei, false)
-}
-
-#[cfg(test)]
-fn eth_digits(wei: u128, up: bool) -> String {
-    const WEI_DECIMALS: u32 = 18;
-    if wei == 0 {
-        return "0".to_string();
-    }
-    let digits = wei.ilog10() + 1;
-    let first = (WEI_DECIMALS + 1).saturating_sub(digits);
-    let places = 4.max(first + 2).min(WEI_DECIMALS);
-    let step = 10u128.pow(WEI_DECIMALS - places);
-    let mut scaled = wei / step;
-    if up && wei % step != 0 {
-        scaled += 1;
-    }
-    let scale = 10u128.pow(places);
-    let mut frac = format!("{:0width$}", scaled % scale, width = places as usize);
-    while frac.len() > 4 && frac.ends_with('0') {
-        frac.pop();
-    }
-    format!("{}.{}", scaled / scale, frac)
-}
-
-pub(super) use crate::when::wall_secs;
 
 impl Win {
     pub(super) fn progress(&self) -> crate::nav::Progress {
@@ -426,70 +377,3 @@ impl Win {
         }
     }
 }
-
-#[cfg(test)]
-mod amounts {
-    use super::{eth_cap, eth_held};
-
-    const ETH: u128 = 1_000_000_000_000_000_000;
-    const GWEI: u128 = 1_000_000_000;
-
-    #[test]
-    fn zero_is_zero() {
-        assert_eq!(eth_cap(0), "0");
-        assert_eq!(eth_held(0), "0");
-    }
-
-    #[test]
-    fn one_wei_is_not_zero() {
-        assert_eq!(eth_cap(1), "0.000000000000000001");
-        assert_eq!(eth_held(1), "0.000000000000000001");
-    }
-
-    #[test]
-    fn exactly_at_the_fourth_decimal() {
-        assert_eq!(eth_cap(ETH / 10_000), "0.0001");
-        assert_eq!(eth_held(ETH / 10_000), "0.0001");
-    }
-
-    #[test]
-    fn six_gwei() {
-        assert_eq!(eth_cap(6 * GWEI), "0.000000006");
-        assert_eq!(eth_held(6 * GWEI), "0.000000006");
-    }
-
-    #[test]
-    fn small_amounts_keep_three_significant_digits() {
-        assert_eq!(eth_cap(94_500_000_000_000), "0.0000945");
-        assert_eq!(eth_held(94_500_000_000_000), "0.0000945");
-        assert_eq!(eth_cap(420_000_000_000_000), "0.00042");
-        assert_eq!(eth_held(420_000_000_000_000), "0.00042");
-        assert_eq!(eth_cap(94_512_345_678_901), "0.0000946");
-        assert_eq!(eth_held(94_512_345_678_901), "0.0000945");
-    }
-
-    #[test]
-    fn whole_amounts_keep_four_decimals() {
-        assert_eq!(eth_cap(2 * ETH), "2.0000");
-        assert_eq!(eth_held(2 * ETH), "2.0000");
-        assert_eq!(eth_cap(2 * ETH + 1), "2.0001");
-        assert_eq!(eth_held(2 * ETH + 1), "2.0000");
-        assert_eq!(eth_held(12_345_678_900_000_000_000), "12.3456");
-        assert_eq!(eth_cap(12_345_678_900_000_000_000), "12.3457");
-    }
-
-    #[test]
-    fn the_top_of_u128() {
-        assert_eq!(eth_cap(u128::MAX), "340282366920938463463.3747");
-        assert_eq!(eth_held(u128::MAX), "340282366920938463463.3746");
-    }
-
-    #[test]
-    fn rounding_up_carries_across_places() {
-        assert_eq!(eth_cap(99_950_000_000_000), "0.0001");
-        assert_eq!(eth_held(99_950_000_000_000), "0.0000999");
-        assert_eq!(eth_cap(999_999_999_999_999_999), "1.0000");
-        assert_eq!(eth_held(999_999_999_999_999_999), "0.9999");
-    }
-}
-

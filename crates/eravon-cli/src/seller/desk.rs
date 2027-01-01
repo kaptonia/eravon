@@ -37,6 +37,16 @@ pub(super) fn candidate_rename(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(vec![("candidate", Out::S(at.to_ascii_lowercase())), ("label", Out::S(label))]))
 }
 
+pub(super) fn settings_unlisted(c: &Ctx, f: &Flags) -> R<Out> {
+    let on = match f.one("--on") {
+        Some("true") => true,
+        Some("false") => false,
+        x => return Err(Fault::Arg(format!("--on 只收 true 或 false,给的是 {x:?}"))),
+    };
+    crate::deskops::network::set_unlisted(&c.data, &c.writer, c.now, on).map_err(|n| n.fault())?;
+    Ok(ok(vec![("on", Out::B(on))]))
+}
+
 pub(super) fn product_listed(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let id = f.opt("--id").ok_or_else(|| Fault::Arg("要 --id".into()))?;

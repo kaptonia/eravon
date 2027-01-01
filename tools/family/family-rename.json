@@ -1,40 +1,42 @@
 {
  "schema": 1,
  "foreign": "ZIKARON",
- "foreignCommit": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
+ "foreignCommit": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
  "snapshots": {
-  "node-answer": "84019c62314185d9f5691d777c56cc0015b2de62",
-  "tx-send": "84019c62314185d9f5691d777c56cc0015b2de62",
-  "node-agreement": "79849f3f0d2920654147617ae736f74a0891bfa6",
-  "os-platform": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "durable-write": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "single-writer": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "local-seal": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "passcode-gate": "84019c62314185d9f5691d777c56cc0015b2de62",
-  "ui-kit": "b5012ecba75caf6b89c1814d01e4b23b2a8ad17d",
-  "bilingual-table": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "app-skeleton": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "cli-skeleton": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "ci-toolchain": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "family-literals": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "structure-pins": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "cli-desktop": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "sealed-layer": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "page-reads": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "log-scan": "79849f3f0d2920654147617ae736f74a0891bfa6",
-  "transport": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "machine-backup": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "packaging-release": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "identity-page": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "chain-pages": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "update-check": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "first-run": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "deploy-table": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "key-file": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "read-together": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "record-anchor": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "face-core": "a56bc6c7fe8de62edb7c095659fa176ae24debf5",
-  "one-file": "a56bc6c7fe8de62edb7c095659fa176ae24debf5"
+  "node-answer": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "tx-send": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "node-agreement": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "os-platform": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "durable-write": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "single-writer": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "local-seal": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "passcode-gate": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "ui-kit": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "bilingual-table": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "app-skeleton": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "cli-skeleton": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "ci-toolchain": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "family-literals": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "structure-pins": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "cli-desktop": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "sealed-layer": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "page-reads": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "log-scan": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "transport": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "machine-backup": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "packaging-release": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "identity-page": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "chain-pages": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "update-check": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "first-run": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "deploy-table": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "key-file": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "read-together": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "record-anchor": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "face-core": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "one-file": "900b44da3e2b63706ef1cb5a1df5478dfdd7cf75",
+  "chain-read-web": "da7d07d093ce4035e855399b2ef44a4ec2c5956d",
+  "web-unlock": "da7d07d093ce4035e855399b2ef44a4ec2c5956d"
  },
  "words": [
   [
@@ -754,7 +756,7 @@
   {
    "component": "tx-send",
    "home": null,
-   "from": "crates/app/tests/checks_more/send_r23.rs"
+   "from": "crates/app/tests/checks_more/send_queue.rs"
   },
   {
    "component": "ui-kit",
@@ -1389,7 +1391,7 @@
   {
    "component": "packaging-release",
    "home": "crates/eravon-pack/tests/notices_generator.rs",
-   "from": "crates/zikaron-pack/tests/a8_notices.rs"
+   "from": "crates/zikaron-pack/tests/notices_generator.rs"
   },
   {
    "component": "ci-toolchain",
@@ -1444,42 +1446,42 @@
   {
    "component": "node-answer",
    "home": "crates/app/tests/checks_more/backup_index.rs",
-   "from": "crates/app/tests/checks_more/gaps_b12.rs"
+   "from": "crates/app/tests/checks_more/backup_index.rs"
   },
   {
    "component": "node-answer",
    "home": "crates/app/tests/checks_more/node_cell_locks.rs",
-   "from": "crates/app/tests/checks_more/gaps_b13.rs"
+   "from": "crates/app/tests/checks_more/node_cell_locks.rs"
   },
   {
    "component": "node-answer",
    "home": "crates/app/tests/checks_more/identity_secrets.rs",
-   "from": "crates/app/tests/checks_more/gaps_r20b2.rs"
+   "from": "crates/app/tests/checks_more/identity_secrets.rs"
   },
   {
    "component": "node-answer",
    "home": "crates/app/tests/checks_more/homes_landing.rs",
-   "from": "crates/app/tests/checks_more/gaps_r21b2.rs"
+   "from": "crates/app/tests/checks_more/homes_landing.rs"
   },
   {
    "component": "log-scan",
    "home": "crates/app/tests/checks_more/foreign_home.rs",
-   "from": "crates/app/tests/checks_more/gaps_r20b1.rs"
+   "from": "crates/app/tests/checks_more/foreign_home.rs"
   },
   {
    "component": "tx-send",
    "home": "crates/app/tests/checks_more/send_gates.rs",
-   "from": "crates/app/tests/checks_more/a8_send.rs"
+   "from": "crates/app/tests/checks_more/send_gates.rs"
   },
   {
    "component": "tx-send",
    "home": "crates/app/tests/checks_more/estimate_refusals.rs",
-   "from": "crates/app/tests/checks_more/gaps_b11.rs"
+   "from": "crates/app/tests/checks_more/estimate_refusals.rs"
   },
   {
    "component": "tx-send",
-   "home": "crates/app/tests/checks_more/window_capture.rs",
-   "from": "crates/app/tests/checks_more/window_b10.rs"
+   "home": "crates/app/tests/checks_more/send_sheets.rs",
+   "from": "crates/app/tests/checks_more/send_sheets.rs"
   },
   {
    "component": "tx-send",
@@ -1508,8 +1510,8 @@
   },
   {
    "component": "durable-write",
-   "home": "crates/app/tests/checks_more/keystore_sync.rs",
-   "from": "crates/app/tests/checks_more/gaps_b10m.rs"
+   "home": "crates/app/tests/checks_more/input_shapes.rs",
+   "from": "crates/app/tests/checks_more/input_shapes.rs"
   },
   {
    "component": "durable-write",
@@ -1529,7 +1531,7 @@
   {
    "component": "single-writer",
    "home": "crates/app/tests/checks_more/vault_gates.rs",
-   "from": "crates/app/tests/checks_more/a8_gates.rs"
+   "from": "crates/app/tests/checks_more/vault_gates.rs"
   },
   {
    "component": "single-writer",
@@ -1574,7 +1576,7 @@
   {
    "component": "ui-kit",
    "home": "crates/app/tests/checks_more/shell_skeleton.rs",
-   "from": "crates/app/tests/checks_more/a8_skeleton.rs"
+   "from": "crates/app/tests/checks_more/shell_skeleton.rs"
   },
   {
    "component": "ui-kit",
@@ -1584,7 +1586,7 @@
   {
    "component": "ui-kit",
    "home": "crates/app/tests/checks_more/wizard_layout.rs",
-   "from": "crates/app/tests/checks_more/window_b10_layout.rs"
+   "from": "crates/app/tests/checks_more/wizard_layout.rs"
   },
   {
    "component": "ui-kit",
@@ -1689,7 +1691,7 @@
   {
    "component": "ui-kit",
    "home": "crates/eravon-ui/tests/font_focus.rs",
-   "from": "crates/zikaron-ui/tests/a8_ui.rs"
+   "from": "crates/zikaron-ui/tests/font_focus.rs"
   },
   {
    "component": "ui-kit",
@@ -1704,7 +1706,7 @@
   {
    "component": "ui-kit",
    "home": "crates/eravon-ui/tests/menus_hover.rs",
-   "from": "crates/zikaron-ui/tests/gaps_b10.rs"
+   "from": "crates/zikaron-ui/tests/menus_hover.rs"
   },
   {
    "component": "ui-kit",
@@ -1803,8 +1805,8 @@
   },
   {
    "component": "cli-desktop",
-   "home": "crates/app/tests/checks_more/door_lock.rs",
-   "from": "crates/app/tests/checks_more/door_b15.rs"
+   "home": "crates/app/tests/checks_more/door_requests.rs",
+   "from": "crates/app/tests/checks_more/door_requests.rs"
   },
   {
    "component": "cli-desktop",
@@ -1909,12 +1911,12 @@
   {
    "component": "tx-send",
    "home": null,
-   "from": "crates/app/tests/checks_more/r30b1.rs"
+   "from": "crates/app/tests/checks_more/node_table_reads.rs"
   },
   {
    "component": "tx-send",
-   "home": "crates/eravon-send/tests/r30b1_send_nodes.rs",
-   "from": "crates/zikaron-send/tests/r30b1_send_nodes.rs"
+   "home": "crates/eravon-send/tests/send_nodes.rs",
+   "from": "crates/zikaron-send/tests/send_nodes.rs"
   },
   {
    "component": "node-agreement",
@@ -1924,7 +1926,7 @@
   {
    "component": "single-writer",
    "home": "crates/app/tests/checks_more/seat_homes.rs",
-   "from": "crates/app/tests/checks_more/r32b5.rs"
+   "from": "crates/app/tests/checks_more/seat_homes.rs"
   },
   {
    "component": "ui-kit",
@@ -1934,7 +1936,7 @@
   {
    "component": "cli-desktop",
    "home": "crates/app/tests/checks_more/bilingual_evidence.rs",
-   "from": "crates/app/tests/checks_more/r30b2.rs"
+   "from": "crates/app/tests/checks_more/bilingual_evidence.rs"
   },
   {
    "component": "node-answer",
@@ -2510,6 +2512,31 @@
    "component": "os-platform",
    "home": "crates/eravon-os/tests/no_exported_symbol.rs",
    "from": "crates/zikaron-os/tests/no_exported_symbol.rs"
+  },
+  {
+   "component": "durable-write",
+   "home": "crates/app/tests/checks_more/shared_key.rs",
+   "from": "crates/app/tests/checks_more/shared_key.rs"
+  },
+  {
+   "component": "cli-skeleton",
+   "home": null,
+   "from": "crates/app/tests/checks_more/tool_params.rs"
+  },
+  {
+   "component": "app-skeleton",
+   "home": null,
+   "from": "crates/app/tests/checks_more/silent_node.rs"
+  },
+  {
+   "component": "os-platform",
+   "home": "crates/eravon-os/src/house.rs",
+   "from": "crates/zikaron-os/src/hosted.rs"
+  },
+  {
+   "component": "web-unlock",
+   "home": "webui/js/web-unlock.js",
+   "from": "webui/js/web-unlock.js"
   }
  ]
 }

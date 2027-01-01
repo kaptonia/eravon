@@ -15,6 +15,22 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+class SealedPin(val iv: ByteArray, val body: ByteArray) {
+    fun bytes(): ByteArray = byteArrayOf(iv.size.toByte()) + iv + body
+
+    companion object {
+        private const val IV = 12
+        private const val TAG = 16
+
+        fun of(bytes: ByteArray): SealedPin? {
+            if (bytes.size <= 1 + IV + TAG || bytes[0].toInt() != IV) return null
+            return SealedPin(bytes.copyOfRange(1, 1 + IV), bytes.copyOfRange(1 + IV, bytes.size))
+        }
+
+        fun at(file: File): SealedPin? = runCatching { file.readBytes() }.getOrNull()?.let(::of)
+    }
+}
+
 class Bio(private val ctx: Context, dir: File) {
     private val sealed = File(dir, "passcode.sealed")
     private val alias = "eravon-passcode"
@@ -31,7 +47,7 @@ class Bio(private val ctx: Context, dir: File) {
         }
     }
 
-    fun on(): Boolean = sealed.exists()
+    fun on(): Boolean = SealedPin.at(sealed) != null
 
     fun void() {
         sealed.delete()
@@ -78,7 +94,7 @@ class Bio(private val ctx: Context, dir: File) {
             }
             try {
                 val body = c.doFinal(pin.toByteArray(Charsets.UTF_8))
-                sealed.writeBytes(byteArrayOf(c.iv.size.toByte()) + c.iv + body)
+                sealed.writeBytes(SealedPin(c.iv, body).bytes())
                 done(true, null)
             } catch (e: Exception) {
                 void()
@@ -88,16 +104,16 @@ class Bio(private val ctx: Context, dir: File) {
     }
 
     fun open(activity: Activity, done: (Opened) -> Unit) {
-        val bytes = runCatching { sealed.readBytes() }.getOrNull() ?: return done(Opened.Voided)
-        val ivLen = bytes[0].toInt()
-        val iv = bytes.copyOfRange(1, 1 + ivLen)
-        val body = bytes.copyOfRange(1 + ivLen, bytes.size)
+        val pin = SealedPin.at(sealed) ?: run {
+            void()
+            return done(Opened.Voided)
+        }
         val cipher = try {
             val key = store().getKey(alias, null) as? SecretKey ?: run {
                 void()
                 return done(Opened.Voided)
             }
-            Cipher.getInstance(transform).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv)) }
+            Cipher.getInstance(transform).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, pin.iv)) }
         } catch (e: KeyPermanentlyInvalidatedException) {
             void()
             return done(Opened.Voided)
@@ -107,7 +123,7 @@ class Bio(private val ctx: Context, dir: File) {
         prompt(activity, w("BioPromptTitle"), cipher) { ok, c, why ->
             if (!ok || c == null) return@prompt done(if (why == null) Opened.Cancelled else Opened.Failed(why))
             try {
-                done(Opened.Pin(String(c.doFinal(body), Charsets.UTF_8)))
+                done(Opened.Pin(String(c.doFinal(pin.body), Charsets.UTF_8)))
             } catch (e: Exception) {
                 void()
                 done(Opened.Voided)

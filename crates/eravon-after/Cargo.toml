@@ -7,20 +7,26 @@ publish.workspace = true
 description = "After-sale actions: confirm, request a refund, submit evidence, deadline stamps, accept a settlement, expired refund, recover other tokens, and dossier export; transactions are sent from the order's buyer key"
 
 [dependencies]
+eravon-buyer = { path = "../eravon-buyer", default-features = false }
+eravon-chain-page = { path = "../eravon-chain-page" }
 eravon-literals = { path = "../eravon-literals" }
 eravon-terms = { path = "../eravon-terms" }
 eravon-link = { path = "../eravon-link" }
-eravon-standard = { path = "../eravon-standard" }
-eravon-chain = { path = "../eravon-chain" }
-eravon-vault = { path = "../eravon-vault" }
-eravon-cli = { path = "../eravon-cli" }
-eravon-dispute = { path = "../eravon-dispute" }
-eravon-deliver = { path = "../eravon-deliver" }
-eravon-watch = { path = "../eravon-watch" }
-eravon-cands = { path = "../eravon-cands" }
-eravon-evidence = { path = "../eravon-evidence" }
-eravon-wallet = { path = "../eravon-wallet" }
-eravon-scan = { path = "../eravon-scan" }
+eravon-standard = { path = "../eravon-standard", default-features = false }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-vault = { path = "../eravon-vault", optional = true }
+eravon-cli = { path = "../eravon-cli", optional = true }
+eravon-dispute = { path = "../eravon-dispute", default-features = false }
+eravon-deliver = { path = "../eravon-deliver", optional = true }
+eravon-watch = { path = "../eravon-watch", default-features = false }
+eravon-cands = { path = "../eravon-cands", default-features = false }
+eravon-evidence = { path = "../eravon-evidence", optional = true }
+eravon-wallet = { path = "../eravon-wallet", optional = true }
+eravon-scan = { path = "../eravon-scan", default-features = false }
+
+[features]
+default = ["net"]
+net = ["dep:eravon-chain", "dep:eravon-vault", "dep:eravon-cli", "dep:eravon-deliver", "dep:eravon-evidence", "dep:eravon-wallet", "eravon-buyer/net", "eravon-standard/net", "eravon-dispute/net", "eravon-watch/net", "eravon-cands/net", "eravon-scan/net"]
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }

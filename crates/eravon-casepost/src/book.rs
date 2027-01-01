@@ -6,10 +6,14 @@ use crate::key::{self, Binding};
 use crate::letter::{self, Blob, Letter};
 use crate::observe::Role;
 use crate::refuse::{self, Refusal, R};
-use crate::relay::{self, Put, Relay};
+use crate::relay::{self, Put, Talk};
+use crate::wire::Wire;
 use crate::wrap::{self, Opened};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
+
+#[cfg(feature = "net")]
+pub use crate::net::{deliver, get_file, pull, put_file, put_sealed, Session};
 
 pub struct Me {
     pub address: String,
@@ -62,9 +66,10 @@ impl Find {
     }
 }
 
-pub struct Session {
+pub struct Round<'w, W: Wire> {
+    w: &'w W,
     urls: Vec<String>,
-    open: BTreeMap<String, Option<Relay>>,
+    open: BTreeMap<String, Option<Talk<W::Line>>>,
     pub down: Vec<(String, Refusal)>,
     now: u64,
     role: Role,
@@ -72,16 +77,16 @@ pub struct Session {
 
 pub const QUERY_WITHIN: Duration = Duration::from_secs(8);
 
-impl Session {
-    pub fn new(urls: &[String], now: u64) -> Session {
-        Session::as_role(urls, now, Role::Inbox)
+impl<'w, W: Wire> Round<'w, W> {
+    pub fn new(w: &'w W, urls: &[String], now: u64) -> Round<'w, W> {
+        Round::as_role(w, urls, now, Role::Inbox)
     }
 
-    pub fn directory(urls: &[String], now: u64) -> Session {
-        Session::as_role(urls, now, Role::Directory)
+    pub fn directory(w: &'w W, urls: &[String], now: u64) -> Round<'w, W> {
+        Round::as_role(w, urls, now, Role::Directory)
     }
 
-    fn as_role(urls: &[String], now: u64, role: Role) -> Session {
+    fn as_role(w: &'w W, urls: &[String], now: u64, role: Role) -> Round<'w, W> {
         let mut v: Vec<String> = Vec::new();
         for u in urls {
             if let Ok(n) = file::relay_url(u)
@@ -90,15 +95,15 @@ impl Session {
                 v.push(n);
             }
         }
-        Session { urls: v, open: BTreeMap::new(), down: Vec::new(), now, role }
+        Round { w, urls: v, open: BTreeMap::new(), down: Vec::new(), now, role }
     }
 
-    fn relay(&mut self, url: &str) -> Option<&mut Relay> {
-        if !self.open.contains_key(url) && crate::resting::stands_aside(url, &self.urls) {
+    async fn relay(&mut self, url: &str) -> Option<&mut Talk<W::Line>> {
+        if !self.open.contains_key(url) && crate::resting::stands_aside(url, &self.urls, self.w.now_ms()) {
             self.drop_relay(url, Refusal::new(refuse::RELAY_DOWN, format!("{url}: no answer a moment ago")));
         }
         if !self.open.contains_key(url) {
-            let r = match Relay::open_as(url, self.role) {
+            let r = match Talk::open(self.w, url, self.role).await {
                 Ok(r) => Some(r),
                 Err(e) => {
                     self.down.push((url.to_string(), e));
@@ -116,7 +121,7 @@ impl Session {
     }
 
     fn silent(&mut self, url: &str, e: Refusal) {
-        relay::unanswered(url, &e);
+        relay::unanswered(url, &e, self.w.now_ms());
         self.drop_relay(url, e);
     }
 
@@ -124,10 +129,10 @@ impl Session {
         self.down.iter().any(|(_, e)| relay::closing(e))
     }
 
-    pub fn query_one(&mut self, url: &str, filter: &crate::json::Value, keys: &[[u8; 32]]) -> Option<(Vec<Event>, bool)> {
+    pub async fn query_one(&mut self, url: &str, filter: &crate::json::Value, keys: &[[u8; 32]]) -> Option<(Vec<Event>, bool)> {
         let now = self.now;
-        let r = self.relay(url)?;
-        match r.query(filter.clone(), keys, now, QUERY_WITHIN) {
+        let r = self.relay(url).await?;
+        match r.query(filter.clone(), keys, now, QUERY_WITHIN).await {
             Ok(x) => Some(x),
             Err(e) if e.name == refuse::RELAY_DOWN => {
                 self.silent(url, e);
@@ -140,13 +145,13 @@ impl Session {
         }
     }
 
-    pub fn query_all(&mut self, filter: &crate::json::Value, keys: &[[u8; 32]]) -> (Vec<Event>, usize) {
+    pub async fn query_all(&mut self, filter: &crate::json::Value, keys: &[[u8; 32]]) -> (Vec<Event>, usize) {
         let mut got: Vec<Event> = Vec::new();
         let mut answered = 0;
         for url in self.urls.clone() {
             let now = self.now;
-            let Some(r) = self.relay(&url) else { continue };
-            match r.query(filter.clone(), keys, now, QUERY_WITHIN) {
+            let Some(r) = self.relay(&url).await else { continue };
+            match r.query(filter.clone(), keys, now, QUERY_WITHIN).await {
                 Ok((evs, eose)) => {
                     if eose {
                         answered += 1;
@@ -164,12 +169,12 @@ impl Session {
         (got, answered)
     }
 
-    pub fn publish_all(&mut self, e: &Event, auth: Option<&[u8; 32]>) -> Vec<(String, R<Put>)> {
+    pub async fn publish_all(&mut self, e: &Event, auth: Option<&[u8; 32]>) -> Vec<(String, R<Put>)> {
         let mut out = Vec::new();
         for url in self.urls.clone() {
-            let now = self.now;
-            let r = match self.relay(&url) {
-                Some(r) => r.publish(e, auth, now).inspect_err(|e| relay::unanswered(&url, e)),
+            let (now, w) = (self.now, self.w);
+            let r = match self.relay(&url).await {
+                Some(r) => r.publish(e, auth, now).await.inspect_err(|e| relay::unanswered(&url, e, w.now_ms())),
                 None => Err(self.down.iter().rev().find(|(u, _)| *u == url).map(|(_, e)| e.clone()).unwrap_or_else(|| Refusal::new(refuse::RELAY_DOWN, url.clone()))),
             };
             if let Err(err) = &r
@@ -182,32 +187,32 @@ impl Session {
         out
     }
 
-    pub fn bindings_for(&mut self, addresses: &[String]) -> (Vec<Binding>, usize) {
+    pub async fn bindings_for(&mut self, addresses: &[String]) -> (Vec<Binding>, usize) {
         if addresses.is_empty() {
             return (Vec::new(), 0);
         }
         let f = relay::filter(&[crate::KIND_BINDING], &[], &[("d", addresses.to_vec())], None);
-        let (evs, answered) = self.query_all(&f, &[]);
+        let (evs, answered) = self.query_all(&f, &[]).await;
         (evs.iter().filter_map(key::read).collect(), answered)
     }
 
-    pub fn find(&mut self, address: &str) -> Find {
-        let (found, answered) = self.bindings_for(&[address.to_string()]);
+    pub async fn find(&mut self, address: &str) -> Find {
+        let (found, answered) = self.bindings_for(&[address.to_string()]).await;
         match key::newest(&found, address) {
             Err(_) => Find::Conflict,
             Ok(None) if answered > 0 => Find::NotSetUp,
             Ok(None) => Find::Unreachable,
             Ok(Some(b)) if !b.open => Find::Off { key: b.key },
             Ok(Some(b)) => {
-                let (inbox, files) = self.lists(&b.key);
+                let (inbox, files) = self.lists(&b.key).await;
                 Find::Open { key: b.key, inbox, files }
             }
         }
     }
 
-    pub fn lists(&mut self, key: &[u8; 32]) -> (Vec<String>, Vec<String>) {
+    pub async fn lists(&mut self, key: &[u8; 32]) -> (Vec<String>, Vec<String>) {
         let f = relay::filter(&[crate::KIND_INBOX, crate::KIND_FILES], &[hexs::lower(key)], &[], None);
-        let (evs, _) = self.query_all(&f, &[]);
+        let (evs, _) = self.query_all(&f, &[]).await;
         let newest = |k: u32| evs.iter().filter(|e| e.kind == k && e.pubkey == *key && e.verify()).max_by(|a, b| a.created_at.cmp(&b.created_at).then(b.id.cmp(&a.id)));
         let urls = |e: Option<&Event>, tag: &str, norm: fn(&str) -> R<String>| -> Vec<String> {
             e.map(|e| e.tag(tag).iter().filter_map(|t| t.get(1)).filter_map(|u| norm(u).ok()).collect()).unwrap_or_default()
@@ -215,13 +220,13 @@ impl Session {
         (urls(newest(crate::KIND_INBOX), "relay", file::relay_url), urls(newest(crate::KIND_FILES), "server", file::files_url))
     }
 
-    pub fn senders(&mut self, pubkeys: &[[u8; 32]]) -> (BTreeMap<[u8; 32], Vec<String>>, usize) {
+    pub async fn senders(&mut self, pubkeys: &[[u8; 32]]) -> (BTreeMap<[u8; 32], Vec<String>>, usize) {
         let mut out: BTreeMap<[u8; 32], Vec<String>> = BTreeMap::new();
         if pubkeys.is_empty() {
             return (out, 0);
         }
         let f = relay::filter(&[crate::KIND_BINDING], &pubkeys.iter().map(|k| hexs::lower(k)).collect::<Vec<_>>(), &[], None);
-        let (evs, answered) = self.query_all(&f, &[]);
+        let (evs, answered) = self.query_all(&f, &[]).await;
         for b in evs.iter().filter_map(key::read) {
             let v = out.entry(b.key).or_default();
             if !v.contains(&b.address) {
@@ -280,11 +285,11 @@ impl Sent {
     }
 }
 
-pub fn deliver(letter: &Event, keys: &[[u8; 32]], to: &[u8; 32], relays: &[String], auth: &[u8; 32], now: u64) -> R<Sent> {
+pub async fn deliver_over<W: Wire>(over: &W, letter: &Event, keys: &[[u8; 32]], to: &[u8; 32], relays: &[String], auth: &[u8; 32], now: u64) -> R<Sent> {
     let w = wrap::wrap(letter, keys, to, now)?;
-    let mut s = Session::new(relays, now);
+    let mut s = Round::new(over, relays, now);
     let mut sent = Sent { to: *to, taken: Vec::new(), refused: Vec::new() };
-    for (url, r) in s.publish_all(&w, Some(auth)) {
+    for (url, r) in s.publish_all(&w, Some(auth)).await {
         match r {
             Ok(Put::Taken) => sent.taken.push(url),
             Ok(Put::Refused(m)) => sent.refused.push((url.clone(), Refusal::new(if m.starts_with("restricted:") { refuse::AUTH_REFUSED } else { refuse::RELAY_REFUSED }, format!("{url}: {m}")))),
@@ -304,20 +309,54 @@ pub struct Pulled {
     pub closing: bool,
 }
 
-pub fn pull(keys: &[[u8; 32]], relays: &[String], since_of: &dyn Fn(&str) -> u64, now: u64) -> Pulled {
-    let mut s = Session::new(relays, now);
+pub async fn pull_over<W: Wire>(over: &W, keys: &[[u8; 32]], relays: &[String], since_of: &dyn Fn(&str) -> u64, now: u64) -> Pulled {
+    let mut s = Round::new(over, relays, now);
     let pks: Vec<String> = keys.iter().filter_map(|k| event::xonly(k).ok()).map(|k| hexs::lower(&k)).collect();
     let mut wraps: Vec<Event> = Vec::new();
     let mut answered = Vec::new();
     for url in s.urls.clone() {
         let f = relay::filter(&[crate::KIND_WRAP], &[], &[("p", pks.clone())], Some(since_of(&url).saturating_sub(crate::BACKDATE_MAX)));
-        let Some((evs, eose)) = s.query_one(&url, &f, keys) else { continue };
+        let Some((evs, eose)) = s.query_one(&url, &f, keys).await else { continue };
         if eose {
             answered.push(url.clone());
         }
         for e in evs {
             if !wraps.iter().any(|g| g.id == e.id) {
                 wraps.push(e);
+            }
+        }
+    }
+    let refused_keys = s.open.values().flatten().flat_map(|r| r.refused_keys.clone()).collect();
+    let closing = s.closing();
+    let down = std::mem::take(&mut s.down);
+    s.close();
+    Pulled { wraps, reached: answered.len(), answered, down, refused_keys, closing }
+}
+
+pub async fn pull_back_over<W: Wire>(over: &W, keys: &[[u8; 32]], relays: &[String], from: u64, now: u64) -> Pulled {
+    let mut s = Round::new(over, relays, now);
+    let pks: Vec<String> = keys.iter().filter_map(|k| event::xonly(k).ok()).map(|k| hexs::lower(&k)).collect();
+    let all = relay::filter(&[crate::KIND_WRAP], &[], &[("p", pks)], Some(from.saturating_sub(crate::BACKDATE_MAX)));
+    let mut wraps: Vec<Event> = Vec::new();
+    let mut answered = Vec::new();
+    for url in s.urls.clone() {
+        let mut here: BTreeSet<[u8; 32]> = BTreeSet::new();
+        let mut page = all.clone();
+        while let Some((evs, eose)) = s.query_one(&url, &page, keys).await {
+            let oldest = evs.iter().map(|e| e.created_at).min();
+            let had = here.len();
+            for e in evs {
+                if here.insert(e.id) && !wraps.iter().any(|g| g.id == e.id) {
+                    wraps.push(e);
+                }
+            }
+            match oldest {
+                _ if !eose => break,
+                Some(at) if here.len() > had => page = relay::until(all.clone(), at),
+                _ => {
+                    answered.push(url.clone());
+                    break;
+                }
             }
         }
     }
@@ -352,18 +391,18 @@ pub fn unwrap(w: &Event, keys: &[[u8; 32]]) -> Unwrapped {
     Unwrapped::Letter { letter: Box::new(l), opened, to }
 }
 
-pub fn put_file(name: &str, plain: &[u8], servers: &[String], sk: &[u8; 32], now: u64) -> R<(Blob, [u8; 32])> {
+pub async fn put_file_over<W: Wire>(over: &W, name: &str, plain: &[u8], servers: &[String], sk: &[u8; 32], now: u64) -> R<(Blob, [u8; 32])> {
     let name = file::name_for(name)?;
     let s = file::seal(plain)?;
-    let url = put_sealed(&s.ct, servers, sk, now)?;
+    let url = put_sealed_over(over, &s.ct, servers, sk, now).await?;
     let blob = Blob { name, x: s.x, ox: s.ox, bytes: s.ct.len() as u64, key_hash: file::sha256(&s.key), nonce: s.nonce, urls: vec![url] };
     Ok((blob, s.key))
 }
 
-pub fn put_sealed(ct: &[u8], servers: &[String], sk: &[u8; 32], now: u64) -> R<String> {
+pub async fn put_sealed_over<W: Wire>(over: &W, ct: &[u8], servers: &[String], sk: &[u8; 32], now: u64) -> R<String> {
     let mut tried: Vec<Refusal> = Vec::new();
     for srv in servers {
-        match crate::blossom::upload(srv, sk, ct, now) {
+        match crate::blossom::upload_over(over, srv, sk, ct, now).await {
             Ok(u) => return Ok(u),
             Err(e) => tried.push(e),
         }
@@ -382,7 +421,7 @@ pub fn planned_urls(x: &[u8; 32], servers: &[String]) -> Vec<String> {
     servers.iter().map(|s| format!("{}/{}", s.trim_end_matches('/'), hexs::lower(x))).filter(|u| file::fetchable(u)).collect()
 }
 
-pub fn get_file(b: &Blob, key: &[u8; 32], also: &[String], sk: &[u8; 32], now: u64) -> R<Vec<u8>> {
+pub async fn get_file_over<W: Wire>(over: &W, b: &Blob, key: &[u8; 32], also: &[String], sk: &[u8; 32], now: u64) -> R<Vec<u8>> {
     let mut tried: Vec<String> = b.urls.clone();
     for s in also {
         let u = format!("{}/{}", s.trim_end_matches('/'), hexs::lower(&b.x));
@@ -392,7 +431,7 @@ pub fn get_file(b: &Blob, key: &[u8; 32], also: &[String], sk: &[u8; 32], now: u
     }
     let mut last = Refusal::new(refuse::FILE_GONE, "no address to fetch the file from");
     for u in tried {
-        match crate::blossom::fetch(&u, b.bytes, Some((sk, &b.x, now))) {
+        match crate::blossom::fetch_over(over, &u, b.bytes, Some((sk, &b.x, now))).await {
             Ok(ct) => return file::open(&ct, &b.x, &b.ox, key, &b.nonce),
             Err(e) => {
                 if last.name == refuse::FILE_GONE || e.name == refuse::FILE_HASH {

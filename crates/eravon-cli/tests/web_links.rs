@@ -125,3 +125,50 @@ fn a_sign_in_link_names_an_address_or_none_and_the_two_refuse_each_other() {
     let l = login_of(&bare).expect("one").expect("read").ask;
     assert_eq!((l.due(1_799_999_999), l.due(1_800_000_000), l.due(1_799_996_400), l.due(1_799_996_399)), (Due::Open, Due::Late, Due::Open, Due::Far));
 }
+
+const ASKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../eravon-buyer/tests/fixtures/site-asks.json");
+const PHRASE: &str = "test test test test test test test test test test test junk";
+
+fn buyer() -> ([u8; 32], String) {
+    let seed = eravon_galeed::words::seed(PHRASE, "").expect("a seed");
+    let path = eravon_order_form::derive::path_of(eravon_order_form::derive::ROLE_BUYER, 0).expect("a path");
+    let key = eravon_order_form::derive::at(&seed, &path).expect("a key");
+    let at = eravon_order_form::derive::address(&key).expect("an address");
+    (key, at)
+}
+
+fn site_asks() -> String {
+    let (key, me) = buyer();
+    let (x, back) = (1_798_710_000u64, b64("https://shop.example/signin?r=1"));
+    let links = [format!("eravon://login?n={N}{N}&x={x}&back={back}"), format!("eravon://login?a={me}&back={back}&x={x}&n={N}"), format!("eravon://prove?a={me}&u=user-7@shop&n={N}{N}&x={x}&back={back}")];
+    let row = |link: &String| {
+        let (text, back) = match (login_of(link), prove_of(link)) {
+            (Some(l), _) => {
+                let l = l.expect("reads");
+                let text = login_text(&l, &me);
+                let signed = eravon::hexfmt::encode(&eravon_vault::session::text_signed(&key, &text).expect("signed"));
+                (text, login_back(&l, &me, Seat::Buyer, &signed))
+            }
+            (_, Some(l)) => {
+                let l = l.expect("reads");
+                let text = prove_text(&l);
+                let signed = eravon::hexfmt::encode(&eravon_vault::session::text_signed(&key, &text).expect("signed"));
+                (text, prove_back(&l, &signed))
+            }
+            _ => panic!("{link}"),
+        };
+        format!("{{\"back\":\"{back}\",\"link\":\"{link}\",\"text\":\"{}\"}}", text.replace('\n', "\\n"))
+    };
+    format!("[\n{}\n]\n", links.iter().map(row).collect::<Vec<_>>().join(",\n"))
+}
+
+#[test]
+fn what_a_site_is_told_is_what_was_written_down_for_the_page_too() {
+    assert_eq!(std::fs::read_to_string(ASKS).expect("it is there"), site_asks(), "victim: a buyer whom a site knows by two different signatures");
+}
+
+#[test]
+#[ignore = "writes the file the page is held to"]
+fn what_a_site_is_told_is_written_down() {
+    std::fs::write(ASKS, site_asks()).expect("written");
+}

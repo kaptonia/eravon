@@ -10,16 +10,22 @@ description = "Judges and guilds: local candidate table (judges by address, guil
 eravon-galeed = { path = "../eravon-galeed" }
 eravon-terms = { path = "../eravon-terms" }
 eravon-roster = { path = "../eravon-roster" }
-eravon-standard = { path = "../eravon-standard" }
-eravon-chain = { path = "../eravon-chain" }
-eravon-scan = { path = "../eravon-scan" }
-eravon-store = { path = "../eravon-store" }
-eravon-vault = { path = "../eravon-vault" }
+eravon-standard = { path = "../eravon-standard", default-features = false }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-chain-page = { path = "../eravon-chain-page" }
+eravon-scan = { path = "../eravon-scan", default-features = false }
+eravon-store = { path = "../eravon-store", optional = true }
+eravon-vault = { path = "../eravon-vault", optional = true }
 eravon-literals = { path = "../eravon-literals" }
+
+[features]
+default = ["net"]
+net = ["dep:eravon-chain", "dep:eravon-store", "dep:eravon-vault", "eravon-standard/net", "eravon-scan/net"]
 
 [[bin]]
 name = "erq"
 path = "src/bin/erq.rs"
+required-features = ["net"]
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }

@@ -7,7 +7,7 @@ const PW: &str = "eravon-backup-probe";
 
 fn bench(name: &str) -> (app::shell::Shell, PathBuf) {
     vault_open();
-    let base = std::env::temp_dir().join(format!("eravon-bi-{name}-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("eravon-backup-index-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let ctx = eravon_ui::egui::Context::default();
     let shell = app::shell::Shell::boot(eravon_ui::skin::dress(&ctx));
@@ -28,7 +28,7 @@ fn record(shell: &app::shell::Shell) {
     let id = format!("{:040x}", n + 1);
     let dir = shell.home.as_ref().expect("a home").dir(app::home::Slot::Store).join("products").join(&id);
     std::fs::create_dir_all(&dir).expect("the record's place");
-    let envelope = eravon_store::record::Record { id, kind: eravon_store::record::Kind::Product, created: 1, updated: 1, writer: "bi".into(), fields: Vec::new(), parts: Vec::new() };
+    let envelope = eravon_store::record::Record { id, kind: eravon_store::record::Kind::Product, created: 1, updated: 1, writer: "earlier".into(), fields: Vec::new(), parts: Vec::new() };
     app::local::put(&dir, "record.product", Doc::Product, &envelope.seal()).expect("a record");
 }
 
@@ -183,7 +183,7 @@ fn a_new_master_key_seals_the_index_again() {
     }
     let (mut shell, base) = bench("rekey");
     let mut ids = Vec::new();
-    for label in ["bi-a", "bi-b"] {
+    for label in ["first", "second"] {
         answers!(apply(&mut shell, Action::NewIdentity), Applied::FreshWords);
         let (list, picks) = shell.new_words.as_ref().map(|f| (f.words(), f.picks)).expect("fresh words");
         let answers: Vec<(usize, app::secret::Secret)> = picks.iter().map(|i| (*i, list[*i].clone().into())).collect();

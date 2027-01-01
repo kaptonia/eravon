@@ -1,13 +1,23 @@
 use eravon_dispute::view::{self, CaseView};
 use eravon_scan::scan::{self as a3, Side};
+#[cfg(feature = "net")]
 use eravon_store::record::Kind;
+#[cfg(feature = "net")]
 use eravon_store::seam::Box_;
 use eravon_store::settings::TokenRow;
 use eravon_vault::tokens;
-use eravon_watch::order::{self, Order, State};
+#[cfg(feature = "net")]
+use eravon_watch::order;
+use eravon_watch::order::{Order, State};
 
 use crate::status::{self, Status};
-use crate::{Why, Wire, a3w, a5w, why};
+#[cfg(feature = "net")]
+use crate::a5w;
+use crate::{Why, Wire, a3w, why};
+
+#[cfg(not(feature = "net"))]
+#[path = "page/rows.rs"]
+pub mod rows;
 
 #[derive(Clone, Debug)]
 pub struct Row {
@@ -107,6 +117,7 @@ impl Table {
     }
 }
 
+#[cfg(feature = "net")]
 struct Local {
     chain: u64,
     instance: String,
@@ -142,10 +153,12 @@ pub fn hand_holds(w: &Wire<'_>, by: &str, instance: &str, case_id: &str) -> Resu
 }
 
 
+#[cfg(feature = "net")]
 fn hand_of(r: &eravon_store::record::Record, owner: &str) -> Option<String> {
     r.field(CONFIRM_HANDED).is_some_and(|x| !x.is_empty()).then(|| r.field(CONFIRM_BY).filter(|k| !k.is_empty()).unwrap_or(owner).to_ascii_lowercase())
 }
 
+#[cfg(feature = "net")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandOut {
     pub record: String,
@@ -154,6 +167,7 @@ pub struct HandOut {
     pub by: String,
 }
 
+#[cfg(feature = "net")]
 pub fn hand_outs(data: &str, owners: &[String]) -> Result<Vec<HandOut>, Why> {
     let s = eravon_vault::store::open_read(data).map_err(a5w)?;
     let mut out = Vec::new();
@@ -172,10 +186,12 @@ pub fn hand_outs(data: &str, owners: &[String]) -> Result<Vec<HandOut>, Why> {
     Ok(out)
 }
 
+#[cfg(feature = "net")]
 fn in_force(w: &Wire<'_>, l: Option<&Local>) -> bool {
     l.and_then(|l| l.handed_by.as_deref().map(|k| (k, l.instance.as_str(), l.case_id.as_str()))).is_some_and(|(k, at, case)| hand_holds(w, k, at, case).unwrap_or(true))
 }
 
+#[cfg(feature = "net")]
 pub fn handed_on(data: &str, owners: &[String], instance: &str, w: &Wire<'_>) -> Result<bool, Why> {
     for o in owners {
         if let Some((by, case_id)) = locals(data, o, Side::Buyer, w.table.on)?.into_iter().find(|l| l.instance.eq_ignore_ascii_case(instance)).and_then(|l| l.handed_by.map(|by| (by, l.case_id))) {
@@ -185,10 +201,12 @@ pub fn handed_on(data: &str, owners: &[String], instance: &str, w: &Wire<'_>) ->
     Ok(false)
 }
 
+#[cfg(feature = "net")]
 fn locals(data: &str, me: &str, side: Side, chain: u64) -> Result<Vec<Local>, Why> {
     locals_on(data, me, side, Some(chain))
 }
 
+#[cfg(feature = "net")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Party {
     pub party: String,
@@ -196,6 +214,7 @@ pub struct Party {
     pub instance: String,
 }
 
+#[cfg(feature = "net")]
 pub fn parties(data: &str, owners: &[String], side: Side) -> Result<Vec<Party>, Why> {
     let mut out = Vec::new();
     for o in owners {
@@ -204,6 +223,7 @@ pub fn parties(data: &str, owners: &[String], side: Side) -> Result<Vec<Party>, 
     Ok(out)
 }
 
+#[cfg(feature = "net")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Known {
     pub chain: u64,
@@ -212,6 +232,7 @@ pub struct Known {
     pub product: String,
 }
 
+#[cfg(feature = "net")]
 pub fn known(data: &str, owners: &[String], side: Side) -> Result<Vec<Known>, Why> {
     let titled = |b: &eravon_galeed::Value, held: Option<&str>| eravon_goods::terms::goods_of(b, held).map(|t| eravon_goods::terms::name_of(&t));
     let mut out = Vec::new();
@@ -230,6 +251,7 @@ pub fn known(data: &str, owners: &[String], side: Side) -> Result<Vec<Known>, Wh
     Ok(out)
 }
 
+#[cfg(feature = "net")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalCase {
     pub chain: u64,
@@ -239,6 +261,7 @@ pub struct LocalCase {
     pub party: String,
 }
 
+#[cfg(feature = "net")]
 pub fn disk_cases(data: &str, owners: &[String], side: Side) -> Result<Vec<LocalCase>, Why> {
     let mut out: Vec<LocalCase> = Vec::new();
     for o in owners {
@@ -247,6 +270,7 @@ pub fn disk_cases(data: &str, owners: &[String], side: Side) -> Result<Vec<Local
     Ok(out)
 }
 
+#[cfg(feature = "net")]
 pub fn local_cases(data: &str, owners: &[String], side: Side) -> Result<Vec<LocalCase>, Why> {
     let mut out = disk_cases(data, owners, side)?;
     for c in scanned_for(data, owners, side) {
@@ -259,17 +283,40 @@ pub fn local_cases(data: &str, owners: &[String], side: Side) -> Result<Vec<Loca
     Ok(out)
 }
 
+#[cfg(feature = "net")]
 fn scanned_for(data: &str, owners: &[String], side: Side) -> Vec<LocalCase> {
     scanned().iter().filter(|(d, o, s, _)| d == data && *s == side && owners.iter().any(|x| x.eq_ignore_ascii_case(o))).map(|(_, _, _, c)| c.clone()).collect()
 }
 
+#[cfg(feature = "net")]
 type Scanned = Vec<(String, String, Side, LocalCase)>;
 
+#[cfg(feature = "net")]
 fn scanned() -> std::sync::MutexGuard<'static, Scanned> {
     static SEEN: std::sync::Mutex<Scanned> = std::sync::Mutex::new(Vec::new());
     SEEN.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+#[cfg(feature = "net")]
+fn trials() -> std::sync::MutexGuard<'static, Vec<String>> {
+    static HELD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    HELD.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+#[cfg(feature = "net")]
+pub fn note_trial(data: &str) {
+    let mut held = trials();
+    if !held.iter().any(|d| d == data) {
+        held.push(data.to_string());
+    }
+}
+
+#[cfg(feature = "net")]
+pub fn holds_trial(data: &str) -> bool {
+    trials().iter().any(|d| d == data)
+}
+
+#[cfg(feature = "net")]
 fn keep_scanned(data: &str, me: &str, side: Side, rows: &[Row]) {
     let mut seen = scanned();
     for r in rows.iter().filter(|r| r.block.is_some() && !r.instance.is_empty() && !r.case_id.is_empty()) {
@@ -278,6 +325,7 @@ fn keep_scanned(data: &str, me: &str, side: Side, rows: &[Row]) {
     }
 }
 
+#[cfg(feature = "net")]
 fn locals_on(data: &str, me: &str, side: Side, only: Option<u64>) -> Result<Vec<Local>, Why> {
     let s = eravon_vault::store::open_read(data).map_err(a5w)?;
     let (b, kind) = match side {
@@ -371,6 +419,7 @@ pub fn shown(trial: bool, switch: bool) -> bool {
     !trial || switch
 }
 
+#[cfg(feature = "net")]
 fn union(locals: Vec<Local>, cases: &[a3::Case], chain: u64) -> Vec<(Option<Local>, Option<a3::Case>)> {
     let mut out: Vec<(Option<Local>, Option<a3::Case>)> = Vec::new();
     for l in locals {
@@ -386,14 +435,17 @@ fn union(locals: Vec<Local>, cases: &[a3::Case], chain: u64) -> Vec<(Option<Loca
 }
 
 
+#[cfg(feature = "net")]
 pub fn table(data: &str, me: &str, side: Side, w: &Wire<'_>) -> Result<Table, Why> {
     table_with(data, me, side, w, None)
 }
 
+#[cfg(feature = "net")]
 pub fn table_at(data: &str, me: &str, side: Side, w: &Wire<'_>, now: u64) -> Result<Table, Why> {
     table_with(data, me, side, w, Some(now))
 }
 
+#[cfg(feature = "net")]
 fn table_with(data: &str, me: &str, side: Side, w: &Wire<'_>, now: Option<u64>) -> Result<Table, Why> {
     let owners = match side {
         Side::Seller => eravon_vault::store::archive_of(data, me).map_err(|e| (e.name().to_string(), e.detail()))?,
@@ -406,6 +458,7 @@ pub fn chain_time(w: &Wire<'_>) -> Result<u64, Why> {
     eravon_chain::clock::now(w.t, w.table).map(|(n, _)| n.timestamp).map_err(|e| (e.name().to_string(), e.detail()))
 }
 
+#[cfg(feature = "net")]
 pub fn keys_of(data: &str, me: &str, side: Side) -> Result<Vec<String>, Why> {
     match side {
         Side::Seller => eravon_watch::scan::party_keys(data, me),
@@ -413,6 +466,7 @@ pub fn keys_of(data: &str, me: &str, side: Side) -> Result<Vec<String>, Why> {
     }
 }
 
+#[cfg(feature = "net")]
 pub fn record_at(data: &str, owners: &[String], side: Side, chain: u64, instance: &str) -> Result<Option<String>, Why> {
     for o in owners {
         if let Some(l) = locals(data, o, side, chain)?.into_iter().find(|l| l.instance.eq_ignore_ascii_case(instance)) {
@@ -422,10 +476,12 @@ pub fn record_at(data: &str, owners: &[String], side: Side, chain: u64, instance
     Ok(None)
 }
 
+#[cfg(feature = "net")]
 pub fn table_of(data: &str, owners: &[String], keys: &[String], side: Side, w: &Wire<'_>) -> Result<Table, Why> {
     table_for(data, owners, keys, side, w, None)
 }
 
+#[cfg(feature = "net")]
 pub fn table_one(data: &str, me: &str, side: Side, w: &Wire<'_>, instance: &str) -> Result<Table, Why> {
     let owners = match side {
         Side::Seller => eravon_vault::store::archive_of(data, me).map_err(|e| (e.name().to_string(), e.detail()))?,
@@ -434,10 +490,12 @@ pub fn table_one(data: &str, me: &str, side: Side, w: &Wire<'_>, instance: &str)
     table_for(data, &owners, &keys_of(data, me, side)?, side, w, Some(instance))
 }
 
+#[cfg(feature = "net")]
 pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: &Wire<'_>, only: Option<&str>) -> Result<Table, Why> {
     rows_on(data, owners, keys, side, &Reach::Wire(w), only, None)
 }
 
+#[cfg(feature = "net")]
 pub fn table_unread(data: &str, me: &str, side: Side, chain: u64, why: Why) -> Result<Table, Why> {
     let owners = match side {
         Side::Seller => eravon_vault::store::archive_of(data, me).map_err(|e| (e.name().to_string(), e.detail()))?,
@@ -446,15 +504,18 @@ pub fn table_unread(data: &str, me: &str, side: Side, chain: u64, why: Why) -> R
     rows_unread(data, &owners, &keys_of(data, me, side)?, side, chain, why)
 }
 
+#[cfg(feature = "net")]
 pub fn rows_unread(data: &str, owners: &[String], keys: &[String], side: Side, chain: u64, why: Why) -> Result<Table, Why> {
     rows_on(data, owners, keys, side, &Reach::Unread { chain, why }, None, None)
 }
 
+#[cfg(feature = "net")]
 pub enum Reach<'a, 'b> {
     Wire(&'a Wire<'b>),
     Unread { chain: u64, why: Why },
 }
 
+#[cfg(feature = "net")]
 impl Reach<'_, '_> {
     fn on(&self) -> u64 {
         match self {
@@ -485,6 +546,7 @@ impl Reach<'_, '_> {
     }
 }
 
+#[cfg(feature = "net")]
 fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &Reach<'_, '_>, only: Option<&str>, now: Option<u64>) -> Result<Table, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     let me = owners.first().map(String::as_str).unwrap_or_default();
@@ -662,12 +724,16 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
     }
     crate::ended::add(ended);
     keep_scanned(data, me, side, &rows);
+    if rows.iter().any(Row::trial) {
+        note_trial(data);
+    }
     rows.retain(|r| shown(r.trial(), eravon_literals::constants::past_switch()));
     rows.sort_by(|a, b| b.placed.cmp(&a.placed).then(b.case_id.cmp(&a.case_id)));
     let rows = group(rows);
     Ok(Table { rows, foreign: sweep.foreign, agreement: sweep.agreement.to_string(), unscanned })
 }
 
+#[cfg(feature = "net")]
 fn local_inputs(l: Option<&Local>, side: Side, w: Option<&Wire<'_>>) -> (Option<State>, bool, String, status::Seen) {
     let local = l.and_then(|l| l.order.as_ref().map(|o| o.state).or(l.state)).or_else(|| (side == Side::Buyer && l.is_some()).then_some(State::Ready));
     let handed = match w {
@@ -679,10 +745,12 @@ fn local_inputs(l: Option<&Local>, side: Side, w: Option<&Wire<'_>>) -> (Option<
     (local, handed, note, seen)
 }
 
+#[cfg(feature = "net")]
 pub fn reread(data: &str, owner: &str, side: Side, w: &Wire<'_>, row: &mut Row) -> Result<(), Why> {
     reread_with(&locals(data, owner, side, row.chain_id)?, side, w, row, None, &chain_time(w))
 }
 
+#[cfg(feature = "net")]
 pub fn reread_many(data: &str, side: Side, w: &Wire<'_>, rows: &mut [(String, &mut Row)]) -> Vec<Result<(), Why>> {
     let wanted: Vec<view::Sought> = rows.iter().map(|(_, r)| view::Sought::of(&r.instance, r.block)).collect();
     let mut events: Vec<Option<Vec<view::Ev>>> = match (rows.len() > 1 && eravon_chain::recall::current().is_none()).then(|| view::events_of_many(w, &wanted)) {
@@ -701,6 +769,7 @@ pub fn reread_many(data: &str, side: Side, w: &Wire<'_>, rows: &mut [(String, &m
         .collect()
 }
 
+#[cfg(feature = "net")]
 fn reread_with(locals: &[Local], side: Side, w: &Wire<'_>, row: &mut Row, events: Option<Vec<view::Ev>>, clock: &Result<u64, Why>) -> Result<(), Why> {
     let l = locals.iter().find(|l| l.instance.eq_ignore_ascii_case(&row.instance));
     let chain = view::case_if_deployed_with(w, &row.instance, &row.case_id, row.block.unwrap_or(0), events)?;
@@ -730,6 +799,7 @@ pub fn open_until(p: &eravon_link::pack::Pack) -> u64 {
     p.listing.order.expiry.min(p.receipt.open_by)
 }
 
+#[cfg(feature = "net")]
 pub fn keep_ended(data: &str, writer: &str, owner: &str, record: &str, state: State, now: u64) -> Result<(), eravon_store::fault::Fault> {
     let st = eravon_vault::store::open_write(data, writer, now)?;
     let old = match st.get(owner, Box_::Packs, record) {
@@ -742,8 +812,10 @@ pub fn keep_ended(data: &str, writer: &str, owner: &str, record: &str, state: St
     st.put(owner, Kind::OrderFile, record, &fields, &[], now).map(|_| ())
 }
 
+#[cfg(feature = "net")]
 pub const PART_GOODS_TEXT: &str = eravon_goods::goods::PART_GOODS_TEXT;
 
+#[cfg(feature = "net")]
 fn product_named(shelf: &dyn Fn(&[&str]) -> Option<String>, product: String, terms_hash: &str, chain: Option<&CaseView>) -> String {
     if !product.is_empty() {
         return product;
@@ -753,6 +825,7 @@ fn product_named(shelf: &dyn Fn(&[&str]) -> Option<String>, product: String, ter
     shelf(&hashes).unwrap_or_default()
 }
 
+#[cfg(feature = "net")]
 fn terms_facts(data: &str, me: &str, o: &Order) -> (String, String) {
     let Ok(b) = order::part(data, me, &o.id, &order::part_terms()) else { return Default::default() };
     let Ok(t) = eravon_terms::doc::terms(&b) else { return Default::default() };

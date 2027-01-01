@@ -13,6 +13,7 @@ pub struct Global {
     pub tokens: Option<Vec<TokenRow>>,
     pub refresh_every: Option<u64>,
     pub past_cases: bool,
+    pub show_unlisted: bool,
     pub first_seats: Vec<(String, String)>,
     pub notify_all: bool,
     pub others_off: bool,
@@ -73,6 +74,7 @@ impl Default for Global {
             tokens: None,
             refresh_every: None,
             past_cases: false,
+            show_unlisted: false,
             first_seats: Vec::new(),
             notify_all: false,
             others_off: false,
@@ -82,7 +84,7 @@ impl Default for Global {
     }
 }
 
-const GLOBAL_MEMBERS: [&str; 12] = ["buyerReady", "casePost", "exportDir", "firstSeats", "lastWriter", "notifyAll", "notifyOthers", "pastCases", "refreshEvery", "sellerReady", "tokens", "v"];
+const GLOBAL_MEMBERS: [&str; 13] = ["buyerReady", "casePost", "exportDir", "firstSeats", "lastWriter", "notifyAll", "notifyOthers", "pastCases", "refreshEvery", "sellerReady", "showUnlisted", "tokens", "v"];
 
 const IDENTITY_MEMBERS: [&str; 15] = ["company", "companyMode", "companyPast", "flows", "former", "formerOn", "handOn", "payout", "rotation", "signedOut", "swept", "timeCheck", "v", "zikaronDir", "zikaronLink"];
 
@@ -125,6 +127,9 @@ impl Global {
         if self.past_cases {
             m.push(("pastCases", Out::B(true)));
         }
+        if self.show_unlisted {
+            m.push(("showUnlisted", Out::B(true)));
+        }
         if self.notify_all {
             m.push(("notifyAll", Out::B(true)));
         }
@@ -165,6 +170,10 @@ impl Global {
             past_cases: match v.get("pastCases") {
                 None => false,
                 Some(_) => need_bool(v, "pastCases")?,
+            },
+            show_unlisted: match v.get("showUnlisted") {
+                None => false,
+                Some(_) => need_bool(v, "showUnlisted")?,
             },
             first_seats: match v.get("firstSeats") {
                 None => Vec::new(),
@@ -854,6 +863,17 @@ mod generation_tests {
 
 #[cfg(test)]
 mod notify_tests {
+    #[test]
+    fn an_older_file_reads_as_hiding_what_was_taken_down_and_the_switch_is_written_only_while_on() {
+        use super::Global;
+        let old = Global::default().seal();
+        assert!(!String::from_utf8_lossy(&old).contains("showUnlisted") && !Global::open(&old).unwrap().show_unlisted, "victim: one who updates and whose settings no longer open, or show what was taken down unasked");
+        let on = Global { show_unlisted: true, ..Global::default() }.seal();
+        let read = Global::open(&on).unwrap();
+        assert!(read.show_unlisted && read.extra.is_empty());
+        assert_eq!(Global { show_unlisted: false, ..read }.seal(), old, "turned back off, the file is as it was");
+    }
+
     #[test]
     fn the_notification_kind_is_kept_and_an_old_file_reads_as_only_what_needs_me() {
         let quiet = super::Global { others_off: true, ..Default::default() };

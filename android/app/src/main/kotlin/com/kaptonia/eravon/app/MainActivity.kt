@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         host.start()
-        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0 && !Install.landed(this, host, intent)) take(intent)
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) take(intent)
         host.activity = this
         setContent { EravonTheme(host.ui.vault?.optString("look") ?: "", host.ui.vault?.optString("lang") ?: Words.lang) { Root(host, this) } }
     }
@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (!Install.landed(this, host, intent)) take(intent)
+        take(intent)
     }
 
     override fun onStart() {

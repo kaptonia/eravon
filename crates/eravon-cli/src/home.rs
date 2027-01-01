@@ -1,4 +1,5 @@
 use eravon_chain::endpoints::Table;
+pub use eravon_buyer::home::Source;
 use eravon_chain::transport::Auto;
 use eravon_store::settings;
 use eravon_vault::store::{self, Store};
@@ -312,25 +313,6 @@ pub fn down(e: h2::vfault::Fault) -> Fault {
     match e {
         h2::vfault::Fault::Rule(rule) => Fault::Rule { rule, why: e.detail() },
         _ => Fault::Down { layer: "H2", token: e.name().to_string(), why: e.detail() },
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    Inline,
-    File,
-    Identity,
-    Factory,
-}
-
-impl Source {
-    pub const fn word(self) -> &'static str {
-        match self {
-            Source::Inline => "inline",
-            Source::File => "file",
-            Source::Identity => "identity",
-            Source::Factory => "factory",
-        }
     }
 }
 

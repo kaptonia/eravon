@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["eravon-web-core", "eravon-web-drive", "eravon-web-module", "eravon-web-post"]
+
+[profile.release]
+strip = "symbols"
+lto = "fat"
+codegen-units = 1
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.scrypt]
+opt-level = 3
+
+[profile.release.package.salsa20]
+opt-level = 3
+
+[profile.release.package.pbkdf2]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.release.package.hmac]
+opt-level = 3

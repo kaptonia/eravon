@@ -2,7 +2,9 @@
 
 pub mod archive;
 pub mod atomic;
+pub mod bound;
 pub mod doc;
+pub mod durable;
 pub mod fault;
 pub mod lock;
 pub mod mirror;

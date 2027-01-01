@@ -39,6 +39,10 @@ mod tests {
         sh.desk.sh.on = vec![On { chain: 1, sync: Sync { table: Table::Ready, configured: true, endpoints: 1, ..Default::default() }, ..Default::default() }];
     }
 
+    fn still(d: &mut WinDrive, n: usize, since: std::time::Instant) -> bool {
+        n < 60 || (d.shell_mut().house_in_flight(crate::task::Kind::Goods) && since.elapsed().as_secs() < 60)
+    }
+
     #[test]
     fn a_seller_reads_what_opening_does_before_the_case_opens() {
         if !alone("a_seller_reads_what_opening_does_before_the_case_opens") {
@@ -140,11 +144,17 @@ mod tests {
         on_sale_at(data, me, me, id, 1, "1000000000", more);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn on_sale_at(data: &str, me: &str, signer: &str, id: &str, v: u64, amount: &str, more: &[(&str, &str)]) {
+        on_sale_on(eravon_literals::constants::STANDARD_TABLE.logic, data, me, signer, id, v, amount, more);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn on_sale_on(logic: &str, data: &str, me: &str, signer: &str, id: &str, v: u64, amount: &str, more: &[(&str, &str)]) {
         use eravon_store::record::Kind;
         let sample = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../base/eravon-conformance/terms-corpus/docs/d001_ok_full.md")).expect("terms");
         let terms = sample.replace("\"sellerKey\":\"0x2818235edef9d6156efcdb45467e304effdc70da\"", &format!("\"sellerKey\":\"{}\"", signer.to_ascii_lowercase())).replace("\"amount\":\"1000000000\"", &format!("\"amount\":\"{amount}\"")).replace("\"nonce\":7", &format!("\"nonce\":{}", 6 + v));
+        let was = eravon_terms::doc::terms(terms.as_bytes()).expect("the sample reads").logic;
+        let terms = terms.replace(&was, &logic.to_ascii_lowercase());
         assert!(terms != sample && eravon_terms::doc::terms(terms.as_bytes()).is_ok());
         let f = |k: &str, v: &str| (k.to_string(), v.to_string());
         let hash = eravon_galeed::hash::hex_encode(&eravon_terms::doc::terms_hash(terms.as_bytes()));
@@ -158,6 +168,41 @@ mod tests {
         s.put(me, Kind::Product, id, &fields, &[(eravon_goods::goods::PART_DRAFT.into(), draft.seal())], 1_700_000_000).expect("the product");
         drop(s);
         eravon_store::writer::let_go(data);
+    }
+
+    #[test]
+    fn what_is_shown_is_chosen_on_the_display_page_and_the_old_orders_switch_comes_with_such_an_order() {
+        if !alone("what_is_shown_is_chosen_on_the_display_page_and_the_old_orders_switch_comes_with_such_an_order") {
+            return;
+        }
+        use crate::nav::Section;
+        let (root, mut d, k) = seller("asked-display", crate::house::seller::Page::Goods);
+        let data = d.shell_mut().desk.data.clone();
+        eravon_vault::store::change_home(&data, &k.seller, |h| eravon_vault::chains::put(h, eravon_vault::chains::factory(&eravon_literals::constants::NETWORK_SEPOLIA), eravon_vault::chains::Measured::default())).expect("Sepolia is added");
+        eravon_store::writer::let_go(&data);
+        let sepolia = |d: &mut WinDrive| eravon_vault::chains::put(&mut d.shell_mut().settings, eravon_vault::chains::factory(&eravon_literals::constants::NETWORK_SEPOLIA), eravon_vault::chains::Measured::default());
+        sepolia(&mut d);
+        let word = t(Key::SetPastCases);
+        d.to_settings(Section::Appearance);
+        let said = d.texts();
+        assert!(said.contains(&t(Key::SetAppearance)) && said.lines().any(|l| l == t(Key::SetTheme)), "the page and its row: {said}");
+        assert!(!said.contains(&word), "victim: one who added Sepolia, holds no order on its first contract, and faces a switch that does nothing: {said}");
+        eravon_orders::table::note_trial(&data);
+        sepolia(&mut d);
+        d.frames(40);
+        assert_eq!(d.switch_drawn_on(&word), Some(false), "victim: one whose old order is hidden, with no switch to bring it back: {}", d.texts());
+        assert!(d.turn_switch(&word));
+        for _ in 0..60 {
+            in_step(&mut d);
+            sepolia(&mut d);
+            d.frames(1);
+        }
+        assert!(eravon_literals::constants::past_switch(), "it is in effect");
+        assert_eq!(d.switch_drawn_on(&word), Some(true));
+        sepolia(&mut d);
+        d.to_settings(Section::Network);
+        assert!(!d.texts().contains(&word) && d.texts().contains(&t(Key::NetRestMode)), "it stands on one page: {}", d.texts());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -220,9 +265,11 @@ mod tests {
         on_sale(&data, &me, "poster", &[("pending", "payout"), ("relist", "payout"), fault]);
         on_sale(&data, &me, "lamp", &[]);
         let show = |d: &mut WinDrive, open: bool| {
-            for _ in 0..60 {
+            let (mut n, since) = (0, std::time::Instant::now());
+            while still(d, n, since) {
+                n += 1;
                 in_step(d);
-                let mut g = Goods::local(&data, &me);
+                let mut g = Goods::local(&data, &me, 1_700_000_000);
                 if open {
                     g.show(&data, &me, "poster", 1_700_000_000);
                 }
@@ -242,12 +289,191 @@ mod tests {
         let asked = d.shell_mut().desk.sh.seller.goods.as_ref().and_then(|g| g.updates.as_ref()).map(|u| u.picked().iter().map(|i| i.id.clone()).collect::<Vec<_>>());
         assert_eq!(asked, Some(vec!["poster".to_string()]), "it opens the page of what is to be updated");
 
+        show(&mut d, false);
+        on_sale(&data, &me, "lamp", &[]);
         on_sale(&data, &me, "poster", &[("relist", "payout"), fault]);
+        let list = show(&mut d, false);
+        assert_eq!(count(&list, &word), 1, "victim: a seller whose update failed before it was written down what was due, shown it as on sale and done: {list}");
+        on_sale(&data, &me, "poster", &[("relist", "payout")]);
         let (list, page) = (show(&mut d, false), show(&mut d, true));
         assert!(count(&list, &live) == 2 && !list.contains(&word) && !page.contains(&word), "victim: a seller whose product is on sale as it should be and still reads as failed: {list} {page}");
         on_sale(&data, &me, "poster", &[("pending", eravon_goods::goods::FEES_DUE), ("relist", "candidate"), fault]);
         let list = show(&mut d, false);
         assert!(!list.contains(&word) && list.contains(&t(Key::GoodsFeesNewTitle)), "fees to agree to are asked for by their own name: {list}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_product_signed_on_the_replaced_contract_reads_as_such_gives_no_link_and_says_which_judge_stops_its_update() {
+        if !alone("a_product_signed_on_the_replaced_contract_reads_as_such_gives_no_link_and_says_which_judge_stops_its_update") {
+            return;
+        }
+        use crate::house::seller::{relist::Updates, Goods, Page};
+        use eravon_cli::deskops::relist as rl;
+        let (root, mut d, k) = seller("asked-replaced", Page::Goods);
+        let (data, me) = (d.shell_mut().desk.data.clone(), k.seller.clone());
+        let judge = format!("0x{}", "b1".repeat(20));
+        let line = format!("poster: not signed again; the version on sale is on the replaced contract and takes no new order; {judge} E_GOODS_QUOTE_FORMER: {judge} \u{5c1a}\u{672a}");
+        let owed = [("pending", "standard"), ("relist", "standard")];
+        let old = eravon_literals::constants::FIRST_MAINNET.logic;
+        on_sale(&data, &me, "lamp", &[]);
+        let show = |d: &mut WinDrive, open: Option<&str>, report: Option<rl::Report>| {
+            let (mut n, since) = (0, std::time::Instant::now());
+            while still(d, n, since) {
+                n += 1;
+                in_step(d);
+                let mut g = Goods::local(&data, &me, 1_700_000_000);
+                if let Some(id) = open {
+                    g.show(&data, &me, id, 1_700_000_000);
+                }
+                if let Some(r) = &report {
+                    g.updates = Some(Updates { items: rl::items(&data, &me).expect("the list"), report: Some(r.clone()), ..Updates::default() });
+                }
+                d.shell_mut().desk.sh.seller.goods = Some(g);
+                d.frames(1);
+            }
+            d.texts()
+        };
+        let (word, live, copy, why) = (t(Key::GoodsPast), t(Key::GoodsLinkLive), t(Key::GoodsCopyLink), t(Key::ErrEA1PASTLISTING));
+        let count = |said: &str, w: &str| said.lines().filter(|l| *l == w).count();
+        for swept in [false, true] {
+            let fault = format!("E_GOODS_NO_CANDIDATE|{line}");
+            let mut more = if swept { owed.to_vec() } else { Vec::new() };
+            if swept {
+                more.push(("relistFault", fault.as_str()));
+            }
+            on_sale_on(old, &data, &me, &me, "poster", 1, "1000000000", &more);
+            let list = show(&mut d, None, None);
+            assert_eq!((count(&list, &word), count(&list, &live)), (1, 1), "victim: a seller who believes a product still sells after the contract was replaced (swept {swept}): {list}");
+            let page = show(&mut d, Some("poster"), None);
+            assert_eq!(page.matches(&why).count(), 1, "victim: a seller told the same thing twice on one page (swept {swept}): {page}");
+            assert!(count(&page, &copy) == 0 && count(&page, &t(Key::GoodsQr)) == 0 && page.contains(&t(Key::RelistTitle)), "victim: a seller handing out a link that takes no order (swept {swept}): {page}");
+        }
+        assert_eq!(crate::house::home::goods_of(&data, &me).0.map_err(|e| e.name), Ok(1), "victim: a seller told on the home page that both still sell");
+        let page = show(&mut d, Some("lamp"), None);
+        assert!(count(&page, &copy) == 1 && !page.contains(&why), "one on the contract in force gives its link: {page}");
+
+        let opened = show(&mut d, None, Some(rl::Report::default()));
+        assert!(opened.contains(&t(Key::GoodsNotRenewed)) && opened.contains(&t(Key::CandsNotDeclared)) && !opened.contains(&live), "victim: a seller who opens the page of what is to be updated and reads what failed as listed: {opened}");
+        let done = vec![rl::Done { id: "poster".into(), chain: 1, got: Err(("E_GOODS_NO_CANDIDATE".into(), line.clone())) }];
+        let said = show(&mut d, None, Some(rl::Report { done, gas: Vec::new() }));
+        assert!(said.contains(&t(Key::CandsNotDeclared)) && said.contains(&eravon_orders::table::short(&judge)) && said.contains(&why), "victim: a seller who cannot read why the update did not go through: {said}");
+        assert!(!said.contains("not signed") && !said.contains("E_") && !said.contains(&judge) && !said.contains('\u{2026}'.to_string().repeat(2).as_str()), "in the words of the window, with no code: {said}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn several_products_are_chosen_on_the_list_and_one_sheet_names_them_all_before_any_goes() {
+        if !alone("several_products_are_chosen_on_the_list_and_one_sheet_names_them_all_before_any_goes") {
+            return;
+        }
+        use crate::house::action::Action;
+        use crate::house::seller::goods::{Down, Took};
+        use crate::house::seller::{Goods, Page, Said};
+        let (root, mut d, k) = seller("asked-many", Page::Goods);
+        let (data, me) = (d.shell_mut().desk.data.clone(), k.seller.clone());
+        for id in ["lamp", "cup", "bowl"] {
+            on_sale(&data, &me, id, &[]);
+        }
+        on_sale(&data, &me, "dish", &[("revoked", "0xab")]);
+        let keep = |d: &mut WinDrive, now: &dyn Fn(&mut Goods)| {
+            let (mut n, since) = (0, std::time::Instant::now());
+            while still(d, n, since) {
+                n += 1;
+                in_step(d);
+                let was = d.shell_mut().desk.sh.seller.goods.clone();
+                let mut g = Goods::local(&data, &me, 1_700_000_000);
+                if let Some(w) = was {
+                    (g.picks, g.took, g.revoke_gas) = (w.picks, w.took, w.revoke_gas);
+                }
+                now(&mut g);
+                d.shell_mut().desk.sh.seller.goods = Some(g);
+                d.frames(1);
+            }
+            d.texts()
+        };
+        let show = |d: &mut WinDrive| keep(d, &|_| ());
+        let list = show(&mut d);
+        assert!(!list.contains("dish"), "one taken down is put away: {list}");
+        assert!(d.press(&t(Key::GoodsUnlistMany)), "{list}");
+        let choosing = show(&mut d);
+        assert!(choosing.contains(&t(Key::GoodsSelNone)) && !choosing.contains(&t(Key::GoodsNew)), "victim: a seller who cannot tell the page is choosing: {choosing}");
+        assert!(d.press(&t(Key::GoodsRevokeTitle)) && d.shell_mut().desk.goods_confirm.is_none(), "with none chosen the key is dead: {choosing}");
+        let picks = |d: &mut WinDrive| d.shell_mut().desk.sh.seller.goods.as_ref().and_then(|g| g.picks.clone());
+        for id in ["lamp", "cup", "cup", "bowl"] {
+            assert!(d.press(id), "a row is chosen by pressing it");
+            show(&mut d);
+        }
+        assert_eq!(picks(&mut d), Some(vec!["lamp".to_string(), "bowl".to_string()]), "pressed again, it is let go");
+        let two = filln(Key::GoodsRevokeN, &["2"]);
+        let chosen = show(&mut d);
+        assert!(chosen.contains(&filln(Key::GoodsSelN, &["2"])) && d.press(&two), "{chosen}");
+        let sheet = show(&mut d);
+        assert!(sheet.contains(&filln(Key::BundleProductsN, &["2"])) && sheet.contains(&["lamp", "bowl"].join(&t(Key::ListJoin))) | sheet.contains(&["bowl", "lamp"].join(&t(Key::ListJoin))), "victim: a seller who agrees to a sheet that does not say which: {sheet}");
+        assert!(sheet.contains(&t(Key::GoodsRevokeAfterSay)) && sheet.contains(&t(Key::GoodsRevokeOpenSay)) && sheet.contains(&t(Key::FlowTxs)), "{sheet}");
+        let sent = d.shell_mut().desk.tr.steps.iter().filter(|s| s.what == Action::PdRevoke.name()).count();
+        assert!(sent >= 1 && eravon_goods::goods::list(&data, &me, "").expect("the list").iter().filter(|r| r.revoked).count() == 1, "only what it costs was asked");
+        assert!(d.press(&t(Key::CfBack)));
+        show(&mut d);
+        assert_eq!(picks(&mut d).map(|p| p.len()), Some(2), "the sheet closed, the choice stands");
+
+        let down = |id: &str, got| Took { down: Down { chain: 1, id: id.into(), group: id.into(), name: id.into() }, company: false, got: Some(got) };
+        let half = keep(&mut d, &|g| (g.picks, g.took) = (Some(vec!["bowl".into()]), vec![down("lamp", Ok(None)), down("bowl", Err(Said::bad("E_RELIST_GAS", String::new())))]));
+        let on = crate::house::coin::chain_name(1, None);
+        assert!(half.contains(&filln(Key::GoodsDownOfN, &["1", "2"])) && half.contains(&format!("lamp \u{b7} {on}")) && half.contains(&format!("bowl \u{b7} {on}")) && half.contains(&t(Key::ErrERELISTGAS)), "victim: a seller stopped half way who has to open each product to see which went and why the rest did not: {half}");
+        assert!(d.press(&t(Key::CfBack)));
+        let over = show(&mut d);
+        assert!(picks(&mut d).is_none() && over.contains(&t(Key::GoodsNew)) && !over.contains(&t(Key::GoodsDownOfN).replace("{0}", "1").replace("{1}", "2")), "let go, the page is as before: {over}");
+
+        for id in ["lamp", "cup", "bowl"] {
+            on_sale(&data, &me, id, &[("revoked", "0xab")]);
+        }
+        let empty = show(&mut d);
+        assert!(empty.contains(&filln(Key::GoodsHiddenN, &["4"])) && !empty.contains(&t(Key::GoodsUnlistMany)), "victim: a seller who finds the list empty and takes the products for lost: {empty}");
+        d.to_settings(crate::nav::Section::Appearance);
+        let word = t(Key::SetUnlisted);
+        assert_eq!(d.switch_drawn_on(&word), Some(false), "{}", d.texts());
+        assert!(d.turn_switch(&word));
+        for _ in 0..60 {
+            in_step(&mut d);
+            d.frames(1);
+        }
+        assert_eq!((d.switch_drawn_on(&word), eravon_cli::deskops::network::shows_unlisted(&data)), (Some(true), true));
+        d.shell_mut().go_page_now(Some(Page::Goods));
+        let all = show(&mut d);
+        assert!(all.contains("dish") && all.contains(&t(Key::GoodsLinkOff)), "{all}");
+        assert!(d.press(&t(Key::GoodsNewVersion)), "its row leads back on sale: {all}");
+        assert!(d.shell_mut().desk.tr.steps.iter().any(|s| s.what == Action::PeOpen.name()) && d.shell_mut().desk.sh.seller.goods.as_ref().is_some_and(|g| g.edit.is_some()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_cancel_short_of_eth_can_be_pressed_where_the_fee_can_be_exchanged_for_and_nowhere_else() {
+        if !alone("a_cancel_short_of_eth_can_be_pressed_where_the_fee_can_be_exchanged_for_and_nowhere_else") {
+            return;
+        }
+        use crate::house::buyer_orders::{BOrders, Open};
+        let cost = eravon_cli::send::Cost { gas_limit: 21_000, max_fee: [0; 32], priority_fee: [0; 32], fee_source: "", gas_source: "", balance: "0".into(), need: "2500000000000000".into(), l1_fee: [0; 32] };
+        let (root, mut d, k) = seller("asked-cancel", crate::house::seller::Page::Orders);
+        d.past_the_guide();
+        d.step(crate::house::action::Action::WinPage, &eravon_literals::json::read(br#"{"seat":"buyer","page":"orders"}"#).expect("a step")).expect("the buyer's orders");
+        for (chain, may) in [(10, false), (1, true)] {
+            let mut row = crate::house::shown::bo::tests::row(eravon_orders::status::Word::AwaitDeploy, 1);
+            row.row.chain_id = chain;
+            let instance = row.row.instance.clone();
+            for _ in 0..40 {
+                in_step(&mut d);
+                let sh = d.shell_mut();
+                sh.desk.sh.set_seat(Seat::Buyer);
+                sh.desk.sh.buyer_orders = Some(BOrders { me: k.seller.clone(), rows: Some(Ok(vec![row.clone()])), open: Some(Open { instance: instance.clone(), chain: Some(chain), gas: Some(Ok(cost.clone())), ..Default::default() }), ..Default::default() });
+                sh.desk.bo_sheet = Some("cancel");
+                d.frames(1);
+            }
+            let before = d.shell_mut().desk.tr.steps.iter().filter(|s| s.what == crate::house::action::Action::BoCancel.name()).count();
+            assert!(d.press(&t(Key::BoActCancel)), "the sheet is up on {chain}: {}", d.texts());
+            let after = d.shell_mut().desk.tr.steps.iter().filter(|s| s.what == crate::house::action::Action::BoCancel.name()).count();
+            assert_eq!(after > before, may, "victim: a buyer with USDC and no ETH who cannot cancel from the window, or one on a chain with nothing to exchange who is let through (chain {chain}): {}", d.texts());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -262,10 +488,12 @@ mod tests {
         let (data, me) = (d.shell_mut().desk.data.clone(), k.seller.clone());
         on_sale(&data, &me, "poster", &[]);
         let show = |d: &mut WinDrive| {
-            for _ in 0..60 {
+            let (mut n, since) = (0, std::time::Instant::now());
+            while still(d, n, since) {
+                n += 1;
                 in_step(d);
                 let gas = d.shell_mut().desk.sh.seller.goods.as_ref().and_then(|g| g.revoke_gas.clone());
-                let mut g = Goods::local(&data, &me);
+                let mut g = Goods::local(&data, &me, 1_700_000_000);
                 g.show(&data, &me, "poster", 1_700_000_000);
                 g.revoke_gas = gas;
                 d.shell_mut().desk.sh.seller.goods = Some(g);
@@ -285,7 +513,7 @@ mod tests {
         assert!(page.contains(&row) && page.contains(&price("1000000000")), "victim: a seller who raised the price and does not know the earlier one can still be paid: {page}");
         assert!(d.press(&t(Key::WlKindUnlist)), "the key beside it: {page}");
         let said = show(&mut d);
-        assert_eq!(d.shell_mut().desk.goods_old.as_deref(), Some("terms-poster-v1"));
+        assert_eq!(d.shell_mut().desk.goods_old.as_deref(), Some("terms-poster-v1"), "{page} ---- {said}");
         assert!(said.contains(&format!("poster · v1 · {}", price("1000000000"))), "the card names the version that goes, at its price: {said}");
         let asked: Vec<String> = d.shell_mut().desk.tr.steps.iter().filter(|s| s.what == Action::PdRevoke.name()).map(|s| s.what.to_string()).collect();
         assert!(!asked.is_empty(), "what it costs is asked before it is sent");

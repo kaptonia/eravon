@@ -9,7 +9,7 @@ fn a_key_file_written_is_never_below_the_backup_floor() {
     assert_eq!(app::keystore::Params::standard(), floor, "the level written is the floor");
     let ctx = eravon_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(eravon_ui::skin::dress(&ctx));
-    let dir = std::env::temp_dir().join(format!("eravon-hl-keyfile-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eravon-homes-landing-keyfile-{}", std::process::id()));
     super::seated(&mut shell, &dir.join("home"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
@@ -55,7 +55,7 @@ fn the_apps_node_channels_are_kept_apart_by_place() {
 
 #[test]
 fn a_named_landing_never_covers_what_is_there() {
-    let d = std::env::temp_dir().join(format!("zk-test-land-numbered-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("eravon-test-land-numbered-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("dir");
     let land = |dir: &std::path::Path, stem: &str| app::home::land_numbered(dir, stem, "eravon", b"new bytes").map(|p| p.file_name().unwrap().to_string_lossy().to_string());
@@ -104,7 +104,7 @@ fn a_backup_never_covers_one_of_the_same_name() {
         return;
     }
     super::vault_open();
-    let out = std::env::temp_dir().join(format!("zk-test-backup-name-{}", std::process::id()));
+    let out = std::env::temp_dir().join(format!("eravon-test-backup-name-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).expect("dir");
     let now = 1_800_000_000;

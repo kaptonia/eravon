@@ -49,7 +49,7 @@ fn a_home(tag: &str) -> Shell {
     let ctx = egui::Context::default();
     let mut shell = Shell::boot(eravon_ui::skin::dress(&ctx));
     shell.reread_vault();
-    let root = std::env::temp_dir().join(format!("eravon-u1-{tag}-{}", std::process::id())).join("home");
+    let root = std::env::temp_dir().join(format!("eravon-motion-in-place-{tag}-{}", std::process::id())).join("home");
     let _ = std::fs::remove_dir_all(&root);
     super::seated(&mut shell, &root);
     assert!(matches!(apply(&mut shell, Action::OpenHome { root: root.display().to_string() }), Applied::Homed { .. }));

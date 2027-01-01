@@ -5,6 +5,7 @@ use eravon_galeed as k1;
 use eravon_literals::json::In;
 
 use crate::fault::{Fault, R};
+#[cfg(feature = "net")]
 use crate::kit;
 use crate::log::Log;
 
@@ -13,16 +14,20 @@ pub struct OnChain<'a, T: Transport> {
     pub table: &'a Table,
 }
 
+#[cfg(feature = "net")]
 struct Lists {
     raw_txs: Vec<Vec<u8>>,
 }
 
+#[cfg(feature = "net")]
 const SEEN_BLOCKS: usize = 64;
 
+#[cfg(feature = "net")]
 struct Seen<V> {
     rows: std::sync::Mutex<std::collections::VecDeque<(String, V)>>,
 }
 
+#[cfg(feature = "net")]
 impl<V: Clone> Seen<V> {
     const fn new() -> Seen<V> {
         Seen { rows: std::sync::Mutex::new(std::collections::VecDeque::new()) }
@@ -45,8 +50,10 @@ impl<V: Clone> Seen<V> {
     }
 }
 
+#[cfg(feature = "net")]
 static LISTS: Seen<std::sync::Arc<Lists>> = Seen::new();
 
+#[cfg(feature = "net")]
 mod kept {
     use super::{In, Lists};
     use std::path::{Path, PathBuf};
@@ -110,21 +117,26 @@ mod kept {
     }
 }
 
+#[cfg(feature = "net")]
 pub use kept::{KEPT_BLOCKS, KEPT_DIR};
 
+#[cfg(feature = "net")]
 pub fn keep_blocks_on_machine() {
     eravon_chain::read::floors_held_by(crate::floor::held_here);
     kept::set(eravon_os::machine::here().ok().map(|(m, _)| m).filter(|m| m.is_dir()).map(|m| m.join(KEPT_DIR)));
 }
 
+#[cfg(feature = "net")]
 pub fn keep_blocks_in(dir: Option<std::path::PathBuf>) {
     kept::set(dir);
 }
 
+#[cfg(feature = "net")]
 fn root_of(b: &In, member: &str) -> Result<String, String> {
     b.get(member).and_then(In::as_str).map(str::to_ascii_lowercase).ok_or_else(|| format!("核时区块头缺 {member}"))
 }
 
+#[cfg(feature = "net")]
 fn txs_hold(hashes: &[String], tx_root: &str, raws: &[Vec<u8>]) -> Result<(), String> {
     if raws.len() != hashes.len() {
         return Err(format!("{} 笔,块内交易 {} 笔", raws.len(), hashes.len()));
@@ -140,10 +152,17 @@ fn txs_hold(hashes: &[String], tx_root: &str, raws: &[Vec<u8>]) -> Result<(), St
 }
 
 
+#[cfg(feature = "net")]
 fn key(table: &Table, hash: &str) -> String {
     format!("{}\n{}", table.list.join("\n"), hash.to_ascii_lowercase())
 }
 
+#[cfg(not(feature = "net"))]
+pub fn block_txs_at<T: Transport>(_t: &T, _table: &Table, _n: u64) -> Result<(Vec<String>, Vec<Vec<u8>>), a2::fault::Fault> {
+    Ok((Vec::new(), Vec::new()))
+}
+
+#[cfg(feature = "net")]
 pub fn block_txs_at<T: Transport>(t: &T, table: &Table, n: u64) -> Result<(Vec<String>, Vec<Vec<u8>>), a2::fault::Fault> {
     let (b, _) = a2::read::block_by_number(t, table, n)?;
     let Some(hash) = b.get("hash").and_then(In::as_str).map(str::to_ascii_lowercase) else {

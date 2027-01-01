@@ -1088,6 +1088,7 @@ fn compose(ui: &mut egui::Ui, id: egui::Id, draft: &mut String, hint: &str, tool
 }
 
 const STREAM_JUMP: &str = "stream-jump";
+const STREAM_FOOT: f32 = 12.0;
 
 fn paint_clip(p: &egui::Painter, at: egui::Pos2, ink: Color32) {
     let s = stroke(1.6, ink);
@@ -1240,9 +1241,9 @@ fn below_pill(ui: &egui::Ui, stream: Rect, words: &str, id: egui::Id, n: usize) 
 }
 
 pub fn room(ui: &egui::Ui, foot: f32) -> f32 {
-    let view = ui.clip_rect();
-    let top = ui.cursor().top();
-    if view.bottom().is_finite() && view.bottom() > top { (view.bottom() - top - foot).max(MIN_H) } else { MIN_H }
+    let page = ui.stack().iter().find(|s| s.kind() == Some(egui::UiKind::ScrollArea)).map_or(ui.clip_rect(), |s| s.max_rect);
+    let left = page.bottom() - ui.cursor().top() - foot;
+    if left.is_finite() { left.max(MIN_H) } else { MIN_H }
 }
 
 pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
@@ -1279,14 +1280,20 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
     let bottom_id = v.id.with("stream-bottom");
     let was_bottom: bool = ui.ctx().data(|d| d.get_temp(bottom_id)).unwrap_or(true);
     let mut entering_now = false;
-    let jump = ui.ctx().data_mut(|d| d.remove_temp::<bool>(jump_id)).unwrap_or(false);
+    let own_id = v.id.with("stream-own");
+    let own = v.moves.entered.as_ref().filter(|(id, _)| v.items.iter().any(|it| matches!(it, Item::Msg(m) if m.mine && m.id == *id))).map(|(_, stamp)| *stamp);
+    let own_new = own.is_some() && ui.ctx().data(|d| d.get_temp::<u64>(own_id)) != own;
+    if let Some(stamp) = own {
+        ui.ctx().data_mut(|d| d.insert_temp(own_id, stamp));
+    }
+    let jump = ui.ctx().data_mut(|d| d.remove_temp::<bool>(jump_id)).unwrap_or(false) || own_new;
     let incoming = v.items.iter().filter(|it| matches!(it, Item::Msg(m) if !m.mine)).count();
     let mut stream_rect = Rect::NOTHING;
     let mut at_bottom = true;
     ui.allocate_ui_with_layout(vec2(ui.available_width(), stream_h), egui::Layout::top_down(egui::Align::Min), |ui| {
         stream_rect = ui.max_rect();
         let out = eravon_ui::scroll::nested(ui, egui::ScrollArea::vertical().id_salt(v.id.with("stream")).auto_shrink([false, false]).stick_to_bottom(true), |ui| {
-            egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 14, bottom: 12 }).show(ui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 14, bottom: STREAM_FOOT as i8 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 if v.items.is_empty() {
@@ -1351,10 +1358,11 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
                     }
                 }
                 if jump {
+                    let end = Rect::from_min_size(ui.cursor().min + vec2(0.0, STREAM_FOOT), egui::Vec2::ZERO);
                     if slow {
-                        ui.scroll_to_cursor(Some(egui::Align::Max));
+                        ui.scroll_to_rect(end, Some(egui::Align::Max));
                     } else {
-                        ui.scroll_to_cursor_animation(Some(egui::Align::Max), egui::style::ScrollAnimation::duration(eravon_ui::tokens::SLOW));
+                        ui.scroll_to_rect_animation(end, Some(egui::Align::Max), egui::style::ScrollAnimation::duration(eravon_ui::tokens::SLOW));
                     }
                 }
                 let used = ui.cursor().top() - top;
@@ -1495,6 +1503,10 @@ mod tests {
         Item::Msg(Msg { id: id.into(), seq: 0, unread: false, mine, seat: if mine { Seat::Buyer } else { Seat::Seller }, role: String::new(), who: String::new(), named: false, flag: None, at: "10:00".into(), body: Body::Text(id.into()), ticks: 1, sending: false, said: Vec::new(), pickable: true, picked: false, unseen: None })
     }
 
+    fn host_page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
+        eravon_ui::scroll::page(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), add)
+    }
+
     fn flat(s: &egui::Shape, out: &mut Vec<egui::epaint::RectShape>) {
         match s {
             egui::Shape::Vec(v) => v.iter().for_each(|x| flat(x, out)),
@@ -1548,6 +1560,116 @@ mod tests {
         let sizes = |shapes: &[egui::epaint::ClippedShape]| bars(shapes, track).iter().map(|r| r.size()).collect::<Vec<_>>();
         assert_eq!(sizes(&draw(false, 0, file(FileState::Moving(true, "...".into())))), [eravon_ui::mark::TRACK], "a file whose share is not known yet");
         assert!(sizes(&draw(false, 0, file(FileState::Going(true, 40)))).is_empty(), "a known share keeps its ring");
+    }
+
+    #[test]
+    fn the_card_keeps_its_height_however_far_the_page_is_scrolled() {
+        const PAD: f32 = 24.0;
+        let laid = |foot: f32, window: f32, head: f32| {
+            let ctx = egui::Context::default();
+            let _ = eravon_ui::skin::dress(&ctx);
+            (0..8)
+                .map(|i| {
+                    let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(820.0, window))), time: Some(1.0 + f64::from(i) * 0.5), ..Default::default() };
+                    if i > 1 {
+                        input.events = vec![egui::Event::PointerMoved(pos2(400.0, 20.0)), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -4_000.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::default() }];
+                    }
+                    let mut got = (0.0, 0.0, 0.0);
+                    let _ = ctx.run_ui(input, |ui| {
+                        let out = host_page(ui, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            ui.add_space(head);
+                            let h = ui.vertical(|ui| room(ui, foot)).inner;
+                            ui.allocate_exact_size(vec2(200.0, h), Sense::hover());
+                            ui.add_space(PAD);
+                            h
+                        });
+                        got = (out.inner, (out.content_size.y - out.inner_rect.height()).max(0.0), out.state.offset.y);
+                    });
+                    got
+                })
+                .collect::<Vec<(f32, f32, f32)>>()
+        };
+        for (what, foot, window, head, over) in [("no room asked for under it", 0.0, 800.0, 120.0, PAD), ("the page's own", PAD, 800.0, 120.0, 0.0), ("a window lower than the card", PAD, 300.0, 120.0, 120.0 + MIN_H + PAD - 300.0)] {
+            let seen = laid(foot, window, head);
+            let last = seen[seen.len() - 1];
+            assert!(seen[2..].iter().all(|s| (s.0 - last.0).abs() < 0.5 && (s.1 - last.1).abs() < 0.5), "victim: a reader who scrolls the page and never meets its end, {what}: {seen:?}");
+            assert!((last.1 - over).abs() < 1.0 && (last.1 - last.2).abs() < 0.5, "{what}: the page goes {} past the window, {over} looked for: {seen:?}", last.1);
+        }
+        assert_eq!(laid(PAD, 800.0, 120.0)[7].1, 0.0, "victim: a reader whose whole page moves under the letters");
+    }
+
+    #[test]
+    fn the_card_opened_from_a_tab_scrolled_down_is_as_high_as_from_its_top() {
+        const PAD: f32 = 24.0;
+        let laid = |window: f32, before: usize| {
+            let ctx = egui::Context::default();
+            let _ = eravon_ui::skin::dress(&ctx);
+            (0..before + 8)
+                .map(|i| {
+                    let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(820.0, window))), time: Some(1.0 + i as f64 * 0.5), ..Default::default() };
+                    if i < before && i > 1 {
+                        input.events = vec![egui::Event::PointerMoved(pos2(400.0, 20.0)), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -600.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::default() }];
+                    }
+                    let mut got = (0.0, 0.0, 0.0);
+                    let _ = ctx.run_ui(input, |ui| {
+                        let out = host_page(ui, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            ui.add_space(120.0);
+                            let h = if i < before { 3_000.0 } else { ui.vertical(|ui| room(ui, PAD)).inner };
+                            ui.allocate_exact_size(vec2(200.0, h), Sense::hover());
+                            ui.add_space(PAD);
+                            h
+                        });
+                        got = (out.inner, (out.content_size.y - out.inner_rect.height()).max(0.0), out.state.offset.y);
+                    });
+                    got
+                })
+                .collect::<Vec<(f32, f32, f32)>>()
+        };
+        for window in [800.0, 300.0] {
+            let (top, down) = (laid(window, 0), laid(window, 5));
+            assert!(down[4].2 > 400.0, "the other tab was scrolled down: {down:?}");
+            let still = top[7];
+            assert!(down[5..].iter().all(|s| (s.0 - still.0).abs() < 0.5 && (s.1 - still.1).abs() < 0.5), "victim: a reader who comes from a tab he had scrolled and finds the letters under the window's edge: {still:?} and {:?}", &down[5..]);
+        }
+    }
+
+    #[test]
+    fn a_letter_just_sent_is_scrolled_into_sight_with_the_line_under_it() {
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let mut at = 0.0;
+        let mut seen = |n: usize, entered: Option<u64>, events: Vec<egui::Event>, frames: usize| {
+            let mut out = Vec::new();
+            for k in 0..frames {
+                at += 0.05;
+                let mut draft = String::new();
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(820.0, 480.0))), time: Some(at), predicted_dt: 0.05, events: if k == 0 { events.clone() } else { Vec::new() }, ..Default::default() };
+                let letter = |i: usize| {
+                    let Item::Msg(m) = msg(&format!("line {i}"), true) else { unreachable!() };
+                    Item::Msg(Msg { seq: i as u64, at: format!("09:{i:02}"), pickable: false, ..m })
+                };
+                let shown = ctx.run_ui(input, |ui| {
+                    let foot = Some(Foot::Compose { draft: &mut draft, hint: "", attach_tip: "", send_tip: "", attached: None, locate: None, hide: None });
+                    let view = View { id: egui::Id::new("chat-sent"), lines: Vec::new(), line: 0, members: Vec::new(), muted: None, more_tip: None, items: (0..n).map(letter).collect(), picking: false, block: None, foot, empty: String::new(), below: "{0}".into(), height: 480.0, moves: Moves { entered: entered.map(|s| (format!("line {}", n - 1), s)), ..Moves::default() } };
+                    let _ = card(ui, view);
+                });
+                out = shown.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect(), c.clip_rect)), _ => None }).collect::<Vec<_>>();
+            }
+            out
+        };
+        let _ = seen(12, None, Vec::new(), 10);
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, 300.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE };
+        let up = seen(12, None, vec![egui::Event::PointerMoved(pos2(400.0, 200.0)), wheel], 20);
+        assert!(!up.iter().any(|(w, r, clip)| w == "09:11" && clip.contains_rect(*r)), "the one reading further up has left the end");
+        for (n, stamp) in [(13, 1), (14, 2), (15, 3)] {
+            let now = seen(n, Some(stamp), Vec::new(), 40);
+            for words in [format!("line {}", n - 1), format!("09:{:02}", n - 1)] {
+                let (_, r, clip) = now.iter().find(|(w, _, _)| *w == words).expect("drawn");
+                assert!(clip.contains_rect(*r), "victim: one who sends a letter and sees neither it nor whether it was delivered: {words} at {r:?} in {clip:?}");
+            }
+        }
     }
 
     #[test]

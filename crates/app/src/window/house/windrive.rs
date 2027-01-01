@@ -147,9 +147,14 @@ impl WinDrive {
 
     #[cfg(test)]
     pub(crate) fn to_command_line(&mut self) {
+        self.to_settings(crate::nav::Section::Cli);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn to_settings(&mut self, section: crate::nav::Section) {
         self.past_the_guide();
         let now = self.t;
-        self.w.go(crate::nav::Place::Settings(crate::nav::Section::Cli), now);
+        self.w.go(crate::nav::Place::Settings(section), now);
         self.frames(40);
     }
 

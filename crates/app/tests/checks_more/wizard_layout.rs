@@ -50,7 +50,7 @@ struct Tap {
 
 impl egui::Plugin for Tap {
     fn debug_name(&self) -> &'static str {
-        "wl-tap"
+        "wizard-layout-tap"
     }
 
     fn input_hook(&mut self, input: &mut egui::RawInput) {
@@ -177,7 +177,7 @@ fn the_wizard_asks_the_one_esc_owner_and_one_esc_goes_to_the_last_opened() {
     assert_eq!(src.matches("eravon_ui::layer::esc(ctx, egui::Id::new(\"eravon-wizard\"))").count(), 1, "the wizard asks the one Esc owner, once");
     assert!(!src.contains("Key::Escape"), "the wizard reads no Esc key of its own");
     let ctx = egui::Context::default();
-    let (under, over) = (egui::Id::new("wl-under"), egui::Id::new("wl-over"));
+    let (under, over) = (egui::Id::new("esc-under"), egui::Id::new("esc-over"));
     let frame = |pressed: bool, over_shown: bool| -> (bool, bool) {
         let events = if pressed { esc().remove(0).1 } else { Vec::new() };
         let mut got = (false, false);

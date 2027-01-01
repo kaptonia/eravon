@@ -1,0 +1,37 @@
+[package]
+name = "eravon-buyer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "What a buyer is told before paying and at an order: the checks of a payment link, the gates of signing and paying, what a budget address holds and what may be done; read by the desktop's node layer, or by a web page's"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }
+
+[dependencies]
+eravon = { path = "../eravon" }
+eravon-casepost = { path = "../eravon-casepost", default-features = false }
+eravon-literals = { path = "../eravon-literals" }
+eravon-galeed = { path = "../eravon-galeed" }
+eravon-terms = { path = "../eravon-terms" }
+eravon-link = { path = "../eravon-link" }
+eravon-order-form = { path = "../eravon-order-form" }
+eravon-roster = { path = "../eravon-roster" }
+eravon-chain = { path = "../eravon-chain", optional = true }
+eravon-chain-page = { path = "../eravon-chain-page" }
+eravon-standard = { path = "../eravon-standard", default-features = false }
+eravon-scan = { path = "../eravon-scan", default-features = false }
+eravon-cands = { path = "../eravon-cands", default-features = false }
+eravon-watch = { path = "../eravon-watch", default-features = false }
+eravon-dispute = { path = "../eravon-dispute", default-features = false }
+eravon-orders = { path = "../eravon-orders", default-features = false }
+eravon-goods = { path = "../eravon-goods", default-features = false }
+eravon-send = { path = "../eravon-send", optional = true }
+eravon-store = { path = "../eravon-store", optional = true }
+eravon-vault = { path = "../eravon-vault", optional = true }
+eravon-zikaron = { path = "../eravon-zikaron", optional = true }
+
+[features]
+default = ["net"]
+net = ["eravon-casepost/net", "dep:eravon-chain", "dep:eravon-send", "dep:eravon-store", "dep:eravon-vault", "dep:eravon-zikaron", "eravon-standard/net", "eravon-scan/net", "eravon-cands/net", "eravon-watch/net", "eravon-dispute/net", "eravon-orders/net", "eravon-goods/net"]

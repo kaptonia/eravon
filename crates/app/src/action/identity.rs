@@ -36,6 +36,9 @@ pub(super) fn identity_landed(shell: &mut Shell, row: crate::identity::Row, rest
     match enter(shell, &row, landed, Back::To(was)) {
         Ok(()) => {
             shell.key_born(&row);
+            if made == Made::Imported {
+                crate::agent_found::seeks(shell, &row);
+            }
             shell.seat_follow();
             shell.reread_vault();
             Applied::IdentityMade { id: row.id.clone(), seats: seats_of(&row), restored }

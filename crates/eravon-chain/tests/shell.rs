@@ -380,7 +380,9 @@ fn the_snapshots_reading_crates_are_named_only_where_this_product_wraps_them() {
     for c in std::fs::read_dir(&crates).expect("the crates").flatten() {
         dirs.push(c.path().join("src"));
     }
-    dirs.push(crates.join("../android/rust/eravon-mobile/src"));
+    let phone = crates.join("../mobile/eravon-mobile/src");
+    assert!(phone.is_dir(), "the phone library's sources are where this looks: {}", phone.display());
+    dirs.push(phone);
     let shells = ["eravon-net/src/lib.rs", "eravon-together/src/lib.rs", "eravon-chain/src/lib.rs", "eravon-chain/src/judge.rs", "eravon-chain/src/node.rs", "eravon-chain/src/scan.rs", "eravon-chain/src/send.rs", "eravon-chain/src/settled.rs"];
     let own_doors = ["zikaron_net::", "zikaron_anchor::", "zikaron_together::", "zikaron_os::"];
     let around = ["Limits::from_env(", "Limits::from_vars(", "host_is(", "compare_by("];

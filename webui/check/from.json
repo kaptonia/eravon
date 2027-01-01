@@ -1,0 +1,10 @@
+{
+  "js/page-store.js": {
+    "from": "ZIKARON web client, commit 6d34fa212b2cdb423703b39fbee5961e46d563e9, webui/js/page-store.js",
+    "sha256": "1d6ba3eec98cc4052185db0f4b9bc00145987fa64575ffa67fab9a176b81b4fc"
+  },
+  "js/web-unlock.js": {
+    "from": "ZIKARON component web-unlock, number 1, commit da7d07d093ce4035e855399b2ef44a4ec2c5956d, webui/js/web-unlock.js",
+    "sha256": "e6d9d1056b09ff811faf0a89f2ba233b4456f550c67c9d74bbe9974c7f6eb641"
+  }
+}

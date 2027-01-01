@@ -1,69 +1,27 @@
-use eravon_galeed as k1;
-use eravon_literals::registry::DERIVATION_PATHS;
+use eravon_order_form::derive;
 
-use crate::vfault::{Fault, R};
+use crate::vfault::R;
 
-fn project_segment() -> R<String> {
-    let first = DERIVATION_PATHS
-        .first()
-        .ok_or_else(|| Fault::Path("K7 的派生表是空的".into()))?;
-    first
-        .path
-        .split('/')
-        .nth(3)
-        .map(str::to_string)
-        .ok_or_else(|| Fault::Path(format!("K7 的派生表上这一行不成形:{}", first.path)))
-}
+pub use derive::{ROLE_BUYER, ROLE_SELLER};
 
 pub fn path_of(role: &str, i: u32) -> R<String> {
-    let row = DERIVATION_PATHS
-        .iter()
-        .find(|r| r.role == role)
-        .ok_or_else(|| Fault::Path(format!("K7 的派生表上没有角色 {role}")))?;
-    Ok(row.path.replace("{i}", &i.to_string()))
+    Ok(derive::path_of(role, i)?)
 }
-
-pub const ROLE_SELLER: &str = "seller-reputation";
-pub const ROLE_BUYER: &str = "buyer";
 
 pub fn at(seed: &[u8], path: &str) -> R<[u8; 32]> {
-    guard(path)?;
-    raw(path, seed)
-}
-
-fn guard(path: &str) -> R<()> {
-    let want = project_segment()?;
-    let got = path
-        .split('/')
-        .nth(3)
-        .ok_or_else(|| Fault::Path(format!("这一条路径不成形:{path}")))?;
-    if got != want {
-        return Err(Fault::Path(format!(
-            "本端只派项目号 {want} 那一支;{path} 的第三段是 {got},那一支不是本场所的(三钥互不混用)"
-        )));
-    }
-    Ok(())
-}
-
-fn raw(path: &str, seed: &[u8]) -> R<[u8; 32]> {
+    derive::guard(path)?;
     crate::mark::mark(crate::mark::FEATURE);
-    if k1::words::parse_path(path).is_none() {
-        return Err(Fault::Path(format!("这一条路径读不成:{path}")));
-    }
-    let ext = k1::words::derive_path(seed, path)
-        .ok_or_else(|| Fault::Path(format!("按 {path} 派不出钥")))?;
-    Ok(ext.key)
+    Ok(derive::at(seed, path)?)
 }
 
 pub fn address(key: &[u8; 32]) -> R<String> {
-    let k = k1::sign::Privkey::from_bytes(key)
-        .ok_or_else(|| Fault::Path("这三十二字节不是一枚 secp256k1 私钥".into()))?;
-    Ok(format!("0x{}", k1::hash::hex_encode(&k.address())[2..].to_ascii_lowercase()))
+    Ok(derive::address(key)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eravon_galeed as k1;
 
     const PHRASE: &str = "test test test test test test test test test test test junk";
 

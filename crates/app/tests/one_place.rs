@@ -175,7 +175,7 @@ fn a_company_seller_opening_asks_the_opening_gates_from_one_place() {
     let company = code_of("eravon-watch/src/company.rs");
     let open = body_of(&company, "open");
     assert!(open.contains("crate::act::opening_slots(") && open.contains("crate::act::opening("), "the company opening asks the gates: {open}");
-    let watch = code_of("eravon-cli/src/seller/watch.rs");
+    let watch = code_of("eravon-buyer/src/seller.rs");
     let gates = Some(watch.as_str()).map(|x| body_of(x, "gates")).unwrap_or_default();
     assert!(gates.contains("eravon_watch::act::opening("), "the seller's own init asks the same function: {gates}");
     assert!(body_of(&watch, "open_calls").contains("eravon_watch::act::opening_slots("), "both slots are read by the same function");
@@ -226,7 +226,7 @@ fn both_signing_roads_ask_the_one_gate_when_they_sign() {
     let pay = body_of(&pay_src, "pay");
     let gate = pay.find("sign_gate(").expect("the window payment asks the sign gate");
     assert!(gate < pay.find("sign_order(").expect("signs"), "the window asks before it signs: {pay}");
-    let standing = code_of("eravon-cli/src/buyer/standing.rs");
+    let standing = code_of("eravon-buyer/src/buyer/standing.rs");
     let g = body_of(&standing, "sign_gate");
     assert!(g.contains("candidate_gate(Some(w)") && g.contains("stands("), "the gate is the candidate gate and the standing: {g}");
 }

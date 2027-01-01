@@ -11,7 +11,7 @@ pub struct Dispatched {
 }
 
 pub fn dispatch(text: &str) -> Dispatched {
-    if eravon_cli::deskops::launch::order_of(text).is_some() {
+    if eravon_cli::deskops::orderlink::order_of(text).is_some() {
         return Dispatched { kind: seam::LINK_ORDER, bytes: text.len(), body: Vec::new() };
     }
     if eravon_cli::deskops::web::prove_of(text).is_some() {
@@ -39,7 +39,7 @@ pub fn same_order(instance: &str, chain: u64, at: &str, on: u64) -> bool {
 }
 
 pub fn order_tab(text: &str) -> Option<String> {
-    match eravon_cli::deskops::launch::order_of(text) {
+    match eravon_cli::deskops::orderlink::order_of(text) {
         Some(Ok(l)) => Some(l.tab.unwrap_or_else(|| "overview".to_string())),
         _ => None,
     }

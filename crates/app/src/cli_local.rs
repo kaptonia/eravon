@@ -169,7 +169,7 @@ pub fn action_of(a: &Asked) -> R<Action> {
                 "settings-files-remove" => Step::SetFilesRemove,
                 other => return Err(Cf::Arg(format!("不是本机动词:{other}"))),
             };
-            let names = ["instance", "line", "text", "file", "message", "messages", "after", "count", "unread", "through", "out", "on", "url", "check", "to", "send", "hidden", "gas-limit", "max-fee", "priority-fee", "wait", crate::house::exec::post::ENTER_ONLY];
+            let names = ["instance", "line", "text", "file", "message", "messages", "after", "count", "unread", "through", "out", "on", "url", "check", "to", "send", "hidden", "seen", "gas-limit", "max-fee", "priority-fee", "wait", crate::house::exec::post::ENTER_ONLY];
             let pairs: Vec<(&str, &str)> = names.iter().filter_map(|k| a.args.iter().find(|(n, _)| n == k).map(|(_, x)| (*k, x.as_str()))).collect();
             Action::House(Act::with(step, &pairs))
         }
@@ -254,7 +254,7 @@ fn send_act(a: &Asked) -> Act {
 fn pay_act(a: &Asked) -> R<Act> {
     let given = |k: &str| a.args.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
     let link = need(a, "link")?;
-    eravon_cli::deskops::launch::not_order(link)?;
+    eravon_cli::deskops::orderlink::not_order(link)?;
     eravon_cli::deskops::web::not_web(link)?;
     let count = match given("count") {
         None => 1,
