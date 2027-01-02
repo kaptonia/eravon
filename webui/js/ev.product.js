@@ -83,11 +83,12 @@
       var util = EW.util;
       var entry = { state: 'none', count: 1, max: null, ship: null, back: null, backRefused: false, countBad: false, pointer: null };
       /* A site asks for a sign-in or a proof, Grok Bot for a key or for a fee, a page for what a wallet has to do: the core reads
-         it as it came. */
+         it as it came. `notify` is what the site says when the visitor comes back from turning its notifications on. */
       if (q.ask === 'login' || q.ask === 'prove') { entry.query = text; return entry; }
       if (q.pair !== undefined) { entry.pair = text; return entry; }
       if (q.topup !== undefined) { entry.topup = text; return entry; }
       if (q.wallet !== undefined) { entry.wallet = q.wallet; return entry; }
+      if (q.notify !== undefined) { entry.notify = { says: q.notify, state: q.state || '' }; return entry; }
       if (q.e === undefined && q.back === undefined && q.n === undefined) return entry;
       entry.state = 'ok';
       entry.query = text;
@@ -108,7 +109,7 @@
       }
       return entry;
     },
-    entryKeys: ['e', 'n', 'max', 'ship', 'back', 'gas', 'lang', 'ask', 'x', 'a', 'u'],
+    entryKeys: ['e', 'n', 'max', 'ship', 'back', 'gas', 'lang', 'ask', 'x', 'a', 'u', 'notify', 'state'],
     /* What stands behind the # is not sent to the site: these begin a request, and are not the name of a screen. */
     entryTail: /^(pair|wallet|topup)=/,
     entryScreen: function (entry) {
@@ -116,13 +117,14 @@
       if (entry.pair) return 'agent-link';
       if (entry.topup) return 'agent-topup';
       if (entry.wallet) return 'agent-wallet';
+      if (entry.notify) return 'set-notify';
       return entry.state === 'none' ? null : 'entry';
     },
     entryStops: ['bad-link'],
     /* The screen that ends what the visitor came for. */
     entryEnds: function (state) {
       var e = EW.entry || {};
-      return /^(pay-sign\.signed|ask-(login|prove)\.back$|agent-(done|stopped)\b|agent-wallet\.done$|agent-topup\.arrived$)/.test(state) || (!!(e.pair || e.topup) && /^agent-keys\b/.test(state));
+      return /^(pay-sign\.signed|ask-(login|prove)\.back$|agent-(done|stopped)\b|agent-wallet\.done$|agent-topup\.arrived$)/.test(state) || (!!(e.pair || e.topup) && /^agent-keys\b/.test(state)) || (!!e.notify && /^set-notify\b/.test(state));
     },
     lock: 'unlock',
 

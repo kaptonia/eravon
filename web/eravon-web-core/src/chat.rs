@@ -552,6 +552,7 @@ impl Web {
 
     fn listens_again(&mut self, screen: &'static str) -> Option<Go> {
         self.desk.as_mut()?.listens_again();
+        self.sync(true);
         let args = self.hold.chat.args();
         let sub = self.state_again(screen);
         Some(Go::Done(self.go(screen, sub, How::Replace, args)))
@@ -627,7 +628,10 @@ impl Web {
             }
             ("chat" | "chat-close", "msg-receiving") => {
                 let (c, on) = (self.order_at()?.at, bool_of(args, "on")?);
-                self.wait(move |h, air| async move { post::receiving_over(&air, &*h, &h.who(&c.case.venue), &c, on).await.map(|_| ()) }, |w, r| {
+                self.wait(move |h, air| async move {
+                    let since = h.reads(c.case.chain).await;
+                    post::receiving_over(&air, &*h, &h.who(&c.case.venue), &c, on, since).await.map(|_| ())
+                }, |w, r| {
                     let to = w.chat_again(How::Replace);
                     Go::Done(match r {
                         Ok(()) => to,

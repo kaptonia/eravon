@@ -330,7 +330,7 @@ pub struct Web {
     pub(crate) hold: Hold,
     pub(crate) prefs: Prefs,
     pub(crate) placed: Option<Placed>,
-    here: String,
+    pub(crate) here: String,
     doing: Option<Doing>,
     doing_name: String,
     said: Option<Reply>,
@@ -377,6 +377,7 @@ pub struct Web {
     pub(crate) asking: std::collections::BTreeSet<String>,
     pub(crate) laters: crate::later::Laters,
     pub(crate) agents: crate::agent_pages::Agents,
+    pub(crate) notify: crate::notify::Notify,
     pub(crate) phone: bool,
 }
 
@@ -461,6 +462,7 @@ impl Web {
             asking: Default::default(),
             laters: Default::default(),
             agents: Default::default(),
+            notify: Default::default(),
             phone: false,
         }
     }
@@ -589,6 +591,7 @@ impl Web {
         self.asking.clear();
         self.laters = Default::default();
         self.agents.closes();
+        self.notify.closes();
         self.restore = Default::default();
         self.files.clear();
         self.states.clear();
@@ -783,6 +786,7 @@ impl Web {
         if let Some(set) = wide {
             self.keeps_wide(set);
         }
+        self.sync_asked();
     }
 
     fn waited(&mut self) {
@@ -814,6 +818,7 @@ impl Web {
         self.waited();
         self.looks_again();
         while self.reads_go_on() {
+            self.goes_on();
             self.waited();
         }
         if (self.doing.is_none() || self.waits()) && self.said.is_none() && self.locks_at().is_some_and(|at| at <= self.now_ms) {
@@ -899,6 +904,7 @@ impl Web {
             self.agents.origin = o.trim_end_matches('/').to_string();
         }
         self.agents.comes(args.get("entry"));
+        self.notify.comes(args.get("entry"));
         self.site = args.get("site").and_then(Site::read);
         self.fatal = self.site.is_none().then(|| Trouble::new("E_WEB_SITE", "the site's settings name no chains that read"));
         self.stations_here();
@@ -920,6 +926,7 @@ impl Web {
         let with = Args::read(args.get("args").unwrap_or(&empty));
         if !beside {
             self.left_for(screen);
+            self.notify_left();
         }
         let (to, sub) = self.arrive_with(screen, &state, &with)?;
         if !beside {
@@ -956,6 +963,7 @@ impl Web {
             .or_else(|| self.signs_in(here, name, args))
             .or_else(|| self.setup(here, name, args, with.clone()))
             .or_else(|| self.settings(here, name, args))
+            .or_else(|| self.notifying(here, name))
             .or_else(|| self.stations(here, name, args))
             .or_else(|| self.shipping(here, name, args, &with))
             .or_else(|| self.chatting(here, name, args, &with))

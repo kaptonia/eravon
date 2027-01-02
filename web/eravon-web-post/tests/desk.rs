@@ -1,7 +1,7 @@
 #[path = "../../../crates/eravon-casepost-stand/tests/scene/mod.rs"]
 mod scene;
 
-use eravon_casepost::host::{Fact, Set};
+use eravon_casepost::host::Set;
 use eravon_casepost::member::Members;
 use eravon_casepost::net::Desk as Real;
 use eravon_casepost::host::InTurn;
@@ -15,6 +15,7 @@ use eravon_web_post::ship::{marks_bytes, Bought, Marks, Says, ORDER_HEAD};
 use eravon_web_post::{Ask, Came, Change, Chest, Keep, What};
 use scene::stand::keys::address;
 use scene::{ids, sample, Mem, Scene, BUYER, JUDGE, NOW, SELLER};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -59,11 +60,13 @@ struct Browser {
     dropped: Vec<u64>,
     at_ms: u64,
     most: usize,
+    chain: RefCell<Option<(eravon_casepost::letter::Case, Case)>>,
+    reads: usize,
 }
 
 impl Browser {
     fn new() -> Browser {
-        Browser { kept: BTreeMap::new(), stores: true, lines: BTreeMap::new(), said: Vec::new(), dropped: Vec::new(), at_ms: NOW * 1000, most: 0 }
+        Browser { kept: BTreeMap::new(), stores: true, lines: BTreeMap::new(), said: Vec::new(), dropped: Vec::new(), at_ms: NOW * 1000, most: 0, chain: RefCell::default(), reads: 0 }
     }
 
     fn does(&mut self, d: &Desk, a: Ask) {
@@ -98,8 +101,26 @@ impl Browser {
         }
     }
 
+    fn says(&self, d: &Desk, c: &eravon_casepost::letter::Case, read: Case) {
+        *self.chain.borrow_mut() = Some((c.clone(), read));
+        self.read(d);
+    }
+
+    fn read(&self, d: &Desk) {
+        if let Some((c, read)) = &*self.chain.borrow() {
+            let at = d.house.begins(self.at_ms);
+            d.house.case_read(c, read.clone(), at);
+            d.house.key_read(&address(&BUYER), c.chain, &address(&BUYER), 1, at);
+            d.house.tried(c.chain, at);
+        }
+    }
+
     fn turn(&mut self, d: &mut Desk) {
         self.at_ms += 5;
+        if self.chain.borrow().is_some() && !d.house.needs().is_empty() {
+            self.reads += 1;
+            self.read(d);
+        }
         let b = d.beat(self.at_ms, true);
         if let Some(changes) = b.save {
             if self.stores {
@@ -160,7 +181,7 @@ fn members() -> Members {
 }
 
 fn case(phase: u64) -> Case {
-    Case { title: "order".into(), members: members(), phase, judge: address(&JUDGE), block: 1, read_ms: u64::MAX, opened: Some(NOW) }
+    Case { title: "order".into(), members: members(), phase, judge: address(&JUDGE), block: 1, opened: Some(NOW) }
 }
 
 fn sits(sc: &Scene, b: &Browser, read: bool) -> Desk {
@@ -169,8 +190,7 @@ fn sits(sc: &Scene, b: &Browser, read: bool) -> Desk {
     let d = Desk::new(Box::new(Held::new(&address(&BUYER), BUYER)), keep, Some(set), Rc::new(English), 0);
     d.house.buys(vec![Bought { at: sc.cref(), seller: address(&SELLER), buyer: address(&BUYER) }]);
     if read {
-        d.house.case_read(&sc.case, case(1));
-        d.house.key_read(&address(&BUYER), sc.case.chain, Fact { value: address(&BUYER), block: 1, read: u64::MAX });
+        b.says(&d, &sc.case, case(1));
     }
     d
 }
@@ -222,6 +242,40 @@ fn a_message_the_browser_did_not_store_goes_nowhere_and_one_it_stored_goes_out()
 }
 
 #[test]
+fn a_message_waits_for_a_reading_begun_after_it_and_asks_for_one() {
+    let sc = Scene::new(Default::default());
+    let seller = sc.host(SELLER);
+    set_up(&[&seller]);
+    let (mut b, c) = (Browser::new(), sc.cref());
+    let mut d = sits(&sc, &b, true);
+    b.until(&mut d, "the line stands", |d, _| d.house.pulled.get().is_some());
+    let read = b.chain.take();
+    let begun = d.house.begins(b.at_ms);
+    b.at_ms += 1_000;
+    let s = enters(&mut d, &c, "after the reading began");
+    let id = b.got(&mut d, &s).expect("kept");
+    let (at, members) = read.clone().expect("a case");
+    d.house.case_read(&at, members, begun);
+    d.house.key_read(&address(&BUYER), at.chain, &address(&BUYER), 1, begun);
+    d.house.tried(at.chain, begun);
+    for _ in 0..50 {
+        b.turn(&mut d);
+    }
+    assert_eq!((state(&d, &c, &id, &SELLER).as_str(), d.house.needs()), (post::SENDING, vec![at.chain]), "victim: one whose key was given up while the page was still reading, and whose words go out under it");
+    b.chain.replace(read);
+    b.until(&mut d, "it is delivered", |d, _| state(d, &c, &id, &SELLER) == post::DELIVERED);
+    let mut rest = |b: &mut Browser| (0..100).for_each(|_| {
+        d.house.poke();
+        b.turn(&mut d);
+    });
+    rest(&mut b);
+    let reads = b.reads;
+    assert!((1..=2).contains(&reads), "one for the message, one for its copy that comes back: {reads}");
+    rest(&mut b);
+    assert_eq!(b.reads, reads, "victim: one whose nodes are asked over and over for one message");
+}
+
+#[test]
 fn a_page_closed_on_its_way_out_finishes_after_it_is_opened_again_and_sends_nothing_twice() {
     let sc = Scene::new(Default::default());
     let (seller, judge) = (sc.host(SELLER), sc.host(JUDGE));
@@ -232,6 +286,7 @@ fn a_page_closed_on_its_way_out_finishes_after_it_is_opened_again_and_sends_noth
     let id = b.got(&mut d, &s).expect("kept");
     let go = id.clone();
     let at = c.clone();
+    b.read(&d);
     let _sending: Slot<bool> = d.start(move |h, air| async move { post::deliver_over(&air, &*h, &h.me, &at, &go).await.is_ok() });
     b.until(&mut d, "one has it", |d, b| state(d, &c, &id, &SELLER) == post::DELIVERED && b.kept.values().count() > 0 && d.house.keep.going_out().is_none());
     assert_ne!(state(&d, &c, &id, &JUDGE), post::DELIVERED);
@@ -303,7 +358,7 @@ fn an_address_goes_by_itself_once_after_a_judge_accepted_and_not_again_on_a_page
     let mut waits = sample().1;
     waits.seats[0].accepted = 0;
     let unaccepted = Case { members: waits.members().expect("members"), ..case(1) };
-    d.house.case_read(&sc.case, unaccepted);
+    b.says(&d, &sc.case, unaccepted);
     d.house.ship_add("a1", home(), true).expect("kept");
     d.house.ship_auto(true);
     d.house.keep.set(vec![(format!("{ORDER_HEAD}{}", sc.case.case_id), Some(marks_bytes(&marks)))]);
@@ -313,7 +368,7 @@ fn an_address_goes_by_itself_once_after_a_judge_accepted_and_not_again_on_a_page
     }
     post::pull_all(&seller, None).expect("pulled");
     assert!(addresses(&seller, &c).is_empty(), "victim: a buyer whose address goes to a seller no judge has yet answered for");
-    d.house.case_read(&sc.case, case(1));
+    b.says(&d, &sc.case, case(1));
     let one = |d: &Desk| d.house.ship_marks(&sc.case).and_then(|m| m.letter).is_some_and(|id| state(d, &c, &id, &SELLER) == post::DELIVERED);
     b.until(&mut d, "it goes by itself", |d, _| one(d));
     for _ in 0..100 {
@@ -343,7 +398,7 @@ fn evidence_stays_until_its_record_is_on_the_chain() {
     set_up(&[&judge]);
     let mut b = Browser::new();
     let mut d = sits(&sc, &b, true);
-    d.house.case_read(&sc.case, case(4));
+    b.says(&d, &sc.case, case(4));
     let files = vec![("photo.png".to_string(), "image/png".to_string(), vec![7u8; 900])];
     eravon_casepost::outbox::stage(&*d.house, &d.house.me, &sc.case.venue, sc.case.chain, &sc.case.case_id, b"{}", &Default::default(), &files, None, eravon_casepost::outbox::FROM_EVIDENCE, NOW).expect("staged");
     for _ in 0..200 {
@@ -391,7 +446,7 @@ fn evidence_on_the_chain_is_sealed_for_the_judge_and_handed_to_him_while_the_ori
     set_up(&[&judge]);
     let mut b = Browser::new();
     let mut d = sits(&sc, &b, true);
-    d.house.case_read(&sc.case, case(3));
+    b.says(&d, &sc.case, case(3));
     let files = vec![("photo.png".to_string(), "application/octet-stream".to_string(), vec![7u8; 900])];
     let (h, out) = (d.house.clone(), eravon_casepost::outbox::stage(&*d.house, &d.house.me, &sc.case.venue, sc.case.chain, &sc.case.case_id, b"{}", &Default::default(), &[], None, eravon_casepost::outbox::FROM_EVIDENCE, NOW).expect("staged"));
     h.keeps_paper(&out.id, &Paper { manifest: b"{}".to_vec(), files: files.clone() });

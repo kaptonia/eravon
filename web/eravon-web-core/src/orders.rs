@@ -6,9 +6,9 @@ use crate::web::{unstored, Args, Go, How, Reply, Standing, Trouble, Web};
 use eravon_buyer::deskops::buyerpage::{pre_state, BRow, Pre};
 use eravon_buyer::deskops::said::Said;
 use eravon_buyer::page::orders::{self as pages, Listed};
-use eravon_casepost::host::Fact;
 use eravon_casepost::member::Reading;
 use eravon_literals::json::{Out, Raw};
+use eravon_web_post::desk::At;
 use eravon_orders::status::Word;
 use std::collections::BTreeMap;
 
@@ -30,6 +30,7 @@ pub struct Synced {
     pub at_ms: u64,
     pub job: Option<u64>,
     pub again: bool,
+    pub at: Option<At>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -318,18 +319,34 @@ impl Web {
         let (kept, orders) = (self.kept_on(chain), self.held_on(chain));
         let mail = self.mail().is_some_and(|m| m.on);
         let all: Vec<(String, String)> = self.buys_on(chain).into_iter().map(|b| (self.acts_for(chain, &b).unwrap_or_else(|| b.clone()), b)).collect();
-        let job = self.read(move || read_all(&on, &all, &kept, &orders, mail), move |w, said| w.synced(chain, said));
+        let at = self.house().map(|h| h.begins(self.now_ms));
+        let job = self.read(move || read_all(&on, &all, &kept, &orders, mail), move |w, said| w.synced(chain, at, said));
         self.lists.on.entry(chain).or_default().job = Some(job);
     }
 
-    fn synced(&mut self, chain: u64, said: Option<Result<ChainRead, Said>>) {
+    pub(crate) fn sync_asked(&mut self) {
+        let Some(h) = self.house() else { return };
+        for chain in h.needs() {
+            if self.syncs(chain) {
+                continue;
+            }
+            if self.standing() == Standing::Open && self.sells().contains(&chain) {
+                self.sync_one(chain);
+            }
+            if !self.syncs(chain) {
+                h.tried(chain, h.begins(self.now_ms));
+            }
+        }
+    }
+
+    fn synced(&mut self, chain: u64, at: Option<At>, said: Option<Result<ChainRead, Said>>) {
         let now_ms = self.now_ms;
         let s = self.lists.on.entry(chain).or_default();
         (s.job, s.at_ms) = (None, now_ms);
         match said.unwrap_or_else(|| Err(Said::bad("E_CHAIN_UNREAD", ""))) {
             Ok(r) => {
                 s.said = r.listed.unscanned.clone();
-                s.read = Some(r);
+                (s.read, s.at) = (Some(r), at);
             }
             Err(e) => s.said = Some(e),
         }
@@ -337,6 +354,9 @@ impl Web {
             self.sync_one(chain);
         }
         self.told_house(chain);
+        if let Some((h, at)) = self.house().zip(at) {
+            h.tried(chain, at);
+        }
         self.draws();
         self.weighs_again(chain);
         self.proofs_read(chain);
@@ -354,9 +374,9 @@ impl Web {
     }
 
     fn told_house(&self, chain: u64) {
-        let (Some(h), Some(r)) = (self.house(), self.lists.on.get(&chain).and_then(|s| s.read.as_ref())) else { return };
+        let Some((h, (r, at))) = self.house().zip(self.lists.on.get(&chain).and_then(|s| s.read.as_ref().zip(s.at))) else { return };
         for (owner, k) in &r.keys {
-            h.key_read(owner, chain, Fact { value: k.to_ascii_lowercase(), block: r.block, read: self.now_ms / 1_000 });
+            h.key_read(owner, chain, k, r.block, at);
         }
         for o in self.book.iter().filter(|o| o.pack.chain_id == chain) {
             let Some((_, Ok(Some(p)))) = r.cases.iter().find(|(i, _)| i.eq_ignore_ascii_case(&o.pack.instance)) else { continue };
@@ -366,7 +386,7 @@ impl Web {
             let row = r.listed.rows.iter().find(|x| x.row.instance.eq_ignore_ascii_case(&o.pack.instance));
             let opened = row.and_then(|x| x.row.block).and_then(|b| r.stamps.get(&b).copied());
             let judge = p.seats.last().map(|s| s.judge.clone()).unwrap_or_default();
-            h.case_read(&case, eravon_web_post::desk::Case { title: title_said(&o.title(), self.lang), members, phase: p.phase, judge, block: r.block, read_ms: self.now_ms, opened });
+            h.case_read(&case, eravon_web_post::desk::Case { title: title_said(&o.title(), self.lang), members, phase: p.phase, judge, block: r.block, opened }, at);
         }
     }
 
@@ -740,7 +760,7 @@ impl Web {
                 vec![
                     ("active", obj(vec![("figure", text(figure(going))), ("short", Out::B(never))])),
                     ("activity", obj(vec![("more", Out::B(!acts.is_empty())), ("rows", list(acts.into_iter().take(10), |a| a.out(&["at", "bad", "event", "icon", "line", "name", "order", "secs", "short", "tx"]))), ("section", section(!any))])),
-                    ("away", obj(vec![("notify", text("none")), ("site", text(""))])),
+                    ("away", obj(vec![("notify", text(self.notify_word()))])),
                     ("backup", obj(vec![("missing", Out::N(self.orders_unfiled() as u64)), ("state", text(if self.handed.is_none() { "never" } else if self.orders_unfiled() > 0 { "stale" } else { "ok" }))])),
                     ("done", obj(vec![("figure", text(figure(entries.len() - going)))])),
                     ("former", if past > 0 { text(fill(W::HomeMovedN, l, &[&past.to_string()])) } else { Out::Null }),

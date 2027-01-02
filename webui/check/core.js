@@ -259,6 +259,18 @@ walk('a page that is taken over lets its lines go', { mail: true }, async (v) =>
   await made(v); await go(v, '#/msg-inbox', 'msg-inbox.not-set-up'); await v.tap('MsgSetUpKey'); await v.at('msg-inbox.empty'); await v.until('no line', () => v.t.line.open() > 0);
   const two = await v.more(); await two.at('start.other-tab'); await two.tap('WSetupTakeOver'); await two.at('unlock'); await v.at('start.other-tab'); await v.until('a line stands open', () => v.t.line.open() === 0); await two.t.close();
 });
+walk('a site turns its notifications on, says no, and hears nothing more', {}, async (v) => {
+  const { who } = await setUp(v), page = '#/set-notify', bell = () => v.t.run('EW.host.snapshot("home").away.notify');
+  const asks = async (n) => { await v.tap('WSetNotifyAt|' + await v.t.run('EW.siteName()')); await left(v, n); const u = new URL(v.left.at(-1)), q = u.searchParams; same([u.origin + u.pathname, q.get('address'), q.get('back')], ['https://shop.example/notify/bind', who.toLowerCase(), v.origin + '/'], 'what the site is told'); if (!/^[0-9a-f]{32}$/.test(q.get('state'))) throw new Error('no mark to know the answer by: ' + u); return q.get('state'); };
+  const back = async (q, ...want) => { await again(v, '/?' + q, 'unlock'); if (await v.t.run('/notify=|state=/.test(location.href)')) throw new Error('the answer stays in the address'); await unlock(v); await v.at(...want); };
+  await v.tap('WizFinish'); await v.at('home.*'); same(await bell(), 'off', 'at home, before'); await go(v, page, 'set-notify.unbound');
+  /* It does not come back: nothing waits, and it is asked anew. */
+  await asks(1); await again(v, '/', 'unlock'); await unlock(v); await v.at('home.*'); await go(v, page, 'set-notify.unbound');
+  await back('notify=no&state=' + await asks(2), 'set-notify.bind-fail'); await v.sees('WSetNotifyFail');
+  const state = await asks(3); await back('notify=on&state=' + 'ab'.repeat(16), 'set-notify.bind-fail');
+  await back('notify=on&state=' + state, 'set-notify.bound'); await v.sees('WSetNotifyOn');
+  await again(v, '/', 'unlock'); await unlock(v); await v.at('home.*'); same(await bell(), 'on', 'at home, after'); await v.sees('WOrdNotifyIs|' + await v.t.run('EW.siteName()')); await go(v, page, 'set-notify.bound');
+});
 walk('what waits for the chain says so', { mail: true, path: '/' }, async (v) => {
   await made(v); await go(v, '#/msg-inbox', 'msg-inbox.not-set-up'); await v.tap('MsgSetUpKey'); await v.at('msg-inbox.empty');
   await go(v, '#/chat?n=0', 'chat.fail-no-case'); await go(v, '#/evidence?n=0', 'evidence.empty');
@@ -398,7 +410,7 @@ const registers = (v, r) => {
   const ok = said === 200 || said === 'odd';
   return { status: ok ? 200 : said, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(ok ? { address: said === 'odd' ? '0x' + '3'.repeat(40) : one.address, seat: one.seat, payout: one.payout, fund: one.fund, chains: one.chains, at: one.at } : { error: { code: 'E' } }) };
 };
-const silent = (v) => (r) => { if (r.url === 'https://' + MARKET + '/api/agent-keys') return registers(v, r); if (/^https:\/\/shop\.example\/(signin\.html(\?|$)|$)/.test(r.url)) { v.left.push(r.url); return { status: 200, headers: { 'content-type': 'text/html' }, body: '<!doctype html><title>shop</title>' }; } return (/^https:\/\/([a-z]+-[abc]\.rpc|logs\.shop|shop)\.example\//.test(r.url) ? null : undefined); };
+const silent = (v) => (r) => { if (r.url === 'https://' + MARKET + '/api/agent-keys') return registers(v, r); if (/^https:\/\/shop\.example\/((signin\.html|notify\/bind)(\?|$)|$)/.test(r.url)) { v.left.push(r.url); return { status: 200, headers: { 'content-type': 'text/html' }, body: '<!doctype html><title>shop</title>' }; } return (/^https:\/\/([a-z]+-[abc]\.rpc|logs\.shop|shop)\.example\//.test(r.url) ? null : undefined); };
 const sizes = flag('as', '390-zh,1280-en,1280-zh,390-en').split(',').map((a) => a.split('-'));
 const lines = [];
 let bad = 0, count = 0;

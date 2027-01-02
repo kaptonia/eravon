@@ -776,7 +776,12 @@ mod tests {
             assert!(why.is_empty() == (end == Key::Done) && said.contains(why.as_str()), "a failure says its reason on the card: {why:?} {said}");
             assert!(d.shell_mut().desk.door_lines.is_empty(), "said once, on the card");
             d.frames(600);
-            assert!(!d.texts().contains("another trouble") && d.press(&t(Key::ToastClose)), "the other notice has gone, the card stays: {}", d.texts());
+            assert!(!d.texts().contains("another trouble") && approve::card(d.shell_mut()).is_some(), "the other notice has gone, the card stays: {}", d.texts());
+            let end_at = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while approve::card(d.shell_mut()).is_some() && std::time::Instant::now() < end_at {
+                assert!(d.press(&t(Key::ToastClose)), "{}", d.texts());
+                d.frames(1);
+            }
             assert!(approve::card(d.shell_mut()).is_none());
         }
         let _ = std::fs::remove_dir_all(&root);

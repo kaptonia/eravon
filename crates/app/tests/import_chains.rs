@@ -19,7 +19,7 @@ fn an_order_file_of_a_chain_this_home_has_not_says_so_in_the_readers_language() 
     let file = h.root.join("order.json");
     std::fs::write(&file, on_base()).expect("the file is laid down");
     let script = h.root.join("import.json");
-    let steps = format!(r#"{{"do":"seat","to":"buyer"}},{{"do":"page","to":"paylink"}},{{"do":"pl-tab","v":"import"}},{{"do":"pl-file","path":"{}"}},{{"do":"pl-import"}}"#, file.display());
+    let steps = format!(r#"{{"do":"seat","to":"buyer"}},{{"do":"page","to":"paylink"}},{{"do":"pl-tab","v":"import"}},{{"do":"pl-file","path":"{}"}},{{"do":"pl-import"}}"#, file.display().to_string().replace('\\', "\\\\"));
     std::fs::write(&script, format!(r#"{{"steps":[{steps}]}}"#)).expect("a script");
     let said = both(Key::PlChainNotAdded);
     for (word, said) in [("zh", said.0), ("en", said.1)] {

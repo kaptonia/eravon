@@ -240,7 +240,7 @@ fn now_is_the_block_two_places_have_reached() {
 fn a_node_on_another_chain_is_no_place() {
     let w = World::new(CHAIN, 3, 0, |q| match (q.node, q.method) {
         (2, "eth_chainId") => quoted("0xa"),
-        (2, "eth_getCode") => quoted("0x"),
+        (2, "eth_getCode") => (5, quoted("0x").1),
         (1, "eth_getCode") => (0, Say::Http(503)),
         _ => plain(q),
     });

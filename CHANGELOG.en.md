@@ -2,6 +2,72 @@
 
 [中文](CHANGELOG.md) | English
 
+## Next version
+
+The web client is attached for the first time: the one in the source of 0.1.7.1 could not send case messages, and this version repairs it.
+
+- **The web client sends messages**: a shipping address, a message and evidence leave when you press Send, and no longer stay at "Sending". Turning case messages on and **Try again** read the chain at once.
+- **Turning messages off and on for one order** works in the web client.
+- **Order notifications of a website**: where the site has filled in `eravon.api.notifyBind`, **Notifications** in Settings takes you there to turn them on and then says that they are on. Where it has not, the row is grey.
+- When a step of the web client leads to another website, the browser no longer asks whether to leave.
+
+### The web client
+
+The web client is a folder of static files that a website puts on a domain of its own. A buyer opens the link the website gives and has an Eravon web wallet in the browser. The seller keeps using the app or the command line.
+
+- **Your key stays in the browser**: the page makes the wallet, encrypts it with your passcode and keeps it in this browser; it is not sent to the website. Signing, checking the product and the judge, and comparing what the nodes answer are done in the browser too.
+- **Making it and backing it up**: set a passcode, write down 12 words, then download the recovery file. The recovery file holds your recovery phrase, sealed with the passcode, and the file of each order. A browser may clear its data, so keep the recovery file somewhere else as well, and download it again after each new order you sign.
+- **Restoring**: the 12 words alone bring back orders whose case has opened; an order paid but not opened yet needs the recovery file, or the receipt the website kept.
+- **Face or fingerprint unlock** can be turned on where the browser and the device support it. It replaces the passcode for unlocking only; showing the recovery phrase, downloading the recovery file, changing the passcode and clearing the data still ask for the passcode.
+- **Paying**: check the product, the seller, the judge, the deposit and the windows, choose a judge or a guild, enter a refund address, then sign the order. The payment goes from your own external wallet to the payment address of this order: on a computer with a wallet extension or by scanning a code, on a phone by opening it in your wallet app. The page has you save the order file and hands the receipt to the website before it shows the payment address.
+- **Bringing a little extra with the payment**: the extra USDC turns into ETH by itself on arrival and is kept for the fees of later steps, such as confirming or cancelling. On Ethereum mainnet and Base; the buyer can turn it off.
+- **After paying**: see the money arrive and the case open, confirm receipt (on chain yourself, or signed and handed to the seller to submit), cancel, take the payment back after it lapses, ask for a refund, accept a settlement, move a case on and collect what is left, all on the page. When a fee is short, send ETH from an external wallet, or swap USDC on Ethereum mainnet and Base.
+- **Messages and evidence**: exchange messages and files with the seller and the judge, send a shipping address, submit evidence, export the dossier and the statement, and make a complaint file. Messages arrive only while the page is open.
+- **Signing in and proving an address**: a website can ask you to sign in with your Eravon web wallet, or to prove that an address is yours.
+- **Moving into the app**: import the same recovery phrase in the Eravon app, then the order files, and carry on there; shipping addresses have to be entered again. The balance of the web wallet can only be seen and used for fees until the wallet is moved into the app; changing the key is done in the app too.
+- **Languages**: Chinese, English, Spanish, Arabic, French and Indonesian.
+- One browser holds one Eravon web wallet, open in one tab at a time. The web client does not take the app's whole-machine backup; use the recovery phrase.
+
+### Putting the web client on your own site
+
+For whoever wants Eravon payments on their own website. Unpack the web package, replace `site.json` and the logo pictures it names with your own, and leave the other files as they are; no server program is needed. How to fill each cell and which headers to send is in `webui/README.md` in the source.
+
+- **An https domain of its own**: put the whole folder on a dedicated domain or subdomain, with no other pages beside it; another page on the same origin could read what it stores. Over http it does not start.
+- **`site.json`**: the website's name and home page, the logo pictures, the addresses a visitor may be sent back to (`back`), the languages, the colour, and the chains and nodes to use. The one in the package is a sample whose addresses do not work. With a cell too many, one missing or one filled in wrongly, the page stops and names it.
+- **Chains and nodes**: give each chain three or more nodes run by different people; a reading counts only when two agree. The nodes and the log index must allow web pages of other origins to read them.
+- **Receipts**: `api.receipts` takes the receipt once a buyer has signed, and `api.orders` gives it back when the buyer changes devices. Have the app or the command line on the seller's side open the case when it gets a receipt.
+- **Taking no more orders**: set `eravon.trading` to `false`, and the page takes no new order and no longer shows the payment address of an order not paid yet; existing orders go on as before.
+- **Content security policy**: send `Content-Security-Policy` as a header. Allow `'self'` and `'wasm-unsafe-eval'` in `script-src`; in `connect-src`, allow `https:` and `wss:`, because a buyer may add nodes and relays and the other side chooses its own, and a narrower list cuts them off; and add `frame-ancestors 'none'`, as the page does not work inside another page. The whole line is in `webui/README.md`.
+- **Sending buyers in**: to pay, `<the web client>/?e=<what follows e= in the payment link>`, with `&n=`, `&max=`, `&ship=`, `&gas=` and `&back=` if you need them, meaning the same as in the app's call form; to see orders, `<the web client>/#/orders`. The page saying that it was paid is no proof: go by the chain and the receipt.
+- **`MANIFEST.txt`** lists the SHA-256 of every file in the package, `site.json` and the logo pictures alone excepted. Run `shasum -a 256 -c MANIFEST.txt` in that folder; all of it should match, also after you have put in your own `site.json`.
+- The files of the screens are neither bundled nor minified: what you get is the source.
+
+### A key for Grok Bot
+
+You can give your own Grok Bot a dedicated key, so that it places and follows your orders, answers messages, submits evidence and asks for refunds, or looks after a shop. Your main wallet and its recovery phrase stay with you. It is offered only by a website that works with Grok Bot (`eravon.market` filled in in `site.json`).
+
+- **Making it**: on Grok Bot's cloud computer, install this version's command line for Linux x86_64 (`eravon-<version>-linux-x86_64-musl.tar.gz`) and run `eravon agent-pair`; it gives a link that works for one hour. Open the link in your own browser, enter a refund address in your Eravon web wallet (for a shop, a payout address and a deposit limit) and confirm; then hand back the line the page gives, and it takes it with `eravon agent-import`. The line is encrypted, and only the computer it was paired with can open it.
+- **Limits**: refunds and payouts go only to the address you registered, and it signs only on the networks you chose. A buyer's key cannot spend what is in your external wallet, and your own wallet still pays for the goods; a shop's key can only draw deposits into order contracts, up to the deposit limit you gave. Networks can be added, not removed; an address can be changed, for later orders only.
+- **Topping up**: when fees, a case fee or the deposit limit run short, Grok Bot gives you a link; the page says what it is for, and you pay it from your external wallet. On Ethereum mainnet and Base it can swap USDC for fees by itself; on other chains you send ETH.
+- **Stopping it**: at any time, in the settings of your Eravon web wallet. On every network the key is replaced by a new one that only you have, and the old key stops working at once; the fees left are sent back to you, and you carry on with the open orders. For a shop, the deposit limit is set to 0 as well. A buyer with no open order needs no new key, and only the fees are sent back. When the website does not answer, you can choose not to wait for it and stop the key all the same.
+- **Backed up by the same recovery phrase**: restoring on the web page, or importing the same phrase in the app, brings the key back. The app looks for it by itself after an import; when a network could not be read, the identity page names it and offers **Look again**.
+- **Please note**: if Grok Bot is tricked, it may confirm receipt early, accept a settlement, or use up the deposit limit and the fees. Anyone who gets hold of the key can change it to their own first, and then it cannot be taken back. Open the link that makes a key only from your own chat with Grok Bot.
+
+### Not verified yet
+
+The web client and the dedicated key have been walked through only in a test setup on one computer: one test chain on that machine, Chrome without a window, a sample website and sample wallets. None of the following has been tried with the real thing; please try with small amounts first.
+
+- **A real Grok Bot**: never tried; the command line stood in for it. For "Back to Grok Bot" only the address was checked, and the app was never opened by it; if it does not open, use "Copy" and paste the text into the chat yourself.
+- **A real external wallet**: paying, confirming several steps at once, changing accounts and refusing were all answered by a sample wallet. For "Open in wallet app", only the addresses were checked for MetaMask, OKX, Trust, Bitget, Base, TokenPocket and imToken; whether coming back from a wallet app to the browser loses anything is not known.
+- **A real website**: registering a dedicated key, taking and giving back receipts, linking a shop and notifications were answered by a sample website. A website that answers very late was not tried.
+- **The real service that swaps for fees, and real relays and file servers**: the web client was connected to stand-ins on the same machine. Bringing extra for fees with a payment and swapping USDC for fees do not work on test networks, so they were not tried there either.
+- **Phones, tablets and other browsers**: only Chrome without a window was used; no real phone or tablet, and neither Safari nor Firefox.
+- **A real face or fingerprint**: only the virtual authenticator of the browser was used.
+- **Several networks at once**: the test setup has one chain. Making a dedicated key on two or three networks, adding a network, and a stop left half done were only looked at on screen.
+- **Someone else changing the key first, and a judge replaced by a new draw**: not walked through on chain.
+- **Checking the dossier after a refund request** did not get as far as every entry matching; the settled order did.
+- **The Spanish, French, Arabic and Indonesian text of the web pages**: some of it has not been read by a native speaker.
+
 ## 0.1.7.1
 
 Since 0.1.7.

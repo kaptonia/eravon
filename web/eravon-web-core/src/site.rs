@@ -17,6 +17,7 @@ pub struct Site {
     pub trading: bool,
     pub receipts: Option<String>,
     pub orders: Option<String>,
+    pub notify: Option<String>,
     pub market: Option<String>,
     pub back: Vec<String>,
     pub home: Option<String>,
@@ -53,7 +54,9 @@ impl Site {
         };
         let (relays, files) = (stations("relays", true)?, stations("fileHosts", false)?);
         let api = |k: &str| v.get("api").and_then(|a| str_of(a, k)).filter(|u| !u.trim().is_empty());
-        Some(Site { chains, trading: bool_of(v, "trading").unwrap_or(true), receipts: api("receipts"), orders: api("orders"), market: str_of(v, "market").and_then(|u| market_of(&u)), home: str_of(v, "home").filter(|u| u.starts_with("https://")), back: arr_of(v, "back").iter().filter_map(|u| u.as_str().map(str::to_string)).collect(), relays, files })
+        let site = Site { chains, trading: bool_of(v, "trading").unwrap_or(true), receipts: api("receipts"), orders: api("orders"), notify: None, market: str_of(v, "market").and_then(|u| market_of(&u)), home: str_of(v, "home").filter(|u| u.starts_with("https://")), back: arr_of(v, "back").iter().filter_map(|u| u.as_str().map(str::to_string)).collect(), relays, files };
+        let notify = api("notifyBind").filter(|u| site.goes_back_to(u));
+        Some(Site { notify, ..site })
     }
 
     pub fn goes_back_to(&self, url: &str) -> bool {

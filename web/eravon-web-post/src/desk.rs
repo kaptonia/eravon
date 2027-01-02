@@ -36,9 +36,11 @@ pub struct Case {
     pub phase: u64,
     pub judge: String,
     pub block: u64,
-    pub read_ms: u64,
     pub opened: Option<u64>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct At(u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Live {
@@ -69,9 +71,10 @@ pub struct House {
     pub keep: Rc<Keep>,
     set: RefCell<Option<Set>>,
     widened: RefCell<Option<Set>>,
-    cases: RefCell<BTreeMap<String, Case>>,
+    cases: RefCell<BTreeMap<String, (Case, At)>>,
     keys_now: RefCell<BTreeMap<(String, u64), Fact<String>>>,
-    wants: RefCell<Vec<Want>>,
+    needs: RefCell<BTreeMap<u64, u64>>,
+    tried: RefCell<BTreeMap<u64, At>>,
     live: RefCell<BTreeMap<String, (Live, u64)>>,
     now_ms: Cell<u64>,
     pokes: Cell<u64>,
@@ -119,22 +122,56 @@ impl House {
         self.turns.set(self.turns.get() + 1);
     }
 
-    pub fn case_read(&self, c: &letter::Case, read: Case) {
-        self.cases.borrow_mut().insert(key_of(c), read);
+    fn clock(&self, now_ms: u64) {
+        self.now_ms.set(self.now_ms.get().max(now_ms));
+    }
+
+    pub fn begins(&self, now_ms: u64) -> At {
+        self.clock(now_ms);
+        At(self.stamp())
+    }
+
+    pub fn case_read(&self, c: &letter::Case, read: Case, at: At) {
+        self.cases.borrow_mut().insert(key_of(c), (read, at));
         self.poke();
     }
 
     pub fn case(&self, c: &letter::Case) -> Option<Case> {
-        self.cases.borrow().get(&key_of(c)).cloned()
+        self.cases.borrow().get(&key_of(c)).map(|(c, _)| c.clone())
     }
 
-    pub fn key_read(&self, owner: &str, chain: u64, f: Fact<String>) {
-        self.keys_now.borrow_mut().insert((owner.to_ascii_lowercase(), chain), f);
+    pub fn key_read(&self, owner: &str, chain: u64, key: &str, block: u64, at: At) {
+        self.keys_now.borrow_mut().insert((owner.to_ascii_lowercase(), chain), Fact { value: key.to_ascii_lowercase(), block, read: at.0 });
         self.poke();
     }
 
-    pub fn wanted(&self) -> Vec<Want> {
-        self.wants.borrow().clone()
+    pub fn tried(&self, chain: u64, at: At) {
+        let mut all = self.tried.borrow_mut();
+        let last = all.entry(chain).or_insert(at);
+        *last = at.max(*last);
+        drop(all);
+        self.poke();
+    }
+
+    fn needs_from(&self, chain: u64, since: u64) {
+        let mut all = self.needs.borrow_mut();
+        let n = all.entry(chain).or_insert(since);
+        *n = since.max(*n);
+    }
+
+    fn lacks(&self, chain: u64, since: u64) -> bool {
+        self.tried.borrow().get(&chain).is_none_or(|t| t.0 < since)
+    }
+
+    pub fn needs(&self) -> Vec<u64> {
+        self.needs.borrow().iter().filter(|(c, since)| self.lacks(**c, **since)).map(|(c, _)| *c).collect()
+    }
+
+    pub async fn reads(&self, chain: u64) -> u64 {
+        let since = self.stamp();
+        self.needs_from(chain, since);
+        poll_fn(|_| if self.lacks(chain, since) { Poll::Pending } else { Poll::Ready(()) }).await;
+        since
     }
 
     pub fn live_of(&self, url: &str) -> Option<(Live, u64)> {
@@ -311,22 +348,24 @@ impl Host for House {
     }
 
     fn facts(&self, _owner: &str, case: &letter::Case, since: u64) -> Known<Fact<Members>> {
-        match self.case(case).filter(|c| c.read_ms >= since) {
-            Some(c) => Known::Is(Fact { value: c.members, block: c.block, read: c.read_ms }),
-            None => Known::NotYet,
+        if let Some((c, at)) = self.cases.borrow().get(&key_of(case)).filter(|(_, at)| at.0 >= since) {
+            return Known::Is(Fact { value: c.members.clone(), block: c.block, read: at.0 });
         }
+        if self.bought.borrow().iter().any(|b| b.at.case.venue.eq_ignore_ascii_case(&case.venue)) {
+            self.needs_from(case.chain, since);
+        }
+        Known::NotYet
     }
 
     fn current(&self, owner: &str, chain: u64, since: u64) -> Known<Fact<String>> {
-        self.keys_now.borrow().get(&(owner.to_ascii_lowercase(), chain)).filter(|f| f.read >= since).cloned().map_or(Known::NotYet, Known::Is)
+        if let Some(f) = self.keys_now.borrow().get(&(owner.to_ascii_lowercase(), chain)).filter(|f| f.read >= since) {
+            return Known::Is(f.clone());
+        }
+        self.needs_from(chain, since);
+        Known::NotYet
     }
 
-    fn ask(&self, _owner: &str, want: &Want) {
-        let mut w = self.wants.borrow_mut();
-        if !w.contains(want) {
-            w.push(want.clone());
-        }
-    }
+    fn ask(&self, _owner: &str, _want: &Want) {}
 
     fn locals(&self) -> Vec<(String, String)> {
         self.owners().into_iter().map(|o| (o, SEAT.to_string())).collect()
@@ -339,8 +378,8 @@ impl Host for House {
     fn first_opened(&self, _owner: &str, only: Option<&letter::Case>) -> Option<u64> {
         let cases = self.cases.borrow();
         match only {
-            Some(c) => cases.get(&key_of(c)).and_then(|c| c.opened),
-            None => cases.values().filter_map(|c| c.opened).min(),
+            Some(c) => cases.get(&key_of(c)).and_then(|(c, _)| c.opened),
+            None => cases.values().filter_map(|(c, _)| c.opened).min(),
         }
     }
 
@@ -437,7 +476,8 @@ impl Desk {
             widened: RefCell::default(),
             cases: RefCell::default(),
             keys_now: RefCell::default(),
-            wants: RefCell::default(),
+            needs: RefCell::default(),
+            tried: RefCell::default(),
             live: RefCell::default(),
             now_ms: Cell::new(0),
             pokes: Cell::new(0),
@@ -491,7 +531,7 @@ impl Desk {
     }
 
     pub fn beat(&mut self, now_ms: u64, saves: bool) -> Beat {
-        self.house.now_ms.set(self.house.now_ms.get().max(now_ms));
+        self.house.clock(now_ms);
         let mut c = Context::from_waker(Waker::noop());
         for _ in 0..TURNS {
             self.air.at(now_ms);

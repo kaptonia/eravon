@@ -2,7 +2,7 @@ use crate::say::{count, list, maybe, obj, say, text, Word};
 use crate::web::{Standing, Web};
 use eravon_literals::json::Out;
 
-pub(crate) const OPEN_ONLY: [&str; 86] = ["agent-make", "agent-pass", "agent-grant", "agent-app", "agent-register", "agent-done", "agent-keys", "agent-line", "agent-change", "agent-net", "agent-stop", "agent-stopping", "agent-stopped", "agent-topup", "pay", "pay-verify", "pay-cand", "pay-terms", "pay-doc", "pay-lapse", "pay-history", "pay-payout", "pay-confirm", "pay-sign", "order-save", "receipt-hand", "pay-address", "pay-batch", "pay-arrived", "pay-resume", "alerts", "acts", "act-sheet", "orders", "order-import", "order", "order-no", "order-judge", "order-docs", "order-history", "order-lapse", "order-ship", "restore-scan", "set-network", "set-node-add", "key-balance", "key-receive", "set-display", "set-data", "set-security", "set-recovery", "set-stations", "set-station-add", "ship-book", "ship-form", "ship-country", "ship-region", "ship-send", "msg-inbox", "chat", "chat-member", "chat-delivery", "chat-close", "evidence", "evidence-outbox", "home", "settings", "confirm-hand", "confirm-send", "cancel", "expire", "refund", "settle", "advance", "sweep", "outcome", "fee-gate", "fee-usdc", "tx-run", "evidence-seal", "dispute-tab", "chat-evidence", "complaint", "export", "quick-unlock", "set-move-app"];
+pub(crate) const OPEN_ONLY: [&str; 87] = ["agent-make", "agent-pass", "agent-grant", "agent-app", "agent-register", "agent-done", "agent-keys", "agent-line", "agent-change", "agent-net", "agent-stop", "agent-stopping", "agent-stopped", "agent-topup", "pay", "pay-verify", "pay-cand", "pay-terms", "pay-doc", "pay-lapse", "pay-history", "pay-payout", "pay-confirm", "pay-sign", "order-save", "receipt-hand", "pay-address", "pay-batch", "pay-arrived", "pay-resume", "alerts", "acts", "act-sheet", "orders", "order-import", "order", "order-no", "order-judge", "order-docs", "order-history", "order-lapse", "order-ship", "restore-scan", "set-network", "set-node-add", "key-balance", "key-receive", "set-display", "set-data", "set-security", "set-recovery", "set-notify", "set-stations", "set-station-add", "ship-book", "ship-form", "ship-country", "ship-region", "ship-send", "msg-inbox", "chat", "chat-member", "chat-delivery", "chat-close", "evidence", "evidence-outbox", "home", "settings", "confirm-hand", "confirm-send", "cancel", "expire", "refund", "settle", "advance", "sweep", "outcome", "fee-gate", "fee-usdc", "tx-run", "evidence-seal", "dispute-tab", "chat-evidence", "complaint", "export", "quick-unlock", "set-move-app"];
 
 impl Web {
     pub(crate) fn fields(&self, screen: &str) -> Vec<(&'static str, Out)> {
@@ -59,7 +59,7 @@ impl Web {
                     ("shown", obj(vec![
                         ("backup", obj(vec![("staleOrders", count(self.orders_unfiled()))])),
                         ("net", self.lines_out(false)),
-                        ("notify", obj(vec![("bound", Out::B(false))])),
+                        ("notify", obj(vec![("bound", self.notify_on())])),
                         ("sections", Out::A(vec![first, then])),
                         ("version", text(self.version.clone())),
                     ])),
@@ -68,6 +68,7 @@ impl Web {
             "set-words" => vec![("words", words(self.hold.shown.clone()))],
             "set-wipe" => vec![("shown", obj(vec![("backup", obj(vec![("openOrders", count(self.orders().len())), ("staleOrders", count(self.orders_unfiled()))]))]))],
             "entry" => vec![("entry", self.entry_field())],
+            crate::notify::PAGE => self.notify_fields(),
             "set-stations" => self.stations_fields(),
             "set-station-add" => self.station_add_fields(),
             "ship-book" | "ship-form" | "ship-country" | "ship-region" | "ship-send" => self.ship_fields(screen),

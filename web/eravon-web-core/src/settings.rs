@@ -14,6 +14,7 @@ impl Web {
             "set-passcode" => ("set-passcode", "idle"),
             "set-words" => ("set-words", "ask"),
             "set-recovery" => ("set-recovery", "ask"),
+            crate::notify::PAGE => (crate::notify::PAGE, self.notify_state()),
             "set-wipe" => ("set-wipe", self.set_wipe_state()),
             "set-move-app" => ("set-move-app", if self.orders_here().is_empty() { "no-orders" } else { "normal" }),
             _ => return None,

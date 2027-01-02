@@ -111,6 +111,10 @@ fn a_balance_whose_third_node_is_slow_to_name_its_chain_leaves_nothing_behind_fo
         eravon_send::node::balance(&eps, CHAIN, &[0x22; 20]).expect("two nodes answer")
     };
     assert_eq!((wei, r.sources, r.single_source), (0x2a, 2, false));
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while count(&asked, "eth_chainId") == 0 && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(2));
+    }
     let before = count(&asked, "eth_chainId");
     let t = Auto::web_roots().expect("a transport");
     let _action = action::open(None);

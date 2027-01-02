@@ -44,7 +44,7 @@
     "answer-toast": {"tone": "=ok|bad", "head": "string", "next": "string?", "detail": "string?"},
     "answer-under": {"screen": "string", "args": "object?"},
     "arrival": {"state": "=none|ok|back-refused", "pair": "string?", "pointer": "object?", "query": "string?", "count": "int", "countBad": "bool", "max": "int?", "ship": "bool?", "wallet": "string?", "back": "string?", "backRefused": "bool", "topup": "string?"},
-    "away": {"notify": "=on|off|none", "site": "string"},
+    "away": {"notify": "=on|off|none"},
     "back": {"going": "string?", "key": "string"},
     "backup": {"name": "string", "ordersNow": "int", "stale": "bool", "why": "string?"},
     "backupPeek": {"address": "address", "created": "string", "orders": "int", "createdSecs": "int?"},

@@ -154,8 +154,8 @@
     var a = d.away;
     return ui.box({ gap: 2, align: 'center' },
       ui.text(t('WOrdAway'), { size: 'cap', tone: 'dim', center: true }),
-      a.notify === 'on' ? ui.text(t('WOrdNotifyIs', a.site), { size: 'cap', tone: 'dim', center: true }) : null,
-      a.notify === 'off' ? ui.key({ kind: 'text', small: true, label: t('WOrdNotifyOn', a.site), go: 'set-notify' }) : null);
+      a.notify === 'on' ? ui.text(t('WOrdNotifyIs', EW.siteName()), { size: 'cap', tone: 'dim', center: true }) : null,
+      a.notify === 'off' ? ui.key({ kind: 'text', small: true, label: t('WOrdNotifyOn', EW.siteName()), go: 'set-notify' }) : null);
   }
   function homeLoading() {
     function part(title, rows) { return ui.group({ title: t(title), body: ui.skeleton({ rows: rows }) }); }

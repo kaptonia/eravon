@@ -5646,6 +5646,10 @@
     },
     {
      "path": "crates/eravon-pack/tests/packaging.rs",
+     "name": "every_push_compiles_the_core_as_the_phone_takes_it"
+    },
+    {
+     "path": "crates/eravon-pack/tests/packaging.rs",
      "name": "no_program_says_its_manifests_three_numbers_for_its_version"
     },
     {
@@ -5704,6 +5708,10 @@
     {
      "path": "crates/eravon-pack/tests/packaging.rs",
      "name": "every_package_is_named_by_the_version_the_packaging_tool_says"
+    },
+    {
+     "path": "crates/eravon-pack/tests/packaging.rs",
+     "name": "every_push_compiles_the_core_as_the_phone_takes_it"
     },
     {
      "path": "crates/eravon-pack/tests/packaging.rs",

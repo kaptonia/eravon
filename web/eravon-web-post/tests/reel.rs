@@ -121,7 +121,7 @@ impl Goes for Page {
     }
 
     fn receiving(&self, h: &Mem, c: &CaseRef, on: bool) -> Result<Switched, Said> {
-        self.now(post::receiving_over(&self.air, h, &h.me, c, on))
+        self.now(post::receiving_over(&self.air, h, &h.me, c, on, eravon_casepost::host::Host::stamp(h)))
     }
 
     fn fetch(&self, h: &Mem, c: &CaseRef, id: &str) -> Result<String, Said> {

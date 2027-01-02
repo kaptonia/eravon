@@ -155,7 +155,7 @@ and the page names it.
 | `eravon.relays` | relays for messages between buyer, seller and judge, `wss:`. Left empty, the core uses its own; those a visitor adds stay beside them |
 | `eravon.market` | the site that Grok Bot works with, such as `https://shop.example`, without a path. Empty or left out: nothing here speaks of a key for Grok Bot |
 | `eravon.fileHosts` | where encrypted attachments are kept. As with the relays |
-| `eravon.api` | your own services: `receipts` takes a receipt, `orders` gives receipts back, `notifyBind` binds notifications. Any of them may be empty |
+| `eravon.api` | your own services: `receipts` takes a receipt, `orders` gives receipts back, `notifyBind` is your page that turns notifications on, see below. Any of them may be empty |
 
 All addresses but the relays are `https:`. Your own theme is a colour, `#rgb` or `#rrggbb`, once for light and once for
 dark, and a corner from `0px` to `24px`. Either may be left out:
@@ -171,22 +171,50 @@ Serve the folder from an origin of its own, over HTTPS; over plain HTTP the page
 kept for the origin, so another page on the same origin could read it. Send these headers with every file:
 
 ```
-Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' <the addresses below>; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cache-Control: no-cache
 ```
 
-`index.html` has the same policy with `connect-src 'self' https: wss:`, because it cannot know your addresses; the header
-narrows it to them. `frame-ancestors` works only as a header. The page also refuses to run inside another page.
+`index.html` has the same policy, but for `frame-ancestors`, which works only as a header. The page also refuses to run
+inside another page.
 
-`connect-src` needs the origins of the nodes and the log services in `chains`, of the relays, file hosts and services in
-`eravon`, and `https://api.cow.fi`, the service that swaps USDC for a fee. This line prints them, in the folder of `site.json`:
+`connect-src` lets the page reach any address over HTTPS and WSS, and none over plain HTTP or WS. It has to: a visitor may add
+nodes and relays of their own, and a seller or a judge receives messages at relays of their choice, which you cannot know.
+What guards the keys is that no script runs but the package's: leave `script-src` as it is, without another origin and without
+`'unsafe-inline'`, and keep the other headers.
+
+You may narrow `connect-src` to the addresses you know, as one more wall should a script get in after all. The price: nodes and
+relays that a visitor adds do not connect, and messages do not reach a seller or a judge whose relays are not in the list; the
+page then says that they cannot be reached. The list needs the origins of the nodes and the log services in `chains`, of the
+relays, file hosts and services in `eravon`, and `https://api.cow.fi`, the service that swaps USDC for a fee. This line prints
+them, in the folder of `site.json`:
 
     node -e 'const s=require(process.cwd()+"/site.json"),u=["https://api.cow.fi"];(function f(v,k){if(typeof v=="string"){if(/^(https|wss):/.test(v))u.push(new URL(v).origin)}else for(const x in v)f(v[x],x)})([s.chains,s.eravon]);console.log("connect-src \x27self\x27 "+[...new Set(u)].join(" "))'
 
-These services must allow the page's origin (CORS). For messages add the relays and file servers of
-`crates/eravon-casepost/src/table.rs`; a relay that a visitor adds is reached only if the header allows it.
+For messages add the relays and file servers of `crates/eravon-casepost/src/table.rs`.
+
+Narrowed or not, these services must allow the page's origin (CORS).
+
+### Notifications
+
+The page tells a visitor nothing while it is closed; your site can. With `eravon.api.notifyBind` filled in, Settings >
+Notifications has a key that leads to that page of yours. It has to lie under one of the addresses in `back`; with another one
+the page says that the site has no notifications.
+
+    https://shop.example/notify/bind?address=0x…&state=<32 hex digits>&back=https%3A%2F%2Feravon.shop.example%2F
+
+`address` is the buyer's address of the Eravon web wallet, in small letters. It is said and not proven: where only its owner may
+have the notifications, have them sign in to your site with it, or ask for a proof. When you are done, send the visitor to
+`back` with your answer and the same `state`:
+
+    https://eravon.shop.example/?notify=on&state=<the same>      turned on
+    https://eravon.shop.example/?notify=no&state=<the same>      not turned on
+
+The page shows "On" from then on, in this browser. It takes an answer once, for a question it asked itself within the last hour;
+any other changes nothing. Someone who does not come back is asked again the next time. In another browser the page does not
+know that they are on; its key leads to you again, and you may answer `on` at once. Turning them off is done at your site.
 
 ## The shell, a component of the family
 
@@ -229,7 +257,7 @@ for in `PATH`. They serve the folder on 127.0.0.1 and count any other address as
 | `node webui/check/draw.js` | draws every state in nine situations, three network conditions, three widths, in Chinese and English, and in three of them in the other four languages; presses the keys. Looks for errors, missing words, keys that do nothing, steps and fields that are not in `core-shape.json`, content wider than the window, and keys whose words take three lines |
 | `node webui/check/draw.js --shots <folder> --only home.ready --as 390-zh,1280-en-dark` | pictures |
 | `node webui/check/walk.js [name] [--lang en]` | goes the whole way through thirty-three tasks by real clicks and typing, at 390 and 1280 px |
-| `node webui/check/core.js [name] [--as 390-zh,1280-en]` | the core itself in the page: an identity made, locked, opened, backed up, cleared, brought back in another browser; no randomness, no memory, nothing stored, five wrong passcodes, two pages; a face or a finger, with the authenticator Chrome has for trying it; a site that asks to sign in or for a proof. Messages and shipping addresses, with a relay on this computer (`eravon-casepost-stand`, built with cargo; `STAND` names one built already). Looks through what the browser keeps for the words, the passcode, the key and the addresses. `CORE` names a module built elsewhere, `--dir` a package |
+| `node webui/check/core.js [name] [--as 390-zh,1280-en]` | the core itself in the page: an identity made, locked, opened, backed up, cleared, brought back in another browser; no randomness, no memory, nothing stored, five wrong passcodes, two pages; a face or a finger, with the authenticator Chrome has for trying it; a site that asks to sign in or for a proof; a site's notifications turned on, refused and not answered. Messages and shipping addresses, with a relay on this computer (`eravon-casepost-stand`, built with cargo; `STAND` names one built already). Looks through what the browser keeps for the words, the passcode, the key and the addresses. `CORE` names a module built elsewhere, `--dir` a package |
 | `node webui/check/switch.js` | films a press on another part of an order and on another main page, and looks at every picture: one light ground that slides, words in every one, a bar that does not move |
 | `node webui/check/net.js` | `js/ev.net.js` by itself: whole, refused, late, broken, given up |
 | `node webui/check/theme.js` | draws with themes that try to hide something, and looks at warnings, errors, addresses, amounts and results |

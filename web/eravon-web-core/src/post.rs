@@ -84,6 +84,7 @@ impl Web {
 
     pub(crate) fn sit_down(&mut self) {
         self.fill_agents();
+        self.notify_known();
         let Some((safe, open)) = self.safe.as_ref().zip(self.open.as_ref()) else { return };
         let Some(buyer) = safe.entropy(&open.master).and_then(|e| buyer_of(&e)) else { return };
         let chest = Box_ { host: self.host, master: open.master.clone() };
@@ -191,6 +192,9 @@ impl Web {
                 let set = Set { on, ..self.mail().unwrap_or_else(post::defaults) };
                 let screen = ["set-stations", "msg-inbox", "chat"].into_iter().find(|s| *s == here)?;
                 Some(self.keep_set(set, move |w, r| {
+                    if on && r.is_ok() {
+                        w.sync(true);
+                    }
                     let sub = w.state_again(screen);
                     let to = w.go(screen, sub, How::Replace, w.hold.chat.args());
                     Go::Done(match r {

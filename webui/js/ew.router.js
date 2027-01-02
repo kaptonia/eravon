@@ -197,7 +197,7 @@
   /* A step's answer. `goto` is a screen or state that the core has open already. */
   router.answer = function (a, o) {
     /* An address of another program leaves this page where it is, and it goes on to its own next screen. */
-    if (a.leave) { EW.leave(a.leave); if (!a['goto']) return; }
+    if (a.leave) { host.shared(); EW.leave(a.leave); if (!a['goto']) return; }
     if (a.save) EW.download(a.save.name, a.save.bytes, a.save.type);
     if (o.visit !== undefined && o.visit !== router.visit) { router.settle(); return; }
     var to = a['goto'] ? EW.resolve('=' + a['goto']) : null;

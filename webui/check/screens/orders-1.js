@@ -244,7 +244,7 @@
       acts: null, badge: notes.length, former: null, name: null,
       sync: { state: 'done', at: fake.clock(0), asked: 3, agreed: 3, chains: [] },
       backup: { state: 'ok', missing: 0, at: fake.at(-48) },
-      away: { notify: EW.site.own.api.notifyBind ? 'off' : 'none', site: EW.siteName(), url: EW.site.own.api.notifyBind || '' },
+      away: { notify: EW.site.own.api.notifyBind ? 'off' : 'none' },
       funds: null,
       handleFail: false
     };
@@ -294,7 +294,7 @@
       'home.backup-stale': { data: function (lite) { return lite.session.backup ? {} : { backup: { state: 'stale', missing: 2 } }; }, vault: { backup: { stale: true, ordersNow: 2 } } },
       'home.notify-off': { data: { away: { notify: 'off' } } },
       'home.notify-on': { data: { away: { notify: 'on' } } },
-      'home.notify-none': { data: { away: { notify: 'none', url: '' } } }
+      'home.notify-none': { data: { away: { notify: 'none' } } }
     },
     defaults: {
       net: { down: 'home.sync-fail' },

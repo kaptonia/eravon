@@ -35,6 +35,9 @@ pub struct Page {
     pub net: Option<Net>,
     pub quick: bool,
     pub purse_says: Option<String>,
+    pub lines_stand: bool,
+    pub silent: Option<&'static str>,
+    wake: Option<u64>,
     todo: VecDeque<Act>,
 }
 
@@ -58,7 +61,7 @@ impl Page {
     pub fn cold(kept: BTreeMap<String, Vec<u8>>, host: Host) -> Page {
         let on = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<String>>();
         set_stations(Some(Stations { directory: on(&["wss://relay-a.example", "wss://relay-b.example"]), inbox: on(&["wss://relay-a.example"]), files: on(&["https://files.example"]) }));
-        Page { web: Web::new(kept.clone(), "0.0.0", host), kept, given: Vec::new(), stores: true, store_most: None, takes: true, now_ms: NOW * 1000, here: String::new(), args: "{}".into(), seen: Vec::new(), asked: Vec::new(), dropped: Vec::new(), site: SITE.into(), net: None, quick: false, purse_says: None, todo: VecDeque::new() }
+        Page { web: Web::new(kept.clone(), "0.0.0", host), kept, given: Vec::new(), stores: true, store_most: None, takes: true, now_ms: NOW * 1000, here: String::new(), args: "{}".into(), seen: Vec::new(), asked: Vec::new(), dropped: Vec::new(), site: SITE.into(), net: None, quick: false, purse_says: None, lines_stand: false, silent: None, wake: None, todo: VecDeque::new() }
     }
 
     pub fn on(kept: BTreeMap<String, Vec<u8>>, host: Host) -> Page {
@@ -168,7 +171,35 @@ impl Page {
         }
     }
 
+    fn done_for_now(&mut self) {
+        let wake = self.wake;
+        let more = self.web.tick(self.now_ms);
+        assert!(more.ask.is_empty() && more.save.is_none(), "victim: one whose page has something to do and sleeps until something else wakes it: {more:?}");
+        self.goes_in(more);
+        self.wake = wake;
+    }
+
+    pub fn lives(&mut self, ms: u64) {
+        let end = self.now_ms + ms;
+        loop {
+            self.done_for_now();
+            let t = match self.does() {
+                Some(t) => t,
+                None => match self.wake.filter(|w| *w <= end) {
+                    Some(w) => {
+                        self.now_ms = w.max(self.now_ms + 1);
+                        self.web.tick(self.now_ms)
+                    }
+                    None => break,
+                },
+            };
+            self.goes_in(t);
+        }
+        self.now_ms = end;
+    }
+
     fn takes_in(&mut self, turn: Turn) {
+        self.wake = turn.wake_ms;
         self.todo.extend(turn.save.map(Act::Save));
         self.todo.extend(turn.give.map(Act::Give));
         self.todo.extend(turn.ask.into_iter().map(Act::Ask));
@@ -200,6 +231,12 @@ impl Page {
             }
             Act::Ask(a) => {
                 let ticket = a.ticket;
+                if let (Some(no), What::Post { url, .. }) = (self.silent, &a.what)
+                    && url.starts_with(no)
+                {
+                    self.asked.push(a);
+                    return self.does();
+                }
                 if let (Some(net), What::Post { url, body, .. }) = (self.net.as_mut(), &a.what) {
                     let (came, status, said) = net(url, body);
                     return Some(self.web.answer(ticket, came, status, said, self.now_ms));
@@ -207,6 +244,24 @@ impl Page {
                 if let (Some(said), What::Purse { .. }) = (self.purse_says.clone(), &a.what) {
                     self.asked.push(a);
                     return Some(self.web.answer(ticket, 0, 200, said.into_bytes(), self.now_ms));
+                }
+                if self.lines_stand && matches!(a.what, What::Open { .. }) {
+                    self.asked.push(a);
+                    return Some(self.web.answer(ticket, 0, 0, Vec::new(), self.now_ms));
+                }
+                if let (true, What::Say { line, text }) = (self.lines_stand, &a.what) {
+                    let (line, q) = (*line, read(text.as_bytes()).expect("a frame"));
+                    let word = |i: usize| q.as_arr().and_then(|q| q.get(i)).cloned();
+                    let back = match word(0).as_ref().and_then(In::as_str) {
+                        Some("REQ") => word(1).and_then(|s| s.as_str().map(|s| format!(r#"["EOSE",{}]"#, quoted(s)))),
+                        Some("EVENT") => word(1).and_then(|e| e.get("id").and_then(In::as_str).map(|id| format!(r#"["OK",{},true,""]"#, quoted(id)))),
+                        _ => None,
+                    };
+                    self.asked.push(a);
+                    return Some(match back {
+                        Some(b) => self.web.heard(line, 0, b.into_bytes(), self.now_ms),
+                        None => self.web.tick(self.now_ms),
+                    });
                 }
                 let said = matches!(a.what, What::Say { .. });
                 self.asked.push(a);
@@ -369,6 +424,7 @@ pub fn on_chain(p: &Page, accepted: u64) {
     let b = h.bought().first().cloned().expect("an order");
     let r = Reading { case: b.at.case.clone(), roles: "buyer,seller".into(), parties: vec![h.me.clone(), b.seller.clone()], seats: vec![SeatRead { judge: format!("0x{}", "7".repeat(40)), state: SEATED, accepted }], current: vec![] };
     let judge = r.seats[0].judge.clone();
-    h.case_read(&b.at.case, Case { title: b.at.title.clone(), members: r.members().expect("members"), phase: 1, judge, block: 1, read_ms: u64::MAX, opened: Some(NOW) });
-    h.key_read(&h.me, b.at.case.chain, eravon_casepost::host::Fact { value: h.me.clone(), block: 1, read: u64::MAX });
+    let at = h.begins(p.now_ms);
+    h.case_read(&b.at.case, Case { title: b.at.title.clone(), members: r.members().expect("members"), phase: 1, judge, block: 1, opened: Some(NOW) }, at);
+    h.key_read(&h.me, b.at.case.chain, &h.me, 1, at);
 }

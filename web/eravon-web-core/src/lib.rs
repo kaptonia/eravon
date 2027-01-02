@@ -25,6 +25,7 @@ pub mod host;
 pub mod later;
 pub mod many;
 pub mod net;
+mod notify;
 pub mod order;
 pub mod orders;
 pub mod pages;

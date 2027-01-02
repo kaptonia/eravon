@@ -10,6 +10,7 @@ mod world;
 
 use common::{Page, PIN};
 use eravon_literals::json::In;
+use eravon_web_core::What;
 use shop::*;
 use std::collections::BTreeSet;
 
@@ -168,9 +169,6 @@ fn what_the_chain_says_of_a_case_reaches_its_messages_and_its_address() {
     let (mut p, _) = with_orders(&["opened"]);
     p.open("set-stations");
     p.step("set-messages", r#"{"on":true}"#);
-    p.open("chat");
-    assert_eq!(p.state(), "chat.fail-chain-unread");
-    p.open("home");
     p.until("the case is known", |p| {
         let h = p.web.house().expect("open");
         h.bought().first().is_some_and(|b| h.case(&b.at.case).is_some())
@@ -182,6 +180,86 @@ fn what_the_chain_says_of_a_case_reaches_its_messages_and_its_address() {
     assert_ne!(p.state(), "chat.fail-chain-unread");
     assert_eq!(p.open("order-ship"), "order-ship.not-sent");
     shaped::check(&p, &mut BTreeSet::new());
+}
+
+fn told(p: &Page) -> Vec<String> {
+    let all = p.at("chat", "shown/list/messages");
+    let last = all.as_arr().and_then(|m| m.last().cloned()).expect("a message");
+    last.get("delivery").and_then(|d| d.get("to")).and_then(In::as_arr).expect("whom it goes to").iter().map(|d| d.get("state").and_then(In::as_str).expect("a state").to_string()).collect()
+}
+
+fn reads(m: &Market) -> usize {
+    m.asked.borrow().iter().filter(|(u, _)| u.starts_with("https://n")).count()
+}
+
+#[test]
+fn a_message_goes_out_as_soon_as_it_is_sent_and_reads_the_chain_once() {
+    let (mut p, m) = with_orders(&["opened"]);
+    p.open("chat");
+    p.step("set-messages", r#"{"on":true}"#);
+    p.lives(3_000);
+    assert_ne!(p.state(), "chat.fail-chain-unread", "victim: one who turned messages on and reads that the chain cannot be read");
+    for text in ["the first", "the second"] {
+        p.lives(7_000);
+        let before = reads(&m);
+        assert!(p.step("msg-send", &format!(r#"{{"hidden":false,"text":"{text}"}}"#)).ok);
+        p.lives(3_000);
+        let to = told(&p);
+        assert!(!to.is_empty() && to.iter().all(|s| s != "sending"), "victim: a buyer whose words stay on the way for ever: {to:?}");
+        let once = reads(&m);
+        assert!(once > before);
+        p.lives(9_000);
+        assert_eq!(reads(&m), once, "victim: one whose nodes are asked over and over for one message");
+    }
+}
+
+#[test]
+fn a_message_goes_out_when_the_chain_was_read_and_not_when_something_else_wakes_the_page() {
+    let (mut p, _) = with_orders(&["opened"]);
+    p.lines_stand = true;
+    p.open("chat");
+    p.step("set-messages", r#"{"on":true}"#);
+    p.lives(30_000);
+    p.silent = Some("https://n2");
+    let said = |p: &Page| p.asked.iter().filter(|a| matches!(&a.what, What::Say { text, .. } if text.starts_with("[\"EVENT\"") && text.contains("\"kind\":1059"))).count();
+    let before = said(&p);
+    assert!(p.step("msg-send", r#"{"hidden":false,"text":"at once"}"#).ok);
+    p.lives(1_000);
+    assert!(said(&p) > before, "victim: a buyer who sends and closes the page, whose words were still waiting for a pulse three quarters of a minute away");
+}
+
+#[test]
+fn a_node_that_was_down_is_asked_again_when_its_owner_says_so() {
+    let (mut p, m) = with_orders(&["opened"]);
+    let net = p.net.take().expect("a net");
+    let net = std::rc::Rc::new(std::cell::RefCell::new(net));
+    let up = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (n2, u2) = (net.clone(), up.clone());
+    p.net = Some(Box::new(move |url, body| if u2.get() { (n2.borrow_mut())(url, body) } else { (2, 0, Vec::new()) }));
+    p.open("chat");
+    p.step("set-messages", r#"{"on":true}"#);
+    p.passes(9_000);
+    assert_eq!(p.state(), "chat.fail-chain-unread");
+    up.set(true);
+    let before = reads(&m);
+    p.step("msg-list", "{}");
+    p.passes(3_000);
+    assert!(reads(&m) > before && p.state() != "chat.fail-chain-unread", "victim: one who presses to try again and nothing is asked");
+}
+
+#[test]
+fn receiving_is_closed_and_opened_again_for_one_order() {
+    let (mut p, _) = with_orders(&["opened"]);
+    p.open("chat");
+    p.step("set-messages", r#"{"on":true}"#);
+    p.passes(9_000);
+    for (on, closed) in [(false, true), (true, false)] {
+        p.open("chat");
+        let r = p.step("msg-receiving", &format!(r#"{{"on":{on}}}"#));
+        assert!(r.ok, "victim: a buyer who wants no more messages on an order and is told each time to try again: {r:?}");
+        assert_eq!(p.state() == "chat.closed", closed);
+        p.passes(9_000);
+    }
 }
 
 #[test]

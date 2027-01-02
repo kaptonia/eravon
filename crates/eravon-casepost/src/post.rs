@@ -1615,13 +1615,13 @@ pub struct Switched {
 
 #[cfg(feature = "net")]
 pub fn receiving(h: &dyn Host, owner: &str, c: &CaseRef, on: bool) -> Result<Switched, Said> {
-    now(receiving_over(&Desk(&InTurn), h, owner, c, on))
+    now(receiving_over(&Desk(&InTurn), h, owner, c, on, h.stamp()))
 }
 
-pub async fn receiving_over<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, on: bool) -> Result<Switched, Said> {
+pub async fn receiving_over<W: Wire>(w: &W, h: &dyn Host, owner: &str, c: &CaseRef, on: bool, since: u64) -> Result<Switched, Said> {
     need_on(h)?;
     Me::of(h, owner)?;
-    match stands(h, owner, c.case.chain, h.stamp()) {
+    match stands(h, owner, c.case.chain, since) {
         Stand::Yes => {}
         Stand::HandedOver(_) => return Err(no(E_NOT_CURRENT, format!("{owner} is no longer this seat's key on chain {}; receiving was left as it was", c.case.chain))),
         Stand::NotYet => return Err(no(E_CHAIN_UNREAD, format!("this seat's key on chain {} is being read; receiving was left as it was, try again", c.case.chain))),
